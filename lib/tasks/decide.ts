@@ -5,6 +5,8 @@ import { isTopic, type Topic } from "./agreement.ts";
 import {
   type ApprovalRules,
   type Actor,
+  askRefusal,
+  BUILDS_NEEDED,
   fromStakeholder,
   move,
   moveRefusal,
@@ -49,6 +51,9 @@ export async function decide(
     recommendation = "",
     headline,
     options,
+    builds,
+    drops,
+    marked = false,
     topic,
   }: {
     who: Actor;
@@ -57,6 +62,11 @@ export async function decide(
     recommendation?: string;
     headline?: string | undefined;
     options?: string[] | undefined;
+    // An escalation's options, marked by what they do to the task (model.ts Ask.builds); `marked`: --builds was said,
+    // be it a letter or none.
+    builds?: string | undefined;
+    drops?: string | undefined;
+    marked?: boolean;
     topic?: string | undefined;
   }
 ): Promise<Task> {
@@ -76,6 +86,27 @@ export async function decide(
   const about: { topic?: Topic } = isTopic(topic) ? { topic } : {};
   const rule = decision === "escalate" ? escalationRule(task, who, approval) : undefined;
   const why: { rule?: string } = rule ? { rule } : {};
+  // What only the operator may approve is put to them so that their yes approves it: without that, their answer sent
+  // the work back to an approver who could only escalate it again.
+  if (decision === "escalate" && who !== OPERATOR) {
+    const unasked = askRefusal(
+      {
+        reason: text,
+        recommendation,
+        ...(headline === undefined ? {} : { headline }),
+        ...(options === undefined ? {} : { options }),
+        ...(builds === undefined ? {} : { builds }),
+        ...(drops === undefined ? {} : { drops }),
+      },
+      who
+    );
+    if (unasked) throw new Refused(unasked);
+    if (rule?.startsWith("the approval rules:") && !options?.length)
+      throw new Refused(
+        `this one is the operator's to approve (${rule.replace(/^the approval rules: /, "")}): put the choice to them as options, and say which approves it, so their answer does: --options "Build it as proposed | Not now" --builds a --drops b`
+      );
+    if (options?.length && !marked) throw new Refused(BUILDS_NEEDED);
+  }
   return update(
     store.tasks,
     task.id,
@@ -92,6 +123,8 @@ export async function decide(
                       recommendation: recommendation.trim(),
                       ...(headline?.trim() ? { headline: headline.trim() } : {}),
                       ...(options?.length ? { options } : {}),
+                      ...(builds ? { builds } : {}),
+                      ...(drops ? { drops } : {}),
                       by: who,
                       at: nowIso(),
                       ...about,

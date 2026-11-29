@@ -1,9 +1,25 @@
 // The operator's answers to what waits on them: a question the planner or the approver asked (status question), or
-// blocked work raised to them. An answer is a note by the operator, marked as one, that leaves the task where it is: the
-// planner reads it, records it in decisions.md and moves the task on (approving or rejecting it outright is
-// decide.ts). The web app and a6g task answer both answer through here. The lead's watchdog passes each new answer to
-// the planner (lib/answers.ts), so it acts on it within a minute instead of at its next wake.
-import { type Actor, type Note, nowIso, OPERATOR, Refused, type Status, type Task } from "./model.ts";
+// blocked work raised to them. An answer is a note by the operator, marked as one. Where it takes the option the asker
+// marked as building the task or dropping it (model.ts Ask.builds, Ask.drops), the answer moves the task itself:
+// approved by the operator, or rejected, in the same write, so nothing waits for the planner's turn and an answer to
+// work only the operator may approve is their approval. Any other answer leaves the task where it is: the planner
+// reads it, records it in decisions.md and moves the task on (approving or rejecting it outright is decide.ts). The
+// web app and a6g task answer both answer through here. The lead's watchdog passes each new answer to the planner
+// (lib/answers.ts), so it acts on it within a minute instead of at its next wake.
+import {
+  type Actor,
+  answersOn,
+  type ApprovalRules,
+  type Ask,
+  move,
+  type Note,
+  nowIso,
+  OPERATOR,
+  recommendedOption,
+  Refused,
+  type Status,
+  type Task,
+} from "./model.ts";
 import { type Store, update } from "./store.ts";
 
 // What waits on the operator: every question, and blocked work raised to them (with an ask: a block that waits on
@@ -13,16 +29,59 @@ export const waitsOnOperator = (t: Task): boolean => t.kind !== "journey" && (t.
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
+// The option an answer takes, by its letter, when it takes exactly one and adds nothing: the recommendation as it
+// stood, or an answer that is only an option's letter or its words ("b", "(b)", "(b) Not now.", as the web app writes
+// a choice). An answer that says more, a condition or a change, is the planner's to read.
+export function optionTaken(ask: Pick<Ask, "options" | "recommendation">, note: Pick<Note, "text" | "took">): string | null {
+  const options = ask.options ?? [];
+  const among = (key: string | null | undefined): string | null => (key && key.charCodeAt(0) - 97 < options.length ? key : null);
+  if (note.took === "recommendation") return among(recommendedOption(ask.recommendation));
+  const same = (a: string, b: string): boolean => a.replace(/[.\s]+$/, "").toLowerCase() === b.replace(/[.\s]+$/, "").toLowerCase();
+  const said = note.text.trim().replace(/\s+/g, " ");
+  const lettered = /^\(?([a-e])\)?[.:]?(?: (.+))?$/i.exec(said);
+  const key = among(lettered?.[1]?.toLowerCase());
+  if (key && (!lettered?.[2] || same(lettered[2], options[key.charCodeAt(0) - 97] ?? ""))) return key;
+  const worded = options.findIndex((option) => same(option, said));
+  return worded < 0 ? null : String.fromCharCode(97 + worded);
+}
+
+// What an answer does to the task by itself: "build" (approved, as the operator's approval) or "drop" (rejected), when
+// it takes the option the asker marked so. Null when the planner moves it on: no option marked, another one taken, an
+// answer in the operator's own words, blocked work, or the design check-in (which is answered, never approved).
+export function answerOutcome(t: Pick<Task, "status" | "kind" | "ask">, note: Pick<Note, "text" | "took">): "build" | "drop" | null {
+  if (t.status !== "question" || t.kind === "design" || !t.ask) return null;
+  const key = optionTaken(t.ask, note);
+  return key === null ? null : key === t.ask.builds ? "build" : key === t.ask.drops ? "drop" : null;
+}
+
 // The operator answers task `id`. Throws a Refused saying why when it can't: nothing said, someone other than the
 // operator, or a task that no longer waits on an answer (the planner moved it on meanwhile).
 // `recommended`: the answer is the team's recommendation as it stood (the web app's choice, a6g task answer
 // --recommended), in the recommendation's words; it takes none of the operator's own. `seen` is that recommendation
 // as the operator read it: one the planner changed since is refused, never taken unread. `read`: the task as the
-// caller read it just now (the web app's action reads it first), so it isn't read again.
+// caller read it just now (the web app's action reads it first), so it isn't read again. `approval`: the team's
+// approval rules, for the move an answer makes by itself; `held` hears why such a move couldn't be made (the task isn't
+// scored yet, say), and the answer then waits for the planner like any other.
 export async function answer(
   store: Store,
   id: string,
-  { who, text, recommended = false, seen, read }: { who: Actor; text: string; recommended?: boolean; seen?: string | undefined; read?: Task | undefined }
+  {
+    who,
+    text,
+    recommended = false,
+    seen,
+    read,
+    approval,
+    held,
+  }: {
+    who: Actor;
+    text: string;
+    recommended?: boolean;
+    seen?: string | undefined;
+    read?: Task | undefined;
+    approval?: ApprovalRules | undefined;
+    held?: ((why: string) => void) | undefined;
+  }
 ): Promise<Task> {
   const own = text.trim();
   if (who !== OPERATOR) throw new Refused("only the operator answers what waits on them");
@@ -61,19 +120,63 @@ export async function answer(
         ...(recommended ? { took: "recommendation" } : {}),
         ...(t.ask?.topic ? { topic: t.ask.topic } : {}),
       };
-      return {
+      const answered: Task = {
         ...t,
         notes: [...t.notes, note],
         updatedAt: at,
         history: [...t.history, { at, by: who, what: `answered: ${clip(said.replace(/\s+/g, " "), 120)}` }].slice(-200),
       };
+      const moved = movedBy(t, answered, note, approval);
+      if (moved && "held" in moved) held?.(moved.held);
+      return moved && !("held" in moved) ? moved : answered;
     },
     task
   );
 }
 
+// `answered` (the task `t` with the answer `note` on it) as that answer moves it by itself, why the rules refuse the
+// move, or null when the answer moves nothing. The move is the operator's own verdict, by the same rules as a6g task
+// approve and reject (model.ts): one they refuse leaves the answer for the planner.
+function movedBy(t: Task, answered: Task, note: Note, approval?: ApprovalRules): Task | { held: string } | null {
+  const outcome = answerOutcome(t, note);
+  if (!outcome) return null;
+  const key = optionTaken(t.ask ?? { recommendation: "" }, note) ?? "";
+  const why = `their answer took (${key}) ${t.ask?.options?.[key.charCodeAt(0) - 97] ?? ""}, which ${outcome === "build" ? "builds it as written" : "drops it"}`;
+  const ctx = { all: [t], ...(approval ? { approval } : {}) };
+  try {
+    return outcome === "build"
+      ? move(answered, "approved", "approve", OPERATOR, ctx, {
+          fields: { approval: { by: OPERATOR, at: nowIso(), note: clip(note.text.replace(/\s+/g, " "), 240) } },
+          why,
+        })
+      : move(answered, "rejected", "reject", OPERATOR, ctx, { why });
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    return { held: error.message };
+  }
+}
+
+// An answer already on a question that left it where it was, though it takes the option marked as building or
+// dropping the task: one given through a web app or a command from before 0.8.23. Moved now as answer() would have
+// moved it, when it's still the question's latest answer. The lead's watchdog does this before it passes answers on
+// (lib/answers.ts). Resolves to the task as moved, or null when there was nothing to move.
+export async function settleAnswered(store: Store, id: string, approval?: ApprovalRules): Promise<Task | null> {
+  try {
+    return await update(store.tasks, id, (t) => {
+      const note = answersOn(t).at(-1);
+      const moved = note?.by === OPERATOR ? movedBy(t, t, note, approval) : null;
+      if (!moved || "held" in moved) throw new Refused("nothing to move");
+      return moved;
+    });
+  } catch (error) {
+    if (error instanceof Refused) return null;
+    throw error;
+  }
+}
+
 // When `t` last came to wait on the operator, and their answers since (model.ts, which the move rules read too).
-export { answersOn, waitingSince } from "./model.ts";
+export { waitingSince } from "./model.ts";
+export { answersOn };
 
 export interface PendingAnswer {
   task: Task;
@@ -135,6 +238,6 @@ export function decisionsMessage(decisions: PendingDecision[]): string {
     "",
     ...lines,
     "",
-    `Each is on its task already (a6g task show <id>). Start what's approved as your rules say, and take a rejection's or a research request's reasons into what you propose next.`,
+    `Each is on its task already (a6g task show <id>). Start what's approved as your rules say, and take a rejection's or a research request's reasons into what you propose next. One that says "their answer took" was a question they answered: the answer is a note on the task, so add it to .a6g/decisions.md and re-check the other open questions against it, as for any answer.`,
   ].join("\n");
 }
