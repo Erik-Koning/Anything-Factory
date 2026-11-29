@@ -41,7 +41,7 @@ import { cache } from "react";
 import { config } from "./config.ts";
 import { graphDb, mongo } from "./db.ts";
 import { teamTasks } from "./task-cache.ts";
-import { offSite, quietSince } from "./views.ts";
+import { offSite, operatorPaused, quietSince } from "./views.ts";
 
 export { Refused };
 export type { Cycle, FeatureRequest, Stakeholder, Task } from "../../lib/tasks/model.ts";
@@ -123,6 +123,23 @@ export const retirements = cache(async (): Promise<Map<string, Control>> => {
     if (retired) off.set(team, retired);
   }
   return off;
+});
+
+// The teams a person has paused or stopped and not resumed (views.ts operatorPaused), from one read of every team's
+// pauses and resumes, once per request: what waits on them isn't counted as waiting on you.
+export const pausedTeams = cache(async (): Promise<Set<string>> => {
+  const rows = await graphDb()
+    .collection("controls")
+    .find({ kind: { $in: ["pause", "resume"] } })
+    .toArray();
+  const byTeam = new Map<string, Control[]>();
+  for (const { _id: _ignored, ...doc } of rows) {
+    const control = doc as unknown as Control;
+    byTeam.set(control.team, [...(byTeam.get(control.team) ?? []), control]);
+  }
+  const paused = new Set<string>();
+  for (const [team, controls] of byTeam) if (operatorPaused(controls.sort((a, b) => numbered(a.id) - numbered(b.id)))) paused.add(team);
+  return paused;
 });
 
 export const teamDoc = (team: string): Promise<TeamDoc | null> => storeFor(team).team();
