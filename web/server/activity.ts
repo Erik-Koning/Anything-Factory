@@ -5,6 +5,13 @@
 import type { TeamState } from "../../lib/tasks/teams.ts";
 import { quietSince } from "./views.ts";
 
+// How often a page showing a team at work reads itself again while it's in view, and for how long after it was
+// opened (components/refresh.tsx). A team's Mac reports every five minutes or so, so a minute is soon enough; a tab
+// brought back into view is read at once. Members on a worker Mac aren't in the lead's report, so a team that builds
+// on several Macs shows only the lead's.
+export const WORK_REFRESH_S = 60;
+export const WORK_REFRESH_MIN = 12 * 60;
+
 export const WORK_KINDS = ["building", "testing", "reviewing", "exploring", "thinking"] as const;
 export type WorkKind = (typeof WORK_KINDS)[number];
 

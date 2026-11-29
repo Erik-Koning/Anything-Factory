@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.25: A page left open follows the team at work
+
+- **An open tab stops showing a team at work once it stops.** A page showing a team at work (the Teams list, and every
+  page of that team) reads itself again each minute while it's in view, and at once when it's brought back, so the
+  picture follows the team's Mac's reports instead of playing until someone reloads. It goes on doing so for twelve
+  hours after the page was opened.
+- **What it doesn't count:** members on a worker Mac aren't in the lead's report, so a team that builds on several
+  Macs shows only the lead's at work.
+
 ## 0.8.24: A team at work shows it, in the web app
 
 - **An orange matrix of lamps while a team works.** Beside a team's name on the Teams list and on its own pages, a
