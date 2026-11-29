@@ -44,14 +44,14 @@ const delegate = "mcp__t3-code__delegate_task";
 const PACKAGE = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 
 describe("a role's model", () => {
-  test("left out: Fable for the roles that decide what gets built and on what, Opus for those that build and check it", () => {
+  test("left out: Fable for the roles that decide what gets built, Opus for those that build and check it, the foundation too", () => {
     const { team, problems, warnings } = norm({ roles: every });
     assert.deepEqual(problems, []);
     assert.deepEqual(modelsOf(team), {
       planner: FABLE,
       builder: OPUS,
       tester: OPUS,
-      scaffolder: FABLE,
+      scaffolder: OPUS,
       reviewer: OPUS,
       "security-reviewer": OPUS,
       "ux-specialist": OPUS,
@@ -104,7 +104,7 @@ describe("a role's model", () => {
     assert.match(planner, /from this table `target\.providerInstanceId`, `target\.model` and the top-level `isolation`/);
     assert.match(planner, /\| Role \| providerInstanceId \| model \| isolation \| At most \| Does \|/);
     assert.match(planner, /\| builder \| `a6g-fixture-builder` \| `"claude-opus-5-5"` \| `"worktree"` \| 2 \|/);
-    assert.match(planner, /\| scaffolder \| `a6g-fixture-scaffolder` \| `"claude-fable-5-2"` \| `"worktree"` \| 1 \|/);
+    assert.match(planner, /\| scaffolder \| `a6g-fixture-scaffolder` \| `"claude-opus-5-5"` \| `"worktree"` \| 1 \|/);
     assert.match(planner, /\| reviewer \| `a6g-fixture-reviewer` \| `"claude-sonnet-5-5"` \| `"shared"` \| 1 \|/);
     assert.doesNotMatch(compile(loadTeam(home), "builder"), /target\.model/);
   });
@@ -123,8 +123,8 @@ describe("a role's model", () => {
       tool(home, "planner", delegate, builder({}), "refuse"),
       // T3 Code ignores a model beside the target, and the member would run on the instance's first.
       tool(home, "planner", delegate, builder({}, { model: OPUS }), "refuse"),
-      tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-scaffolder", model: FABLE }, isolation: "worktree" }, "allow"),
-      tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-scaffolder", model: OPUS }, isolation: "worktree" }, "refuse"),
+      tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-scaffolder", model: OPUS }, isolation: "worktree" }, "allow"),
+      tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-scaffolder", model: FABLE }, isolation: "worktree" }, "refuse"),
       tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-reviewer", model: "claude-sonnet-5-5" } }, "allow"),
       tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-reviewer", model: OPUS } }, "refuse"),
     ]);
@@ -148,7 +148,8 @@ describe("a role's model", () => {
   });
 
   test("while the subscription a role runs on has used up Fable's own limit, the guard starts it on Opus", async () => {
-    const home = makeRepo(baseTeam({ roles: { planner: {}, builder: { limit: 2 }, scaffolder: {}, reviewer: { model: "sonnet" } } }));
+    // A scaffolder team.json puts on Fable: a role on Fable, as the planner is by default.
+    const home = makeRepo(baseTeam({ roles: { planner: {}, builder: { limit: 2 }, scaffolder: { model: "fable" }, reviewer: { model: "sonnet" } } }));
     const run = tmp("a6g-run-");
     const steering = (until: string) =>
       write(run, {
@@ -334,10 +335,10 @@ describe("register and the watchdog", () => {
       mkdirSync(join(w.a6gHome, "versions", PACKAGE.version, "plugin"), { recursive: true });
       const result = await w.a6g("register", w.home);
       assert.equal(result.code, 0, result.out);
-      assert.match(result.out, /^ {2}models: claude-fable-5-2 for the planner, scaffolder; claude-opus-5-5 for the builder, reviewer$/m);
+      assert.match(result.out, /^ {2}models: claude-fable-5-2 for the planner; claude-opus-5-5 for the builder, scaffolder, reviewer$/m);
       const entry = JSON.parse(readFileSync(join(w.a6gHome, "teams", "fixture.json"), "utf8")) as { model: string; models: Record<string, string> };
       assert.equal(entry.model, FABLE, "the planner's, for a watchdog that knows one model");
-      assert.deepEqual(entry.models, { planner: FABLE, builder: OPUS, scaffolder: FABLE, reviewer: OPUS });
+      assert.deepEqual(entry.models, { planner: FABLE, builder: OPUS, scaffolder: OPUS, reviewer: OPUS });
       assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
       const starts = w.calls().filter((call) => call.startsWith("t3 thread start"));
       assert.equal(starts.length, 1, starts.join("\n"));

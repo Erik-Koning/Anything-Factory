@@ -221,16 +221,18 @@ says so in its record.
 
 ### Models
 
-Each role runs on one model. Left out, the roles that decide what gets built and on what run on Fable, and the roles
-that build it and check it on Opus:
+Each role runs on one model. Left out, the roles that decide what gets built run on Fable, and the roles that build
+it and check it on Opus, the scaffolder's foundation among them:
 
-| Role                                                                  | Default            |
-| --------------------------------------------------------------------- | ------------------ |
-| planner, innovator, business-lead, scaffolder                         | `claude-fable-5-2` |
-| builder, tester, reviewer, security-reviewer, ux-specialist, approver | `claude-opus-5-5`  |
+| Role                                                                              | Default            |
+| --------------------------------------------------------------------------------- | ------------------ |
+| planner, innovator, business-lead                                                 | `claude-fable-5-2` |
+| builder, scaffolder, tester, reviewer, security-reviewer, ux-specialist, approver | `claude-opus-5-5`  |
 
-A wrong plan or a wrong foundation costs every task built on it, so the dearer model goes where a mistake travels
-furthest; most of a team's tokens go to building and checking, which stay on Opus. To change it:
+A wrong plan costs every task built on it, so the dearer model goes where a mistake travels furthest; most of a
+team's tokens go to building and checking, which stay on Opus. While a subscription has used up Fable's own limit, its
+roles on Fable run on Opus until it resets: from the first request Claude turns away at it, which the watchdog reads
+in the transcripts on its next run, without waiting for a usage report. To change it:
 
 ```json
 {
