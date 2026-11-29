@@ -27,7 +27,7 @@ import {
 import { inbox, type Waiting, waitingCount } from "../server/inbox.ts";
 import { linkedMachines, type Machine, ownersOf } from "../server/machines.ts";
 import { type Start, startOpen, starts } from "../server/starts.ts";
-import { activityOf } from "../server/activity.ts";
+import { activityOf, WORK_REFRESH_MIN, WORK_REFRESH_S } from "../server/activity.ts";
 import { requireViewer } from "../server/viewer.ts";
 import { dollars, merges, offSite, progress, proposals, quietSince } from "../server/views.ts";
 import { decideAction } from "./t/[team]/actions.ts";
@@ -69,6 +69,9 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
     mayStart ? starts(new Set(every.map((team) => team.name))) : Promise.resolve([] as Start[]),
   ]);
   const asking = rows.filter((c) => c.asks && can(viewer, "proposals:decide", c.team.name));
+  // A team shown at work: the page reads itself again each minute while it's in view, so a tab left open stops
+  // showing a team at work once its Mac says it stopped (server/activity.ts, components/refresh.tsx).
+  const anyAtWork = rows.some(({ team }) => activityOf(team) !== null);
   const asks = asking.reduce((n, c) => n + c.asks, 0);
   // Each ask's Mac, to say whether it's there to pick the ask up: every linked one, not only those that run a team. An
   // admin's also say which teams they run that this page doesn't show.
@@ -124,6 +127,8 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
           {asked.some(startOpen) ? <Refresh every={10} /> : null}
         </section>
       ) : null}
+      {/* One reader of the page at a time: a project being started is read every 10 seconds, and takes it over. */}
+      {anyAtWork && !asked.some(startOpen) ? <Refresh every={WORK_REFRESH_S} forMinutes={WORK_REFRESH_MIN} /> : null}
       {rows.length ? (
         <TeamFolds count={rows.length}>
           <ul className="plain team-rows" aria-labelledby="all-teams">
