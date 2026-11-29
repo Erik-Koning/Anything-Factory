@@ -149,6 +149,15 @@ const TABLE: Record<Topic, readonly (readonly [Seat, number])[]> = {
     ["engineering", 2],
     ["business", 1],
   ],
+  // A direction proposal (direction.ts): the operator's intent and the people it serves first, then the business case,
+  // a skeptic who argues for keeping on as now, and what could go wrong. It only advises: the direction is theirs.
+  direction: [
+    ["operator", 3],
+    ["user", 3],
+    ["skeptic", 2],
+    ["business", 2],
+    ["risk", 2],
+  ],
 };
 // How many sit, by what a wrong call would cost: a full council only where it would be costly.
 export const COUNCIL_SIZE: Record<Grade, number> = { low: 3, medium: 3, high: 5 };

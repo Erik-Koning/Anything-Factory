@@ -2900,6 +2900,180 @@ test(`a person sends at most 20 requests a day`, async ({ browser }) => {
   await context.close();
 });
 
+// A direction proposal as a6g direction raise leaves one (lib/tasks/direction.ts): drafted, with the operator.
+const PROPOSAL_DRAFT = {
+  kind: "expand" as const,
+  headline: "Let a group order together and pay once",
+  now: "The shop sells to one customer at a time.",
+  becomes: "The shop sells to customers alone or as a group that pays once.",
+  why: [
+    { ground: "A third of last month's requests ask to order for others", source: "requests r4, r9" },
+    { ground: "Checkout is done and verified for one customer", source: "the Checkout journey" },
+  ],
+  opportunities: [{ what: "Group orders", who: "offices that order lunch together", evidence: "requests r4, r9", size: "M" as const }],
+  risks: [
+    { what: "Ship to Canada waits a cycle longer", likelihood: "high" as const, impact: "medium" as const, mitigation: "the smaller step first" },
+    { what: "Payments split between people", likelihood: "medium" as const, impact: "high" as const, mitigation: "one payer per group" },
+  ],
+  first: [{ title: "Order for a group", does: "lets one person order for others and pay once" }],
+  cost: "two journeys, about twelve tasks",
+  smaller: { what: "Order for yourself and one other", becomes: "The shop sells to a customer and one other on one order." },
+  sources: ["requests r4, r9", "the Checkout journey"],
+  by: "innovator",
+  at: "2026-11-29T09:00:00.000Z",
+};
+const proposalTask = (id: string): Task => {
+  const options = [`Scope increase: ${PROPOSAL_DRAFT.headline}`, `The smaller step: ${PROPOSAL_DRAFT.smaller.what}`, "Keep going as now"];
+  return {
+    ...newTask({ team: "shop", by: "operator", title: `Direction proposal: ${PROPOSAL_DRAFT.headline}`, kind: "direction", status: "question" }),
+    id,
+    version: 1,
+    proposal: { trigger: "thin", why: "the ideas queue ran thin", focus: null, draft: PROPOSAL_DRAFT, business: null, answer: null },
+    ask: {
+      reason: "the proposal",
+      recommendation: "(b) the smaller step: it tests groups for a cycle's cost",
+      headline: PROPOSAL_DRAFT.headline,
+      options,
+      by: "planner",
+      at: "2026-11-29T09:30:00.000Z",
+      topic: "direction",
+      stakes: "high",
+      confidence: "medium",
+    },
+  } as Task;
+};
+
+test("the graph draws only the queue when asked, each journey saying how many of its tasks are queued, and back", async () => {
+  const { page } = admin;
+  await page.goto("/t/shop/graph");
+  const shows = page.getByRole("navigation", { name: "What the graph shows" });
+  await expect(shows.getByRole("link", { name: "All work" })).toHaveAttribute("aria-current", "page");
+  const queuedLink = shows.getByRole("link", { name: /^Queued/ });
+  const count = Number((await queuedLink.locator(".count").textContent()) ?? "0");
+  expect(count).toBeGreaterThan(0);
+  await expect(page.getByText(`${count === 1 ? "1 feature" : `${count} features`} queued to be built`)).toBeVisible();
+  await queuedLink.click();
+  await expect(page).toHaveURL(/\/t\/shop\/graph\?show=queued$/);
+  await expect(shows.getByRole("link", { name: /^Queued/ })).toHaveAttribute("aria-current", "page");
+  // Only the queue: each card on the top level says how many of its tasks are queued, and they add up to the count.
+  const drawing = page.locator(".level-graph");
+  await expect(drawing.locator('.react-flow__node[data-id="none"]')).toContainText(/\d+ of \d+ tasks queued/);
+  const said = (await drawing.locator(".react-flow__node").allTextContents()).flatMap((text) =>
+    [...text.matchAll(/(\d+) of \d+ tasks queued/g)].map((m) => Number(m[1]))
+  );
+  expect(said.reduce((sum, n) => sum + n, 0)).toBe(count);
+  await shows.getByRole("link", { name: "All work" }).click();
+  await expect(page).toHaveURL(/\/t\/shop\/graph$/);
+  await expect(drawing.getByText(/tasks queued/)).toHaveCount(0);
+  // The Overview's small graph links to it too.
+  await page.goto("/t/shop");
+  await expect(page.getByRole("link", { name: `${count === 1 ? "1 feature" : `${count} features`} queued →` })).toHaveAttribute(
+    "href",
+    "/t/shop/graph?show=queued"
+  );
+});
+
+test("a direction proposal stands out on every page of the team, and the operator's answer puts it in force", async () => {
+  const { page } = admin;
+  const { graph } = await databases();
+  await graph.collection("tasks").insertOne({ _id: "shop:930" as never, ...proposalTask("930") });
+  try {
+    // At the top right of every page, and first on the Overview.
+    await page.goto("/t/shop");
+    const key = page.getByRole("link", { name: `Review the direction proposal: ${PROPOSAL_DRAFT.headline}` });
+    await expect(key).toBeVisible();
+    await expect(key).toHaveAttribute("href", "/t/shop/direction/930");
+    const card = page.getByRole("region", { name: "Direction proposal" });
+    await expect(card.getByText(PROPOSAL_DRAFT.headline)).toBeVisible();
+    await expect(card.getByText("Scope increase")).toBeVisible();
+    await expect(card.getByText("1 opportunity · 2 risks")).toBeVisible();
+    await page.goto("/t/shop/board");
+    await expect(page.getByRole("link", { name: `Review the direction proposal: ${PROPOSAL_DRAFT.headline}` })).toBeVisible();
+    // In the graph's corner, and its first journeys drawn dashed beside the journeys there are.
+    await page.goto("/t/shop/graph");
+    await expect(page.getByRole("region", { name: "Direction proposal" })).toBeVisible();
+    await page.getByRole("navigation", { name: "What the graph shows" }).getByRole("link", { name: "With the proposal" }).click();
+    await expect(page.locator('.level-graph .react-flow__node[data-id="proposed:930:0"]')).toContainText("Proposed: Order for a group");
+    // First on Waiting on you, as a card to review rather than a question to answer there.
+    await page.goto("/t/shop/inbox");
+    await expect(page.getByRole("region", { name: "Direction proposal" }).getByRole("link", { name: "Review the proposal" })).toHaveAttribute(
+      "href",
+      "/t/shop/direction/930"
+    );
+    await expect(page.locator("#task-930")).toHaveCount(0);
+
+    // Its review: the direction today and proposed, what changes marked; why now; opportunities and risks; the first
+    // journeys; the answer.
+    await page.goto("/t/shop/direction/930");
+    await expect(page.getByRole("heading", { level: 2, name: PROPOSAL_DRAFT.headline })).toBeVisible();
+    for (const name of [
+      "The direction, today and proposed",
+      "Why now",
+      "Opportunities 1",
+      "Risks 2",
+      "What it would build first",
+      "Your answer",
+      "Sources",
+    ])
+      await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(page.locator(".direction-diff del").first()).toBeVisible();
+    await expect(page.locator(".direction-diff ins").first()).toBeVisible();
+    await expect(page.getByText("What the current plan loses")).toBeVisible();
+    await expect(page.getByText("(b) the smaller step: it tests groups for a cycle's cost")).toBeVisible();
+    // Choosing the smaller step puts its wording in; accepting the whole move puts the proposal's back.
+    const wording = page.getByRole("textbox", { name: /^The direction from now on/ });
+    await expect(wording).toHaveValue(PROPOSAL_DRAFT.becomes);
+    await page.getByRole("radio", { name: /Accept the smaller step/ }).check();
+    await expect(wording).toHaveValue(PROPOSAL_DRAFT.smaller.becomes);
+    await page.getByRole("radio", { name: /^Accept it/ }).check();
+    await expect(wording).toHaveValue(PROPOSAL_DRAFT.becomes);
+    // In the operator's own words; signed in is enough, no authenticator code.
+    await wording.fill("The shop sells to customers alone or as a group, one of them paying.");
+    await page.getByRole("button", { name: "Accept it" }).click();
+    await expect(page.getByText("Accepted. It's in force now")).toBeVisible();
+    const task = (await graph.collection("tasks").findOne({ _id: "shop:930" as never })) as unknown as Task;
+    expect(task.status).toBe("approved");
+    expect(task.proposal?.answer).toMatchObject({ verdict: "accept", wording: "The shop sells to customers alone or as a group, one of them paying." });
+    expect(task.history.at(-1)?.what).toMatch(/^question → approved: their answer took \(a\) Accepted\./);
+    // The key is a quiet one again, and the Overview says it's in force.
+    await page.goto("/t/shop");
+    await expect(page.getByRole("link", { name: "Direction for shop" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Direction proposal" }).getByText("In force now")).toBeVisible();
+  } finally {
+    await graph.collection("tasks").deleteOne({ _id: "shop:930" as never });
+  }
+});
+
+test("the operator asks for a direction proposal from the Direction page; a member reads it and can't answer", async () => {
+  const { page } = admin;
+  const { graph } = await databases();
+  await page.goto("/t/shop/direction");
+  await expect(page.getByRole("heading", { level: 2, name: "Direction" })).toBeVisible();
+  // Shop works to a finish line: it proposes only when the operator asks.
+  await expect(page.getByText("Proposals on this team: only when the operator asks for one")).toBeVisible();
+  await page.getByLabel(/A focus/).fill("offices that order together");
+  await page.getByRole("button", { name: "Ask for a direction proposal" }).click();
+  await expect(page.getByText(/^Asked for \(#\d+\)\. The planner starts the innovator on it/)).toBeVisible();
+  const asked = (await graph.collection("tasks").findOne({ team: "shop", kind: "direction" })) as unknown as Task | null;
+  try {
+    expect(asked?.status).toBe("researching");
+    expect(asked?.proposal).toMatchObject({ trigger: "asked", focus: "offices that order together", draft: null });
+    await page.goto("/t/shop/direction");
+    await expect(page.getByText(`#${asked?.id} is being researched`)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Ask for a direction proposal" })).toHaveCount(0);
+    // A member sees the page and the proposal's review once it's drafted, without the answer.
+    await graph.collection("tasks").insertOne({ _id: "shop:931" as never, ...proposalTask("931"), status: "question" });
+    const { context, page: theirs } = await newPage(admin.context.browser()!, { storageState: memberSession });
+    await theirs.goto("/t/shop/direction/931");
+    await expect(theirs.getByRole("heading", { level: 2, name: PROPOSAL_DRAFT.headline })).toBeVisible();
+    await expect(theirs.getByText("The operator answers it; the team goes on as it is meanwhile.")).toBeVisible();
+    await expect(theirs.getByRole("button", { name: "Accept it" })).toHaveCount(0);
+    await context.close();
+  } finally {
+    await graph.collection("tasks").deleteMany({ team: "shop", kind: "direction" });
+  }
+});
+
 test("pages fit a phone's width without scrolling sideways", async ({ browser }) => {
   const { context, page } = await newPage(browser, { storageState: await admin.context.storageState() });
   await page.setViewportSize({ width: 360, height: 740 });
@@ -2914,6 +3088,7 @@ test("pages fit a phone's width without scrolling sideways", async ({ browser })
     "/t/shop/proposals",
     "/t/shop/decided",
     "/t/shop/agreement",
+    "/t/shop/direction",
     "/t/shop/inbox",
     "/inbox",
     "/admin/people",
@@ -2929,11 +3104,11 @@ test("pages fit a phone's width without scrolling sideways", async ({ browser })
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, path).toBeLessThanOrEqual(0);
   }
-  // A team's controls, the gear and the switcher share the line under its name: the switcher's key is its arrows alone
-  // here, and still says what it's for.
+  // A team's controls, the direction's compass, the gear and the switcher share the line under its name: the switcher's
+  // key is its arrows alone here, and still says what it's for.
   await page.goto("/t/blog");
   const keys = page.locator(".team-tools > *");
-  await expect(keys).toHaveCount(3);
+  await expect(keys).toHaveCount(4);
   const tops = await keys.evaluateAll((all) => all.map((key) => Math.round(key.getBoundingClientRect().top)));
   expect(new Set(tops).size, tops.join(" ")).toBe(1);
   await expect(page.getByText("Switch team")).toHaveCount(1);

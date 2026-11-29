@@ -457,10 +457,28 @@ const WAITS_SHOWN = 5;
 
 // One thing waiting on the operator, on its team's row: what it is and how long it's waited; Answer goes to it on
 // Waiting on you, where its question and choices are; Discard rejects it from here, with words the team reads, once
-// it's opened (so one press can't do it). A design check-in is only ever answered (lib/tasks/model.ts).
+// it's opened (so one press can't do it). A design check-in is only ever answered (lib/tasks/model.ts). A direction
+// proposal is reviewed on its own page, and stands out as one.
 function WaitingRow({ team, w }: { team: string; w: Waiting }) {
   const t = w.task;
   const field = `discard-${team}-${t.id}`;
+  if (t.kind === "direction")
+    return (
+      <li className="wait-row direction-row">
+        <span className="wait-what">
+          <span className="id">#{t.id}</span> <Link href={`/t/${team}/direction/${t.id}`}>{t.proposal?.draft?.headline ?? t.title}</Link>{" "}
+          <Chip tone="direction">Direction proposal</Chip>{" "}
+          <span className="muted small nowrap">
+            waiting <Ago at={w.since} />
+          </span>
+        </span>
+        <span className="wait-do">
+          <Link className="button s primary" href={`/t/${team}/direction/${t.id}`}>
+            Review
+          </Link>
+        </span>
+      </li>
+    );
   return (
     <li className="wait-row">
       <span className="wait-what">

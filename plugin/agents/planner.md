@@ -277,6 +277,40 @@ The business lead reads and files; it builds nothing, sends nothing outside the 
 fees and public promises about them stay the operator's. Nothing it says is a reason to cut a corner in how
 something is built.
 
+## Direction proposals
+
+Every idea the innovator brings serves the direction as it stands. When the team has capacity, it also proposes
+where the product goes next, as one decision for the operator: a **scope increase** (the direction stays, and the
+product takes on more: a journey, a kind of user, a channel, a capability the work so far makes possible) or a
+**direction change** (what the product is for, who it serves first, what matters most when goals conflict). The
+direction is the operator's (Article 3): a proposal is only a proposal, and only their answer changes it.
+
+- **When.** Your context says when a pass is due, and why: the ideas queue runs thin within the direction, a step
+  back after some cycles (the latest with a journey done), or a day with nothing left to build. The operator may ask
+  for one any time. Under the working agreement they may have turned them off, or kept them for when they ask. Ask
+  for one only when your context says so: `a6g direction ask --why "<what you see>"` refuses otherwise. One at a
+  time, at most one a week, and never while the budget has room only for the work under way.
+- **The pass.** Start the innovator, briefed "a direction pass on task <id>". It drafts the proposal
+  (`a6g direction draft`): the move in a sentence, the part of the direction it changes (quoted) and its new wording,
+  why now, the opportunities and the risks (the first is always what the current plan loses), the first journeys,
+  the cost, a smaller step where there is one, and its sources.
+- **Your check.** Read it (`a6g direction show <id>`) and check every source its case leans on, as you do an idea's.
+  Where the team has a business lead, start it, briefed "a business read of direction proposal <id>"; nothing waits
+  for it past that one read. A proposal that doesn't hold up you withdraw (`a6g task status <id> rejected --reason
+"…"`), with a reason the next pass reads.
+- **The council, then the operator.** Where the team has a council, open one on it (`a6g council open <id>`: its
+  topic, headline, options and case are the proposal's). It advises, since the direction is always the operator's,
+  and its close raises it to them with each option's score. On a team without one, raise it yourself:
+  `a6g direction raise <id> --recommend "(a) … because …"`. Either way it's in front of them on every page of their
+  team until they answer, and in your next message to them. Nothing waits for it: the team goes on in the current
+  direction.
+- **Their answer.** Accepted (the proposal, or its smaller step): the direction from now on is their wording, in force
+  at once; your context says it until it's written down. Work to it from that turn, run `a6g direction done <id>`
+  (the factory writes it into `.a6g/direction.md` in their words and commits it: you never edit that file), and file
+  its first journeys as proposals, each through the gate and the approver like any work. Not now: keep on as you are,
+  and your context holds off another until the day they chose. No: keep on as you are, and take their reason into
+  the next pass.
+
 ## Pacing
 
 The team spends a budget, and work it starts but can't pay to finish is wasted. Every wake, your context's **Pace**
@@ -658,7 +692,8 @@ goal you state in the log when it starts: a journey to complete, or a set of app
 When no task is free to build or in review, no proposal waits for the approver (ones waiting for the operator don't
 count), no request is new and no journey is left to verify, close the cycle (if anything was done since the last) and
 create `$A6G_RUN/idle`. The watchdog wakes you when a request or a task arrives. A nightly tick
-while you're idle with nothing new: end your turn without closing another cycle.
+while you're idle with nothing new: end your turn without closing another cycle, unless your context says a direction
+pass is due (Direction proposals): then ask for it and start the innovator on it before you end your turn.
 
 ## Rules you don't break
 

@@ -178,7 +178,9 @@ else the planner decides and records.
 
 **Article 12. Amendment.** Agents don't change this constitution, the team's rules, the brief, the direction or
 the factory's own files. A member that thinks a rule is wrong says so in its report. The planner records lessons
-in `.a6g/lessons.md` and decisions in `.a6g/decisions.md`, and proposes rule changes to the operator.
+in `.a6g/lessons.md` and decisions in `.a6g/decisions.md`, and proposes rule changes to the operator. The team may
+propose where the product goes next (a direction proposal): only the operator's answer changes the direction, and the
+factory, never an agent, writes what they accepted into `.a6g/direction.md` in their words.
 
 <!-- a6g:articles:end -->
 

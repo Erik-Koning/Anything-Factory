@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { DirectionKey } from "../../../components/direction-card.tsx";
 import { Tabs } from "../../../components/tabs.tsx";
 import { TeamActions } from "../../../components/team-actions.tsx";
 import { TeamRepo } from "../../../components/team-repo.tsx";
@@ -14,11 +15,13 @@ import { waitingCount } from "../../../server/inbox.ts";
 import { activityOf, WORK_REFRESH_MIN, WORK_REFRESH_S } from "../../../server/activity.ts";
 import { offSite, quietSince } from "../../../server/views.ts";
 import { toReview } from "../../../../lib/tasks/decisions.ts";
+import { proposalWaiting } from "../../../../lib/tasks/direction.ts";
 import { controlsFor, decisionsFor, tasksOf, teamFor } from "./team.ts";
 
 // A team's pages, by what the person may do there: the first part of the path after /t/<team>, and what opens it.
 // Adding a task has no tab: the board's button opens it. Nor has the working agreement: it's one of the settings, and
-// the Settings tab stays marked on its page.
+// the Settings tab stays marked on its page. Nor has the direction: its key is at the top right of every page, and
+// stands out while a proposal waits on the operator.
 const SECTIONS: [string, (viewer: Viewer, team: string) => boolean][] = [
   ["", () => true],
   ["inbox", (v, t) => can(v, "proposals:decide", t)],
@@ -29,6 +32,7 @@ const SECTIONS: [string, (viewer: Viewer, team: string) => boolean][] = [
   ["proposals", (v, t) => can(v, "proposals:decide", t)],
   ["decided", (v, t) => can(v, "decisions:read", t)],
   ["agreement", (v, t) => can(v, "team:control", t)],
+  ["direction", (v, t) => can(v, "team:board", t)],
   ["settings", (v, t) => can(v, "team:control", t) || can(v, "team:retire", t)],
 ];
 const sectionsFor = (viewer: Viewer, team: string): string[] => SECTIONS.filter(([, open]) => open(viewer, team)).map(([s]) => s);
@@ -83,6 +87,10 @@ export default async function TeamLayout({ children, params }: { children: React
           {can(viewer, "team:control", team.name) && retired?.kind !== "action" ? (
             <TeamActions team={team} controls={controls} tasks={tasks} mayDelete={can(viewer, "team:retire", team.name)} />
           ) : null}
+          {/* Where the product goes next: a proposal waiting on the operator stands out here, on every page. */}
+          {open.includes("direction") ? (
+            <DirectionKey team={team.name} waiting={proposalWaiting(tasks)} you={can(viewer, "proposals:decide", team.name)} />
+          ) : null}
           {/* How it runs (its budget, subscriptions, agreement and place on the site), beside what's done to it. */}
           {open.includes("settings") ? (
             <Link className="button s settings-key" href={`${base}/settings`} aria-label={`Settings for ${team.title || team.name}`} title="Settings">
@@ -110,7 +118,7 @@ export default async function TeamLayout({ children, params }: { children: React
       ) : null}
       <Tabs
         links={open
-          .filter((s) => s !== "add" && s !== "agreement")
+          .filter((s) => s !== "add" && s !== "agreement" && s !== "direction")
           .map((s) => ({
             href: s ? `${base}/${s}` : base,
             label: LABELS[s] ?? s,
