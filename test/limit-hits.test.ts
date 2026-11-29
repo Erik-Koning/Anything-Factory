@@ -72,11 +72,11 @@ describe("a request Claude turned away at a limit, in a transcript", () => {
         run,
         team: "app",
         machine: "studio",
-        dirs: { ridenet: [dir] },
+        dirs: { work: [dir] },
         limited: (account, hit) => heard.push(`${account} ${hit.family} ${hit.resetsAt?.toISOString()}`),
       });
     const days = collect();
-    assert.deepEqual(heard, ["ridenet fable 2026-11-29T16:00:00.000Z"]);
+    assert.deepEqual(heard, ["work fable 2026-11-29T16:00:00.000Z"]);
     assert.equal(
       days[0]?.rows.reduce((n, r) => n + r.requests, 0),
       1,
@@ -92,42 +92,42 @@ describe("noted at once, and held until it resets", () => {
   test("a role on Fable runs on Opus until the reset Claude gave; a later /usage report doesn't undo it", () => {
     clearState();
     const said = noteLimitHits(
-      [{ account: "ridenet", family: "fable", resetsAt: new Date("2026-11-29T16:00:00Z"), at: new Date("2026-11-29T02:10:07Z") }],
+      [{ account: "work", family: "fable", resetsAt: new Date("2026-11-29T16:00:00Z"), at: new Date("2026-11-29T02:10:07Z") }],
       NOW
     );
     assert.deepEqual(said, [
-      "ridenet's Fable limit turned a request away at 2026-11-29T02:10:07.000Z: its roles on it run on Opus until 2026-11-29T16:00:00.000Z",
+      "work's Fable limit turned a request away at 2026-11-29T02:10:07.000Z: its roles on it run on Opus until 2026-11-29T16:00:00.000Z",
     ]);
     let state: SubscriptionState = subscriptionState();
-    assert.deepEqual(fallbackFor(FABLE, "ridenet", state, NOW), {
+    assert.deepEqual(fallbackFor(FABLE, "work", state, NOW), {
       from: FABLE,
       model: OPUS,
-      subscription: "ridenet",
+      subscription: "work",
       until: "2026-11-29T16:00:00.000Z",
-      why: "ridenet's Fable limit is used up",
+      why: "work's Fable limit is used up",
     });
-    assert.equal(fallbackFor(OPUS, "ridenet", state, NOW), null, "Opus has no fallback");
+    assert.equal(fallbackFor(OPUS, "work", state, NOW), null, "Opus has no fallback");
     assert.equal(fallbackFor(FABLE, "refdocs", state, NOW), null, "another subscription keeps Fable");
     // A /usage report that doesn't name the limit yet replaces the reading, and keeps the hit.
-    state = withReading(state, "ridenet", { percent: 72, resetsAt: "2026-12-04T16:00:00Z", scoped: [] }, {}, NOW);
-    assert.equal(fallbackFor(FABLE, "ridenet", state, NOW)?.model, OPUS);
+    state = withReading(state, "work", { percent: 72, resetsAt: "2026-12-04T16:00:00Z", scoped: [] }, {}, NOW);
+    assert.equal(fallbackFor(FABLE, "work", state, NOW)?.model, OPUS);
     // Past its reset: Fable again.
-    assert.equal(fallbackFor(FABLE, "ridenet", state, new Date("2026-11-29T16:00:01Z")), null);
+    assert.equal(fallbackFor(FABLE, "work", state, new Date("2026-11-29T16:00:01Z")), null);
   });
 
   test("the same hit again says nothing; one without a reset holds an hour; spent ones are dropped", () => {
     clearState();
-    const hit = { account: "ridenet", family: "fable", resetsAt: new Date("2026-11-29T16:00:00Z"), at: new Date("2026-11-29T02:10:07Z") };
+    const hit = { account: "work", family: "fable", resetsAt: new Date("2026-11-29T16:00:00Z"), at: new Date("2026-11-29T02:10:07Z") };
     assert.equal(noteLimitHits([hit], NOW).length, 1);
     assert.deepEqual(noteLimitHits([hit, { ...hit, at: new Date("2026-11-29T02:11:00Z") }], NOW), [], "nothing new");
     assert.deepEqual(noteLimitHits([], NOW), []);
     clearState();
     noteLimitHits([{ ...hit, resetsAt: null }], NOW);
-    assert.equal(subscriptionState().hits?.["ridenet"]?.[0]?.resetsAt, "2026-11-29T03:10:07.000Z");
+    assert.equal(subscriptionState().hits?.["work"]?.[0]?.resetsAt, "2026-11-29T03:10:07.000Z");
     // A later run, after that hour: the spent hit goes, and a new one is kept.
     noteLimitHits([{ ...hit, family: "fable", at: new Date("2026-11-29T05:00:00Z") }], new Date("2026-11-29T05:00:01Z"));
     assert.deepEqual(
-      subscriptionState().hits?.["ridenet"]?.map((h) => h.resetsAt),
+      subscriptionState().hits?.["work"]?.map((h) => h.resetsAt),
       ["2026-11-29T16:00:00.000Z"]
     );
   });
