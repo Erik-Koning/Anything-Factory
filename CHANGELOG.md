@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: The account page opens however long ago you signed in
+## 0.8.28: The account page opens however long ago you signed in
 
 - **Account opens on a sign-in older than a day.** The web app's Account page listed where you're signed in through
   Better Auth, which refuses that once the sign-in is a day old, and the whole page failed ("Something went wrong"):
