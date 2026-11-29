@@ -7,7 +7,7 @@ import { redirect } from "next/navigation";
 import QRCode from "qrcode";
 import type { ActionResult } from "../../components/action-result.ts";
 import { keepDaysOf, pendingStep, SESSION_DAYS } from "../../server/access.ts";
-import { hasPassword, keepSession, setAuthenticatorDue, setIpCheck } from "../../server/account-choices.ts";
+import { hasPassword, keepSession, ownSessions, setAuthenticatorDue, setIpCheck } from "../../server/account-choices.ts";
 import { auth } from "../../server/auth.ts";
 import { CODE_TRIES, clearCodeAttempts, takeCodeAttempt } from "../../server/code-attempts.ts";
 import { config } from "../../server/config.ts";
@@ -40,7 +40,7 @@ async function self(onboarding = false) {
 export async function revokeSessionAction(form: FormData): Promise<ActionResult> {
   const viewer = await self();
   const id = form.get("id");
-  const sessions = await auth().api.listSessions({ headers: await headers() });
+  const sessions = await ownSessions(viewer.userId);
   const target = sessions.find((s) => s.id === id);
   if (!target) return done({ error: "That session has ended already." });
   if (target.id === viewer.sessionId) return done({ error: "That's this session: sign out instead." });
