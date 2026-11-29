@@ -1489,11 +1489,14 @@ export async function watchdog(argv: string[]): Promise<number> {
       console.info("a6g: watchdog removed");
       return 0;
     case "run":
-      // launchd runs this every minute: the full run every five, and only the operator's controls in between. Run from a
-      // terminal, it's always the full run.
-      if (!argv[1] && process.env["A6G_LAUNCHD"] === "1" && minutesSince(FULL_RUN) < FULL_EVERY_MIN) {
+      // launchd runs this every minute: the operator's controls and answers every time, and the full run every five. The
+      // controls and answers go first on a full run too: launchd starts no run while one is still going, so when full
+      // runs are slow (a database that carries little, a health check that waits) each one follows the last with no
+      // minute between, and an answer would wait for its turn late in one. Run from a terminal, it's always the full
+      // run.
+      if (!argv[1] && process.env["A6G_LAUNCHD"] === "1") {
         await applyControlsOnce();
-        return 0;
+        if (minutesSince(FULL_RUN) < FULL_EVERY_MIN) return 0;
       }
       if (!argv[1]) writeFileSync(FULL_RUN, "");
       await watchOnce(argv[1]);

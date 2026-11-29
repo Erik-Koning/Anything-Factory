@@ -19,6 +19,7 @@ import {
   type Ask,
   askOptions,
   askRefusal,
+  BUILDS_NEEDED,
   blockRefusal,
   branchFor,
   claimRank,
@@ -99,19 +100,24 @@ export const USAGE = `usage: a6g task <command>
   status <id> <status> [--reason "…"]   ·   import   ·   pace (the planner: what the budget can finish, so how many to start)
       question: --headline "the decision, in a line" [--options "an outcome | another"] --recommend "(a) the one
                 reason, in a line" --reason "why it's the operator's, and the detail" (all but --options required),
+                with options --builds <letter>|none [--drops <letter>]: the option that builds the task as it's
+                written (the operator choosing it approves the task at once) and the one that drops it,
                 and from the planner --topic t --stakes low|medium|high --confidence low|medium|high: the working
                 agreement says whether such a question is asked (a6g decision route); one it leaves to the team is
                 decided and recorded instead (a6g decision record)
       blocked: --reason "…" (the planner's to sort), with --headline "…" --recommend "…" to raise it to the
                operator, or --waits-on <ids> [--then close|resume] when it waits for other tasks (settled when
                they're done)
-  ask <id> --headline "…" [--options "… | …"] --recommend "…" --reason "…" [--topic t --stakes s --confidence c]
+  ask <id> --headline "…" [--options "… | …" --builds <letter>|none [--drops <letter>]] --recommend "…" --reason "…"
+      [--topic t --stakes s --confidence c]
       a question or blocked task: the decision the operator reads first, why it's theirs and what the team recommends
   answer <id> "<your answer>" | --recommended   yours: what you say to a question, or to a block raised to you; --recommended
-      takes the team's recommendation as it stands (the planner hears within a minute)
+      takes the team's recommendation as it stands. An answer that takes the option marked as building the task
+      approves it at once, and one that takes the option marked as dropping it rejects it (a6g task show says which
+      they are); any other answer the planner hears within a minute and acts on
   approve <id> [--note "…"]   ·   reject <id> --reason "…"   ·   research <id> --note "…"
-  escalate <id> --headline "…" [--options "… | …"] --recommend "…" --reason "…" [--topic t]
-      (the approver: --topic says what it's about, as a question's does)
+  escalate <id> --headline "…" [--options "… | …" --builds <letter>|none [--drops <letter>]] --recommend "…" --reason "…" [--topic t]
+      (the approver: --topic says what it's about, as a question's does; --builds as for a question)
   claim [<id>] [--kind k]   ·   release <id> [--blocked "…"]   ·   submit <id>   ·   fetch <id> (a worker's branch, on the lead)
   migrate --to mongo|files [--dry-run]   (yours: the whole graph into the other store)`;
 
@@ -222,7 +228,7 @@ export function detail(t: Task): string {
   if (t.ask)
     out.push(
       ...(t.ask.headline ? [`decide: ${t.ask.headline}`] : []),
-      ...(t.ask.options ?? []).map((o, i) => `  (${String.fromCharCode(97 + i)}) ${o}`),
+      ...(t.ask.options ?? []).map((o, i) => `  (${String.fromCharCode(97 + i)}) ${o}${optionDoes(t.ask, String.fromCharCode(97 + i))}`),
       `raised to the operator by the ${t.ask.by}: ${t.ask.reason}`,
       `the team recommends: ${t.ask.recommendation || "(none: the operator raised it)"}`,
       ...(t.ask.rule
@@ -297,6 +303,14 @@ const listTasks: Handler = async ({ store, who }, _positional, options) => {
   return 0;
 };
 
+// What choosing an option does to the task by itself, said beside it (Ask.builds, Ask.drops).
+const optionDoes = (ask: Pick<Ask, "builds" | "drops"> | null | undefined, key: string): string =>
+  key === ask?.builds
+    ? "  [builds it as written: an answer that takes it approves the task at once]"
+    : key === ask?.drops
+      ? "  [drops it: an answer that takes it rejects the task]"
+      : "";
+
 const show: Handler = async ({ store, who }, [id], options) => {
   const task = await getTask(store, id);
   console.info(options["json"] ? JSON.stringify(asJson(task), null, 2) : detail(task));
@@ -315,17 +329,28 @@ function saidIn(rest: string[], options: Options): string {
 }
 
 // The operator's answer in words to what waits on them, as the web app gives it (lib/tasks/answer.ts): a note marked as
-// the answer, which leaves the task where it is. The watchdog passes it to the planner, which moves the task on.
-const answerTask: Handler = async ({ store, who }, [id, ...rest], options) => {
+// the answer. One that takes the option marked as building the task or dropping it moves it there and then; any other
+// leaves the task where it is, and the watchdog passes it to the planner, which moves the task on.
+const answerTask: Handler = async ({ team, store, who }, [id, ...rest], options) => {
   if (!id) throw new Refused('which task: a6g task answer <id> "<your answer>", or a6g task answer <id> --recommended');
   // The team's recommendation, as it stands: said with one flag, and counted as taken (the working agreement's hints).
   const recommended = options["recommended"] === true;
   const said = saidIn(rest, options);
   if (recommended && said.trim())
     throw new Refused("--recommended takes the team's recommendation as it stands; to change it, say your answer in words instead");
-  const task = await answer(store, id, { who, text: said, recommended });
+  let heldBy = "";
+  const task = await answer(store, id, { who, text: said, recommended, approval: team.approval, held: (why) => (heldBy = why) });
+  const given = task.notes.findLast((n) => n.kind === "answer");
+  const then =
+    task.status === "approved"
+      ? "Approved, as your answer takes the option that builds it as written: it's ready for a builder now, and the planner is told."
+      : task.status === "rejected"
+        ? "Rejected, as your answer takes the option that drops it; the planner is told."
+        : heldBy
+          ? `The planner hears within a minute and moves it on (your answer couldn't approve it straight away: ${heldBy}).`
+          : "The planner hears within a minute and moves it on.";
   console.info(
-    `task ${task.id}: answered${recommended ? ` with the team's recommendation (${task.notes.at(-1)?.text.replace(/^Go with your recommendation: /, "")})` : ""}. The planner hears within a minute and moves it on.`
+    `task ${task.id}: answered${recommended ? ` with the team's recommendation (${given?.text.replace(/^Go with your recommendation: /, "")})` : ""}. ${then}`
   );
   return 0;
 };
@@ -566,11 +591,25 @@ const score: Handler = async ({ team, store, who }, [id], options) => {
 
 // The decision the operator reads first, as --headline and --options give it: only the parts given, so an ask without
 // them stays as it was.
-const askHead = (options: Options): Pick<Ask, "headline" | "options"> => {
+const askHead = (options: Options): Pick<Ask, "headline" | "options" | "builds" | "drops"> => {
   const headline = optionText(options["headline"])?.trim();
   const listed = askOptions(optionText(options["options"]));
-  return { ...(headline ? { headline } : {}), ...(listed.length ? { options: listed } : {}) };
+  const builds = optionMark(options["builds"]);
+  const drops = optionMark(options["drops"]);
+  return { ...(headline ? { headline } : {}), ...(listed.length ? { options: listed } : {}), ...(builds ? { builds } : {}), ...(drops ? { drops } : {}) };
 };
+// --builds a, --builds "(a)" or --builds none: the option's letter, or null for none; undefined when it wasn't said.
+const optionMark = (value: Options[string]): string | null | undefined => {
+  const said = optionText(value)
+    ?.trim()
+    .toLowerCase()
+    .replace(/^\((.+)\)$/, "$1");
+  return said === undefined ? undefined : said === "none" || said === "" ? null : said;
+};
+// A question the team raises with options says what they do to the task (model.ts BUILDS_NEEDED): the operator's own,
+// an open question and the design check-in (answered, never approved) say nothing.
+const marksOwed = (who: string, task: Pick<Task, "kind">, headed: Pick<Ask, "options">, options: Options): boolean =>
+  who !== OPERATOR && task.kind !== "design" && Boolean(headed.options?.length) && options["builds"] === undefined;
 
 // A question the planner raises goes by the working agreement (lib/tasks/agreement.ts): how it judged the question,
 // and the rule that makes it the operator's. One the agreement leaves to the team is refused, with the command that
@@ -627,6 +666,8 @@ const setStatus: Handler = async ({ home, team, store, who }, [id, to], options)
     if ((headed.headline || headed.options) && !recommendation)
       throw new Refused('--headline and --options raise a block to the operator, with --recommend "…" and --reason "…"');
   }
+  if ((options["builds"] !== undefined || options["drops"] !== undefined) && target !== "question")
+    throw new Refused("--builds and --drops say what a question's options do to the task: a6g task status <id> question …");
   if (target === "question" || (target === "blocked" && recommendation)) {
     const asked = askRefusal({ reason: reason ?? "", recommendation, ...headed }, who);
     if (asked) throw new Refused(asked);
@@ -636,6 +677,7 @@ const setStatus: Handler = async ({ home, team, store, who }, [id, to], options)
     throw new Refused("--topic, --stakes and --confidence are for raising a question: a6g task status <id> question …");
   // Not the design check-in (its own gate) or the operator raising one to themselves: only the planner's own questions.
   const judged = target === "question" && who !== OPERATOR && task.kind !== "design" ? await judgedAsk({ team, store }, task, options, true) : null;
+  if (target === "question" && marksOwed(who, task, headed, options)) throw new Refused(BUILDS_NEEDED);
   await update(store.tasks, task.id, (t) => {
     const at = nowIso();
     const notes = reason ? { notes: [...t.notes, { at, by: who, text: `${t.status} → ${target}: ${reason}` }] } : {};
@@ -708,6 +750,8 @@ const ask: Handler = async ({ team, store, who }, [id], options) => {
     );
   const refusal = askRefusal({ reason, recommendation, ...headed }, who);
   if (refusal) throw new Refused(refusal);
+  if ((headed.builds || headed.drops || options["builds"] !== undefined) && task.status !== "question")
+    throw new Refused("--builds and --drops say what a question's options do to the task; a blocked task is answered in words");
   // Judged again when the planner says how (a question only): otherwise it keeps how it was judged when it was raised.
   // One that was never judged (raised before the agreement, or imported as a question from an old board) is judged
   // now, unless the approver or the operator raised it: theirs go by the approval rules, not the agreement. Raised
@@ -724,6 +768,7 @@ const ask: Handler = async ({ team, store, who }, [id], options) => {
     task.status === "question" && task.kind !== "design" && who === "planner" ? await judgedAsk({ team, store }, task, options, unjudged) : null;
   if (!judged && ["topic", "stakes", "confidence"].some((key) => options[key] !== undefined))
     throw new Refused("--topic, --stakes and --confidence are the planner's judgment of a question it raised");
+  if (task.status === "question" && marksOwed(who, task, headed, options)) throw new Refused(BUILDS_NEEDED);
   await update(store.tasks, task.id, (t) => {
     const kept = { topic: t.ask?.topic, stakes: t.ask?.stakes, confidence: t.ask?.confidence, rule: t.ask?.rule ?? theirs, agreement: t.ask?.agreement };
     const how = Object.fromEntries(Object.entries(judged ?? kept).filter(([, value]) => value !== undefined));
@@ -752,7 +797,7 @@ const proposalVerdict =
         approval: team.approval,
         text: reason,
         recommendation,
-        ...(decision === "escalate" ? askHead(options) : {}),
+        ...(decision === "escalate" ? { ...askHead(options), marked: options["builds"] !== undefined } : {}),
         topic: options["topic"] === undefined ? undefined : (optionText(options["topic"]) ?? ""),
       });
       console.info(`task ${task.id}: ${task.status}`);
@@ -1095,13 +1140,13 @@ const OPTIONS: Record<string, string[]> = {
   stream: ["why", "move", "record", "note", "reason"],
   edit: ["title", "body", "body-file", "kind", "sev", "area", "files", "parent", "after", "headline"],
   score: [...DIMENSIONS, "confidence", "size", "why", "asked", "simplify", "simplest", "headline"],
-  status: ["reason", "recommend", "headline", "options", "waits-on", "then", "topic", "stakes", "confidence"],
-  ask: ["reason", "recommend", "headline", "options", "topic", "stakes", "confidence"],
+  status: ["reason", "recommend", "headline", "options", "builds", "drops", "waits-on", "then", "topic", "stakes", "confidence"],
+  ask: ["reason", "recommend", "headline", "options", "builds", "drops", "topic", "stakes", "confidence"],
   answer: ["text", "recommended"],
   approve: ["note"],
   reject: ["reason"],
   research: ["note"],
-  escalate: ["reason", "recommend", "headline", "options", "topic"],
+  escalate: ["reason", "recommend", "headline", "options", "builds", "drops", "topic"],
   claim: ["kind"],
   release: ["blocked"],
   submit: [],
