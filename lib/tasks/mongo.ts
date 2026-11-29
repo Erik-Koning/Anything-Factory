@@ -3,7 +3,8 @@
 // document per task, request, stakeholder, cycle, control and decision, keyed "<team>:<id>", with a counter per collection. The driver
 // (the optional mongodb package) loads only here, and only the few calls below are used, so tests run on a fake.
 import type { Team } from "../config.ts";
-import type { Doc } from "./model.ts";
+import type { Kept } from "./kept.ts";
+import type { Doc, Task } from "./model.ts";
 import type { Collection, Store } from "./store.ts";
 import type { UsageDay } from "./spend.ts";
 import type { TeamDoc } from "./teams.ts";
@@ -22,7 +23,7 @@ export const shownUri = (uri: string): string => {
 // The parts of the driver the store uses.
 export interface MongoCollectionLike {
   findOne(filter: Record<string, unknown>): Promise<Record<string, unknown> | null>;
-  find(filter: Record<string, unknown>): { toArray(): Promise<Record<string, unknown>[]> };
+  find(filter: Record<string, unknown>, options?: { projection: Record<string, number> }): { toArray(): Promise<Record<string, unknown>[]> };
   insertOne(doc: Record<string, unknown>): Promise<unknown>;
   replaceOne(filter: Record<string, unknown>, doc: Record<string, unknown>): Promise<{ matchedCount: number }>;
   findOneAndUpdate(
@@ -41,7 +42,15 @@ export interface MongoClientLike {
 const PREFIX = { tasks: "", requests: "r", stakeholders: "s", cycles: "c", controls: "k", decisions: "d" } as const;
 const duplicate = (error: unknown): boolean => (error as { code?: number })?.code === 11000;
 
-function collection<T extends Doc>(db: ReturnType<MongoClientLike["db"]>, team: string, name: keyof typeof PREFIX): Collection<T> {
+// A whole read brings this many changed documents by their ids, a round trip for each hundred; with more changed than
+// that (the first read on a machine, mostly), it reads them all at once.
+const CHANGED_MOST = 300;
+const BY_IDS = 100;
+
+// `kept`: what this machine last read of the collection (kept.ts), which a whole read then brings up to date. Only
+// documents as the database gave them are kept, never one as this machine wrote it: a write is read back with the
+// next whole read, so what's kept is always what a read of the database would give, to the null.
+function collection<T extends Doc>(db: ReturnType<MongoClientLike["db"]>, team: string, name: keyof typeof PREFIX, kept?: Kept<T>): Collection<T> {
   const docs = db.collection(name);
   const counters = db.collection("counters");
   const prefix = PREFIX[name];
@@ -59,11 +68,38 @@ function collection<T extends Doc>(db: ReturnType<MongoClientLike["db"]>, team: 
   };
   return {
     async all() {
-      const rows = await docs.find({ team }).toArray();
-      return rows.flatMap((row) => out(row) ?? []).sort((a, b) => Number(named.exec(a.id)?.[1] ?? 0) - Number(named.exec(b.id)?.[1] ?? 0));
+      const ordered = (list: T[]): T[] => list.sort((a, b) => Number(named.exec(a.id)?.[1] ?? 0) - Number(named.exec(b.id)?.[1] ?? 0));
+      const whole = async (): Promise<T[]> => (await docs.find({ team }).toArray()).flatMap((row) => out(row) ?? []);
+      if (!kept) return ordered(await whole());
+      // Each document's version and when it last changed, a few dozen bytes each, then only the documents this machine
+      // doesn't hold as they are now. One changed after it was listed comes at its newer version or its listed one, as
+      // any read that isn't a snapshot would give it.
+      const listed = await docs.find({ team }, { projection: { id: 1, version: 1, updatedAt: 1 } }).toArray();
+      const have: T[] = [];
+      const changed: string[] = [];
+      for (const row of listed) {
+        const id = String(row["id"]);
+        const doc = kept.read(id);
+        if (doc && doc.version === row["version"] && (doc as { updatedAt?: unknown }).updatedAt === row["updatedAt"]) have.push(doc);
+        else changed.push(id);
+      }
+      if (changed.length > CHANGED_MOST) {
+        const all = await whole();
+        for (const doc of all) kept.write(doc);
+        kept.keepOnly(new Set(all.map((doc) => doc.id)));
+        return ordered(all);
+      }
+      const fresh: T[] = [];
+      for (let from = 0; from < changed.length; from += BY_IDS)
+        fresh.push(...(await docs.find({ _id: { $in: changed.slice(from, from + BY_IDS).map(key) } }).toArray()).flatMap((row) => out(row) ?? []));
+      for (const doc of fresh) kept.write(doc);
+      kept.keepOnly(new Set(listed.map((row) => String(row["id"]))));
+      return ordered([...have, ...fresh]);
     },
     async get(id) {
-      return named.test(id) ? out(await docs.findOne({ _id: key(id) })) : null;
+      const doc = named.test(id) ? out(await docs.findOne({ _id: key(id) })) : null;
+      if (doc) kept?.write(doc);
+      return doc;
     },
     async create(fields) {
       // A number an imported ticket already took (createAs) is skipped.
@@ -110,8 +146,10 @@ function collection<T extends Doc>(db: ReturnType<MongoClientLike["db"]>, team: 
   };
 }
 
-// The store over a connected client (tests pass a fake one).
-export function storeOver(client: MongoClientLike, team: Pick<Team, "name" | "tasks">): Store {
+// The store over a connected client (tests pass a fake one). `kept`: the team's tasks as this machine last read them
+// (kept.ts), so a whole read of them brings only what changed; without it every read is whole (the web app keeps its
+// own, web/server/task-cache.ts).
+export function storeOver(client: MongoClientLike, team: Pick<Team, "name" | "tasks">, kept?: Kept<Task>): Store {
   const db = client.db(team.tasks.database);
   for (const name of Object.keys(PREFIX))
     void db
@@ -120,7 +158,7 @@ export function storeOver(client: MongoClientLike, team: Pick<Team, "name" | "ta
       .catch(() => {});
   return {
     kind: "mongo",
-    tasks: collection(db, team.name, "tasks"),
+    tasks: collection(db, team.name, "tasks", kept),
     requests: collection(db, team.name, "requests"),
     stakeholders: collection(db, team.name, "stakeholders"),
     cycles: collection(db, team.name, "cycles"),
@@ -166,10 +204,10 @@ export async function driver(): Promise<{
   }
 }
 
-export async function mongoStore(team: Pick<Team, "name" | "tasks">, uri: string | null): Promise<Store> {
+export async function mongoStore(team: Pick<Team, "name" | "tasks">, uri: string | null, kept?: Kept<Task>): Promise<Store> {
   if (!uri) throw new Error("this team's tasks are in Mongo, and this machine isn't connected: run a6g connect mongo");
   const { MongoClient } = await driver();
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, appName: "a6g" });
   await client.connect();
-  return storeOver(client, team);
+  return storeOver(client, team, kept);
 }
