@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased: The account page opens however long ago you signed in
+
+- **Account opens on a sign-in older than a day.** The web app's Account page listed where you're signed in through
+  Better Auth, which refuses that once the sign-in is a day old, and the whole page failed ("Something went wrong"):
+  on a device kept signed in for a week or more, most visits. It now reads your sessions itself, on the server, so
+  the page opens, and ending another session works, however old the sign-in. Adding a passkey still takes a sign-in
+  from the last day, as Better Auth asks; it now says so ("sign out, sign in again, and try it then") instead of
+  "Session is not fresh".
+
 ## 0.8.27: A council weighs every question before it reaches you, and the task graph shows who gave the work and what the team decided
 
 - **A council.** A team whose rules list `councillor` puts every question the working agreement would ask to a

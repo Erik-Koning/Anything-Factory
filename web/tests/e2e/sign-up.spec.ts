@@ -4,6 +4,7 @@
 // signed up to a team. Each person comes from addresses of their own, so the limit on sign-ups (three a minute from one
 // address) is never met.
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { ObjectId } from "mongodb";
 import { closeDatabases, databases, freshCode, mailsTo, newPage, nextLink, nextLinkLike, signInAsAdmin, signInWith, state } from "./helpers.ts";
 
 test.describe.configure({ mode: "serial" });
@@ -195,6 +196,35 @@ test("the authenticator can wait a few days: “Set it up later” goes on to Te
   await signedIn.getByRole("button", { name: "Save for this device" }).click();
   await expect(signedIn.getByText("kept 90 days", { exact: true })).toHaveCount(0);
   expect((await latest())?.keepDays).toBe(7);
+
+  // A sign-in two days old, as on a device kept signed in: the page still opens with its sessions (Better Auth's own
+  // list of them wants a sign-in from the last day), another session still ends from it, and adding a passkey, which
+  // does want one, says what to do.
+  const own = await latest();
+  await accounts.collection("session").updateOne({ _id: own?._id }, { $set: { createdAt: new Date(Date.now() - 2 * 86_400_000) } });
+  const other = new ObjectId();
+  await accounts.collection("session").insertOne({
+    _id: other,
+    token: `e2e-${other.toHexString()}`,
+    userId: user?._id,
+    expiresAt: new Date(Date.now() + 86_400_000),
+    createdAt: new Date(Date.now() - 3_600_000),
+    updatedAt: new Date(),
+    ipAddress: "192.0.2.99",
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+  });
+  await home.page.reload();
+  await expect(signedIn.getByText("this one", { exact: true })).toBeVisible();
+  const end = signedIn.getByRole("button", { name: /^End the session on / });
+  await expect(end).toHaveCount(1);
+  await end.click();
+  await expect(home.page.getByRole("status")).toContainText("That session has ended.");
+  await expect(end).toHaveCount(0);
+  expect(await accounts.collection("session").findOne({ _id: other })).toBeNull();
+  const passkeys = home.page.getByRole("region", { name: "Passkeys" });
+  await passkeys.getByLabel("Name it").fill("Old laptop");
+  await passkeys.getByRole("button", { name: "Add a passkey" }).click();
+  await expect(passkeys.getByRole("alert")).toContainText("That takes a sign-in from the last day: sign out, sign in again, and try it then.");
 
   // The IP check, on as they signed up. A sign-in older than ten minutes doesn't turn it off.
   const addresses = home.page.getByRole("region", { name: "Your IP addresses" });
