@@ -18,9 +18,10 @@ import { entryOf, FACTORY_ROOT } from "../paths.ts";
 import { operatorOnly, teamSession } from "../session.ts";
 import { agreementLines } from "../tasks/agreement.ts";
 import { waitsOnOperator } from "../tasks/answer.ts";
+import { tally } from "../tasks/council.ts";
 import { agreementOf, type Control } from "../tasks/controls.ts";
 import { type DecisionRecord, flagged, reviewOf, toReview } from "../tasks/decisions.ts";
-import { betterDiagram, layout } from "../tasks/graph.ts";
+import { betterDiagram, dayOf, decisionWords, layout } from "../tasks/graph.ts";
 import { answersOn, claimRank, type FeatureRequest, journeyDue, type Stakeholder, STATUSES, type Status, streamLabel, type Task } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { Refused, type Store } from "../tasks/store.ts";
@@ -295,7 +296,8 @@ export async function startServer({ home, run, team, host, port, token }: ServeO
       });
       return sendJson(res, 200, requests);
     }
-    if (method === "GET" && path === "/api/graph") return sendJson(res, 200, betterDiagram(await store.tasks.all(), { title: team.title }));
+    if (method === "GET" && path === "/api/graph")
+      return sendJson(res, 200, betterDiagram(await store.tasks.all(), { title: team.title, decisions: await store.decisions.all() }));
     const verdict = /^\/api\/tasks\/([^/]+)\/(approve|reject|answer)$/.exec(path);
     if (method === "POST" && verdict && /^\d+$/.test(verdict[1] ?? "")) {
       const [, id = "", action = ""] = verdict;
@@ -453,7 +455,7 @@ ${formSection(form, problem)}
 ${requestsSection(open, people, byId)}
 </div>
 ${boardSection(tasks)}
-${graphSection(tasks)}
+${graphSection(tasks, decisions)}
 </main>
 <script nonce="${esc(nonce)}">${SCRIPT}</script>
 </body>
@@ -472,9 +474,18 @@ function proposalsSection(proposals: Task[]): string {
     // a box for the answer.
     const asked = waitsOnOperator(t) && t.ask ? t.ask : null;
     const said = answersOn(t).at(-1);
+    // Where its council weighed it, each option's score and the seats that ranked it first; each seat's reasoning is
+    // on the web app, and in a6g council show.
+    const weighed = asked?.council && t.council?.id === asked.council && t.council.outcome ? tally(t.council) : null;
+    const scoreOf = (key: string): string => {
+      const option = weighed?.voters.length ? weighed.options.find((o) => o.key === key) : undefined;
+      return option
+        ? ` <span class="muted">· confidence ${option.score}${option.firsts.length ? `, first choice of ${esc(option.firsts.join(", "))}` : ""}</span>`
+        : "";
+    };
     const question = asked
       ? `${asked.headline ? `<p class="body"><b>Decide:</b> ${esc(asked.headline)}</p>` : ""}
-  ${(asked.options ?? []).map((o, i) => `<p class="why">(${String.fromCharCode(97 + i)}) ${esc(o)}</p>`).join("")}
+  ${(asked.options ?? []).map((o, i) => `<p class="why">(${String.fromCharCode(97 + i)}) ${esc(o)}${scoreOf(String.fromCharCode(97 + i))}</p>`).join("")}
   <p class="body"><b>Why it's yours:</b> ${esc(asked.reason)}</p>
   ${asked.recommendation ? `<p class="why"><b>The team recommends:</b> ${esc(asked.recommendation)}</p>` : ""}
   ${asked.rule ? `<p class="why muted small">Asked because: ${esc(asked.rule)}</p>` : ""}
@@ -564,7 +575,10 @@ function decidedSection(team: Team, decisions: DecisionRecord[], controls: Contr
   };
   const waiting = toReview(decisions, controls);
   const rest = decisions.filter((d) => !waiting.includes(d)).reverse();
-  const inForce = [...agreementLines(agreement, team.operator), agreement.notes ? `Your standing instructions: ${clip(agreement.notes, 400)}` : ""]
+  const inForce = [
+    ...agreementLines(agreement, { technical: team.operator.technical, council: Boolean(team.roles["councillor"]) }),
+    agreement.notes ? `Your standing instructions: ${clip(agreement.notes, 400)}` : "",
+  ]
     .filter(Boolean)
     .join(" ");
   return `<section>
@@ -691,8 +705,8 @@ const PAD = 14;
 const BAND_TOP = 34;
 const BAND_GAP = 16;
 
-function graphSection(tasks: Task[]): string {
-  const { bands, placed } = layout(tasks);
+function graphSection(tasks: Task[], decisions: DecisionRecord[]): string {
+  const { bands, placed, decided } = layout(tasks, { decisions });
   if (!placed.length && !bands.some((b) => b.journey)) return `<section><h2>Graph</h2><p class="muted">No tasks yet.</p></section>`;
   const where = new Map<string, { x: number; y: number }>();
   const width = Math.max(...bands.map((b) => PAD * 2 + b.cols * COL_W - (COL_W - BOX_W)));
@@ -704,18 +718,33 @@ function graphSection(tasks: Task[]): string {
     parts.push(`<rect class="band" x="0.5" y="${y + 0.5}" width="${width - 1}" height="${h - 1}" rx="8"/>`);
     parts.push(`<text class="band-label" x="${PAD}" y="${y + 22}">${esc(clip(label, 90))}</text>`);
     for (const p of placed.filter((p) => p.band === band.id)) where.set(p.task.id, { x: PAD + p.col * COL_W, y: y + BAND_TOP + p.row * ROW_H });
+    // A team decision, by its own id (d7: no task has one like it).
+    for (const p of decided.filter((p) => p.band === band.id)) where.set(p.decision.id, { x: PAD + p.col * COL_W, y: y + BAND_TOP + p.row * ROW_H });
     y += h + BAND_GAP;
   }
   const height = Math.max(1, y - BAND_GAP);
-  const lines = placed.flatMap(({ task }) =>
-    task.after.flatMap((dep) => {
-      const from = where.get(dep);
-      const to = where.get(task.id);
-      if (!from || !to) return [];
-      const [x1, y1, x2, y2] = [from.x + BOX_W, from.y + BOX_H / 2, to.x, to.y + BOX_H / 2];
-      return [`<path class="dep" d="M${x1} ${y1} C${x1 + 28} ${y1}, ${x2 - 28} ${y2}, ${x2} ${y2}" marker-end="url(#arrow)"/>`];
-    })
-  );
+  const line = (source: string, target: string, kind: string): string[] => {
+    const from = where.get(source);
+    const to = where.get(target);
+    if (!from || !to) return [];
+    const [x1, y1, x2, y2] = [from.x + BOX_W, from.y + BOX_H / 2, to.x, to.y + BOX_H / 2];
+    return [`<path class="${kind}" d="M${x1} ${y1} C${x1 + 28} ${y1}, ${x2 - 28} ${y2}, ${x2} ${y2}" marker-end="url(#arrow)"/>`];
+  };
+  const lines = [
+    ...placed.flatMap(({ task }) => task.after.flatMap((dep) => line(dep, task.id, "dep"))),
+    // From a decision to what came after it: the tasks it was decided on, and the work that follows from it.
+    ...decided.flatMap((p) => [...p.on, ...p.led].flatMap((id) => line(p.decision.id, id, "dep from-decision"))),
+  ];
+  const made = decided.map(({ decision: d }) => {
+    const at = where.get(d.id) ?? { x: 0, y: 0 };
+    const detail = `${dayOf(d.at)} · ${decisionWords(d)}`;
+    return `<g class="node decision${d.review?.verdict === "overturned" ? " overturned" : ""}">
+  <title>${esc(d.id)} ${esc(d.question)} → ${esc(d.decision)} (team decision, ${esc(detail)})</title>
+  <rect x="${at.x}" y="${at.y}" width="${BOX_W}" height="${BOX_H}" rx="6"/>
+  <text x="${at.x + 10}" y="${at.y + 21}">${esc(clip(`${d.id} ${d.question}`, 30))}</text>
+  <text class="sub" x="${at.x + 10}" y="${at.y + 39}">${esc(clip(detail, 34))}</text>
+</g>`;
+  });
   const boxes = placed.map(({ task: t }) => {
     const at = where.get(t.id) ?? { x: 0, y: 0 };
     const detail = [t.status, t.kind, t.severity, t.priority === null ? null : `p${t.priority}`, t.claim ? `${t.claim.role}@${t.claim.machine}` : null]
@@ -735,7 +764,8 @@ function graphSection(tasks: Task[]): string {
 ${parts.join("\n")}
 ${lines.join("\n")}
 ${boxes.join("\n")}
-</svg></div>
+${made.join("\n")}
+</svg></div>${made.length ? `\n  <p class="muted small">The boxes with a date are what the team decided for you, each before the work it was decided on and what followed from it.</p>` : ""}
 </section>`;
 }
 
@@ -801,7 +831,10 @@ svg .node.status-building rect { stroke: var(--accent); stroke-width: 2; }
 svg .node.status-blocked rect, svg .node.status-question rect { stroke: var(--warn); stroke-width: 2; }
 svg .node.status-proposed rect, svg .node.status-researching rect, svg .node.status-triage rect { stroke-dasharray: 4 3; }
 svg .node.status-done text, svg .node.status-rejected text { fill: var(--dim); }
+svg .node.decision rect { stroke: var(--accent); stroke-dasharray: 2 2; }
+svg .node.decision.overturned text { fill: var(--dim); text-decoration: line-through; }
 svg .dep { fill: none; stroke: var(--muted); stroke-width: 1.2; }
+svg .dep.from-decision { stroke: var(--accent); }
 svg .arrowhead { fill: var(--muted); }
 @media (max-width: 560px) { .row { grid-template-columns: 1fr; } .verdict input { width: 100%; } }
 `;

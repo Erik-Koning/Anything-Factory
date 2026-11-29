@@ -24,6 +24,8 @@ const TO: Record<Decision, Status> = { approve: "approved", reject: "rejected", 
 // Why an escalation is the operator's, in words, as a planner's question carries the rule of the working agreement
 // that asked it: the approval rule that sent it up, or the approver's own call. The agreement doesn't route these (who
 // approves is team.json approval); the operator's inbox says so beside each. None for the operator's own.
+// Sent up on the approver's own judgment, which no approval rule made the operator's.
+export const OWN_CALL = "the approver's own call: a change of scope, or something it judged the operator's";
 export function escalationRule(t: Task, who: Actor, approval: ApprovalRules): string | undefined {
   if (who === OPERATOR) return undefined;
   if (fromStakeholder(t) && t.screen?.verdict === "risky") return "the approval rules: work screened risky is the operator's to approve";
@@ -31,7 +33,7 @@ export function escalationRule(t: Task, who: Actor, approval: ApprovalRules): st
     return "the approval rules: work made of a stakeholder's words is the operator's to approve (team.json approval.stakeholders)";
   if (approval.mode === "thresholds" && t.score && SIZES[t.score.size] > SIZES[approval.maxSize])
     return `the approval rules: size ${t.score.size} is over this team's ${approval.maxSize} (team.json approval)`;
-  return "the approver's own call: a change of scope, or something it judged the operator's";
+  return OWN_CALL;
 }
 
 // `who` decides on task `id`. An approval may carry a note; the others need one (why it's rejected, what to find

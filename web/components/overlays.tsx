@@ -75,15 +75,29 @@ export function Dialog({ id, title, children }: { id: string; title: string; chi
   );
 }
 
-// A button that opens the dialog `target` (and closes the menu it's in).
-export function OpenDialog({ target, children, className }: { target: string; children: ReactNode; className?: string }) {
+// A button that opens the dialog `target` (and closes the menu it's in; `stay` leaves a part it's folded in open, for
+// one that reads rather than acts: the council's breakdown, opened from a list that folds).
+export function OpenDialog({
+  target,
+  children,
+  className,
+  label,
+  stay = false,
+}: {
+  target: string;
+  children: ReactNode;
+  className?: string;
+  label?: string;
+  stay?: boolean;
+}) {
   return (
     <button
       type="button"
       className={className}
       aria-haspopup="dialog"
+      aria-label={label}
       onClick={(event) => {
-        event.currentTarget.closest("details")?.removeAttribute("open");
+        if (!stay) event.currentTarget.closest("details")?.removeAttribute("open");
         (document.getElementById(target) as HTMLDialogElement | null)?.showModal();
       }}
     >

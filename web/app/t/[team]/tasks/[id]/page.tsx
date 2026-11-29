@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CouncilDialog, CouncilOpen } from "../../../../../components/council.tsx";
+import { LocalDay } from "../../../../../components/local-moment.tsx";
 import { ScoreBars } from "../../../../../components/score-bars.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../../../../components/ui.tsx";
 import { awaitsStream, journeyDue, streamLabel } from "../../../../../../lib/tasks/model.ts";
 import { can, TASK_ID } from "../../../../../server/access.ts";
-import { storeFor, tasksFor } from "../../../../../server/factory.ts";
+import { outcomeWords } from "../../../../../server/council-view.ts";
+import { decisionsFor, storeFor, tasksFor } from "../../../../../server/factory.ts";
 import { waitsOnOperator } from "../../../../../../lib/tasks/answer.ts";
 import { originsFor } from "../../../../../server/origin.ts";
 import { PROPOSALS } from "../../../../../server/views.ts";
@@ -19,8 +22,18 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   const { viewer, team } = await teamFor(name);
   if (!can(viewer, "team:board", team.name) || !TASK_ID.test(id)) notFound();
   const store = storeFor(team.name);
-  const [task, tasks, origins] = await Promise.all([store.tasks.get(id), tasksFor(team.name), originsFor(team.name, viewer)]);
+  // What the team decided in the operator's place, for those who may read its log: the decision this work follows
+  // from, and the ones made on it.
+  const reads = can(viewer, "decisions:read", team.name);
+  const [task, tasks, origins, decisions] = await Promise.all([
+    store.tasks.get(id),
+    tasksFor(team.name),
+    originsFor(team.name, viewer),
+    reads ? decisionsFor(team.name) : Promise.resolve([]),
+  ]);
   if (!task) notFound();
+  const follows = task.decision ? (decisions.find((d) => d.id === task.decision) ?? null) : null;
+  const decidedHere = decisions.filter((d) => d.tasks.includes(task.id) && d.id !== follows?.id);
   const admin = can(viewer, "proposals:decide", team.name);
   const decide = admin && (PROPOSALS.includes(task.status) || task.status === "triage") && task.kind !== "journey" && task.kind !== "design";
   const answer = admin && waitsOnOperator(task);
@@ -34,7 +47,27 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   const children = task.kind === "journey" ? tasks.filter((t) => t.parent === task.id) : [];
   const dependents = tasks.filter((t) => t.after.includes(task.id));
   const placed = Boolean(
-    task.parent || task.after.length || dependents.length || task.request || task.claim || task.branch || task.area || task.files.length || task.approval
+    task.parent ||
+    task.after.length ||
+    dependents.length ||
+    task.request ||
+    task.claim ||
+    task.branch ||
+    task.area ||
+    task.files.length ||
+    task.approval ||
+    follows ||
+    decidedHere.length
+  );
+  const decision = (d: (typeof decisions)[number]) => (
+    <>
+      <Link href={`${base}/decided?all=yes#${d.id}`}>
+        {d.id} {d.question}
+      </Link>{" "}
+      <span className="muted">
+        → {d.decision} (<LocalDay at={d.at} />)
+      </span>
+    </>
   );
   return (
     <>
@@ -74,6 +107,20 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           </p>
         ) : null}
         {task.body ? <p className="text">{task.body}</p> : <p className="empty">No description.</p>}
+        {/* A council weighed a question about it (lib/tasks/council.ts): what came of it, and each seat's reasoning,
+            kept here once the question has left Waiting on you. */}
+        {task.council ? (
+          <>
+            <p className="small council-settled">
+              <span>
+                {task.council.outcome ? "A council weighed" : "A council is weighing"} “{task.council.headline}”
+                {task.council.outcome ? `. ${outcomeWords(task.council, admin)}` : " now."}
+              </span>
+              <CouncilOpen target={`council-${team.name}-${task.id}`}>How the council weighed it</CouncilOpen>
+            </p>
+            <CouncilDialog id={`council-${team.name}-${task.id}`} council={task.council} you={admin} />
+          </>
+        ) : null}
         {answer || decide ? (
           <p className="inline">
             {answer ? (
@@ -132,6 +179,25 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
                     <span key={t.id}>
                       {i ? ", " : ""}
                       {ref(t.id)}
+                    </span>
+                  ))}
+                </dd>
+              </>
+            ) : null}
+            {follows ? (
+              <>
+                <dt>Follows from</dt>
+                <dd>{decision(follows)}</dd>
+              </>
+            ) : null}
+            {decidedHere.length ? (
+              <>
+                <dt>Decided here</dt>
+                <dd>
+                  {decidedHere.map((d, i) => (
+                    <span key={d.id}>
+                      {i ? "; " : ""}
+                      {decision(d)}
                     </span>
                   ))}
                 </dd>

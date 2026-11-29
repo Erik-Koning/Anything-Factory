@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import type { ActionResult } from "../../../components/action-result.ts";
 import { clip, withNotice } from "../../../components/ui.tsx";
-import { agreementFrom, isReserved, sameAgreement, TOPICS } from "../../../../lib/tasks/agreement.ts";
+import { agreementFrom, isReserved, TOPICS } from "../../../../lib/tasks/agreement.ts";
 import { IDEAS_AREA } from "../../../../lib/tasks/model.ts";
 import {
   can,
@@ -28,10 +28,8 @@ import {
   actionFromWeb,
   addTaskFromWeb,
   agreementFromWeb,
-  agreementOf,
   answerAsOperator,
   budgetFromWeb,
-  controlsOf,
   decideAsOperator,
   decisionsOf,
   describeHold,
@@ -582,7 +580,7 @@ export async function reviewAction(form: FormData): Promise<ActionResult> {
 export interface AgreementFormState {
   error: string | null;
   level: string;
-  // Each topic the agreement may set: "follow", "ask" or "decide".
+  // Each topic the agreement may set, as it's set (TopicSetting): "follow", "ask", "council" or "decide".
   topics: Record<string, string>;
   notes: string;
   // How often a message may reach the operator: "team" (the team's own settings), "digest" or "priority"; and a
@@ -616,7 +614,8 @@ export async function agreementAction(_previous: AgreementFormState, form: FormD
     if ("problem" in often) throw new Refused(often.problem);
     const made = agreementFrom({ level, topics, notes, contact: often.contact });
     if ("problem" in made) throw new Refused(made.problem);
-    if (sameAgreement(agreementOf(await controlsOf(team)).agreement, made)) throw new Refused("Nothing changed: the agreement says that already.");
+    // Whether anything changed is judged where it's recorded (agreementFromWeb): the same agreement is recorded again
+    // when it leaves to the council a topic the council only advises on since an overturn.
     const from = (await stakeholderOf(team, viewer, "operator")).id;
     const { control, changes } = await agreementFromWeb(team, { level, topics, notes, contact: often.contact, from });
     said = changes.join("; ");

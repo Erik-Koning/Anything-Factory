@@ -1,27 +1,31 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { originFor } from "../../../components/graph-key.tsx";
 import { TaskGraph } from "../../../components/task-graph.tsx";
 import { SpendPanel } from "../../../components/spend-panel.tsx";
 import { controlsToSay, TeamControls } from "../../../components/team-controls.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../../components/ui.tsx";
 import { WeekPace } from "../../../components/week-pace.tsx";
 import { can } from "../../../server/access.ts";
+import { originsFor } from "../../../server/origin.ts";
 import { limitsOf, storeFor, usageOf } from "../../../server/factory.ts";
 import { waitingCount } from "../../../server/inbox.ts";
 import { journeys, merges, progress } from "../../../server/views.ts";
-import { controlsFor, readAhead, tasksOf, teamFor } from "./team.ts";
+import { controlsFor, decisionsFor, readAhead, tasksOf, teamFor } from "./team.ts";
 
 export const metadata: Metadata = { title: "Overview" };
 
 export default async function OverviewPage({ params, searchParams }: { params: Promise<{ team: string }>; searchParams: SearchParams }) {
   const { team: name } = await params;
-  readAhead(name, "controls");
+  readAhead(name, "controls", "decisions");
   const { viewer, team } = await teamFor(name);
   const control = can(viewer, "team:control", team.name);
-  const [tasks, cycles, controls] = await Promise.all([
+  const [tasks, cycles, controls, decisions] = await Promise.all([
     tasksOf(team.name),
     team.mode === "cycles" ? storeFor(team.name).cycles.all() : Promise.resolve([]),
     control ? controlsFor(team.name) : Promise.resolve([]),
+    // What the team decided in the operator's place is part of the graph, for those who may read its decision log.
+    can(viewer, "decisions:read", team.name) ? decisionsFor(team.name) : Promise.resolve([]),
   ]);
   const limits = limitsOf(controls);
   // Every day counted since the budget began (or ever), and at least the chart's last 14.
@@ -182,10 +186,17 @@ export default async function OverviewPage({ params, searchParams }: { params: P
           </div>
           <section className="panel" aria-labelledby="graph">
             <h2 id="graph">Graph</h2>
-            <TaskGraph tasks={tasks} />
+            <TaskGraph
+              tasks={tasks}
+              decisions={decisions}
+              origin={originFor(can(viewer, "proposals:decide", team.name), (await originsFor(team.name, viewer)).of)}
+              you={can(viewer, "proposals:decide", team.name)}
+              taskHref={details ? (t) => `/t/${team.name}/tasks/${t.id}` : undefined}
+              decisionHref={(d) => `/t/${team.name}/decided?all=yes#${d.id}`}
+            />
             <p className="small">
               <Link className="way" href={`/t/${team.name}/graph`}>
-                Open it by level →
+                Each journey&apos;s work, on the Graph tab →
               </Link>
             </p>
           </section>

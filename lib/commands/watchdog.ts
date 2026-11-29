@@ -1009,7 +1009,11 @@ export async function applyTeamControls(entry: RegistryEntry, log: (text: string
         problem(`couldn't write the operator's reviews onto the decisions: ${(error as Error).message.split("\n")[0]}`);
       }
       // The pauses before the actions: deleting a team pauses it now, then takes it off this Mac.
-      applied = applyControls(entry.run, controls, entry.operator);
+      // Whether the team has a council is read from its roles' models, which the registry keeps.
+      applied = applyControls(entry.run, controls, {
+        technical: entry.operator?.technical !== false,
+        council: Boolean(entry.models?.["councillor"]),
+      });
       try {
         acted = await applyActions(entry, store, controls, machineName());
       } catch (error) {

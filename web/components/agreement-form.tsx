@@ -10,8 +10,19 @@ const named = (topic: Topic): string => `${topic.charAt(0).toUpperCase()}${topic
 // The working agreement, to change: the level, each topic the agreement may set, how often a message may reach the
 // operator, and their standing instructions; a change is said in a toast. `never` are topics this team never
 // asks its operator about whatever the agreement says (the platform and the stack, of one who isn't technical): said,
-// not offered.
-export function AgreementForm({ team, initial, never }: { team: string; initial: Omit<AgreementFormState, "error">; never: Topic[] }) {
+// not offered. `council`: the team has one, so a topic left to it is settled there when its seats agree; on a team
+// with none the choice is kept for when it has, and such a topic is always asked meanwhile.
+export function AgreementForm({
+  team,
+  initial,
+  never,
+  council,
+}: {
+  team: string;
+  initial: Omit<AgreementFormState, "error">;
+  never: Topic[];
+  council: boolean;
+}) {
   // The server action itself, so the form also posts without scripts (React names it in a hidden field).
   const [state, action, pending] = useActionState(agreementAction, { error: null, ...initial });
   const [length, setLength] = useState(state.notes.length);
@@ -47,7 +58,10 @@ export function AgreementForm({ team, initial, never }: { team: string; initial:
       <fieldset className="choices topics">
         <legend>By topic</legend>
         <p className="hint">
-          Whatever the level, a topic can be always asked, or never. Never is decided for you, and still flagged where the level would have asked.
+          Whatever the level, a topic can be always asked, or never. Never is decided for you, and still flagged where the level would have asked. Left to
+          the council, a topic is never the planner&apos;s alone: the council settles it when every seat agrees, as a team decision in the graph for you to
+          review, and you&apos;re asked when they don&apos;t agree.
+          {council ? "" : " This team has no council yet, so until it has, such a topic is always asked."}
         </p>
         {topics.map((topic) => (
           <div key={topic} className="topic">
@@ -58,6 +72,7 @@ export function AgreementForm({ team, initial, never }: { team: string; initial:
             <select id={`topic-${topic}`} name={`topic-${topic}`} defaultValue={state.topics[topic] ?? "follow"}>
               <option value="follow">Follows the level</option>
               <option value="ask">Always ask me</option>
+              <option value="council">Leave it to the council</option>
               <option value="decide">Never ask me</option>
             </select>
           </div>

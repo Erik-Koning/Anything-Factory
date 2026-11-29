@@ -28,7 +28,19 @@
       "description": "45m, 6h, 2d, or minutes."
     },
     "roleName": {
-      "enum": ["planner", "builder", "tester", "scaffolder", "reviewer", "security-reviewer", "ux-specialist", "innovator", "business-lead", "approver"]
+      "enum": [
+        "planner",
+        "builder",
+        "tester",
+        "scaffolder",
+        "reviewer",
+        "security-reviewer",
+        "ux-specialist",
+        "innovator",
+        "business-lead",
+        "approver",
+        "councillor"
+      ]
     },
     "id": {
       "type": "string",
@@ -471,6 +483,10 @@
         },
         "approver": {
           "$ref": "#/$defs/role"
+        },
+        "councillor": {
+          "$ref": "#/$defs/role",
+          "description": "The council's members: a question the working agreement would ask is weighed first by a few of them, each from one seat. One they all rank the same way is decided and flagged for the operator; the rest reach the operator with each option's score. The limit (5) is a full council."
         }
       }
     },

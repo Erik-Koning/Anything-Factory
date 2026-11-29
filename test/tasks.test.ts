@@ -7,7 +7,7 @@ import { describe, test } from "node:test";
 import type { RawTeam } from "../lib/config.ts";
 import { machineName } from "../lib/machine.ts";
 import { fileStore } from "../lib/tasks/files.ts";
-import { levelDiagram, levels, NO_JOURNEY } from "../lib/tasks/graph.ts";
+import { betterDiagram, dayOf, type Decided, decisionWords, layout, levelDiagram, levels, lineage, NO_JOURNEY, originWords } from "../lib/tasks/graph.ts";
 import { addTask } from "../lib/tasks/add.ts";
 import { update } from "../lib/tasks/store.ts";
 import {
@@ -1487,7 +1487,7 @@ describe("the task graph by level", () => {
   test("a loop of parents is broken at its first task, the order is the graph's own, and a long column wraps", () => {
     // Journey 1 leaves its parent (2), the first in the loop; journey 2 and task 3 stay inside it.
     const looped = [task({ id: "1", kind: "journey", parent: "2" }), task({ id: "2", kind: "journey", parent: "1" }), task({ id: "3", parent: "1" })];
-    assert.deepEqual(where(looped), { "1": "top 0,0", "2": "1 0,0", "3": "1 0,1" });
+    assert.deepEqual(where(looped), { "1": "top 0,0", "2": "1 0,0", "3": "1 1,0" });
     // Two journeys waiting on each other: the same layout whichever order the tasks come in.
     const crossed = [
       task({ id: "1", kind: "journey" }),
@@ -1498,10 +1498,11 @@ describe("the task graph by level", () => {
     ];
     assert.deepEqual(where(crossed), where([...crossed].reverse()));
     const many = Array.from({ length: 7 }, (_, i) => task({ id: String(i + 1), kind: "journey" }));
-    assert.deepEqual(Object.values(where(many)), ["top 0,0", "top 0,1", "top 0,2", "top 0,3", "top 1,0", "top 1,1", "top 1,2"]);
+    // Nothing between them: row by row, about twice as wide as tall.
+    assert.deepEqual(Object.values(where(many)), ["top 0,0", "top 1,0", "top 2,0", "top 0,1", "top 1,1", "top 2,1", "top 0,2"]);
   });
 
-  test("approved work after what the editor can't see as a task waits, saying on what; after tasks, it's a task", () => {
+  test("approved work waits while anything it comes after isn't done, saying on what; once all of it is, it's ready to build", () => {
     const tasks = [
       task({ id: "1", kind: "journey" }),
       task({ id: "2", status: "proposed" }),
@@ -1520,10 +1521,13 @@ describe("the task graph by level", () => {
     const card = (id: string) => doc.nodes.find((n) => n["id"] === `t${id}`)!;
     assert.deepEqual(
       ["10", "11", "12", "13", "14", "15", "16", "17"].map((id) => card(id)["kind"]),
-      ["waiting", "waiting", "waiting", "waiting", "waiting", "task", "task", "waiting"]
+      ["waiting", "waiting", "waiting", "waiting", "waiting", "waiting", "done", "waiting"]
     );
-    assert.equal(card("10")["description"], "feature · approved · waits on #2");
-    assert.equal(card("13")["description"], "feature · approved · waits on #99");
+    // What the card's kind doesn't say (on what it waits), and who it came from.
+    assert.equal(card("10")["description"], "waits on #2 · added by the planner");
+    assert.equal(card("13")["description"], "waits on #99 · added by the planner");
+    assert.equal(card("15")["description"], "waits on #4 · added by the planner");
+    assert.deepEqual([card("4")["kind"], card("4")["description"]], ["ready", "added by the planner"]);
   });
 
   test("the document: a card per journey, a card per task by whether it may be built, and a line between tasks", () => {
@@ -1550,12 +1554,50 @@ describe("the task graph by level", () => {
     const node = (id: string) => doc.nodes.find((n) => n["id"] === id)!;
     assert.deepEqual(
       { kind: node("t1")["kind"], parentId: node("t1")["parentId"], description: node("t1")["description"], url: node("t1")["url"] },
-      { kind: "journey", parentId: null, description: "approved · 1 of 2 done", url: "/t/shop/tasks/1" }
+      // How far it has come: a bar of ten, then in words.
+      {
+        kind: "journey",
+        parentId: null,
+        description: "approved · added by the planner\n2 tasks\n1 done · 1 in progress",
+        url: "/t/shop/tasks/1",
+      }
     );
-    assert.equal(node("t7")["description"], "done · 1 task");
-    assert.deepEqual([node("t2")["kind"], node("t2")["parentId"], node("t2")["done"]], ["task", "t1", true]);
-    assert.deepEqual([node("t3")["kind"], node("t3")["stage"], node("t3")["assignees"]], ["task", "in-progress", ["builder@studio"]]);
-    // Only work a member may build is a task: the rest is a card of its own kind, with no done check to read as ready.
+    assert.equal(node("t7")["description"], "done · added by the planner\n1 task");
+    // Every card's text is whole, wrapped, at a size to read.
+    assert.deepEqual([node("t3")["wrap"], node("t3")["fontSize"]], [true, 15]);
+    // Not approved yet: in dashes; and who it came from, as the page says it: the operator's own work tagged instead.
+    assert.equal(node("t4")["status"], "proposed");
+    // A question waits on the operator: its tag says so, whoever gave it.
+    assert.deepEqual([node("t4")["team"], node("t5")["team"]], [undefined, "Needs the operator"]);
+    const theirs = levelDiagram(
+      tasks.map((t) => (t.id === "4" ? { ...t, by: "operator" } : t.id === "5" ? { ...t, by: "stakeholder" } : t)),
+      { title: "Shop", origin: (t) => (t.by === "operator" ? "from you" : "not yours") }
+    ) as { nodes: Record<string, unknown>[] };
+    assert.deepEqual(
+      ["t4", "t5"].map((id) => theirs.nodes.find((n) => n["id"] === id)?.["team"]),
+      ["Operator", "Needs the operator"]
+    );
+    assert.deepEqual(
+      ["t4", "t5"].map((id) => theirs.nodes.find((n) => n["id"] === id)?.["description"]),
+      // The card's kind says not approved and a question; its text, who it came from.
+      ["", "not yours"]
+    );
+    assert.deepEqual(
+      [
+        { by: "operator", request: null },
+        { by: "planner", request: "r1" },
+        { by: "stakeholder", request: null },
+        { by: "tester", request: null },
+      ].map(originWords),
+      ["from the operator", "requested", "requested", "added by the tester"]
+    );
+    // A kind for each state, named as the key names it.
+    assert.deepEqual([node("t2")["kind"], node("t2")["parentId"]], ["done", "t1"]);
+    // Who holds it, in words: no tab hanging under the card.
+    assert.deepEqual(
+      [node("t3")["kind"], node("t3")["assignees"], node("t3")["description"]],
+      ["in-progress", undefined, "the builder is on it · added by the planner"]
+    );
     assert.deepEqual(
       ["t4", "t5", "t6"].map((id) => [node(id)["kind"], node(id)["parentId"]]),
       [
@@ -1565,11 +1607,240 @@ describe("the task graph by level", () => {
       ]
     );
     assert.deepEqual([node(NO_JOURNEY)["kind"], node(NO_JOURNEY)["parentId"]], ["no-journey", null]);
-    // None from the journey to its own task; what a blocked task waits on is dashed, and comes before it.
+    // None from the journey to its own task; what a blocked task waits on is dashed, and comes before it. Each from
+    // the right of one card to the left of the next.
     assert.deepEqual(
       doc.edges.map((e) => `${e.source}->${e.target} ${e.style}`),
       ["t2->t3 solid", "t3->t4 solid", "t4->t6 dashed"]
     );
+    assert.ok(
+      doc.edges.every(
+        (e) => JSON.stringify([(e as Record<string, unknown>)["start"], (e as Record<string, unknown>)["end"]]) === '[{"side":"right"},{"side":"left"}]'
+      )
+    );
     assert.deepEqual(where(tasks)["6"], `${NO_JOURNEY} 1,0`);
+  });
+
+  // What the team decided for its operator, as much of each record as the graph reads.
+  const decided = (fields: Partial<Decided> & { id: string }): Decided => ({
+    question: `question ${fields.id}`,
+    decision: `choice ${fields.id}`,
+    topic: "scope",
+    route: "tell",
+    tasks: [],
+    at: "2026-11-28T22:10:00.000Z",
+    review: null,
+    ...fields,
+  });
+
+  test("a flagged decision is drawn with the tasks it's tied to; one nobody flagged only when work follows from it", () => {
+    const tasks = [task({ id: "1" }), task({ id: "2", decision: "d3" }), task({ id: "3", status: "rejected", decision: "d1" })];
+    const lines = lineage(
+      tasks.filter((t) => t.status !== "rejected"),
+      [
+        decided({ id: "d2", tasks: ["1"], at: "2026-11-29T08:00:00.000Z" }),
+        decided({ id: "d1", tasks: ["1", "1", "9"], at: "2026-11-28T08:00:00.000Z" }),
+        // Decided and not flagged: in the log only, unless work follows from it.
+        decided({ id: "d3", route: "decide", tasks: ["1", "2"] }),
+        decided({ id: "d4", route: "decide", tasks: ["1"] }),
+        // Tied to nothing that's drawn.
+        decided({ id: "d5", tasks: ["3", "9"] }),
+      ]
+    );
+    assert.deepEqual(
+      lines.map((l) => [l.decision.id, l.on, l.led]),
+      [
+        ["d1", ["1"], []],
+        ["d3", ["1", "2"], []],
+        ["d2", ["1"], []],
+      ]
+    );
+    // Work that follows from one it wasn't decided on.
+    assert.deepEqual(
+      lineage(tasks, [decided({ id: "d1", route: "decide" })]).map((l) => [l.on, l.led]),
+      [[[], ["3"]]]
+    );
+    assert.equal(decisionWords(decided({ id: "d1" })), "the planner · scope · to review");
+    assert.equal(decisionWords(decided({ id: "d1", route: "decide", topic: "design" })), "the planner · design");
+    assert.equal(
+      decisionWords(decided({ id: "d1" }), () => "agreed"),
+      "the planner · scope · agreed"
+    );
+    assert.equal(dayOf("2026-11-28T22:10:00.000Z"), "2026-11-28");
+  });
+
+  test("a decision hangs in a lane straight over the task it was about, dated; the work keeps its own order under it", () => {
+    const tasks = [
+      task({ id: "1", kind: "journey" }),
+      task({ id: "2", parent: "1", status: "done" }),
+      task({ id: "3", parent: "1", after: ["2"] }),
+      task({ id: "4", parent: "1", after: ["3"] }),
+      // Added because of the decision, in another journey, and in none.
+      task({ id: "5", kind: "journey" }),
+      task({ id: "6", parent: "5", decision: "d1" }),
+      task({ id: "7", decision: "d1" }),
+    ];
+    const made = [decided({ id: "d1", tasks: ["3"] })];
+    const at = Object.fromEntries(levels(tasks, { decisions: made }).map((c) => [c.id, `${c.inside ?? "top"} ${c.col},${c.row}`]));
+    // In the lane over #3's column; the tasks a row down, each in the column it has without the decision.
+    assert.deepEqual({ d1: at["d1"], "2": at["2"], "3": at["3"], "4": at["4"] }, { d1: "1 1,0", "2": "1 0,1", "3": "1 1,1", "4": "1 2,1" });
+    assert.deepEqual(where(tasks)["3"], "1 1,0");
+    // It isn't a step in the work, so nothing on the levels above moves for it.
+    assert.deepEqual(
+      { "1": at["1"], "5": at["5"], [NO_JOURNEY]: at[NO_JOURNEY] },
+      { "1": where(tasks)["1"], "5": where(tasks)["5"], [NO_JOURNEY]: where(tasks)[NO_JOURNEY] }
+    );
+
+    const doc = levelDiagram(tasks, {
+      title: "Shop",
+      decisions: made,
+      decisionHref: (d) => `/t/shop/decided#${d.id}`,
+      reviewed: () => "overturned",
+      day: () => "2026-11-27",
+    }) as {
+      nodes: Record<string, unknown>[];
+      edges: { source: string; target: string; label: string; color: string; style: string; points?: number[][] }[];
+    };
+    const node = (id: string) => doc.nodes.find((n) => n["id"] === id)!;
+    const card = node("d1");
+    assert.deepEqual(
+      {
+        kind: card["kind"],
+        parentId: card["parentId"],
+        label: card["label"],
+        description: card["description"],
+        date: card["date"],
+        url: card["url"],
+        status: card["status"],
+      },
+      {
+        kind: "team-decision",
+        parentId: "t1",
+        // Its day says which: its record's id beside a task's would read as the same.
+        label: "question d1",
+        description: "→ choice d1\n28 Nov 2026 · the planner · scope · the operator overturned it\nabout #3 · led to #6, #7",
+        date: "2026-11-27",
+        url: "/t/shop/decided#d1",
+        status: "retired",
+      }
+    );
+    // Hung in the gutter before #3's column, half a column to its left.
+    // Straight over #3, the task it was about.
+    assert.equal(node("t3")["x"], card["x"]);
+    // The work's own line runs straight, #2 → #3. From the decision: dashed down to the task it was decided on, along
+    // the strip under its lane and down the gutter before it; solid to what followed, which is on other levels.
+    assert.ok(doc.edges.some((e) => e.source === "t2" && e.target === "t3"));
+    assert.deepEqual(
+      doc.edges.filter((e) => e.source === "d1").map((e) => `${e.target} ${e.color} ${e.style}`),
+      ["t3 violet dashed", "t6 violet solid", "t7 violet solid"]
+    );
+    const down = doc.edges.find((e) => e.source === "d1" && e.target === "t3")!;
+    // #3 is the first card under it: a short drop, bottom to top.
+    assert.deepEqual(
+      [down.points, (down as { start?: { side: string } }).start?.side, (down as { end?: { side: string } }).end?.side],
+      [undefined, "bottom", "top"]
+    );
+    // Over the journey on the top level, a bar of its work by where it stands: one done, one ready, one waiting.
+    assert.deepEqual(
+      doc.nodes.filter((n) => String(n["id"]).startsWith("bar:1:")).map((n) => n["id"]),
+      ["bar:1:done", "bar:1:ready", "bar:1:waiting"]
+    );
+    // #2 is done, so #3 is work a member may take.
+    assert.deepEqual([node("t3")["kind"], node("t4")["description"]], ["ready", "waits on #3 · added by the planner"]);
+    // A journey's count of its tasks leaves the decision out, and says one was made in it.
+    assert.equal(node("t1")["description"], "approved · added by the planner\n3 tasks · 1 team decision\n1 done\nlatest decision 28 Nov");
+  });
+
+  test("an idea not approved yet that nothing waits on goes under the work, and work that follows from a decision sits beside what it decided", () => {
+    const tasks = [
+      task({ id: "1", kind: "journey" }),
+      task({ id: "2", parent: "1", status: "done" }),
+      task({ id: "3", parent: "1", after: ["2"] }),
+      // An idea: proposed, nothing before it, nothing after it.
+      task({ id: "4", parent: "1", status: "proposed" }),
+      // Proposed, but something waits on it: a step like any.
+      task({ id: "5", parent: "1", status: "proposed" }),
+      task({ id: "6", parent: "1", after: ["5"] }),
+      // Follows from the decision, with nothing before it: no earlier than #3, which it was decided on.
+      task({ id: "7", parent: "1", decision: "d1" }),
+    ];
+    const made = [decided({ id: "d1", tasks: ["3"] })];
+    const at = Object.fromEntries(levels(tasks, { decisions: made }).map((c) => [c.id, `${c.col},${c.row}`]));
+    // A lane for the decision; the work in its rows; the idea in the room the work leaves, below its first row.
+    assert.deepEqual([at["2"], at["5"], at["3"], at["6"], at["7"], at["4"]], ["0,1", "0,2", "1,1", "1,2", "1,3", "2,2"]);
+    const { placed } = layout(tasks, { decisions: made });
+    assert.deepEqual(
+      placed.filter((p) => p.loose).map((p) => p.task.id),
+      ["4"]
+    );
+    assert.equal(placed.find((p) => p.task.id === "7")?.step, placed.find((p) => p.task.id === "3")?.step);
+    // Lines from the decision to both, dashed to #3, solid to #7.
+    const doc = levelDiagram(tasks, { title: "Shop", decisions: made }) as { edges: { source: string; target: string; style: string }[] };
+    assert.deepEqual(
+      doc.edges.filter((e) => e.source === "d1").map((e) => `${e.target} ${e.style}`),
+      ["t3 dashed", "t7 solid"]
+    );
+  });
+
+  test("the band layout hangs a decision over the column of the first task it names, and a second over the nearest free one", () => {
+    const tasks = [
+      task({ id: "1", kind: "journey" }),
+      task({ id: "2", parent: "1", status: "done" }),
+      task({ id: "3", parent: "1", after: ["2"] }),
+      task({ id: "4", parent: "1", after: ["2"] }),
+      task({ id: "5", decision: "d1" }),
+    ];
+    const made = [decided({ id: "d1", tasks: ["3"] })];
+    const { bands, placed, decided: drawn } = layout(tasks, { decisions: made });
+    assert.deepEqual(
+      drawn.map((p) => [p.decision.id, p.band, p.col, p.row, p.on, p.led, p.after]),
+      [["d1", "j1", 1, 0, ["3"], ["5"], ["2"]]]
+    );
+    const at = Object.fromEntries(placed.map((p) => [p.task.id, `${p.band} ${p.col},${p.row}`]));
+    // The tasks under the lane, in their own columns; #5, in no journey, no earlier than #3, which it followed.
+    assert.deepEqual(at, { "2": "j1 0,1", "3": "j1 1,1", "4": "j1 1,2", "5": "none 1,0" });
+    assert.deepEqual(
+      bands.map((b) => [b.id, b.cols, b.rows, b.lanes]),
+      [
+        ["j1", 2, 3, 1],
+        ["none", 2, 1, 0],
+      ]
+    );
+    assert.deepEqual(layout(tasks).decided, []);
+    // Two over one column: the older over it, the other over the nearest free column.
+    const both = [
+      decided({ id: "d2", tasks: ["3"], at: "2026-11-20T08:00:00.000Z" }),
+      decided({ id: "d3", tasks: ["4"], at: "2026-11-21T08:00:00.000Z" }),
+    ];
+    assert.deepEqual(
+      layout(tasks, { decisions: both }).decided.map((p) => [p.decision.id, p.col, p.row]),
+      [
+        ["d2", 1, 0],
+        ["d3", 0, 0],
+      ]
+    );
+    assert.deepEqual(
+      levels(tasks, { decisions: both })
+        .filter((c) => c.decision)
+        .map((c) => [c.id, c.col, c.row]),
+      [
+        ["d2", 1, 0],
+        ["d3", 0, 0],
+      ]
+    );
+
+    const file = betterDiagram(tasks, { title: "Shop", decisions: made }) as {
+      nodes: Record<string, unknown>[];
+      edges: { source: string; target: string; label: string }[];
+    };
+    const card = file.nodes.find((n) => n["id"] === "d1");
+    assert.deepEqual(
+      [card?.["kind"], card?.["parentId"], card?.["date"], card?.["description"]],
+      ["decision", "j1", "2026-11-28", "team decision · the planner · scope · to review → choice d1"]
+    );
+    assert.deepEqual(
+      file.edges.filter((e) => e.source === "d1").map((e) => `${e.target} ${e.label}`),
+      ["t3 decided", "t5 led to"]
+    );
   });
 });

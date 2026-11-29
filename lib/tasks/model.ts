@@ -3,6 +3,7 @@
 // and the commands (lib/commands/task.ts, request.ts) change them, each through these rules.
 import type { Grade, Topic } from "./agreement.ts";
 import { type Hold, holdRefusal, journeysUnderWay } from "./controls.ts";
+import type { Council } from "./council.ts";
 
 // "design" is the design check-in: a new project's foundation, put to the operator before features are built on it.
 export const KINDS = ["feature", "bug", "ux", "test", "test-infra", "scaffold", "chore", "research", "journey", "design"] as const;
@@ -98,6 +99,9 @@ export interface Ask {
   confidence?: Grade;
   rule?: string;
   agreement?: string | null;
+  // The council that weighed it before it was raised (council.ts), by its id on this task: its options, their scores
+  // and each seat's reasoning are shown with the question.
+  council?: string;
 }
 // A blocked task waiting on other tasks: once they're all done it closes ("close": it was folded into them) or goes
 // back to work ("resume"); if one is rejected or gone, it goes back to the planner. The merge queue and the watchdog
@@ -170,6 +174,12 @@ export interface Task extends Doc {
   // Raised to the operator, and waiting on other tasks (above); cleared when it moves on.
   ask?: Ask | null;
   wait?: Wait | null;
+  // The council on a question about this task (council.ts): sitting, or closed with what came of it. The latest only.
+  council?: Council | null;
+  // The team decision this work follows from (decisions.ts), by its id: work that exists, or was changed, because of
+  // what the team decided in the operator's place. The graph draws the decision before it (graph.ts), so what a
+  // decision led to can be read back.
+  decision?: string | null;
   by: string;
   // The person who added or suggested it from the web app, by stakeholder id (Article 8); none for the team's own work
   // and what the operator adds with a6g task add.

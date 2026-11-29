@@ -11,9 +11,10 @@ import {
   isLevel,
   isReserved,
   normalised,
+  settingOf,
   type Topic,
   TOPIC_MEANS,
-  type TopicRule,
+  type TopicSetting,
   TOPICS,
 } from "../../lib/tasks/agreement.ts";
 import type { Control } from "../../lib/tasks/controls.ts";
@@ -78,9 +79,10 @@ export const underAgreement = (agreement: string | null | undefined): string => 
 // log (a6g register publishes `operator` with them); one without neither reads nor writes either yet.
 export const readsAgreement = (team: Pick<TeamSettings, "operator">): boolean => team.operator !== undefined;
 
-// A topic as the agreement has it: follows the level, always asked or never asked; and where that isn't the
-// agreement's to set, why (always the operator's, or never asked of an operator who isn't technical).
-export type TopicSetting = "follow" | TopicRule;
+// A topic as the agreement has it: follows the level, always asked, left to the council (which settles it when it
+// agrees) or never asked; and where that isn't the agreement's to set, why (always the operator's, or never asked of
+// an operator who isn't technical).
+export type { TopicSetting };
 export interface TopicRow {
   topic: Topic;
   means: string;
@@ -91,7 +93,7 @@ export function topicRows(agreement: Agreement, operator: { technical: boolean }
   return TOPICS.map((topic) => ({
     topic,
     means: TOPIC_MEANS[topic],
-    setting: agreement.topics[topic] ?? "follow",
+    setting: settingOf(agreement, topic),
     locked: isReserved(topic) ? "always" : topic === "technical" && !operator.technical ? "never" : null,
   }));
 }

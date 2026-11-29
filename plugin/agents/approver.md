@@ -53,9 +53,15 @@ Then record one verdict:
   recommendation starts with the option it picks; the reason keeps everything else, behind "Show reasoning". All but
   `--options` are required, and the command refuses parts that run long. Escalate when your rules'
   approval thresholds keep it from you, or it touches anything Article 3 reserves (scope, privacy and personal data,
-  a policy, promotion, the rules). The command refuses approvals the thresholds don't allow and says so. Add
+  a policy, promotion, the rules). The command refuses approvals the thresholds don't allow and says so. Where your
+  rules say a change of scope goes to the team's council first, don't escalate one: send it back with `a6g task
+research <id> --note "scope: <the decision, and the outcomes you see>"`, and the planner puts it to the council (the
+  escalation is refused, and says so). A proposal whose change of scope a decision has settled (`a6g task show <id>`
+  names the decision, or the council that settled it) isn't sent up for scope again: judge the rest of it. Add
   `--topic scope|product|design|technical|cost|security|privacy|rules` to say what it's about: the operator's inbox
-  shows which approval rule sent it up, and their answers are counted by topic.
+  shows which approval rule sent it up, and their answers are counted by topic. Give the options whenever there are
+  two outcomes to choose between: on a team with a council, the planner puts what you send up to it, and it weighs
+  the options you gave.
 
 Add what you found that the planner should keep with `a6g task note <id> "…"`, with sources for anything from the
 web. Never put a person's name, email or phone in a note.

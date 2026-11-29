@@ -113,7 +113,7 @@ export function agreementMessage(
   control: Pick<Control, "id">,
   before: Agreement,
   now: Agreement,
-  operator: { technical: boolean } = { technical: true }
+  operator: { technical: boolean; council?: boolean } = { technical: true }
 ): string {
   const changes = agreementChanges(before, now);
   return [
@@ -130,7 +130,11 @@ export function agreementMessage(
 // Applies the controls not applied yet, in order. Resolves to lines for the team's log, and messages for the planner,
 // which the caller sends when there's a planner (and queues when there isn't). `operator` is who the team works for
 // (team.json, kept in the registry for the watchdog): how the agreement reads to them.
-export function applyControls(run: string, controls: Control[], operator: { technical: boolean } = { technical: true }): { log: string[]; tell: Tell[] } {
+export function applyControls(
+  run: string,
+  controls: Control[],
+  operator: { technical: boolean; council?: boolean } = { technical: true }
+): { log: string[]; tell: Tell[] } {
   const done = applied(run);
   const log: string[] = [];
   const tell: Tell[] = [];

@@ -274,6 +274,9 @@ export function draftTeam(
     builder: { limit: 2 },
     reviewer: { limit: 1 },
     approver: { limit: 1 },
+    // The council: a question the working agreement would ask is weighed by a few members before it reaches the
+    // operator, and reaches them only when they don't agree (lib/tasks/council.ts).
+    councillor: {},
     ...(found.ui.length ? { "ux-specialist": { limit: 1 } } : {}),
     // Sign-in, payments or an API: a branch that changes one merges once a security reviewer has passed it.
     ...(found.security.length ? { "security-reviewer": { limit: 1 } } : {}),

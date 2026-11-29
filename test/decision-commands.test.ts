@@ -13,6 +13,7 @@ import { compile } from "../lib/prompts.ts";
 import { applyReviews } from "../lib/reviews.ts";
 import { DEFAULT_AGREEMENT } from "../lib/tasks/agreement.ts";
 import { agreementControl, agreementOf, type Control, pauseControl, resumeControl, reviewControl } from "../lib/tasks/controls.ts";
+import { arrive, closeCouncil, giveOpinion, openCouncil, propose } from "../lib/tasks/council.ts";
 import { recordDecision, requestReview } from "../lib/tasks/decisions.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { newTask, OPERATOR } from "../lib/tasks/model.ts";
@@ -572,11 +573,13 @@ describe("a6g agreement, and the watchdog", () => {
       assert.equal(set.code, 0, set.out);
       assert.match(
         set.out,
-        /^a6g: fixture's working agreement is now k1: level balanced → hands-on; design: never asked; cost: always asked; standing instructions added\.\nLevel hands-on: /
+        // Scope always asked is a change now: the default leaves it to the council, where the team has one.
+        /^a6g: fixture's working agreement is now k1: level balanced → hands-on; scope: always asked; design: never asked; cost: always asked; standing instructions added\.\nLevel hands-on: /
       );
       assert.deepEqual(agreementOf(await store.controls.all()).agreement, {
         level: "hands-on",
         topics: { scope: "ask", design: "decide", cost: "ask" },
+        council: [],
         notes: "Away until Monday.",
       });
       assert.ok(
@@ -589,7 +592,12 @@ describe("a6g agreement, and the watchdog", () => {
       assert.match((await w.a6g("agreement", "fixture", "--level", "hands-on")).out, /is that already; nothing was recorded/);
       const changed = await w.a6g("agreement", "fixture", "--follow", "cost", "--clear-notes");
       assert.match(changed.out, /is now k2: cost: follows the level again; standing instructions removed\./);
-      assert.deepEqual(agreementOf(await store.controls.all()).agreement, { level: "hands-on", topics: { scope: "ask", design: "decide" }, notes: "" });
+      assert.deepEqual(agreementOf(await store.controls.all()).agreement, {
+        level: "hands-on",
+        topics: { scope: "ask", design: "decide" },
+        council: [],
+        notes: "",
+      });
       const history = (await w.a6g("agreement", "fixture")).out;
       assert.match(history, /^fixture's working agreement \(k2, set by the operator at /);
       assert.match(
@@ -598,8 +606,16 @@ describe("a6g agreement, and the watchdog", () => {
       );
       assert.match(
         (await w.a6g("agreement", "fixture", "--reset")).out,
-        /is now k3: level hands-on → balanced; design: follows the level again\.\nLevel balanced: .*\nAlways asked: scope\./
+        // This team has no council, so what's left to one is listed as what it is there: always asked.
+        /is now k3: level hands-on → balanced; scope: left to the council, which settles it when it agrees \(asked when it doesn't, or the team has none\); design: follows the level again\.\nLevel balanced: .*\nAlways asked: scope\./
       );
+      // A topic left to the council by name, and taken back.
+      assert.match(
+        (await w.a6g("agreement", "fixture", "--council", "cost")).out,
+        /is now k4: cost: left to the council, which settles it when it agrees .*\nLevel balanced: .*\nAlways asked: scope, cost\./
+      );
+      assert.deepEqual(agreementOf(await store.controls.all()).agreement.council, ["scope", "cost"]);
+      assert.match((await w.a6g("agreement", "fixture", "--ask", "cost", "--council", "cost")).out, /cost is in both --ask and --council/);
 
       // What it can't be.
       assert.match((await w.a6g("agreement", "fixture", "--level", "relaxed")).out, /Choose a level: hands-on, balanced, hands-off/);
@@ -608,7 +624,63 @@ describe("a6g agreement, and the watchdog", () => {
       assert.match((await w.a6g("agreement", "fixture", "--ask", "scope", "--never", "scope")).out, /scope is in both --ask and --never/);
       assert.match((await w.a6g("agreement", "fixture", "--notes", "x", "--clear-notes")).out, /one way: --notes, --notes-file or --clear-notes/);
       assert.match((await w.a6g("agreement", "nobody")).out, /no team named nobody/);
-      assert.equal((await store.controls.all()).length, 3);
+      assert.equal((await store.controls.all()).length, 4);
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("after an overturn the council only advises on that topic; leaving it to the council again is recorded, and starts it afresh", async () => {
+    const { w, store } = await world();
+    try {
+      // A council that settled a change of scope, as a6g council close records it.
+      const at = Date.now() - 3_600_000;
+      let c = openCouncil(
+        {
+          headline: "Sell in a third market?",
+          reason: "The brief names two.",
+          options: ["Yes", "Not yet"],
+          topic: "scope",
+          stakes: "medium",
+          confidence: "low",
+          rule: "the agreement always asks about scope",
+          agreement: null,
+          settles: true,
+          by: "planner",
+        },
+        at
+      );
+      for (const { seat } of c.seats) c = propose(arrive(c, seat, at), seat, null, at, seat === "skeptic" ? "Nothing smaller would do." : "");
+      for (const { seat } of c.seats)
+        c = giveOpinion(
+          c,
+          seat,
+          { given: { a: "9 it's asked for", b: "2 it isn't" }, confidence: "high", why: "It follows.", from: "The direction names it." },
+          at
+        );
+      c = closeCouncil(c, { recommendation: "the direction asks for it", by: "planner" }, at);
+      const made = await recordDecision(
+        store,
+        "fixture",
+        { question: c.headline, decision: "Yes", because: "the direction asks for it", undo: "close the market" },
+        { topic: "scope", stakes: "medium", confidence: "low" },
+        "planner",
+        { technical: true },
+        c
+      );
+      assert.doesNotMatch((await w.a6g("agreement", "fixture")).out, /only advises/);
+      await requestReview(store, "fixture", { id: made.id, verdict: "overturned", note: "Two markets are enough.", by: OPERATOR });
+      const shown = (await w.a6g("agreement", "fixture")).out;
+      assert.match(
+        shown,
+        /The council only advises on scope now: you overturned d1, which it had settled\. To let it settle scope again: a6g agreement fixture --council scope/
+      );
+      // Nothing in the agreement differs, and it's recorded all the same: that's where the council starts afresh.
+      const again = await w.a6g("agreement", "fixture", "--council", "scope");
+      assert.equal(again.code, 0, again.out);
+      assert.match(again.out, /^a6g: fixture's working agreement is now k\d+: the council settles scope again\./);
+      assert.doesNotMatch((await w.a6g("agreement", "fixture")).out, /only advises/);
+      assert.match((await w.a6g("agreement", "fixture", "--council", "scope")).out, /is that already; nothing was recorded/);
     } finally {
       await w.close();
     }

@@ -33,6 +33,8 @@ export interface TaskInput {
   approved?: boolean;
   // The person who added or suggested it from the web app, as their stakeholder id, never a name (Article 8).
   from?: string | null;
+  // The team decision it follows from (Task.decision).
+  decision?: string | null;
 }
 
 // Who proposes work rather than filing it for triage.
@@ -64,6 +66,11 @@ export async function addTask(store: Store, team: string, input: TaskInput, who:
     throw new Refused(`--parent names a journey; #${parent} ${byId.has(parent) ? "isn't one" : "doesn't exist"}`);
   const after = [...new Set((input.after ?? []).map((id) => id.replace(/^#/, "")).filter(Boolean))];
   for (const id of after) if (!byId.has(id)) throw new Refused(`--after: no task ${id}`);
+  const decision = input.decision?.trim().replace(/^#/, "") || null;
+  if (decision) {
+    if (!proposes(who)) throw new Refused(`saying which decision work follows from is the planner's; you're the ${who}`);
+    if (!(await store.decisions.get(decision))) throw new Refused(`--decision: no decision ${decision} (a6g decision list)`);
+  }
   const request = input.request ?? null;
   let promoted: FeatureRequest | null = null;
   if (request) {
@@ -88,11 +95,13 @@ export async function addTask(store: Store, team: string, input: TaskInput, who:
     request,
     by: who,
     ...(input.from ? { from: input.from } : {}),
+    ...(decision ? { decision } : {}),
     ...(promoted?.screen ? { screen: promoted.screen } : {}),
   });
   if (status === "approved") fields.approval = { by: OPERATOR, at: nowIso(), note: "added approved by the operator" };
   // Who it came from, in its history too: the history is what the planner and the operator read back.
   if (input.from) fields.history = fields.history.map((e) => ({ ...e, what: `${e.what}, from the web app by stakeholder ${input.from}` }));
+  if (decision) fields.history = fields.history.map((e) => ({ ...e, what: `${e.what}, following decision ${decision}` }));
   const task = await store.tasks.create(fields);
   if (promoted)
     await update(store.requests, promoted.id, (r) =>

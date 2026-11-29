@@ -42,6 +42,10 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
           You answer as the operator. The teams keep working on everything else meanwhile; the planner gets each answer within a minute, records it in its
           decisions and moves the task on. <Link href="/account/notifications">Notifications</Link> say how you hear about new ones.
         </p>
+        <p>
+          Where a team&apos;s council weighed a question first, each option shows its confidence: the council&apos;s score for it, out of 100. The mark
+          beside an option opens what each seat made of it. Everything else the team said is behind Show more.
+        </p>
       </details>
       <Notice searchParams={searchParams} />
       {waiting.map(({ team, box, tasks, open, noMac }) => (

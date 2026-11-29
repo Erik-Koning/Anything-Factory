@@ -18,7 +18,7 @@ import {
   STAKES_MEAN,
   tableOf,
 } from "../../../../../lib/tasks/agreement.ts";
-import { calibrationHints, checkIns } from "../../../../../lib/tasks/decisions.ts";
+import { calibrationHints, checkIns, councilTightened } from "../../../../../lib/tasks/decisions.ts";
 import { can } from "../../../../server/access.ts";
 import { agreementHistory, agreementPending, hintSays, messagesFields, readsAgreement, topicRows, toYou } from "../../../../server/decided.ts";
 import { agreementOf } from "../../../../server/factory.ts";
@@ -83,9 +83,14 @@ export default async function AgreementPage({ params, searchParams }: { params: 
   const reads = readsAgreement(team);
   const operator = team.operator ?? { technical: true };
   const rows = topicRows(agreement, operator);
-  const asked = rows.filter((row) => !row.locked && row.setting === "ask").map((row) => row.topic);
+  // What's left to the council is settled there only where the team has one: with none, it's always asked.
+  const council = team.roles.includes("councillor");
+  const left = rows.filter((row) => !row.locked && row.setting === "council").map((row) => row.topic);
+  const asked = rows.filter((row) => !row.locked && (row.setting === "ask" || (row.setting === "council" && !council))).map((row) => row.topic);
   const never = rows.filter((row) => row.locked === "never" || (!row.locked && row.setting === "decide")).map((row) => row.topic);
   const history = agreementHistory(controls);
+  // Where the council only advises since one of its decisions was overturned, until the topic is set again.
+  const tightened = councilTightened(decisions, controls);
   const since = new Date(Date.now() - DAYS * 86_400_000).toISOString();
   const stats = checkIns(decisions, tasks, controls, since);
   // What the operator's own reviews and answers under the agreement in force suggest about it (since it was last
@@ -128,6 +133,15 @@ export default async function AgreementPage({ params, searchParams }: { params: 
             </dd>
             <dt>Always asked</dt>
             <dd>{asked.length ? asked.join(", ") : <span className="muted">nothing beyond what&apos;s always yours</span>}</dd>
+            {council && left.length ? (
+              <>
+                <dt>Left to the council</dt>
+                <dd>
+                  {left.join(", ")}{" "}
+                  <span className="small muted">settled when every seat agrees, as a team decision for you to review; asked when they don&apos;t</span>
+                </dd>
+              </>
+            ) : null}
             <dt>Never asked</dt>
             <dd>{never.length ? never.join(", ") : <span className="muted">nothing</span>}</dd>
             <dt>Always yours</dt>
@@ -141,10 +155,19 @@ export default async function AgreementPage({ params, searchParams }: { params: 
                   by {askedBy(control.by)}, <Ago at={control.at} /> <span className="id">({control.id})</span>
                 </>
               ) : (
-                <span className="muted">Nobody has changed it: this is the default, which asks about a change of scope.</span>
+                <span className="muted">
+                  Nobody has changed it: this is the default, which {council ? "leaves a change of scope to the council" : "asks about a change of scope"}.
+                </span>
               )}
             </dd>
           </dl>
+          {tightened.map((t) => (
+            <p key={t.topic} className="notice small">
+              The council only advises on <b>{t.topic}</b> for now: you overturned <Link href={`${base}/decided?all=yes#${t.decision}`}>{t.decision}</Link>
+              , which it had settled. To let it settle {t.topic} again, leave {t.topic} to the council in the form <a href="#change">below</a> and press
+              Change the agreement.
+            </p>
+          ))}
           {agreementPending(team.status, control) ? (
             <p className="small">
               <Chip tone="caution">waiting for the team&apos;s Mac</Chip> Questions and decisions follow it already; the planner is told within a minute.
@@ -173,6 +196,14 @@ export default async function AgreementPage({ params, searchParams }: { params: 
               <span className="small muted">Overturned</span>
             </li>
           </ul>
+          {/* The council's own numbers: whether its agreement stands in for the operator well is read off these. */}
+          {stats.council.held ? (
+            <p className="small council-numbers">
+              <b>Its council:</b> {stats.council.held} held, {stats.council.settled} settled
+              {stats.council.overturned ? ` (${stats.council.overturned} of them overturned by you)` : ""}, {stats.council.asked} left with you
+              {stats.council.sentUp ? ` (${stats.council.sentUp} because a seat said it was yours)` : ""}.
+            </p>
+          ) : null}
           <p className="small">
             {stats.toReview ? `${stats.toReview} flagged ${stats.toReview === 1 ? "call waits" : "calls wait"} for your review. ` : ""}
             <Link href={`${base}/decided`}>Read what was decided →</Link>
@@ -256,6 +287,7 @@ export default async function AgreementPage({ params, searchParams }: { params: 
               ...messagesFields(agreement.contact),
             }}
             never={rows.filter((row) => row.locked === "never").map((row) => row.topic)}
+            council={council}
           />
         </section>
       ) : null}

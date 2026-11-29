@@ -3,13 +3,19 @@
 // lately. Pure: the inbox pages, the header's count and the notifier read it, and the unit tests prove it.
 import { createHash } from "node:crypto";
 import { answersOn, waitingSince, waitsOnOperator } from "../../lib/tasks/answer.ts";
+import { type Council, type Option, tally } from "../../lib/tasks/council.ts";
 import { type Note, OPERATOR, type Status, type Task } from "../../lib/tasks/model.ts";
 
-// One of the options a question offers ("(a) keep them hidden …"), as the answer form shows it.
+// One of the options a question offers ("(a) keep them hidden …"), as the answer form shows it. Where a council weighed
+// the question (lib/tasks/council.ts), also what it made of this option: its score, 0 to 100, from the seats' own
+// scores and their weights; how many seats ranked it first; and who put it forward, the planner or a seat.
 export interface Choice {
   key: string;
   text: string;
   recommended: boolean;
+  score?: number;
+  firsts?: number;
+  by?: Option["by"];
 }
 
 export interface Waiting {
@@ -38,6 +44,16 @@ export interface Waiting {
   journey: Task | null;
   // Other tasks waiting on the operator that it mentions (#21 asks together with #39).
   related: Task[];
+  // The council that weighed this question before it was raised (closed, and the one the ask names): its ranking is
+  // the choices' scores and their order, and each seat's reasoning is a tap away. Null for a question no council
+  // weighed, or one whose council was for an earlier question on the task. `weighedBy` is how many of its seats gave
+  // an opinion: none, and the options carry no scores (a council was called, and nobody sat); fewer than make a
+  // council (`short`), and the scores are those few seats' own.
+  council: Council | null;
+  weighedBy: number;
+  short: boolean;
+  // A council sitting on it now (opened on a question that already waits, to advise): its ranking isn't in yet.
+  sitting: Council | null;
 }
 
 export interface Settled {
@@ -136,9 +152,24 @@ function questionOf(task: Task): Waiting["question"] & { choices: Choice[]; reco
 // text, its options and the recommendation. The team can change any of them while the page is open (a note with new
 // options, a recommendation set again), and an answer is read against the task as it is then: one whose token no
 // longer matches is shown again instead of being recorded in words the operator never saw.
-export const shownAs = (w: Pick<Waiting, "since" | "why" | "headline" | "question" | "choices" | "recommendation">): string =>
+// A council's ranking is part of what's offered: one that arrived while the page was open (an advising council closed,
+// or the question went to a second) is a form the operator hasn't read.
+export const shownAs = (
+  w: Pick<Waiting, "since" | "why" | "headline" | "question" | "choices" | "recommendation"> & { council?: Council | null }
+): string =>
   createHash("sha256")
-    .update(JSON.stringify([w.since, w.why, w.headline, w.question.shown, w.choices.map((c) => [c.key, c.text]), w.recommendation]))
+    .update(
+      JSON.stringify([
+        w.since,
+        w.why,
+        w.headline,
+        w.question.shown,
+        // By key, so the order the page shows them in (by score, under a council) changes nothing.
+        [...w.choices].sort((a, b) => a.key.localeCompare(b.key)).map((c) => [c.key, c.text]),
+        w.recommendation,
+        ...(w.council ? [[w.council.id, [...w.choices].sort((a, b) => a.key.localeCompare(b.key)).map((c) => c.score ?? null)]] : []),
+      ])
+    )
     .digest("hex")
     .slice(0, 16);
 
@@ -159,6 +190,22 @@ export function waitingOf(task: Task, all: Task[]): Waiting {
   // The option the recommendation names, whichever said it.
   const key = recommendedKey(recommendation);
   const text = [task.body, ...task.notes.map((n) => n.text)].join("\n");
+  // The council on the task: the one this question came out of, and one still at work on it.
+  const held = task.council ?? null;
+  // (One that stood down decided nothing and asked nothing: no ask names it, and its scores are nobody's ranking.)
+  const council = held?.outcome && held.outcome.result !== "moot" && asked?.council === held.id ? held : null;
+  const counted = council ? tally(council) : null;
+  const marked = (listed ?? offered).map((c): Choice => {
+    const ranked = counted?.options.find((o) => o.key === c.key);
+    return {
+      ...c,
+      recommended: key !== null && c.key === key,
+      ...(ranked && counted?.voters.length ? { score: ranked.score, firsts: ranked.firsts.length, by: ranked.by } : ranked ? { by: ranked.by } : {}),
+    };
+  });
+  // Under a council the options come in its ranking's order, the highest score first; each keeps its letter.
+  const order = counted?.voters.length ? counted.ranked : null;
+  const place = (c: Choice): number => (order?.includes(c.key) ? order.indexOf(c.key) : (order?.length ?? 0));
   return {
     task,
     since,
@@ -168,7 +215,7 @@ export function waitingOf(task: Task, all: Task[]): Waiting {
     recommendationFrom: asked?.recommendation.trim() ? "asked" : recommendation ? "inferred" : null,
     headline: asked?.headline?.trim() || null,
     question,
-    choices: (listed ?? offered).map((c) => ({ ...c, recommended: key !== null && c.key === key })),
+    choices: order ? [...marked].sort((a, b) => place(a) - place(b)) : marked,
     recommendation,
     answers: answersOn(task),
     holds: all.filter((t) => t.after.includes(task.id) && t.status !== "done" && t.status !== "rejected"),
@@ -179,6 +226,10 @@ export function waitingOf(task: Task, all: Task[]): Waiting {
         const t = byId.get(id);
         return t && waitsOnOperator(t) ? [t] : [];
       }),
+    council,
+    weighedBy: counted?.voters.length ?? 0,
+    short: counted !== null && counted.voters.length < counted.quorum,
+    sitting: held && !held.outcome ? held : null,
   };
 }
 

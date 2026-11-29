@@ -29,7 +29,7 @@ import {
   type TeamAction,
 } from "../../lib/tasks/controls.ts";
 import type { StartAsk } from "../../lib/tasks/start.ts";
-import { type DecisionRecord, requestReview } from "../../lib/tasks/decisions.ts";
+import { councilTightened, type DecisionRecord, requestReview } from "../../lib/tasks/decisions.ts";
 import type { UsageDay } from "../../lib/tasks/spend.ts";
 import { type Decision, decide } from "../../lib/tasks/decide.ts";
 import { type FeatureRequest, OPERATOR, Refused, type Stakeholder, type Task } from "../../lib/tasks/model.ts";
@@ -279,9 +279,18 @@ export async function agreementFromWeb(
   const store = storeFor(team);
   const made = agreementFrom(ask);
   if ("problem" in made) throw new Refused(made.problem);
-  const { agreement: current } = agreementOf(await store.controls.all());
-  if (sameAgreement(current, made)) throw new Refused("Nothing changed: the agreement says that already.");
-  return { control: await store.controls.create(agreementControl(team, `web:${ask.from}`, made)), changes: agreementChanges(current, made) };
+  const controls = await store.controls.all();
+  const { agreement: current } = agreementOf(controls);
+  // A topic its council only advises on since the operator overturned one of its decisions there, left to the council
+  // again: recorded though nothing in the agreement differs, since the agreement set anew is where it starts afresh.
+  const again = councilTightened(await store.decisions.all(), controls)
+    .map((t) => t.topic)
+    .filter((topic) => made.topics[topic] === "ask" && made.council?.includes(topic));
+  if (sameAgreement(current, made) && !again.length) throw new Refused("Nothing changed: the agreement says that already.");
+  return {
+    control: await store.controls.create(agreementControl(team, `web:${ask.from}`, made)),
+    changes: [...agreementChanges(current, made), ...again.map((topic) => `the council settles ${topic} again`)],
+  };
 }
 
 // The team's subscriptions from the web, by an admin's stakeholder id: every role's list, or one role's own, in order

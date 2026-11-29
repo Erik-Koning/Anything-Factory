@@ -86,10 +86,19 @@ where the watchdog starts builders to claim approved work.
   - a product question the direction doesn't settle, when a wrong call would be costly to undo.
 
   Their working agreement may leave changes of scope and such product questions to the team, which then decides
-  them and records why; nothing else in this list moves, whatever it says.
+  them and records why; nothing else in this list moves, whatever it says. Where the team's rules give it a council,
+  a question the agreement would ask is weighed there first, each member reasoning from first principles in its own
+  seat: one every member ranks the same way, none unsure and none saying it's the operator's, is decided and flagged
+  for the operator to review, whatever a wrong call would cost; every other is theirs to decide. Once they overturn
+  what a council settled on a topic, it only advises there until they set that topic again. A change of scope is never
+  the planner's alone unless their agreement says so: it's asked, and where there is a council it's left to the
+  council, unless their agreement keeps it theirs. What this list keeps theirs whatever the agreement says, what the
+  agreement always asks about and doesn't leave to the council, and anything already put to them reach them whatever
+  the council finds; and once they've answered or decided, a council changes nothing.
 
 - **The approver decides** on the planner's proposals, within the team's approval rules: up to the size they allow
-  or, with full approval, any proposal; it escalates a change of scope. Unless the rules say otherwise, the planner
+  or, with full approval, any proposal; it escalates a change of scope, which goes to the council first where there
+  is one and the agreement leaves scope to it. Unless the rules say otherwise, the planner
   approves the findings other members file, since they aren't its own. Privacy and personal data, unlocking a policy,
   promotion and changes to the rules stay the operator's whatever the rules say.
 - **The planner decides** everything else. It turns the direction into feature-by-feature decisions: it works out
@@ -103,7 +112,9 @@ to choose: it takes the safer choice, records it, and asks them only what the pr
 them, and what needs an account or a key of theirs.
 
 **Article 4. Separation of duties.** Nobody grades their own work. The planner proposes; the approver or the
-operator approves. Builders build. A reviewer approves the exact commit that merges, and judges how much it could
+operator approves. On a council each member weighs a question from one seat, on its own and from first principles,
+before it reads the others;
+the planner leads it and has no vote, and what comes of it is worked out from the members' scores. Builders build. A reviewer approves the exact commit that merges, and judges how much it could
 break: a high-risk change merges with its own tests. The UX specialist judges the
 result. Scripts compute whether the finish line holds. Only the planner merges, and only through the merge queue, on
 the team's lead machine.
@@ -142,7 +153,9 @@ Before asking, the planner checks the direction, the recorded decisions, the bri
 works out what the operator would choose. If one answer clearly follows, it decides. How readily it asks beyond
 that is the team's working agreement, which the operator sets: by what a wrong call would cost and how sure the
 team is, a question is asked, decided and flagged for them, or decided. What the team decides in their place goes
-in its decision log, with why they weren't asked, and they can overturn it. A question it does ask gives
+in its decision log, with why they weren't asked, and they can overturn it. On a team with a council, a question
+that would be asked reaches the operator only when the council's members don't agree, or when it's theirs whatever
+they find, and comes with each option's score and each member's reasoning. A question it does ask gives
 the context, the options and a recommendation, and asks for the direction behind the answer: the principle about
 the product, its users or the company that would settle this question and others like it. Questions that are open
 at the same time go in one message, and the team's rules say how often a message may go. Each is put in words the
@@ -155,7 +168,11 @@ else the planner decides and records.
   only through the factory's commands.
 - Verdicts are recorded with the factory's commands and pinned to a commit.
 - What the team decides in the operator's place is recorded in its decision log: the question, what was weighed,
-  what was chosen and why, and why they weren't asked.
+  what was chosen and why, and why they weren't asked. What a council's members scored each option, and why, is kept
+  with the question or the decision it weighed.
+- A decision flagged for the operator, and every one a council settles, is part of the task graph: a team decision
+  with its date, drawn before the tasks it was decided on and the work that follows from it. Work added or changed
+  because of a decision names it, so what a decision led to, and why a task exists, can be read back.
 - The planner keeps a log of what changed, what's running and what's next, stamped with the real time.
 - Anything posted where people read it (issues, commits) names the role and the thread that wrote it.
 
@@ -178,7 +195,9 @@ The operator:
   (`a6g pause`, `a6g resume`, `a6g rotate`);
 - **sets the working agreement** (`a6g agreement`, or the web app): how readily the team asks, which topics are
   always or never asked, and standing instructions in their own words; and reviews what the team decided in their
-  place (its decision log), agreeing with a decision or overturning it;
+  place (its decision log), agreeing with a decision or overturning it. A team whose rules list councillors puts
+  what it would ask to its council first, and asks only what the council doesn't settle; a topic the agreement
+  always asks about is theirs whatever the council finds, unless they leave it to the council;
 - **promotes the team's work to production;** the team never does;
 - **owns the guarantees the guard can't give** (Part IV).
 
