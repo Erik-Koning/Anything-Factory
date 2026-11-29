@@ -3,7 +3,7 @@ import Link from "next/link";
 import { SubmitButton } from "../../components/submit-button.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../components/ui.tsx";
 import { AUTHENTICATOR_GRACE_DAYS, checksIp, keepDaysOf, SESSION_DAYS } from "../../server/access.ts";
-import { hasPassword } from "../../server/account-choices.ts";
+import { hasPassword, ownSessions } from "../../server/account-choices.ts";
 import { ACTION_LABEL, listAudit } from "../../server/audit.ts";
 import { auth } from "../../server/auth.ts";
 import { deviceOf } from "../../server/device.ts";
@@ -29,7 +29,8 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
   const requestHeaders = await authHeaders();
   const [passkeys, sessions, addresses, activity, password] = await Promise.all([
     auth().api.listPasskeys({ headers: requestHeaders }),
-    auth().api.listSessions({ headers: requestHeaders }),
+    // Read on the server, not through Better Auth's listSessions: that one fails once the sign-in is a day old.
+    ownSessions(viewer.userId),
     knownIps(viewer.userId),
     listAudit({ userId: viewer.userId, limit: 15 }),
     // Someone who signed up has a password, and Better Auth asks for it wherever the authenticator changes.
