@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: The team proposes where the product goes next, and the graph shows its queue
+## 0.8.29: The team proposes where the product goes next, and the graph shows its queue
 
 - **Direction proposals.** When a team has capacity, it proposes where the product goes next, as one decision for you:
   a scope increase (more journeys, a new kind of user or channel, the direction as it is) or a direction change (what
