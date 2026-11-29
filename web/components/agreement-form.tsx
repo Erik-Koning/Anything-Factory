@@ -1,6 +1,17 @@
 "use client";
 import { useActionState, useEffect, useRef, useState } from "react";
-import { CONTACT_EVERY, isReserved, LEVEL_MEANS, LEVELS, type Level, NOTES_MAX, type Topic, TOPIC_MEANS, TOPICS } from "../../lib/tasks/agreement.ts";
+import {
+  CONTACT_EVERY,
+  DIRECTION_EVERY,
+  isReserved,
+  LEVEL_MEANS,
+  LEVELS,
+  type Level,
+  NOTES_MAX,
+  type Topic,
+  TOPIC_MEANS,
+  TOPICS,
+} from "../../lib/tasks/agreement.ts";
 import { type AgreementFormState, agreementAction } from "../app/t/[team]/actions.ts";
 import { toast } from "./toaster.tsx";
 
@@ -11,17 +22,20 @@ const named = (topic: Topic): string => `${topic.charAt(0).toUpperCase()}${topic
 // operator, and their standing instructions; a change is said in a toast. `never` are topics this team never
 // asks its operator about whatever the agreement says (the platform and the stack, of one who isn't technical): said,
 // not offered. `council`: the team has one, so a topic left to it is settled there when its seats agree; on a team
-// with none the choice is kept for when it has, and such a topic is always asked meanwhile.
+// with none the choice is kept for when it has, and such a topic is always asked meanwhile. `mode`: the team's, which
+// says what direction proposals do when the agreement doesn't.
 export function AgreementForm({
   team,
   initial,
   never,
   council,
+  mode,
 }: {
   team: string;
   initial: Omit<AgreementFormState, "error">;
   never: Topic[];
   council: boolean;
+  mode: "finish" | "cycles";
 }) {
   // The server action itself, so the form also posts without scripts (React names it in a hidden field).
   const [state, action, pending] = useActionState(agreementAction, { error: null, ...initial });
@@ -78,8 +92,8 @@ export function AgreementForm({
           </div>
         ))}
         <p className="hint">
-          Always yours, whatever this says: privacy and personal data, and the team&apos;s own rules (unlocking a policy, promoting to production, checking
-          less).
+          Always yours, whatever this says: privacy and personal data, the team&apos;s own rules (unlocking a policy, promoting to production, checking
+          less), and where the product goes (a direction proposal is yours to answer).
           {never.includes("technical") ? " Never asked of you: the platform and the stack, since this team's operator isn't technical (team.json)." : ""}
         </p>
       </fieldset>
@@ -128,6 +142,51 @@ export function AgreementForm({
               <span className="hint">A message goes when the planner sends it.</span>
             </span>
           </label>
+        </fieldset>
+        <fieldset className="choices direction">
+          <legend>Where the product goes next</legend>
+          <p className="hint">
+            When the team has capacity it can propose a bigger scope or a new direction, as one decision for you: reasons, opportunities and risks, and
+            keeping on as now beside it. The team never changes the direction itself.
+          </p>
+          {(
+            [
+              [
+                "default",
+                "As the team works",
+                mode === "cycles" ? "It works in cycles, so it proposes when it has capacity." : "It works to a finish line, so only when you ask.",
+              ],
+              [
+                "on",
+                "When it has capacity",
+                "When ideas within the direction run thin, after a day with nothing to build, and every few cycles. At most one a week.",
+              ],
+              ["asked", "Only when I ask", "From the Direction page."],
+              ["off", "Never", "Not even when you ask."],
+            ] as const
+          ).map(([value, words, hint]) => (
+            <label key={value} className="check choice">
+              <input type="radio" name="direction" value={value} defaultChecked={state.direction === value} />
+              <span>
+                <b>{words}</b>
+                <span className="hint">{hint}</span>
+              </span>
+            </label>
+          ))}
+          <div className="every">
+            <label htmlFor="agreement-direction-every">A step back every so many cycles</label>
+            <input
+              id="agreement-direction-every"
+              name="direction-every"
+              type="number"
+              inputMode="numeric"
+              min={DIRECTION_EVERY.min}
+              max={DIRECTION_EVERY.max}
+              step={1}
+              defaultValue={state.directionEvery}
+            />
+            <span className="hint">With &ldquo;When it has capacity&rdquo;: after so many cycles, the latest with a journey done.</span>
+          </div>
         </fieldset>
         <label htmlFor="agreement-notes">
           Standing instructions (optional)

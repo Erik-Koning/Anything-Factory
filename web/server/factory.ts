@@ -2,11 +2,12 @@
 // The app keeps no rules of its own about tasks or requests; it only reads, and writes through these.
 //
 // Only these modules of ../lib/tasks are imported: mongo.ts (storeOver), store.ts (update), model.ts, requests.ts,
-// decide.ts, answer.ts, add.ts, teams.ts, graph.ts, controls.ts, agreement.ts, decisions.ts, spend.ts and start.ts.
+// decide.ts, answer.ts, add.ts, teams.ts, graph.ts, controls.ts, agreement.ts, decisions.ts, spend.ts, start.ts and
+// direction.ts.
 // Never files.ts, ops.ts, machines.ts, migrate.ts or mongoUri.ts, and never openStore (the Keychain, the run folder and
 // child processes are the CLI's).
 import { addTask, type TaskInput } from "../../lib/tasks/add.ts";
-import { agreementChanges, agreementFrom, sameAgreement } from "../../lib/tasks/agreement.ts";
+import { agreementChanges, agreementFrom, directionSetting, sameAgreement } from "../../lib/tasks/agreement.ts";
 import { answer } from "../../lib/tasks/answer.ts";
 import {
   actionControl,
@@ -32,6 +33,7 @@ import type { StartAsk } from "../../lib/tasks/start.ts";
 import { councilTightened, type DecisionRecord, requestReview } from "../../lib/tasks/decisions.ts";
 import type { UsageDay } from "../../lib/tasks/spend.ts";
 import { type Decision, decide } from "../../lib/tasks/decide.ts";
+import { answerDirection, askDirection, type DirectionVerdict } from "../../lib/tasks/direction.ts";
 import { type FeatureRequest, OPERATOR, Refused, type Stakeholder, type Task } from "../../lib/tasks/model.ts";
 import { type MongoClientLike, storeOver } from "../../lib/tasks/mongo.ts";
 import { addRequest, stakeholderFor } from "../../lib/tasks/requests.ts";
@@ -192,6 +194,28 @@ export async function decideAsOperator(team: string, id: string, decision: Decis
 export const answerAsOperator = (team: string, id: string, text: string, recommended = false, seen?: string, read?: Task): Promise<Task> =>
   answer(storeFor(team), id, { who: OPERATOR, text, recommended, seen: recommended ? seen : undefined, read });
 
+// A direction proposal answered as the operator (lib/tasks/direction.ts): accepted (as written, or in their wording),
+// its smaller step, not now (until when) or no, on the draft they read (`seen`, when it was handed in). Being signed
+// in as someone who may decide for the team is enough: no authenticator code.
+export const answerDirectionAsOperator = (
+  team: string,
+  id: string,
+  ask: { verdict: DirectionVerdict; wording: string | null; until: string | null; reason: string; seen: string }
+): Promise<Task> => answerDirection(storeFor(team), id, { who: OPERATOR, ...ask });
+
+// A direction pass asked for from the web app, as the operator: any time, one at a time. The planner starts the
+// innovator on it at its next turn.
+export async function askDirectionFromWeb(team: string, { focus, mode }: { focus: string; mode: "finish" | "cycles" }): Promise<Task> {
+  const store = storeFor(team);
+  const { agreement } = agreementOf(await store.controls.all());
+  return askDirection(store, team, {
+    who: OPERATOR,
+    focus: focus.trim() || null,
+    why: "the operator asked for one on the web app",
+    state: { setting: directionSetting(agreement, mode), mode, min: null, running: null, lastPass: null, budgetBound: false, cycles: [], idleSince: null },
+  });
+}
+
 // A task from the web, through the factory's addTask: an admin's as the operator (a proposal, or approved as it's
 // added), anyone else's by "stakeholder", which goes to triage for the planner. Either way it records who it came from,
 // by their stakeholder id, never their name (Article 8).
@@ -291,13 +315,14 @@ export const reviewFromWeb = (team: string, ask: { id: string; verdict: string; 
 // minute. Resolves to the control and what changed, in words; one that changes nothing is refused.
 export async function agreementFromWeb(
   team: string,
-  ask: { level: unknown; topics: unknown; notes: unknown; contact?: unknown; from: string }
+  ask: { level: unknown; topics: unknown; notes: unknown; contact?: unknown; direction?: unknown; from: string }
 ): Promise<{ control: Control; changes: string[] }> {
   const store = storeFor(team);
-  const made = agreementFrom(ask);
-  if ("problem" in made) throw new Refused(made.problem);
   const controls = await store.controls.all();
   const { agreement: current } = agreementOf(controls);
+  // A form that doesn't say how often the team proposes where the product goes keeps what's in force.
+  const made = agreementFrom({ ...ask, direction: ask.direction === undefined ? current.direction : ask.direction });
+  if ("problem" in made) throw new Refused(made.problem);
   // A topic its council only advises on since the operator overturned one of its decisions there, left to the council
   // again: recorded though nothing in the agreement differs, since the agreement set anew is where it starts afresh.
   const again = councilTightened(await store.decisions.all(), controls)

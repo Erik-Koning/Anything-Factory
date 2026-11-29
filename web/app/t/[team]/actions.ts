@@ -7,6 +7,7 @@ import { after } from "next/server";
 import type { ActionResult } from "../../../components/action-result.ts";
 import { clip, withNotice } from "../../../components/ui.tsx";
 import { agreementFrom, isReserved, TOPICS } from "../../../../lib/tasks/agreement.ts";
+import { DIRECTION_LIMITS, DIRECTION_VERDICTS, type DirectionVerdict, VERDICT_WORDS } from "../../../../lib/tasks/direction.ts";
 import { IDEAS_AREA } from "../../../../lib/tasks/model.ts";
 import {
   can,
@@ -29,6 +30,8 @@ import {
   addTaskFromWeb,
   agreementFromWeb,
   answerAsOperator,
+  answerDirectionAsOperator,
+  askDirectionFromWeb,
   budgetFromWeb,
   decideAsOperator,
   decisionsOf,
@@ -587,6 +590,10 @@ export interface AgreementFormState {
   // digest's window, in hours.
   messages: string;
   every: string;
+  // Direction proposals: "default" (as the team's mode has them), "on", "asked" or "off"; and the cycles between steps
+  // back.
+  direction: string;
+  directionEvery: string;
   // Said once it's changed (components/agreement-form.tsx shows it in a toast).
   ok?: string;
 }
@@ -601,7 +608,9 @@ export async function agreementAction(_previous: AgreementFormState, form: FormD
   const notes = text(form, "notes");
   const messages = text(form, "messages") || "team";
   const every = text(form, "every");
-  const again = (error: string): AgreementFormState => ({ error, level, topics, notes, messages, every });
+  const direction = text(form, "direction") || "default";
+  const directionEvery = text(form, "direction-every") || "3";
+  const again = (error: string): AgreementFormState => ({ error, level, topics, notes, messages, every, direction, directionEvery });
   if (!TEAM_PARAM.test(team)) return again("No such team.");
   let viewer = null;
   let said: string;
@@ -612,12 +621,13 @@ export async function agreementAction(_previous: AgreementFormState, form: FormD
     if (!readsAgreement(doc)) throw new Refused("This team's factory version doesn't read the agreement yet: upgrade it first (a6g upgrade).");
     const often = contactOfForm(messages, every);
     if ("problem" in often) throw new Refused(often.problem);
-    const made = agreementFrom({ level, topics, notes, contact: often.contact });
+    const proposals = direction === "default" ? null : { reviews: direction, every: directionEvery };
+    const made = agreementFrom({ level, topics, notes, contact: often.contact, direction: proposals });
     if ("problem" in made) throw new Refused(made.problem);
     // Whether anything changed is judged where it's recorded (agreementFromWeb): the same agreement is recorded again
     // when it leaves to the council a topic the council only advises on since an overturn.
     const from = (await stakeholderOf(team, viewer, "operator")).id;
-    const { control, changes } = await agreementFromWeb(team, { level, topics, notes, contact: often.contact, from });
+    const { control, changes } = await agreementFromWeb(team, { level, topics, notes, contact: often.contact, direction: proposals, from });
     said = changes.join("; ");
     logged(viewer, { action: "team.agreement", outcome: "ok", team, target: control.id, detail: said });
   } catch (error) {
@@ -627,5 +637,93 @@ export async function agreementAction(_previous: AgreementFormState, form: FormD
   }
   revalidatePath("/", "layout");
   refresh();
-  return { error: null, level, topics, notes, messages, every, ok: `The agreement changed: ${clip(said, 200)}. The team follows it from now on.` };
+  return {
+    error: null,
+    level,
+    topics,
+    notes,
+    messages,
+    every,
+    direction,
+    directionEvery,
+    ok: `The agreement changed: ${clip(said, 200)}. The team follows it from now on.`,
+  };
+}
+
+// The operator answers a direction proposal (lib/tasks/direction.ts): accept it (in its wording or theirs), accept its
+// smaller step, not now (for how many days), or no (and why). Signed in as someone who may decide for the team is
+// enough. The answer is on the draft they read (`seen`): one the team changed since is refused, to be read again.
+export async function directionAnswerAction(form: FormData): Promise<ActionResult> {
+  const team = text(form, "team");
+  const id = text(form, "id");
+  const verdict = text(form, "verdict");
+  if (!TEAM_PARAM.test(team)) return { error: "No such team." };
+  let viewer = null;
+  let result: ActionResult;
+  try {
+    viewer = await allowed("proposals:decide", team);
+    if (!TASK_ID.test(id)) throw new Refused("That isn't a proposal.");
+    if (!(DIRECTION_VERDICTS as readonly string[]).includes(verdict))
+      throw new Refused("Choose your answer: accept it, its smaller step, not now, or no.");
+    const wording = text(form, "wording").trim();
+    const reason = text(form, "reason").trim();
+    if (reason.length > DIRECTION_LIMITS.reason) throw new Refused(`Keep the reason to ${DIRECTION_LIMITS.reason} characters.`);
+    const task = await answerDirectionAsOperator(team, id, {
+      verdict: verdict as DirectionVerdict,
+      wording: verdict === "accept" || verdict === "smaller" ? wording || null : null,
+      until: verdict === "later" ? text(form, "days") || null : null,
+      reason,
+      seen: text(form, "seen"),
+    });
+    const said = VERDICT_WORDS[verdict as DirectionVerdict];
+    result = {
+      ok:
+        task.status === "approved"
+          ? `${said}. It's in force now: the planner hears within a minute, writes it into the direction and files its first journeys.`
+          : `${said}. The team keeps on as it is${verdict === "later" ? ", and proposes nothing like it before then" : ""}.`,
+    };
+    logged(viewer, {
+      action: "direction.answered",
+      outcome: "ok",
+      team,
+      target: `#${id} ${task.title}`,
+      detail: clip(task.notes.at(-1)?.text ?? said, 300),
+    });
+  } catch (error) {
+    result = { error: reasonOf(error) };
+    logged(viewer ?? (await getViewer()), {
+      action: "direction.answered",
+      outcome: "refused",
+      team,
+      target: TASK_ID.test(id) ? `#${id}` : null,
+      detail: `${verdict}: ${result.error}`,
+    });
+  }
+  revalidatePath("/", "layout");
+  refresh();
+  return result;
+}
+
+// The operator asks for a direction pass: the team proposes where the product goes next, one at a time.
+export async function directionAskAction(form: FormData): Promise<ActionResult> {
+  const team = text(form, "team");
+  const focus = text(form, "focus");
+  if (!TEAM_PARAM.test(team)) return { error: "No such team." };
+  let viewer = null;
+  let result: ActionResult;
+  try {
+    viewer = await allowed("proposals:decide", team);
+    if (focus.length > DIRECTION_LIMITS.focus) throw new Refused(`Keep the focus to ${DIRECTION_LIMITS.focus} characters.`);
+    const doc = await teamDoc(team);
+    if (!doc) throw new Refused("No such team.");
+    const task = await askDirectionFromWeb(team, { focus, mode: doc.mode });
+    result = { ok: `Asked for (#${task.id}). The planner starts the innovator on it at its next turn; it's here once it's drafted.` };
+    logged(viewer, { action: "direction.asked", outcome: "ok", team, target: `#${task.id}`, detail: focus.trim() || "no focus" });
+  } catch (error) {
+    result = { error: reasonOf(error) };
+    logged(viewer ?? (await getViewer()), { action: "direction.asked", outcome: "refused", team, target: null, detail: result.error });
+  }
+  revalidatePath("/", "layout");
+  refresh();
+  return result;
 }

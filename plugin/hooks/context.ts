@@ -95,6 +95,14 @@ async function graph(): Promise<string | null> {
         : undefined;
       const business = team.roles["business-lead"] ? { running: counts ? atWork("business-lead") : null } : undefined;
       const council = team.roles["councillor"] ? { running: counts ? atWork("councillor") : null } : undefined;
+      // Where the product goes next: what's due, the proposal under way, and one the operator accepted (in force now).
+      const { directionContext } = await import("../../lib/tasks/direction.ts");
+      const { directionStateOf } = await import("../../lib/direction.ts");
+      const directionState = await directionStateOf(team, run, store, {
+        running: innovator ? (counts ? atWork("innovator") : null) : null,
+        budgetBound: pace?.waiting != null,
+      });
+      const direction = directionContext(all, directionState, { council: Boolean(team.roles["councillor"]) });
       // How readily to ask the operator, as it stands now (the working agreement), and what they overturned.
       const checkIns = agreementContext(await store.controls.all(), await store.decisions.all(), {
         technical: team.operator.technical,
@@ -102,9 +110,12 @@ async function graph(): Promise<string | null> {
       });
       return [
         clip(summary(all, { approval: team.approval.mode, requests: await store.requests.all(), ideas, business, council }), 2500),
+        direction ? clip(direction, 1200) : null,
         paceText,
         clip(checkIns, 2800),
-      ].join("\n");
+      ]
+        .filter(Boolean)
+        .join("\n");
     } finally {
       await store.close();
     }

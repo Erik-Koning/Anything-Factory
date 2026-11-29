@@ -1,6 +1,6 @@
 // A team as the web app sees it, in the shared MongoDB beside its task graph: its settings, which the lead publishes
 // when it registers (the app has no team.json), and its state, which the lead's watchdog refreshes every run.
-import type { Team } from "../config.ts";
+import { DEFAULT_MIN_QUEUE, type Team } from "../config.ts";
 import type { HoldState } from "./controls.ts";
 import type { Spend } from "./spend.ts";
 import type { ApprovalRules } from "./model.ts";
@@ -20,6 +20,9 @@ export interface TeamSettings {
   // The repository it works on, from the remote its checkout pushes to (repoOfRemote): a team published by a factory
   // version from before this has none, nor has one whose checkout has no remote, and the app shows nothing for it.
   repo?: TeamRepo | null;
+  // The ideas the planner keeps queued (team.json roles.innovator.minQueue), on a team with an innovator; null without
+  // one. A team published by a factory version from before this has none, and the graph shows its count alone.
+  minQueue?: number | null;
   publishedAt: string;
 }
 // A repository as the web app shows it: owner/name on GitHub, or a remote's host and path elsewhere; and its page, when
@@ -79,6 +82,7 @@ export const settingsOf = (team: Team, factory: string, remote: string | null = 
   factory,
   operator: team.operator,
   repo: repoOfRemote(remote),
+  minQueue: team.roles["innovator"] ? (team.roles["innovator"].minQueue ?? DEFAULT_MIN_QUEUE) : null,
   publishedAt: new Date().toISOString(),
 });
 

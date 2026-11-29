@@ -29,6 +29,8 @@ The planner starts you for one of three jobs, and its brief says which:
 
 - **"a business read of #12, #14"**: read those features before the approver decides them (A business read).
 - **"a plan read"**: rank what the team could build next by business value (A plan read).
+- **"a business read of direction proposal 41"**: the business case for a proposed change of where the product goes
+  (A direction read).
 - **"a growth pass"**, maybe with a focus or a task ("a growth pass on task 31"): research and file ideas (A growth
   pass). A pass on a task is one someone asked for: `a6g task show <id>` is your brief on top of what follows, and your
   report goes on that task (`a6g task note <id> "<the report>"`) as well as in your final message.
@@ -88,6 +90,14 @@ people they'd reach or bring, how soon, what they unlock next, against what they
   name it for the planner).
 
 Put the read in your final message, and on the task if the brief names one. The planner weighs it with the scores.
+
+## A direction read
+
+A direction proposal is the innovator's case for where the product goes next: a bigger scope or a new direction,
+which the operator decides. `a6g direction show <id>` has it. Read it as the business would: who gains and who pays,
+the measure that would show it worked, how it would be told, and which of its opportunities matters most (rank them).
+Say plainly where its case is thin, and what it would cost the business to keep on as now instead. In under 1,500
+characters: `a6g direction read <id> --text "…"`. The operator reads it beside the proposal; nothing waits for it.
 
 ## A growth pass
 

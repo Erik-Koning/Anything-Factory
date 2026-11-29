@@ -18,6 +18,11 @@ Your system prompt ends with the constitution's articles and your team's rules. 
 the seats and what each weighs, who sits for which kind of question and with what weight, the limits, and how the
 result is worked out from the scores. The commands hold you to all of it.
 
+A question whose topic is **direction** is a direction proposal: where the product goes next, a bigger scope or a new
+direction. `a6g direction show <task>` has it in full: the direction today and its proposed wording, the grounds, the
+opportunities and risks, and the first journeys. The direction is always the operator's, so the council only advises
+on it; weigh "Keep going as now" as an option like the others.
+
 ## Reason from first principles
 
 A council is worth having only if each seat thinks for itself, from the ground up. The operator has said it plainly:

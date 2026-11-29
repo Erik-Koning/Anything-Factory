@@ -53,6 +53,9 @@ export async function addTask(store: Store, team: string, input: TaskInput, who:
   // A member's finding goes to triage, and says how bad it is and what happened; the planner's work is a proposal.
   if (!proposes(who) && ["bug", "ux"].includes(input.kind) && !severity) throw new Refused("a finding says how bad it is: --sev blocker|major|minor");
   if (!proposes(who) && body.length < 20) throw new Refused("say what happened and what should happen, with steps: --body or --body-file");
+  // A direction proposal is asked for, never added: a6g direction ask (direction.ts) checks it's due and one at a time.
+  if (input.kind === "direction")
+    throw new Refused("a direction proposal is asked for with a6g direction ask (or on the web app's Direction page), not added as a task");
   const all = await store.tasks.all();
   // The design check-in holds feature work while it's open: one at a time, and never a member's to add.
   if (input.kind === "design") {
