@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: A council weighs every question before it reaches you, and Waiting on you leads with the decision
+## 0.8.27: A council weighs every question before it reaches you, and the task graph shows who gave the work and what the team decided
 
 - **A council.** A team whose rules list `councillor` puts every question the working agreement would ask to a
   council first: three members, or five when a wrong call would be costly, each from one seat (the people who use the
