@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.26: Fable's limit moves its roles to Opus on the first request turned away, and the scaffolder builds on Opus
+
+- **The first request Claude turns away at Fable's limit moves the roles on Fable to Opus.** The factory learnt that a
+  subscription had used up Fable's own limit only from a `/usage` report, read every five to fifteen minutes, and a
+  report can lag the limit itself: one team's planner had its turns turned away for half an hour before it moved.
+  Claude Code writes its own line for a request it turned away ("You've hit your Fable limit · resets 11am", with the
+  reset as a time), and the watchdog reads every transcript on each run already, for what was spent. It now notes
+  such a line at once, for the subscription it ran on, until the reset Claude gave (an hour, when it gave none), and
+  in the same run the roles on Fable move to Opus: a planner whose turn was turned away is retired and the next starts
+  on Opus, and members start on Opus. A later `/usage` report that doesn't name the limit yet doesn't put them back.
+  Every team's transcripts are read so, whether or not it keeps a task graph. A request turned away at the limit
+  across all models is said in the watchdog's log; no model on that subscription is left to fall back to.
+- **Fable decides what gets built; Opus builds it.** Left out of team.json, the planner, the innovator and the business
+  lead run on Fable, and every role that builds or checks on Opus: the scaffolder joins the builders, testers,
+  reviewers and the approver there. A team that wants its scaffolder on Fable says so (`roles.scaffolder.model`).
+
 ## 0.8.25: A page left open follows the team at work
 
 - **An open tab stops showing a team at work once it stops.** A page showing a team at work (the Teams list, and every
