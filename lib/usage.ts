@@ -11,6 +11,7 @@ import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, stat
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { roleOfAgent } from "./config.ts";
+import { familyOf } from "./models.ts";
 import { type CostParts, costParts, modelKey, type Tokens } from "./prices.ts";
 import { ticketOf } from "./tasks/model.ts";
 import { dayOf, round, type UsageDay, type UsageRow } from "./tasks/spend.ts";
@@ -34,9 +35,16 @@ interface Line {
   timestamp?: string;
   gitBranch?: string;
   cwd?: string;
+  // Claude Code's own line when a request was turned away at a usage limit: error "rate_limit", apiError
+  // "usage_limit_reached", the limit's reset in epoch seconds, and words that name the model's own limit when it's
+  // one ("You've hit your Fable limit · resets 11am").
+  error?: string;
+  apiError?: string;
+  quotaLimits?: { status?: string; resetsAt?: number };
   message?: {
     id?: string;
     model?: string;
+    content?: unknown;
     usage?: {
       input_tokens?: number;
       output_tokens?: number;
@@ -84,9 +92,48 @@ export interface Request {
   session: string;
 }
 
+// A request Claude turned away at a usage limit, as its transcript says: when, the family whose own limit it was
+// ("fable" for "your Fable limit"; null for the limit across all models), and when that resets (null when it doesn't
+// say).
+export interface LimitHit {
+  at: Date;
+  family: string | null;
+  resetsAt: Date | null;
+  session: string;
+}
+
+// The words of a line Claude Code made up, and the family they name: "You've hit your Fable limit" names fable;
+// "You've hit your limit" none.
+const said = (content: unknown): string =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content
+          .map((part) =>
+            part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : ""
+          )
+          .join(" ")
+      : "";
+export function limitHitOf(line: Line, session: string): LimitHit | null {
+  if (line.type !== "assistant" || (line.error !== "rate_limit" && line.apiError !== "usage_limit_reached")) return null;
+  const at = new Date(line.timestamp ?? "");
+  if (Number.isNaN(at.getTime())) return null;
+  const words = said(line.message?.content);
+  const named = /hit your (\w+) limit/i.exec(words)?.[1] ?? null;
+  const family = named ? familyOf(named) : null;
+  const reset = line.quotaLimits?.resetsAt;
+  return { at, family, resetsAt: typeof reset === "number" && reset > 0 ? new Date(reset * 1000) : null, session };
+}
+
 // Reads what each transcript in `dirs` added since `cursors` were last moved on (they are, in place), and hands each new
-// request to `visit` once. Resolves to whether any came.
-export function readRequests(dirs: string[], cursors: Record<string, Cursor>, visit: (request: Request) => void): boolean {
+// request to `visit` once. Resolves to whether any came. `limited`: hears each request Claude turned away at a usage
+// limit, once, as it's read.
+export function readRequests(
+  dirs: string[],
+  cursors: Record<string, Cursor>,
+  visit: (request: Request) => void,
+  limited?: (hit: LimitHit) => void
+): boolean {
   let any = false;
   for (const dir of dirs) {
     let names: string[];
@@ -120,8 +167,13 @@ export function readRequests(dirs: string[], cursors: Record<string, Cursor>, vi
         if (line.type !== "assistant" || !message?.id || seen.has(message.id)) continue;
         seen.add(message.id);
         cursor.seen = [...cursor.seen, message.id].slice(-50);
-        // A line Claude Code made up itself.
-        if (!message.model || message.model.startsWith("<")) continue;
+        // A line Claude Code made up itself: no request to count, but one turned away at a limit is worth knowing at
+        // once (lib/subscriptions.ts noteLimitHits).
+        if (!message.model || message.model.startsWith("<")) {
+          const hit = limited ? limitHitOf(line, session) : null;
+          if (hit) limited?.(hit);
+          continue;
+        }
         const at = new Date(line.timestamp ?? "");
         if (Number.isNaN(at.getTime())) continue;
         const usage = message.usage ?? {};
@@ -167,6 +219,9 @@ export function collectUsage(opts: {
   home?: string;
   worktrees?: string;
   now?: Date;
+  // Hears each request Claude turned away at a usage limit, with the subscription whose transcripts said so: any
+  // session's, this team's or not, since a limit is the subscription's.
+  limited?: (account: string | undefined, hit: LimitHit) => void;
 }): UsageDay[] {
   const state = readJson<State>(stateFile(opts.run), { cursors: {}, days: {} });
   const ours = (cwd: string | null): boolean =>
@@ -174,38 +229,43 @@ export function collectUsage(opts: {
   const changed = new Set<string>();
   const groups: [string | undefined, string[]][] = Array.isArray(opts.dirs) ? [[undefined, opts.dirs]] : Object.entries(opts.dirs);
   for (const [account, dirs] of groups)
-    readRequests(dirs, state.cursors, (request) => {
-      const { role } = request;
-      if (!role || !ours(request.cwd)) return;
-      const day = dayOf(request.at);
-      const task = request.branch ? (ticketOf(request.branch, request.branch.split("/")[0] ?? "") ?? null) : null;
-      const rows = (state.days[day] ??= []);
-      let row = rows.find((r) => r.role === role && r.model === request.model && r.task === task && r.account === account);
-      if (!row) {
-        row = {
-          role,
-          model: request.model,
-          task,
-          ...(account ? { account } : {}),
-          requests: 0,
-          input: 0,
-          output: 0,
-          cacheRead: 0,
-          cacheWrite: 0,
-          cost: 0,
-          unpriced: 0,
-        };
-        rows.push(row);
-      }
-      row.requests += 1;
-      row.input += request.tokens.input;
-      row.output += request.tokens.output;
-      row.cacheRead += request.tokens.cacheRead;
-      row.cacheWrite += request.tokens.cacheWrite5m + request.tokens.cacheWrite1h;
-      if (request.cost !== null) row.cost = round(row.cost + request.cost);
-      else row.unpriced += 1;
-      changed.add(day);
-    });
+    readRequests(
+      dirs,
+      state.cursors,
+      (request) => {
+        const { role } = request;
+        if (!role || !ours(request.cwd)) return;
+        const day = dayOf(request.at);
+        const task = request.branch ? (ticketOf(request.branch, request.branch.split("/")[0] ?? "") ?? null) : null;
+        const rows = (state.days[day] ??= []);
+        let row = rows.find((r) => r.role === role && r.model === request.model && r.task === task && r.account === account);
+        if (!row) {
+          row = {
+            role,
+            model: request.model,
+            task,
+            ...(account ? { account } : {}),
+            requests: 0,
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            cost: 0,
+            unpriced: 0,
+          };
+          rows.push(row);
+        }
+        row.requests += 1;
+        row.input += request.tokens.input;
+        row.output += request.tokens.output;
+        row.cacheRead += request.tokens.cacheRead;
+        row.cacheWrite += request.tokens.cacheWrite5m + request.tokens.cacheWrite1h;
+        if (request.cost !== null) row.cost = round(row.cost + request.cost);
+        else row.unpriced += 1;
+        changed.add(day);
+      },
+      opts.limited ? (hit) => opts.limited?.(account, hit) : undefined
+    );
   if (changed.size || !existsSync(stateFile(opts.run))) writeFileAtomic(stateFile(opts.run), `${JSON.stringify(state)}\n`);
   const updatedAt = (opts.now ?? new Date()).toISOString();
   return [...changed].sort().map((day) => ({ team: opts.team, day, machine: opts.machine, rows: state.days[day] ?? [], updatedAt }));
