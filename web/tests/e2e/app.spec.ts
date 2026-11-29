@@ -2610,3 +2610,73 @@ test("a notice is shown only as the app wrote it", async () => {
   await expect(admin.page.getByText("evil.example")).toHaveCount(0);
   await expect(admin.page.getByRole("heading", { level: 1 })).toBeVisible();
 });
+
+test("a team at work shows it: an orange matrix of lamps for each kind of work, still when less motion is asked, gone when it stops", async () => {
+  const { page } = admin;
+  const { graph } = await databases();
+  const teams = graph.collection<{ _id: string; status?: Record<string, unknown> }>("teams");
+  const was = { shop: (await teams.findOne({ _id: "shop" }))?.status, blog: (await teams.findOne({ _id: "blog" }))?.status };
+  const report = (team: string, status: Record<string, unknown>) =>
+    teams.updateOne({ _id: team }, { $set: { status: { state: "active", planner: null, members: {}, at: new Date().toISOString(), ...status } } });
+  await report("shop", { planner: "running", members: { builder: 2, reviewer: 1 } });
+  await report("blog", { state: "idle" });
+  try {
+    // The Teams list: the picture beside the state, the words for a screen reader and on hover.
+    await page.goto("/");
+    const shopRow = page.locator("details#shop > summary .working");
+    await expect(shopRow).toHaveAttribute("title", "2 builders, 1 reviewer and the planner at work");
+    await expect(shopRow.locator("svg.px.px-build")).toHaveAttribute("aria-hidden", "true");
+    await expect(page.locator("details#blog > summary .working")).toHaveCount(0);
+
+    // The team's own pages: Building beside its name; At work and the planner, each with its picture.
+    await page.goto("/t/shop");
+    const head = page.locator(".team-head .working");
+    await expect(head).toContainText("Building");
+    await expect(head.locator(".sr")).toHaveText(": 2 builders, 1 reviewer and the planner at work");
+    const status = page.getByRole("region", { name: "Status" });
+    await expect(status.locator(".at-work .at-work-item")).toHaveText(["2 builders", "1 reviewer"]);
+    await expect(status.locator(".at-work .at-work-item svg")).toHaveClass([/px-build/, /px-scan/]);
+    await expect(status.locator("dd").first()).toContainText("running");
+    await expect(status.locator("dd").first().locator("svg.px-spark")).toHaveCount(1);
+    // 49 rounded lamps under every picture, and eight frames played by one rule, in Claude's clay orange.
+    const picture = head.locator("svg.px");
+    await expect(picture.locator(".off rect")).toHaveCount(49);
+    await expect(picture.locator(".off rect").first()).toHaveAttribute("rx", "0.24");
+    await expect(picture.locator("g.f")).toHaveCount(8);
+    expect(
+      await picture
+        .locator("g.f")
+        .first()
+        .evaluate((g) => getComputedStyle(g).animationName)
+    ).toBe("px-frame");
+    expect(await picture.evaluate((svg) => getComputedStyle(svg).color)).toBe("rgb(201, 100, 66)");
+    // Asked for less motion, it stands still on its resting frame. The page is loaded with the setting on, as a reader
+    // has it: switched on an open page, every property takes the app's 0.01 ms transition first.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/t/shop");
+    expect(await picture.locator("g.f").evaluateAll((gs) => gs.map((g) => `${getComputedStyle(g).animationName} ${getComputedStyle(g).opacity}`))).toEqual(
+      ["none 0", "none 0", "none 0", "none 0", "none 0", "none 0", "none 0", "none 1"]
+    );
+    // At night, the lighter clay.
+    await page.emulateMedia({ reducedMotion: "no-preference", colorScheme: "dark" });
+    await page.goto("/t/shop");
+    expect(await picture.evaluate((svg) => getComputedStyle(svg).color)).toBe("rgb(217, 119, 87)");
+    await page.emulateMedia({ colorScheme: "light" });
+
+    // Only what a Mac reported: a team paused, or none has heard from for a quarter of an hour, isn't shown at work.
+    await report("shop", { state: "paused", members: { builder: 1 } });
+    await page.goto("/t/shop");
+    await expect(page.locator(".team-head .working")).toHaveCount(0);
+    await report("shop", { planner: "running", members: { builder: 1 }, at: new Date(Date.now() - 20 * 60_000).toISOString() });
+    await page.goto("/t/shop");
+    await expect(page.locator(".team-head .working")).toHaveCount(0);
+    // The planner alone is thinking: the asterisk.
+    await report("shop", { planner: "running" });
+    await page.goto("/t/shop");
+    await expect(page.locator(".team-head .working")).toContainText("Thinking");
+    await expect(page.locator(".team-head .working svg.px-spark")).toHaveCount(1);
+  } finally {
+    await teams.updateOne({ _id: "shop" }, { $set: { status: was.shop } });
+    await teams.updateOne({ _id: "blog" }, { $set: { status: was.blog } });
+  }
+});
