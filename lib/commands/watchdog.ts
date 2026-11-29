@@ -60,6 +60,7 @@ import {
   loginDirs,
   modelNotices,
   nearLimit,
+  noteLimitHits,
   observeSubscriptions,
   subscriptionLimits,
   subscriptionsReport,
@@ -658,7 +659,7 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
   // The operator's new pauses, resumes and budgets first (lib/holds.ts), so the rest of the run sees them.
   await applyTeamControls(entry, log, (text) => oncePer("controls-unread", 60) && log(text));
   // What the team used since the last run, from this machine's transcripts, and what it has spent.
-  const spend = await trackUsage(entry, (text) => oncePer("usage-untracked", 60) && log(text));
+  const spend = await trackUsage(entry, (text) => oncePer("usage-untracked", 60) && log(text), log);
   // The budget, against it (lib/budget.ts): a warning, a pause, or a new day's resume, applied at once.
   if (spend) await enforceBudget(entry, spend, log, alert);
   // Each role on an open subscription (lib/steer.ts): members move at once, the planner once it's free, and a role
@@ -1122,10 +1123,13 @@ async function applyControlsOnce(): Promise<void> {
 // What the team used since the last run (lib/usage.ts): this machine's new transcript lines, counted and published to
 // the store; then, on the lead, what every machine has spent, kept in the run folder (spend.json) for the state report
 // and the budget. Resolves to that, or null on a worker or when the store can't be read.
-async function trackUsage(entry: RegistryEntry, problem: (text: string) => void): Promise<Spend | null> {
-  if (!entry.tasks) return null;
+async function trackUsage(entry: RegistryEntry, problem: (text: string) => void, log: (text: string) => void = () => {}): Promise<Spend | null> {
   try {
     const worktrees = t3.worktreesDir(entry.home);
+    // Requests Claude turned away at a model's own limit, as the transcripts say: noted at once, so the roles on that
+    // model move to its fallback in this run's steering (lib/steer.ts), not after the next /usage report.
+    const hits: Parameters<typeof noteLimitHits>[0] = [];
+    const across = new Map<string, Date | null>();
     // Every subscription's transcripts, each request counted for the one it ran on (lib/subscriptions.ts).
     const days = collectUsage({
       run: entry.run,
@@ -1134,7 +1138,19 @@ async function trackUsage(entry: RegistryEntry, problem: (text: string) => void)
       dirs: transcriptDirsByAccount(entry.home, worktrees, loginDirs()),
       home: entry.home,
       worktrees,
+      limited: (account, hit) => {
+        if (!account) return;
+        if (hit.family) hits.push({ account, family: hit.family, resetsAt: hit.resetsAt, at: hit.at });
+        else across.set(account, hit.resetsAt);
+      },
     });
+    for (const line of noteLimitHits(hits)) log(line);
+    for (const [account, resetsAt] of across)
+      log(
+        `Claude turned a request away at ${account}'s limit across all models${resetsAt ? ` (it resets ${resetsAt.toISOString()})` : ""}: no model on it is left to fall back to`
+      );
+    // What it spent is kept in the task graph's store: a team without one only had its limits read.
+    if (!entry.tasks) return null;
     const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
     try {
       if (days.length) await store.usage.publish(days);
@@ -1493,11 +1509,14 @@ export async function watchdog(argv: string[]): Promise<number> {
       console.info("a6g: watchdog removed");
       return 0;
     case "run":
-      // launchd runs this every minute: the full run every five, and only the operator's controls in between. Run from a
-      // terminal, it's always the full run.
-      if (!argv[1] && process.env["A6G_LAUNCHD"] === "1" && minutesSince(FULL_RUN) < FULL_EVERY_MIN) {
+      // launchd runs this every minute: the operator's controls and answers every time, and the full run every five. The
+      // controls and answers go first on a full run too: launchd starts no run while one is still going, so when full
+      // runs are slow (a database that carries little, a health check that waits) each one follows the last with no
+      // minute between, and an answer would wait for its turn late in one. Run from a terminal, it's always the full
+      // run.
+      if (!argv[1] && process.env["A6G_LAUNCHD"] === "1") {
         await applyControlsOnce();
-        return 0;
+        if (minutesSince(FULL_RUN) < FULL_EVERY_MIN) return 0;
       }
       if (!argv[1]) writeFileSync(FULL_RUN, "");
       await watchOnce(argv[1]);

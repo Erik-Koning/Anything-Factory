@@ -391,8 +391,8 @@ claude --agent a6g:<role>                                 the role's prompt, fro
        --setting-sources project [--strict-mcp-config]    none of your personal skills, plugins or connectors
 ```
 
-Each role runs on its own model: Fable for the planner, the innovator and the scaffolder, who decide what gets built
-and on what, and Opus for the roles that build it and check it. `model` and `roles.<role>.model` in `team.json`
+Each role runs on its own model: Fable for the planner, the innovator and the business lead, who decide what gets
+built, and Opus for the roles that build it and check it, the scaffolder's foundation among them. `model` and `roles.<role>.model` in `team.json`
 change that ([docs/team.md](docs/team.md#models)); the planner passes each member's to T3 Code, and the guard refuses
 a member started on any other. The short names (`fable`, `opus`, …) are this version's newest of each family; when your
 subscriptions use a newer one, or a team still runs an older one, the watchdog tells you once and `a6g doctor` keeps
@@ -552,7 +552,11 @@ journey, columns by dependency) to open with `npx @mosphere/better-diagrams`.
 - **Answers.** What waits on you (every `question`, and blocks raised to you) you answer on the web app's Waiting on
   you page, with the options the question offers, or with `a6g task answer <id> "…"`: a note by the operator marked
   as the answer (`lib/tasks/answer.ts`), which the watchdog passes to the planner within a minute. The planner records it in
-  `decisions.md` and moves the task on. People choose there what they're emailed about, at once or in a daily digest.
+  `decisions.md` and moves the task on. A question's options say what they do to the task (`--builds <letter>`: build
+  it as it's written; `--drops <letter>`: don't build it; the team is asked for them whenever a question has
+  options, and `a6g task show` says them beside each option). An answer that takes the building option approves the
+  task there and then, as your approval, so a builder can start without anyone's turn between; one that takes the
+  dropping option rejects it. People choose there what they're emailed about, at once or in a daily digest.
 - **Feature requests.** `a6g request add` takes a stakeholder's request; `a6g serve` gives each a form. Agents see a
   stakeholder's id and role, never a name or address. The planner researches each request and promotes it into tasks
   (`a6g task add --request`) or rejects it with a reason.

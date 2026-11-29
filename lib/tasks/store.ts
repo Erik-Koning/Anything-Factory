@@ -65,7 +65,8 @@ export async function openStore(team: Pick<Team, "name" | "tasks">, run: string)
   if (team.tasks.store === "mongo") {
     const { mongoStore } = await import("./mongo.ts");
     const { readUri } = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "./mongoUri.ts");
-    return mongoStore(team, readUri());
+    const { keptTasks } = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "./kept.ts");
+    return mongoStore(team, readUri(), keptTasks(run));
   }
   // A file store whose graph was moved to Mongo is never written again: team.json says where it lives now.
   const { movedTo } = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "./migrate.ts");

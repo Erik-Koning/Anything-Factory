@@ -68,6 +68,81 @@
 - A team gets its council with `"councillor": {}` in team.json's `roles`, then `a6g upgrade <team>` and
   `a6g rotate <team>`. Questions already waiting are put to it by the planner. Without the role nothing changes.
 
+## 0.8.26: Fable's limit moves its roles to Opus on the first request turned away, and the scaffolder builds on Opus
+
+- **The first request Claude turns away at Fable's limit moves the roles on Fable to Opus.** The factory learnt that a
+  subscription had used up Fable's own limit only from a `/usage` report, read every five to fifteen minutes, and a
+  report can lag the limit itself: one team's planner had its turns turned away for half an hour before it moved.
+  Claude Code writes its own line for a request it turned away ("You've hit your Fable limit · resets 11am", with the
+  reset as a time), and the watchdog reads every transcript on each run already, for what was spent. It now notes
+  such a line at once, for the subscription it ran on, until the reset Claude gave (an hour, when it gave none), and
+  in the same run the roles on Fable move to Opus: a planner whose turn was turned away is retired and the next starts
+  on Opus, and members start on Opus. A later `/usage` report that doesn't name the limit yet doesn't put them back.
+  Every team's transcripts are read so, whether or not it keeps a task graph. A request turned away at the limit
+  across all models is said in the watchdog's log; no model on that subscription is left to fall back to.
+- **Fable decides what gets built; Opus builds it.** Left out of team.json, the planner, the innovator and the business
+  lead run on Fable, and every role that builds or checks on Opus: the scaffolder joins the builders, testers,
+  reviewers and the approver there. A team that wants its scaffolder on Fable says so (`roles.scaffolder.model`).
+
+## 0.8.25: A page left open follows the team at work
+
+- **An open tab stops showing a team at work once it stops.** A page showing a team at work (the Teams list, and every
+  page of that team) reads itself again each minute while it's in view, and at once when it's brought back, so the
+  picture follows the team's Mac's reports instead of playing until someone reloads. It goes on doing so for twelve
+  hours after the page was opened.
+- **What it doesn't count:** members on a worker Mac aren't in the lead's report, so a team that builds on several
+  Macs shows only the lead's at work.
+
+## 0.8.24: A team at work shows it, in the web app
+
+- **An orange matrix of lamps while a team works.** Beside a team's name on the Teams list and on its own pages, a
+  small 7 by 7 picture of rounded lamps in Claude's clay orange plays while the team's Mac reports the planner in a
+  turn or a member running, with a word for the work that leads: Building (blocks dropping onto a stack), Testing (a
+  tick drawn cell by cell), Reviewing (a bar passing down a page), Exploring (a light going round) or Thinking (the
+  planner alone: Claude's asterisk pulsing). The Status panel shows each kind of member at work with its own picture,
+  and the planner with the asterisk while it's in a turn. Who is at work is said for a screen reader and on hover.
+- **Only what a Mac reported.** A team paused, one whose report says nobody is at work, or one no Mac has reported for
+  a quarter of an hour shows nothing, whatever it was doing last.
+- **Played by CSS alone.** The pictures are drawn on the server and played by one keyframe rule: no script, nothing
+  to load. Asked for less motion, each stands still on a frame that reads alone. The lamps are at least 3:1 and the
+  word 4.5:1 on every surface, in both themes.
+
+## 0.8.23: The operator's answer moves the task, and a large task graph is read in seconds
+
+Found on a team whose operator waited two hours and twenty minutes from an answer to its merge: nine minutes for the
+answer to reach the planner, an hour for the planner to act on it, and one question that came back three times.
+
+- **A whole read of a team's tasks in Mongo brings only what changed.** Every `a6g task` command and every watchdog
+  run read the whole graph. A hosted database can carry very little: one team's 1,037 tasks (5.6 MB) took 62 seconds
+  a read, whatever the compression, so a watchdog run that reads it six times took five to eight minutes and every
+  member's command waited a minute. Each machine now keeps the tasks it last read in the team's run folder
+  (`kept/tasks/`), asks the database for each task's version and when it changed, and brings only the tasks it
+  doesn't hold as they are now. The same read took 3 seconds, and gave the same tasks. The database stays the only
+  truth: a kept task is one the database gave, used only at the version it just named, and every write goes to the
+  database alone. `A6G_KEPT=0` reads the graph whole every time, as before. The web app already kept its own.
+- **An answer that takes the option marked as building the task approves it there and then.** A question's options
+  can say what they do to the task: `--builds <letter>` names the one that means "build this task as it is written
+  now", `--drops <letter>` the one that means it won't be built (`a6g task status <id> question`, `a6g task ask`,
+  `a6g task escalate`). When the operator's answer takes the building option (the recommendation as it stands, the
+  option's letter, or a choice in the web app), the task is approved in the same write, as the operator's approval,
+  and a builder can claim it without waiting for the planner's turn; taking the dropping option rejects it. Any other
+  answer, and any answer in the operator's own words, goes to the planner as before. `a6g task show` says beside each
+  option what an answer that takes it does, and `a6g task answer` says what it did. The planner is told of the move
+  as the operator's decision, and still records the answer in `.a6g/decisions.md`.
+- **The team says what its options do.** A question raised with options is refused until it says which one builds
+  the task, or `--builds none`. A proposal the approval rules keep from the approver (over the size, screened risky,
+  a stakeholder's words where the operator approves those) goes up as a choice of two or more options with the one
+  that approves it marked, as in `--options "Build it as proposed | Not now" --builds a --drops b`. Before, the
+  operator's yes to such a proposal sent it back to an approver who could only escalate it again: the answer was no
+  approval, and nothing short of `a6g task approve` ended the round.
+- **The operator's controls and answers go first on every watchdog run.** launchd starts no run while one is still
+  going, so when full runs took longer than the five minutes between them, each followed the last and the pass that
+  carries a pause, a resume or an answer "within a minute" never ran. It now runs at the start of every run, the
+  full ones too.
+- **An answer given in a web app from before this version is moved by the watchdog.** The web app that's deployed
+  answers as it did, leaving the task where it was; the lead's watchdog moves it, by the same rules, before it tells
+  the planner. The web app moves it itself from its next deploy.
+
 ## 0.8.22: A planner with room to work, one that stalled is woken, and a retired one stays retired
 
 - **The planner's context window fits what it carries.** Every turn starts with the team's rules, its decisions and

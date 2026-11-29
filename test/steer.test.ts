@@ -819,7 +819,8 @@ describe("the watchdog, status and the guard while a subscription has used up Fa
   test("Fable roles start on Opus, a Fable planner restarts on Opus once it's free, and both go back once it resets", async () => {
     const { fakeWorld } = await import("./fake-t3.ts");
     const { baseTeam } = await import("./helpers.ts");
-    const w = await fakeWorld(baseTeam({ roles: { planner: {}, builder: { limit: 2 }, scaffolder: {} } }));
+    // A scaffolder team.json puts on Fable: a member role on Fable, beside the planner.
+    const w = await fakeWorld(baseTeam({ roles: { planner: {}, builder: { limit: 2 }, scaffolder: { model: "fable" } } }));
     try {
       const file = join(w.a6gHome, "teams", "fixture.json");
       write(join(w.a6gHome, "teams"), {
@@ -967,7 +968,8 @@ describe("a member on a model this Mac's Claude Code is too old for", () => {
       const { fakeWorld } = await import("./fake-t3.ts");
       const { baseTeam } = await import("./helpers.ts");
       const roles = ["planner", "builder", "scaffolder"];
-      const w = await fakeWorld(baseTeam({ roles: { planner: {}, builder: { limit: 2 }, scaffolder: {} } }));
+      // A scaffolder team.json puts on Fable: a member role on Fable, beside the planner.
+      const w = await fakeWorld(baseTeam({ roles: { planner: {}, builder: { limit: 2 }, scaffolder: { model: "fable" } } }));
       try {
         const file = join(w.a6gHome, "teams", "fixture.json");
         write(join(w.a6gHome, "teams"), {

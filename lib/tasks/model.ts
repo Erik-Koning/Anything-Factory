@@ -94,6 +94,12 @@ export interface Ask {
   // they ask for it. Asks raised before 0.8.9 have neither.
   headline?: string;
   options?: string[];
+  // What an option does to the task itself, by its letter, where the asker knows: `builds` approves it as it's
+  // written, `drops` rejects it. The operator's answer that takes one of them moves the task at once (answer.ts), so
+  // approved work starts without waiting for the planner's turn, and their yes to work only they may approve is
+  // their approval. With neither, the planner reads the answer and moves the task on.
+  builds?: string;
+  drops?: string;
   topic?: Topic;
   stakes?: Grade;
   confidence?: Grade;
@@ -751,8 +757,10 @@ export function headlineRefusal(headline: string, rest: string): string | null {
 // What a question must carry: why it's the operator's and the team's recommendation. The operator raising one to
 // themselves gives the reason only. One the team raises leads with the decision in a line, its options as outcomes and
 // a recommendation as short, so the operator decides from those and opens the reasoning only when they want it.
-export function askRefusal(ask: Pick<Ask, "reason" | "recommendation" | "headline" | "options"> | null, actor: Actor): string | null {
+export function askRefusal(ask: Pick<Ask, "reason" | "recommendation" | "headline" | "options" | "builds" | "drops"> | null, actor: Actor): string | null {
   if (!ask?.reason.trim()) return "say why it's the operator's to decide: --reason \"…\"";
+  const marked = marksRefusal(ask);
+  if (marked) return marked;
   if (actor === OPERATOR) return null;
   const recommendation = ask.recommendation.trim();
   if (!recommendation) return 'give the team\'s recommendation: --recommend "…" (what you would do, and why; name the option when there are some)';
@@ -774,6 +782,28 @@ export function askRefusal(ask: Pick<Ask, "reason" | "recommendation" | "headlin
     return `start the recommendation with the option it picks, (a) to (${String.fromCharCode(96 + options.length)}): --recommend "(a) <the one reason, in a line>"`;
   return null;
 }
+
+// What --builds and --drops may name: one of the ask's options each, by its letter, and not the same one.
+function marksRefusal(ask: Pick<Ask, "options" | "builds" | "drops">): string | null {
+  const options = ask.options ?? [];
+  const last = String.fromCharCode(96 + Math.max(options.length, 1));
+  for (const [flag, key] of [
+    ["--builds", ask.builds],
+    ["--drops", ask.drops],
+  ] as const) {
+    if (key === undefined) continue;
+    if (!options.length) return `${flag} names one of the options: give them first (--options "<one outcome> | <another>")`;
+    if (!/^[a-e]$/.test(key) || key.charCodeAt(0) - 97 >= options.length) return `${flag} takes one option's letter, a to ${last}`;
+  }
+  return ask.builds !== undefined && ask.builds === ask.drops
+    ? "one option can't both build the task and drop it: --builds and --drops name different ones"
+    : null;
+}
+
+// The team says what its options do to the task, so the operator's answer can move it without another turn of anyone's:
+// a question with options names the one that builds the task as it's written, or says none does.
+export const BUILDS_NEEDED =
+  "say which option builds this task as it is written now: --builds <its letter> (the operator choosing it approves the task at once, and it counts as their approval where only they may approve), or --builds none when no option does. --drops <its letter> marks the one that means it won't be built";
 
 // What a move into blocked must say: what it waits on (other tasks), or why it's blocked.
 export function blockRefusal({ reason, waitsOn }: { reason: string; waitsOn: string[] }): string | null {
