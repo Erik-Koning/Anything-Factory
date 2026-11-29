@@ -1040,7 +1040,12 @@ describe("a6g council", () => {
     assert.equal((await store().decisions.all()).length, 0, "nothing was decided for the operator");
     // Asked as the council weighed it: not set again by hand, and no third council.
     assert.match(
-      (await a6g(["task", "ask", "1", "--headline", "Other?", "--recommend", "(b) x", "--reason", "y", "--options", "One | Two"], as("planner"))).out,
+      (
+        await a6g(
+          ["task", "ask", "1", "--headline", "Other?", "--recommend", "(b) x", "--reason", "y", "--options", "One | Two", "--builds", "none"],
+          as("planner")
+        )
+      ).out,
       /#1 is asked as council c1 weighed it: its options and its recommendation are the council's/
     );
     assert.equal(unweighed([asked]).length, 0);
@@ -1177,6 +1182,8 @@ describe("a6g council", () => {
         "Reward customers who come back?",
         "--options",
         "Yes, points per order | Not until checkout is done",
+        "--builds",
+        "none",
         "--recommend",
         "(b) checkout comes first",
         "--reason",
@@ -1467,6 +1474,8 @@ const ESCALATE = (id: string): string[] => [
   "Reward customers who come back?",
   "--options",
   "Yes, points per order | Not until checkout is done",
+  "--builds",
+  "none",
   "--recommend",
   "(b) checkout comes first",
   "--reason",
@@ -1566,6 +1575,8 @@ describe("a council never acts over the operator", () => {
         "Reward customers who come back?",
         "--options",
         "Yes, points per order | Not until checkout is done",
+        "--builds",
+        "none",
         "--recommend",
         "(b) checkout comes first",
         "--reason",
