@@ -594,6 +594,11 @@ button.menu-item:disabled {
 .dialog::backdrop {
   background: rgb(23 25 27 / 38%);
 }
+/* Open, it stands in the middle of the window wherever it was written: inside a part whose children take no margin
+   (a question's column, a decision's), it would otherwise sit in the window's corner. */
+dialog.dialog:modal {
+  margin: auto;
+}
 .dialog-body {
   padding: 16px 20px 20px;
 }
@@ -2128,8 +2133,7 @@ code.path {
   }
 }
 @supports (animation-timeline: scroll()) {
-  .kanban,
-  .graph {
+  .kanban {
     animation:
       edge-fade linear both,
       edge-fade-start linear both;
@@ -2264,72 +2268,512 @@ code.path {
   font-weight: 500;
   color: var(--brand);
 }
-/* Wider than its box, the drawing scrolls on its own and fades out at an edge where there is more. */
-.graph {
-  overflow: auto;
-  max-width: 100%;
-  padding-right: 24px;
-  border-radius: var(--r-ctl);
-  scrollbar-color: var(--edge) transparent;
-  mask-image: linear-gradient(
-    to right,
-    rgb(0 0 0 / 15%),
-    #000 calc(var(--edge-fade-start) * 2.5),
-    #000 calc(100% - var(--edge-fade) * 2.5),
-    rgb(0 0 0 / 10%)
-  );
+/* The task graph's one vocabulary, in both drawings and the key (components/graph-key.tsx): work a member may take or
+   is taking in the app's blue, done in green, waiting on other work in slate, not approved yet in stone (dashed),
+   put to the operator in amber, stopped in rose, and what the team decided in the operator's place in violet. The
+   graph by level's editor is given the same hues (components/level-graph.tsx). */
+:root {
+  --k-ready: #0369a1;
+  --k-task: #1f4bc6;
+  --k-done: #17663f;
+  --k-waiting: #475569;
+  --k-unapproved: #78716c;
+  --k-question: #b45309;
+  --k-blocked: #be123c;
+  --k-decision: #6d28d9;
 }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --k-ready: #7dd3fc;
+    --k-task: #93b2ff;
+    --k-done: #70d49c;
+    --k-waiting: #94a3b8;
+    --k-unapproved: #a8a29e;
+    --k-question: #fbbf24;
+    --k-blocked: #fb7185;
+    --k-decision: #a78bfa;
+  }
+}
+.k-ready {
+  --k: var(--k-ready);
+}
+.k-task {
+  --k: var(--k-task);
+}
+.k-done {
+  --k: var(--k-done);
+}
+.k-waiting {
+  --k: var(--k-waiting);
+}
+.k-unapproved {
+  --k: var(--k-unapproved);
+}
+.k-question {
+  --k: var(--k-question);
+}
+.k-blocked {
+  --k: var(--k-blocked);
+}
+.k-decision {
+  --k: var(--k-decision);
+}
+
+/* The overview's drawing, fitted to the panel; on a phone the list in order stands in for it (below). */
 .graph svg {
-  font: 12px var(--font-text);
+  font: 13px var(--font-text);
   display: block;
+  width: 100%;
+  height: auto;
 }
 .graph .band {
   fill: var(--well);
   stroke: var(--line);
 }
 .graph .band-label {
-  fill: var(--ink-2);
+  fill: var(--ink);
   font-weight: 600;
+  font-size: 14px;
+}
+.graph .band-label .band-sum {
+  fill: var(--ink-3);
+  font-weight: 400;
+  font-size: 12px;
 }
 .graph .node rect {
-  fill: var(--surface);
-  stroke: var(--edge);
+  fill: color-mix(in srgb, var(--k, var(--ink-3)) 6%, var(--surface));
+  stroke: color-mix(in srgb, var(--k, var(--ink-3)) 45%, var(--surface));
+}
+.graph .node rect.bar {
+  fill: var(--k, var(--ink-3));
+  stroke: none;
 }
 .graph .node text {
   fill: var(--ink);
 }
 .graph .node text.sub {
   fill: var(--ink-3);
-  font-size: 11px;
+  font-size: 11.5px;
+}
+.graph .node text.sub .state {
+  fill: color-mix(in srgb, var(--k, var(--ink-3)) 80%, var(--ink));
+  font-weight: 600;
 }
 .graph .node .id {
   fill: var(--ink-3);
 }
-.graph .node.status-building rect {
-  stroke: var(--solid);
+.graph .node.under-way rect:not(.bar) {
+  stroke: var(--k-task);
   stroke-width: 2;
 }
-.graph .node.status-blocked rect,
-.graph .node.status-question rect {
-  stroke: color-mix(in srgb, var(--signal) 70%, var(--edge));
-  stroke-width: 1.25;
-}
-.graph .node.status-proposed rect,
-.graph .node.status-researching rect,
-.graph .node.status-triage rect {
+.graph .node.k-unapproved rect:not(.bar) {
   stroke-dasharray: 4 3;
 }
-.graph .node.status-done text,
-.graph .node.status-rejected text {
+.graph .node.k-done text:not(.sub, .you text) {
   fill: var(--ink-3);
+}
+.graph .ideas-label {
+  fill: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.graph .node.idea rect {
+  stroke-dasharray: 4 3;
+}
+.graph .node.idea text {
+  font-size: 12px;
+}
+.graph .node a:hover rect:not(.bar),
+.graph .node a:focus-visible rect:not(.bar) {
+  stroke: var(--ink);
+}
+.graph .node a:focus-visible {
+  outline: none;
+}
+/* What the team decided in the operator's place: a rounded box, tinted violet, with the day it was made; its lines lead to
+   the task it was decided on and the work that followed. One they overturned is struck through. */
+.graph .node.decision {
+  --k: var(--k-decision);
+}
+.graph .node.decision rect {
+  fill: color-mix(in srgb, var(--k-decision) 12%, var(--surface));
+  stroke: color-mix(in srgb, var(--k-decision) 60%, var(--surface));
+}
+.graph .node.decision text.said {
+  fill: var(--ink-2);
+  font-size: 12px;
+}
+/* The operator's own work, tagged: the same tag in the key, the list and the graph by level. */
+.graph .node .you rect {
+  fill: var(--k-task);
+  stroke: none;
+}
+.graph .node .you text {
+  fill: var(--surface);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.you-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--k-task);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.graph .node.decision.overturned text {
+  fill: var(--ink-3);
+  text-decoration: line-through;
 }
 .graph .dep {
   fill: none;
-  stroke: var(--ink-3);
-  stroke-width: 1.2;
+  stroke: color-mix(in srgb, var(--ink-3) 75%, transparent);
+  stroke-width: 1.3;
+}
+.graph .dep.decided-on {
+  stroke-dasharray: 5 4;
+}
+.graph .node.decision text.sub .review {
+  fill: var(--k-question);
+  font-weight: 600;
+}
+.graph .dep.from-decision {
+  stroke: var(--k-decision);
+  stroke-width: 1.6;
 }
 .graph .arrowhead {
-  fill: var(--ink-3);
+  fill: color-mix(in srgb, var(--ink-3) 75%, transparent);
+}
+.graph .arrowhead.from-decision {
+  fill: var(--k-decision);
+}
+
+/* The key, above the graph by level and under the overview's drawing. */
+/* Under the overview's drawing, which is fitted to the panel and so drawn a little small, the key is a size smaller. */
+.graph + .graph-key {
+  font-size: 11px;
+}
+.step-meta .you-tag {
+  margin: 0;
+}
+.graph-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin: 8px 0 10px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.graph-key ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.graph-key li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.graph-key .swatch {
+  width: 14px;
+  height: 11px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--k) 14%, var(--surface));
+  border: 1.5px solid var(--k);
+  box-shadow: inset 3px 0 0 var(--k);
+}
+.graph-key .swatch.k-unapproved {
+  border-style: dashed;
+  box-shadow: none;
+}
+.graph-key .swatch.under-way {
+  border-width: 2.5px;
+}
+.graph-key .swatch.k-decision {
+  border-radius: 6px;
+}
+.graph-key .stroke {
+  position: relative;
+  width: 22px;
+  height: 0;
+  border-top: 1.5px solid var(--ink-3);
+}
+.graph-key .stroke::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  top: -4.5px;
+  border: 4px solid transparent;
+  border-left: 6px solid var(--ink-3);
+  border-right: 0;
+}
+.graph-key .stroke-decision {
+  border-top-color: var(--k-decision);
+}
+.graph-key .stroke-decision::after {
+  border-left-color: var(--k-decision);
+}
+.graph-key .stroke-dashed {
+  border-top-style: dashed;
+}
+.graph-key .hint {
+  color: var(--ink-3);
+}
+.graph-key .stroke-waits {
+  border-top: 1.5px dashed var(--k-blocked);
+}
+.graph-key .stroke-waits::after {
+  border-left-color: var(--k-blocked);
+}
+
+/* The graph as a list in order, where it's too narrow to draw (components/graph-steps.tsx): a section per journey, its
+   steps down a line, the work that can go at the same time side by side in a step. */
+.graph-steps {
+  display: none;
+}
+.steps-band + .steps-band {
+  margin-top: 22px;
+}
+/* What waits on the operator, ahead of the steps. */
+.steps-needs {
+  margin: 0 0 20px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--k-question) 40%, var(--surface));
+  border-left: 4px solid var(--k-question);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--k-question) 7%, var(--surface));
+}
+.steps-needs h3 {
+  margin: 0 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 14px var(--font-text);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+}
+.steps-needs ul + h3 {
+  margin-top: 10px;
+}
+.steps-needs .count {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--k-question);
+  color: var(--surface);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.steps-needs.folded {
+  padding: 6px 12px;
+}
+.steps-needs.folded > summary {
+  font-weight: 600;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.steps-needs.folded[open] > summary {
+  margin-bottom: 8px;
+}
+.steps-needs ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+.to-review {
+  color: var(--k-question);
+  font-style: normal;
+  font-weight: 600;
+}
+.graph-drawing > .steps-needs {
+  max-width: 720px;
+}
+.step-sub {
+  margin: 4px 0;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.steps > li.under-way::before {
+  background: var(--k-task);
+  border-color: var(--k-task);
+}
+.steps.single + .steps-ideas,
+.steps-band > .steps-ideas:first-of-type {
+  margin-left: 0;
+}
+.steps > li.finished::before {
+  background: var(--k-done);
+  border-color: var(--k-done);
+}
+.steps-band h3 a.step-title {
+  color: var(--brand);
+}
+.to-review {
+  white-space: nowrap;
+}
+.step-label {
+  margin: 8px 0 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-3);
+}
+.steps-band h3 {
+  margin: 0;
+  font: 600 15.5px/1.3 var(--font-text);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+}
+.steps-band h3 a {
+  color: inherit;
+  text-decoration: none;
+}
+.steps-band h3 .you-tag {
+  margin: 0 0 0 8px;
+  vertical-align: 2px;
+}
+.steps-band h3 .id,
+.step-title .id {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.steps-sum {
+  margin: 2px 0 10px;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.steps {
+  margin: 0;
+  padding: 0 0 0 18px;
+  list-style: none;
+  border-left: 2px solid var(--line);
+  margin-left: 6px;
+}
+.steps > li {
+  position: relative;
+  padding: 0 0 10px;
+}
+.steps > li::before {
+  content: "";
+  position: absolute;
+  left: -25px;
+  top: 10px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--edge);
+}
+.steps.single {
+  padding-left: 0;
+  border-left: 0;
+  margin-left: 0;
+}
+.steps.single > li::before {
+  display: none;
+}
+.steps > li > ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.step-item {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--k) 40%, var(--surface));
+  border-left: 4px solid var(--k);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--k) 6%, var(--surface));
+  font-size: 13.5px;
+}
+.step-item.k-unapproved {
+  border-style: dashed;
+  border-left-style: solid;
+}
+.step-item.k-decision {
+  border-radius: 14px;
+}
+.step-item.k-done .step-title {
+  color: var(--ink-3);
+}
+.step-title {
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+a.step-title {
+  color: var(--brand);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--brand) 35%, transparent);
+  text-underline-offset: 3px;
+}
+a.step-title .id {
+  color: inherit;
+  opacity: 0.75;
+}
+.steps-all {
+  margin: 0 0 12px;
+  font-size: 14px;
+}
+.steps-ideas {
+  margin: 4px 0 0 26px;
+}
+.steps-ideas h4 {
+  margin: 6px 0;
+  font: 600 12.5px var(--font-text);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink-3);
+}
+.steps-ideas ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.step-said {
+  color: var(--ink-2);
+}
+.step-meta {
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.step-meta b {
+  color: color-mix(in srgb, var(--k) 80%, var(--ink));
+  font-weight: 600;
+}
+.graph-how-narrow {
+  display: none;
+}
+@media (max-width: 560px) {
+  .graph-steps,
+  .graph-how-narrow {
+    display: block;
+  }
+  .graph-how-wide {
+    display: none;
+  }
+  .graph-drawing > .graph,
+  .graph-drawing > .graph-key,
+  .graph-drawing > .steps-needs {
+    display: none;
+  }
 }
 /* The graph by level: BetterDiagrams' editor fills this box, and pans and zooms inside it, sunk into the panel like
    a well. Its colours come from the app's (components/level-graph.tsx); here its bar, legend and keys take the app's
@@ -2369,7 +2813,167 @@ code.path {
 }
 .level-graph .as-root .as-brand,
 .level-graph .as-root .as-toolbar__group:has(button[title^="Checks"]),
-.level-graph .as-root .as-toolbar__spacer > button[title^="Compare"] {
+.level-graph .as-root .as-toolbar__spacer > button[title^="Compare"],
+/* The editor's timeline scrubs through what's dated, and only decisions are (a task's date would be when it's due):
+   a decision's day is on its card. */
+.level-graph .as-root .as-toolbar button[title^="Scrub through"],
+/* Its level badge names the C4 model's levels ("C2 · Containers"): a task graph's levels are its journeys. Its tool
+   menu (Cursor, Select, Pan) is for drawing; reading pans by dragging the sheet anyway. */
+.level-graph .as-root .as-focusbar__level,
+.level-graph .as-root .as-brand + .as-toolbar__group,
+/* A card's lifecycle word (PROPOSED, RETIRED) is the editor's: its kind and its text say where it stands. */
+.level-graph .as-root .as-node__status,
+.level-graph .as-root .as-node__statussep {
+  display: none;
+}
+/* A card's icon says what kind of work it is (feature, bug, chore), which its text says where it matters: left out, the
+   title has the room. Done work isn't struck through, which reads as cancelled: its tick and colour say it's done. Every
+   card is tinted a little more in its colour than the editor's, so its state shows at the size a level fits at. */
+.level-graph .as-root .as-node__iconbox {
+  display: none;
+}
+.level-graph .as-root .as-node--done .as-node__title {
+  text-decoration: none;
+}
+.level-graph .as-root .as-node:not(.as-group) {
+  position: relative;
+  background: color-mix(in srgb, var(--as-node-accent) 11%, var(--as-surface));
+  border-color: color-mix(in srgb, var(--as-node-accent) 45%, var(--as-border));
+}
+@media (prefers-color-scheme: dark) {
+  .level-graph .as-root .as-node:not(.as-group) {
+    background: color-mix(in srgb, var(--as-node-accent) 17%, var(--as-surface));
+    border-color: color-mix(in srgb, var(--as-node-accent) 55%, var(--as-border));
+  }
+}
+/* The tag on the operator's own work (and "To review" on a decision): inside the card's corner, not across its edge. */
+.level-graph .as-root .as-node__team--strip {
+  position: absolute;
+  top: 7px;
+  right: 30px;
+  margin: 0;
+}
+/* A decision's card id is its record's (d7): its tag says it's for the operator to review. */
+.level-graph .as-root .react-flow__node[data-id^="d"] .as-node__team {
+  background: var(--k-question) !important;
+  border-color: var(--k-question) !important;
+}
+/* The editor names a card's kind only in its inline style (its accent's variable): the kinds are told apart by that.
+   Not approved yet, and ideas: in clear dashes, as in the overview's drawing. */
+.level-graph .as-root .as-node[style*="as-node-not-approved"],
+.level-graph .as-root .as-node[style*="as-node-idea"] {
+  border-style: dashed;
+  border-width: 1.5px;
+  border-color: color-mix(in srgb, var(--k-unapproved) 85%, transparent);
+}
+/* Work waiting on the operator wears a tag that says so, in the colour of a question. */
+.level-graph .as-root .react-flow__node:has(.as-node[style*="as-node-blocked"]) .as-node__team,
+.level-graph .as-root .react-flow__node:has(.as-node[style*="as-node-question"]) .as-node__team {
+  background: var(--k-question) !important;
+  border-color: var(--k-question) !important;
+}
+/* A journey's frame is a plain line: dashes mean "not approved yet". */
+.level-graph .as-root .as-group {
+  border-style: solid !important;
+  border-width: 1px !important;
+}
+/* A decision's day is in its text, written as everywhere else. */
+.level-graph .as-root .as-date {
+  display: none;
+}
+/* The frame round a journey's work repeats the name over the drawing. */
+.level-graph .as-root .as-group__label {
+  display: none;
+}
+/* The bar over each card on the top level: its work by where it stands, in the key's colours (lib/tasks/graph.ts). */
+.level-graph .react-flow__node[data-id^="bar:"] {
+  pointer-events: none;
+}
+.level-graph .react-flow__node[data-id^="bar:"] .as-node {
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 2px;
+  box-shadow: none;
+}
+.level-graph .react-flow__node[data-id^="bar:"] .as-node > * {
+  display: none;
+}
+.level-graph .react-flow__node[data-id$=":done"] .as-node {
+  background: var(--k-done);
+}
+.level-graph .react-flow__node[data-id$=":in-progress"] .as-node {
+  background: var(--k-task);
+}
+.level-graph .react-flow__node[data-id$=":ready"] .as-node {
+  background: var(--k-ready);
+}
+.level-graph .react-flow__node[data-id$=":waiting"] .as-node {
+  background: var(--k-waiting);
+}
+.level-graph .react-flow__node[data-id$=":question"] .as-node {
+  background: var(--k-question);
+}
+.level-graph .react-flow__node[data-id$=":blocked"] .as-node {
+  background: var(--k-blocked);
+}
+.level-graph .react-flow__node[data-id$=":not-approved"] .as-node {
+  background: color-mix(in srgb, var(--k-unapproved) 45%, var(--surface));
+}
+@media (prefers-color-scheme: dark) {
+  .level-graph .as-root .as-group {
+    border-color: color-mix(in srgb, var(--ink-3) 70%, transparent);
+  }
+}
+/* Work in progress: the key's thicker edge. */
+.level-graph .as-root .as-node[style*="as-node-in-progress"] {
+  border-width: 2px;
+  border-color: var(--as-node-accent);
+}
+/* The word over a level's ideas. */
+.level-graph .as-root .as-node--text .as-node__title {
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 600;
+}
+/* A task's corner check is the editor's done box: kept for work that's done (its tick), not drawn as an empty ring on
+   work that isn't, which reads as something to click. */
+.level-graph .as-root .as-task__check:not(.as-task__check--done) {
+  display: none;
+}
+.level-graph .as-root .as-node__team {
+  background: var(--k-task) !important;
+  border-color: var(--k-task) !important;
+  color: var(--surface) !important;
+  font-weight: 600;
+}
+.level-graph .as-root .as-node__drill {
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  box-shadow: var(--raise-s);
+  cursor: pointer;
+}
+.level-graph .as-root .as-node__drill:hover {
+  border-color: var(--ink-2);
+}
+.level-graph .as-root .graph-partial {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+/* Done, in the key's green, as in the overview. */
+.level-graph .as-root .as-node--done {
+  --as-node-accent: var(--k-done) !important;
+}
+/* A card's second line says where the work stands and who it came from: a little larger than the editor's, to read
+   at the size a journey of five steps fits at. */
+.level-graph .as-root .as-node__desc {
+  font-size: 12px;
+  line-height: 1.3;
+}
+/* "Exit focus" is the editor's word for going back to the top: the first name above the drawing does that, and says
+   where to. */
+.level-graph .as-root .as-focusbar__spacer + .as-btn {
   display: none;
 }
 .level-graph .as-root .as-brand + .as-toolbar__group::before {
@@ -2774,8 +3378,8 @@ li.waiting > p,
 li.waiting > dl {
   margin: 0;
 }
-/* A question as a decision (components/inbox.tsx): the headline, the team's recommendation in a line, the answer, and
-   the reasoning folded under them. One column, at a width a line can be followed, however wide the panel. */
+/* A question as a decision (components/inbox.tsx): the question, Show more under it with everything else the team
+   said, then its options and the answer. One column, at a width a line can be followed, however wide the panel. */
 .decide {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2814,13 +3418,76 @@ li.to-decide:has(> .about > .headline) > .head .title a {
 .decide > .headline + p.small {
   margin-top: -6px;
 }
-.recommend-line {
-  font-size: 14.5px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+/* In Waiting on you the question leads its row: first, alone, the largest words there. What the task is sits over it
+   as a line of context, small. */
+li.waiting > .decide > .headline {
+  font-size: 21px;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
 }
-.recommend-line > .chip {
-  margin-right: 2px;
+li.waiting > .head.context {
+  font-size: 13px;
+}
+li.waiting > .head.context a.id {
+  text-decoration: none;
+}
+li.waiting > .head.context a.id:hover {
+  color: var(--brand);
+  text-decoration: underline;
+}
+li.waiting > .head.context + .decide {
+  margin-top: -6px;
+}
+/* Show more: everything else the team said about the question, behind a ghost key under it and over its options. Flat
+   on the page, a hairline to say it's a key, no fill until the pointer leans on it. A proposal's case on Decisions
+   (Show the case) opens from the same key. */
+.decide > details.context {
+  font-size: 14px;
+}
+.decide > details.context > summary,
+.about > details.reasoning > summary {
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 12px 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
+}
+.decide > details.context > summary:hover,
+.about > details.reasoning > summary:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border-color: color-mix(in srgb, var(--edge) 45%, var(--line));
+  color: var(--ink);
+}
+.decide > details.context > summary > .opened,
+.decide > details.context[open] > summary > .shut {
+  display: none;
+}
+.decide > details.context[open] > summary > .opened {
+  display: inline;
+}
+.decide > details.context[open] > summary,
+.about > details.reasoning[open] > summary {
+  margin-bottom: 12px;
+  color: var(--ink-2);
+}
+.decide > details.context > .reasoning-body,
+.about > details.reasoning > .reasoning-body {
+  margin-top: 0;
+  padding: 2px 0 4px 14px;
+  border-left: 2px solid var(--line);
+}
+.decide > details.context .more {
+  margin-top: 0;
+}
+/* A council at work on a question that already waits: said in a line over its options. */
+.council-sitting {
+  color: var(--ink-2);
 }
 .reasoning-body {
   display: grid;
@@ -2939,6 +3606,299 @@ label.check.choice:has(input:checked) {
   border-color: var(--solid);
   box-shadow: 0 0 0 1px var(--solid);
 }
+/* A question's options: each a card to pick, what it says and then, where a council weighed it, its score at the
+   card's right edge, so the bars stand in a column down the list. Beside a weighed option, the council's mark: a quiet
+   key that opens what each seat made of it, under the card. */
+.option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 8px;
+}
+.option > label.check.choice {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  min-width: 0;
+}
+.option.by-council > label.check.choice {
+  grid-column: 1;
+}
+.option .says {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.option .says > .chip {
+  margin-left: 2px;
+}
+label.check.choice.other {
+  color: var(--ink-2);
+}
+.confidence {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.confidence > .meter {
+  width: 72px;
+  margin: 0;
+}
+.confidence > b {
+  min-width: 2ch;
+  font: 600 13.5px/1.2 var(--font-code);
+  font-stretch: 87.5%;
+  font-variant-numeric: tabular-nums slashed-zero;
+  text-align: right;
+}
+.confidence > .unit {
+  color: var(--ink-3);
+  font: 500 10.5px/1.2 var(--font-code);
+  font-stretch: 100%;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+button.council-open {
+  gap: 7px;
+  color: var(--ink-2);
+}
+.option > button.council-open {
+  width: 42px;
+  min-height: 42px;
+  padding: 0;
+}
+.option > button.council-open[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  border-color: var(--edge);
+  box-shadow: var(--sink);
+  color: var(--ink);
+}
+.council-icon {
+  flex: none;
+}
+/* What each seat made of one option, under it: set in from a rule, so it reads as belonging to the card above. */
+.option > .weighing {
+  grid-column: 1 / -1;
+  margin: 2px 0 6px 8px;
+  padding: 4px 0 6px 14px;
+  border-left: 2px solid var(--line);
+}
+.breakdown {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.breakdown > * {
+  margin: 0;
+}
+.breakdown > .linkish {
+  justify-self: start;
+  font-size: 13.5px;
+  text-align: left;
+}
+/* A seat's line: who, and their marks; their score, at the right edge; then their reason, the full width. */
+.seat-scores li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.seat-scores li:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+.seat-scores .sat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.seat-scores .seat {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.seat-scores .note,
+.seat-options .note {
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.seat-scores .note {
+  grid-column: 1 / -1;
+}
+.seat-scores .none {
+  font-size: 13px;
+}
+.score {
+  font: 600 13.5px/1.2 var(--font-code);
+  font-stretch: 87.5%;
+  font-variant-numeric: tabular-nums slashed-zero;
+  white-space: nowrap;
+}
+.score > .of {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+/* The whole council, in its dialog: what came of it, the ranking, then each seat. */
+.council-whole {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.council-whole > * {
+  margin: 0;
+}
+.council-whole > .question {
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+.council-whole > h3 {
+  margin-top: 6px;
+}
+/* A seat's word that the question is the operator's, whatever the ranking; and what the seats couldn't check. */
+.council-whole > .sent-up {
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 7%, var(--surface));
+  border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
+}
+.council-whole > .unchecked {
+  display: grid;
+  gap: 6px;
+}
+.council-whole > .unchecked > * {
+  margin: 0;
+}
+.council-seats .ground {
+  color: var(--ink-2);
+}
+/* The last question: the option that led, with what the seats would change in it, and who'd take it so. */
+.council-whole > .last-question {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+}
+.council-whole > .last-question > * {
+  margin: 0;
+}
+.last-question .changes {
+  display: grid;
+  gap: 4px;
+  padding-left: 14px;
+  border-left: 2px solid var(--line);
+}
+.council-ranking {
+  display: grid;
+  gap: 8px;
+}
+/* An option in the ranking: what it says, its score beside it where there's room and under it where there isn't, then
+   who ranked it first. */
+.council-ranking li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 9px 12px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+}
+.council-ranking .what {
+  flex: 1 1 15rem;
+  min-width: 0;
+}
+.council-ranking .where {
+  flex-basis: 100%;
+}
+.council-seats > li {
+  display: grid;
+  gap: 6px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.council-seats > li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.council-seats > li > * {
+  margin: 0;
+}
+.council-seats .head {
+  align-items: center;
+}
+.seat-options {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+  gap: 4px 10px;
+}
+.seat-options .mark {
+  justify-self: end;
+}
+.seat-options li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+}
+.seat-options .key {
+  font-size: 13.5px;
+}
+.council-seats .debate {
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--edge) 8%, var(--surface));
+  border-radius: var(--r-ctl);
+  box-shadow: inset 3px 0 0 var(--edge);
+}
+/* A decision the council settled (Decided for you): said in a line under the ruling, with the key to its breakdown. */
+.council-settled {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.council-settled > span {
+  flex: 1 1 16rem;
+}
+/* On a phone an option's score goes under its words, in line with them; the card and the council's mark keep the row. */
+@media (max-width: 560px) {
+  .answer {
+    padding: 12px;
+  }
+  .option .says {
+    flex-basis: 100%;
+  }
+  .option > label.check.choice > .confidence {
+    margin-left: 26px;
+  }
+  .option > label.check.choice > .says {
+    flex-basis: calc(100% - 26px);
+  }
+  .council-ranking .confidence {
+    margin-left: 0;
+  }
+  /* A seat's first choice is marked under its reason, where the row has no room beside it. */
+  .seat-options {
+    grid-template-columns: max-content max-content minmax(0, 1fr);
+  }
+  .seat-options .mark {
+    grid-column: 3;
+    justify-self: start;
+  }
+  .seat-options .mark:empty {
+    display: none;
+  }
+}
 /* The sign-up page's two protections: stated, not chosen (both are on for every new account). Each says what it
    means: its name, then a line under it. */
 .protections {
@@ -3054,6 +4014,15 @@ dl.raised.ruling > div.because {
 .weighed li {
   position: relative;
   padding-left: 14px;
+}
+.weighed.scored li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+.weighed.scored li > span:first-child {
+  flex: 1 1 12rem;
 }
 .weighed li::before {
   content: "–";

@@ -113,12 +113,14 @@ test("which agreement a decision was made under, and whether the team reads one 
 });
 
 test("each topic as the agreement has it; what isn't the agreement's to set says why", () => {
+  // The default leaves a change of scope to the council; an operator who keeps it theirs is always asked.
+  assert.equal(topicRows(agreement({ topics: { scope: "ask" }, council: [] }))[1]?.setting, "ask");
   const rows = topicRows(agreement({ topics: { scope: "ask", design: "decide" } }));
   assert.deepEqual(
     rows.map((r) => [r.topic, r.setting, r.locked]),
     [
       ["product", "follow", null],
-      ["scope", "ask", null],
+      ["scope", "council", null],
       ["design", "decide", null],
       ["technical", "follow", null],
       ["cost", "follow", null],

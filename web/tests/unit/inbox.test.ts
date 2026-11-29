@@ -3,6 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { newTask, OPERATOR, type Status, type Task, withEvent } from "../../../lib/tasks/model.ts";
+import { standDown } from "../../../lib/tasks/council.ts";
+import { earlierWords, fromWhom, lastQuestion, optionView, outcomeWords, seatViews, sentUp, unknowns } from "../../server/council-view.ts";
+import { agreedCouncil, amendedCouncil, councilDecision, councilQuestion, splitCouncil } from "../e2e/councils.ts";
 import {
   answerText,
   asRecommended,
@@ -306,4 +309,251 @@ test("shownAs: the answer form's token changes with what the form offers, and wi
   assert.notEqual(token(reput), before);
   // The same key is another option now: what an answer by key would be read against.
   assert.equal(waitingOf(reput, [reput]).choices[0]?.text, "open them to everyone");
+});
+
+test("a question its council weighed carries each option's score, in the ranking's order, and who added it", () => {
+  const asked: Task = { ...newTask({ team: "shop", by: "planner", ...councilQuestion() }), id: "70", version: 1 };
+  const w = waitingOf(asked, [asked]);
+  assert.equal(w.council?.id, "c1");
+  assert.equal(w.sitting, null);
+  assert.equal(w.headline, "Offer free returns on every order?");
+  // The highest score first; each option keeps its letter, and the answer is read by it.
+  assert.deepEqual(
+    w.choices.map((c) => [c.key, c.score, c.firsts, c.by, c.recommended]),
+    [
+      ["b", 72, 3, "planner", true],
+      ["a", 60, 2, "planner", false],
+      ["d", 52, 0, "skeptic", false],
+      ["c", 35, 0, "planner", false],
+    ]
+  );
+  assert.deepEqual(answerText("d", "", w), { text: "(d) Free returns on a customer's first order only." });
+  assert.equal(asRecommended("b", "", w), true);
+  assert.match(w.task.ask?.rule ?? "", /is asked, and the council didn't agree \(3 seats \(operator, skeptic, business\) ranked \(b\) first/);
+
+  // The ranking is part of what the form offers: without it, or with another, it isn't the form that was read.
+  const before = shownAs(w);
+  const bare = { ...asked, ask: asked.ask ? { ...asked.ask, council: undefined } : null } as Task;
+  const unweighed = waitingOf(bare, [bare]);
+  assert.equal(unweighed.council, null, "an ask that names no council shows none, whatever the task holds");
+  assert.deepEqual(
+    unweighed.choices.map((c) => [c.key, c.score]),
+    [
+      ["a", undefined],
+      ["b", undefined],
+      ["c", undefined],
+      ["d", undefined],
+    ]
+  );
+  assert.notEqual(shownAs(unweighed), before);
+  const council = splitCouncil();
+  const moved = {
+    ...asked,
+    council: { ...council, opinions: council.opinions.map((o) => (o.seat === "user" ? { ...o, scores: { ...o.scores, a: 10 } } : o)) },
+  };
+  assert.notEqual(shownAs(waitingOf(moved, [moved])), before);
+  assert.equal(shownAs(waitingOf({ ...asked, version: 9 }, [asked])), before, "the same question and the same ranking");
+});
+
+test("a council still at work on a question that waits is said, and scores nothing yet", () => {
+  const closed = splitCouncil();
+  const { outcome: _closed, ...open } = closed;
+  const escalated: Task = {
+    ...newTask({
+      team: "shop",
+      title: "A loyalty scheme",
+      kind: "feature",
+      status: "question",
+      by: "planner",
+      ask: {
+        reason: "larger than the approver may approve",
+        recommendation: "(a) after checkout is done",
+        options: ["Build it", "Not now"],
+        by: "approver",
+        at: closed.openedAt,
+      },
+      council: open,
+    }),
+    id: "71",
+    version: 1,
+  };
+  const w = waitingOf(escalated, [escalated]);
+  assert.equal(w.council, null);
+  assert.equal(w.sitting?.id, "c1");
+  assert.deepEqual(
+    w.choices.map((c) => [c.key, c.score]),
+    [
+      ["a", undefined],
+      ["b", undefined],
+    ]
+  );
+  assert.equal(inbox([escalated]).questions.length, 1);
+});
+
+test("what each seat reasons from, a seat's word that the question is the operator's, and what couldn't be checked", () => {
+  const agreed = agreedCouncil();
+  // Every seat's ground is shown before its reasoning.
+  assert.match(seatViews(agreed).find((s) => s.seat === "user")?.opinion?.ground ?? "", /^After paying, people come back to the page/);
+  assert.deepEqual(sentUp(agreed), []);
+  assert.deepEqual(unknowns(agreed), [{ seat: "skeptic", name: "The skeptic", what: "whether the carrier's estimate is good enough to show as a date" }]);
+  assert.equal(agreed.outcome?.result, "settled", "what a seat couldn't check stops nothing");
+  // One seat says it's the operator's: the council agreed, and it reaches them all the same, with that reason.
+  const WHY = "It changes what the shop promises a customer, which you wrote.";
+  const sent = agreedCouncil({ theirs: WHY });
+  assert.deepEqual([sent.outcome?.verdict, sent.outcome?.result], ["clear", "asked"]);
+  assert.deepEqual(sentUp(sent), [{ seat: "user", name: "The people who use it", why: WHY }]);
+  assert.equal(seatViews(sent).find((s) => s.seat === "user")?.opinion?.theirs, WHY);
+  assert.equal(outcomeWords(sent, true), "The council agreed, and it's yours to decide all the same.");
+  assert.match(
+    councilQuestion(sent).ask?.rule ?? "",
+    /the council agreed \(.*; the user seat asked that the operator decide \(It changes what the shop promises/
+  );
+});
+
+test("the last question: the option that led, what the seats would change in it, and who'd take it so", () => {
+  // None was put where the seats agreed, or where a seat that differed named no change.
+  assert.equal(lastQuestion(agreedCouncil()), null);
+  assert.equal(lastQuestion(splitCouncil()), null);
+  const taken = amendedCouncil();
+  assert.deepEqual([taken.outcome?.verdict, taken.outcome?.result], ["clear", "settled"]);
+  assert.deepEqual(lastQuestion(taken), {
+    key: "d",
+    text: "Next opening only: after closing, orders are for next morning; no day to pick",
+    changes: [{ seat: "business", name: "The business", change: "next-morning orders closing at a set evening time" }],
+    would: ["operator", "business", "skeptic"],
+    wouldNot: [],
+    silent: [],
+    taken: true,
+  });
+  const business = seatViews(taken).find((s) => s.seat === "business")?.opinion;
+  assert.deepEqual(business?.reply?.wants, { key: "d", change: "next-morning orders closing at a set evening time" });
+  assert.deepEqual(business?.confirm, {
+    accepts: true,
+    confidence: "medium",
+    text: "With a cutoff it wins the same orders and gives a fixed bake count.",
+  });
+  assert.equal(
+    councilDecision("d1", taken).decision,
+    "Next opening only: after closing, orders are for next morning; no day to pick, with: next-morning orders closing at a set evening time"
+  );
+  // One seat wouldn't: it's the operator's, and the page says who would and who wouldn't.
+  const declined = amendedCouncil({ accept: false });
+  assert.deepEqual([declined.outcome?.verdict, declined.outcome?.result], ["contested", "asked"]);
+  const asked = lastQuestion(declined);
+  assert.deepEqual([asked?.taken, asked?.would, asked?.wouldNot], [false, ["business", "skeptic"], ["operator"]]);
+  assert.deepEqual(seatViews(declined).find((s) => s.seat === "operator")?.opinion?.confirm, {
+    accepts: false,
+    confidence: null,
+    text: "A cutoff is one more thing a regular can get wrong at night.",
+  });
+  assert.equal(outcomeWords(declined, true), "The council didn't agree, so it's yours to decide.");
+});
+
+test("the council's views: an option seat by seat, each seat's reasoning, and what came of it in words", () => {
+  const council = splitCouncil();
+  const b = optionView(council, "b");
+  assert.deepEqual([b?.place, b?.voters, b?.seated, b?.ranked.score], [1, 5, 5, 72]);
+  assert.deepEqual(
+    b?.seats.map((s) => [s.seat, s.weight, s.score, s.first]),
+    [
+      ["user", 3, 6, false],
+      ["operator", 2, 8, true],
+      ["skeptic", 2, 8, true],
+      ["business", 2, 8, true],
+      ["experience", 2, 7, false],
+    ]
+  );
+  assert.equal(b?.seats[0]?.name, "The people who use it");
+  assert.equal(b?.seats[3]?.note, "most orders clear 50 dollars, so few pay and the cost is bounded");
+  const d = optionView(council, "d");
+  assert.equal(fromWhom(d?.option ?? { by: "planner" }), "the skeptic seat");
+  assert.equal(optionView(council, "z"), null);
+  const skeptic = seatViews(council).find((s) => s.seat === "skeptic");
+  assert.equal(skeptic?.opinion?.first, "b");
+  assert.deepEqual([skeptic?.opinion?.reply?.held, skeptic?.opinion?.reply?.before?.find((x) => x.key === "d")?.score], [false, 8]);
+  assert.equal(seatViews(council).find((s) => s.seat === "user")?.opinion?.reply?.held, true);
+  // A seat that gave no opinion in time is still listed, with none.
+  const short = { ...council, opinions: council.opinions.filter((o) => o.seat !== "experience") };
+  assert.equal(optionView(short, "a")?.seats.at(-1)?.score, null);
+  assert.equal(seatViews(short).at(-1)?.opinion, null);
+  assert.equal(outcomeWords(council, true), "The council didn't agree, so it's yours to decide.");
+  assert.equal(outcomeWords(council, false), "The council didn't agree, so it's the operator's to decide.");
+  assert.equal(outcomeWords(agreedCouncil(), true), "The council settled it, and flagged it for you to review.");
+  const advised = agreedCouncil();
+  assert.equal(
+    outcomeWords({ ...advised, outcome: advised.outcome ? { ...advised.outcome, result: "asked" } : undefined } as typeof advised, true),
+    "The council agreed, and it's yours to decide all the same."
+  );
+});
+
+test("a council nobody sat on scores nothing; one too few sat on scores what they gave, and says how few", () => {
+  const closed = splitCouncil();
+  const base: Task = { ...newTask({ team: "shop", by: "planner", ...councilQuestion() }), id: "72", version: 1 };
+  // Called, and no member arrived: closed with no opinion at all, the planner's own pick as the recommendation.
+  const empty = {
+    ...closed,
+    opinions: [],
+    outcome: closed.outcome
+      ? {
+          ...closed.outcome,
+          verdict: "no-quorum" as const,
+          why: "none of the 5 seats gave an opinion, and 4 make a council",
+          scores: { a: 0, b: 0, c: 0, d: 0 },
+        }
+      : undefined,
+  } as typeof closed;
+  const none = waitingOf({ ...base, council: empty }, []);
+  assert.equal(none.council?.id, "c1");
+  assert.deepEqual([none.weighedBy, none.short], [0, true]);
+  assert.deepEqual(
+    none.choices.map((c) => [c.key, c.score, c.recommended]),
+    [
+      ["a", undefined, false],
+      ["b", undefined, true],
+      ["c", undefined, false],
+      ["d", undefined, false],
+    ],
+    "in the question's own order, with no scores"
+  );
+  assert.equal(outcomeWords(empty, true), "Too few seats gave an opinion to make a council, so it's yours to decide.");
+  // Two of five sat: their scores show, in their order, and it's said that they were few.
+  const two = { ...closed, opinions: closed.opinions.filter((o) => o.seat === "user" || o.seat === "business") };
+  const few = waitingOf({ ...base, council: two }, []);
+  assert.deepEqual([few.weighedBy, few.short], [2, true]);
+  assert.deepEqual(
+    few.choices.map((c) => c.key),
+    ["a", "b", "c", "d"].sort((x, y) => (few.choices.find((c) => c.key === y)?.score ?? 0) - (few.choices.find((c) => c.key === x)?.score ?? 0))
+  );
+  assert.ok(few.choices.every((c) => typeof c.score === "number"));
+  assert.equal(optionView(two, "a")?.voters, 2);
+  // A whole council isn't short.
+  assert.deepEqual([waitingOf(base, []).weighedBy, waitingOf(base, []).short], [5, false]);
+});
+
+test("a council that stood down scores no question, and says nothing came of it; a second council names the first", () => {
+  const closed = splitCouncil();
+  const { outcome: _closed, ...open } = closed;
+  // The operator answered while it sat (a6g council close then stands it down): nothing decided, nothing asked.
+  const moot = standDown(open, "the operator answered #73 while it sat", "planner", Date.parse(closed.openedAt) + 20 * 60_000);
+  assert.equal(moot.outcome?.result, "moot");
+  assert.equal(outcomeWords(moot, true), "Nothing came of the council: the operator answered #73 while it sat.");
+  // Even were an ask to name it, its scores are nobody's ranking.
+  const base: Task = { ...newTask({ team: "shop", by: "planner", ...councilQuestion() }), id: "73", version: 1 };
+  const w = waitingOf({ ...base, council: moot }, []);
+  assert.deepEqual([w.council, w.sitting, w.weighedBy], [null, null, 0]);
+  assert.ok(w.choices.every((c) => c.score === undefined));
+  assert.equal(earlierWords(closed, true), null);
+  assert.equal(
+    earlierWords(
+      {
+        earlier: { id: "c1", result: "asked", why: "3 seats (operator, skeptic, business) ranked (b) first; 2 seats (user, experience) ranked (a) first" },
+      },
+      true
+    ),
+    "An earlier council on this task (c1) left it with you: 3 seats (operator, skeptic, business) ranked (b) first; 2 seats (user, experience) ranked (a) first."
+  );
+  assert.equal(
+    earlierWords({ earlier: { id: "c1", result: "moot", why: "the operator answered it" } }, false),
+    "An earlier council on this task (c1) came to nothing: the operator answered it."
+  );
 });

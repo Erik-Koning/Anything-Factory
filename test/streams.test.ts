@@ -202,7 +202,7 @@ describe("a thinking stream on a task", () => {
     const tasks = [task({ id: "1", title: "Sign-in page", stream: stream({}) }), task({ id: "2", title: "Fix a typo" })];
     const doc = levelDiagram(tasks, { title: "Shop" }) as { nodes: { label: string; description?: string }[] };
     const node = (id: string) => doc.nodes.find((n) => n.label.startsWith(`#${id} `));
-    assert.match(node("1")?.description ?? "", / · stream: wanted$/);
+    assert.match(node("1")?.description ?? "", /\nstream: wanted$/);
     assert.doesNotMatch(node("2")?.description ?? "", /stream/);
   });
 });

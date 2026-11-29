@@ -9,30 +9,44 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LEVEL_KINDS, NO_JOURNEY } from "../../lib/tasks/graph.ts";
 
-// The cards that aren't BetterDiagrams' own tasks (lib/tasks/graph.ts): a journey in emerald, a hue no built-in kind
-// wears, the work in no journey in slate, and work no member may take yet in a colour for why: waiting for a decision
-// (violet), put to the operator (amber), stopped (rose), or approved but after work that isn't a task yet (indigo, a
-// task's own hue, paler). Its checks leave out what doesn't fit a task graph: tasks with no dependencies, no one holding
-// open work (members claim it), and cycles among services.
+// One colour per kind of card, the key's (components/graph-key.tsx, globals.css) and the overview's: work a member may
+// take, is taking or has done in the app's blue (BetterDiagrams' own task); work that waits on other work in slate;
+// work not approved yet in stone, outlined in dashes; put to the operator in amber; stopped in rose. A journey is
+// emerald, the work in no journey slate, and what the team decided in the operator's place violet: it carries the day it
+// was made, and its arrows lead to the task it was decided on and the work that followed. The editor's checks leave
+// out what doesn't fit a task graph: tasks with no dependencies, no one holding open work (members claim it), and
+// cycles among services.
 const REGISTRY: RegistryExtensions = {
   nodeKinds: {
-    [LEVEL_KINDS.journey]: { label: "Journey", fill: "#022c22", accent: "#34d399", text: "#a7f3d0", icon: "layers" },
+    [LEVEL_KINDS.ready]: { label: "Ready to build", fill: "#082f49", accent: "#7dd3fc", text: "#e0f2fe", icon: "none" },
+    [LEVEL_KINDS.progress]: { label: "In progress", fill: "#172554", accent: "#93b2ff", text: "#dbeafe", icon: "none" },
+    [LEVEL_KINDS.done]: { label: "Done", fill: "#052e16", accent: "#70d49c", text: "#bbf7d0", icon: "none" },
+    [LEVEL_KINDS.journey]: { label: "Journey", fill: "#1e293b", accent: "#cbd5e1", text: "#f1f5f9", icon: "layers" },
     [LEVEL_KINDS.none]: { label: "Tasks", fill: "#0f172a", accent: "#94a3b8", text: "#e2e8f0", icon: "folder" },
-    [LEVEL_KINDS.unapproved]: { label: "Not approved", fill: "#2e1065", accent: "#a78bfa", text: "#ddd6fe", icon: "none" },
+    [LEVEL_KINDS.unapproved]: { label: "Not approved yet", fill: "#1c1917", accent: "#a8a29e", text: "#e7e5e4", icon: "none" },
+    [LEVEL_KINDS.idea]: { label: "Not approved yet", fill: "#1c1917", accent: "#a8a29e", text: "#e7e5e4", icon: "none" },
+    // A piece of the bar over a card on the top level, coloured by globals.css.
+    [LEVEL_KINDS.bar]: { label: "", fill: "#1c1917", accent: "#a8a29e", text: "#e7e5e4", icon: "none" },
     [LEVEL_KINDS.question]: { label: "Question", fill: "#451a03", accent: "#fbbf24", text: "#fde68a", icon: "none" },
     [LEVEL_KINDS.blocked]: { label: "Blocked", fill: "#4c0519", accent: "#fb7185", text: "#fecdd3", icon: "none" },
-    [LEVEL_KINDS.waiting]: { label: "Waiting", fill: "#1e1b4b", accent: "#a5b4fc", text: "#c7d2fe", icon: "none" },
+    [LEVEL_KINDS.waiting]: { label: "Waiting on other work", fill: "#0f172a", accent: "#94a3b8", text: "#cbd5e1", icon: "none" },
+    [LEVEL_KINDS.decision]: { label: "Team decision", fill: "#2e1065", accent: "#a78bfa", text: "#ddd6fe", icon: "balance" },
   },
   lintRules: { "no-orphans": null, "no-cycles": null, "task-unassigned": null },
 };
-// The same hues dark enough to read on a light card (the registry's are for a dark canvas).
+// The same hues dark enough to read on a light card (the registry's are for a dark canvas); a task in the app's blue.
 const LIGHT_ACCENTS: Record<string, string> = {
-  [LEVEL_KINDS.journey]: "#047857",
+  [LEVEL_KINDS.ready]: "#0369a1",
+  [LEVEL_KINDS.progress]: "#1f4bc6",
+  [LEVEL_KINDS.done]: "#17663f",
+  [LEVEL_KINDS.journey]: "#334155",
   [LEVEL_KINDS.none]: "#475569",
-  [LEVEL_KINDS.unapproved]: "#6d28d9",
+  [LEVEL_KINDS.unapproved]: "#78716c",
+  [LEVEL_KINDS.idea]: "#78716c",
   [LEVEL_KINDS.question]: "#b45309",
   [LEVEL_KINDS.blocked]: "#be123c",
-  [LEVEL_KINDS.waiting]: "#4338ca",
+  [LEVEL_KINDS.waiting]: "#475569",
+  [LEVEL_KINDS.decision]: "#6d28d9",
 };
 
 // The app's own colours (globals.css) in place of BetterDiagrams' slate: the canvas is the page's ground, the bar, the
@@ -69,8 +83,13 @@ interface Props {
   dark: boolean;
   narrow: boolean;
   filename: string;
-  // Called when it opens and on every move to another level, once the editor has fitted the level to the box.
-  onLevel: () => void;
+  // Called when it opens and on every move to another level (the card it's inside, or null for the top), once the
+  // editor has fitted the level to the box.
+  onLevel: (level: string | null) => void;
+  // Where the editor's handle goes once it's there.
+  handle: { current: StudioHandle | null };
+  // Only the level's first steps are in view: its bar says the rest is a drag away.
+  partial: boolean;
 }
 
 // The editor, and all of the package it needs, load in the browser once the page is there: none of it is drawn on the
@@ -81,7 +100,7 @@ const Studio = dynamic(
     const validate = bd.registryValidateOptions(bd.createRegistry(REGISTRY));
     const light = { ...bd.LIGHT_THEME, ...PAPER, ...TYPE, nodeAccents: { ...bd.LIGHT_THEME.nodeAccents, ...LIGHT_ACCENTS } };
     const night = { ...bd.DARK_THEME, ...NIGHT, ...TYPE };
-    return function LevelStudio({ diagram, dark, narrow, filename, onLevel }: Props) {
+    return function LevelStudio({ diagram, dark, filename, onLevel, handle, partial }: Props) {
       const doc = useMemo(() => bd.validateTemplate(diagram, validate), [diagram]);
       // Open the level the address asks for once, when the editor is there: inside a card that holds something, or
       // where a task is. With nothing asked for and no journeys, the only card is the work in none: open it.
@@ -90,15 +109,17 @@ const Studio = dynamic(
         (studio: StudioHandle | null) => {
           if (!studio || opened.current) return;
           opened.current = true;
+          handle.current = studio;
+          // A card's own id (the tasks in no journey, or a decision's, d7), or a task's number.
           const asked = new URLSearchParams(window.location.search).get("at");
-          const at = asked === NO_JOURNEY ? NO_JOURNEY : asked ? `t${asked}` : null;
-          const top = doc.nodes.filter((n) => !n.parentId);
+          const at = asked ? (doc.nodes.some((n) => n.id === asked) ? asked : `t${asked}`) : null;
+          const top = doc.nodes.filter((n) => !n.parentId && !n.id.startsWith("bar:"));
           const open = at && doc.nodes.some((n) => n.id === at) ? at : top.length === 1 && top[0]!.id === NO_JOURNEY ? NO_JOURNEY : null;
           if (!open) return;
           if (doc.nodes.some((n) => n.parentId === open)) studio.drillTo([open]);
           else studio.navigateTo(open);
         },
-        [doc]
+        [doc, handle]
       );
       // Passing no state lets Next's router follow the address (its own state would make it skip the change).
       // It reports the level on opening too, so the first level is settled here as well as each one after it.
@@ -109,7 +130,7 @@ const Studio = dynamic(
           if (level) url.searchParams.set("at", level.replace(/^t/, ""));
           else url.searchParams.delete("at");
           window.history.replaceState(null, "", url);
-          onLevel();
+          onLevel(level ?? null);
         },
         [onLevel]
       );
@@ -121,10 +142,12 @@ const Studio = dynamic(
           readOnly
           welcome={false}
           minimap={false}
-          legend={!narrow}
+          // The key above the drawing says what its cards mean; the editor's own counts what it sees as tasks.
+          legend={false}
           theme={dark ? night : light}
           filename={filename}
           onFocusChange={moved}
+          toolbarExtras={partial ? <span className="graph-partial">More to the right: drag the sheet, or Fit for all of it</span> : null}
         />
       );
     };
@@ -155,7 +178,10 @@ function useMedia(query: string): boolean {
 // window with them. Once the view has been still for a moment after a fit, anything over life size goes back to it with
 // the editor's own 100% key, which keeps the middle where it is; then `done`. Pressed by the script, not the person:
 // their own zooming afterwards is left alone.
-function settle(box: HTMLElement | null, done: () => void) {
+// A level fitted smaller than READABLE is fitted again to its first steps instead (`first`, which says whether it did),
+// at a size its cards can be read at; the rest is a drag away.
+const READABLE = 50;
+function settle(box: HTMLElement | null, done: () => void, first?: () => boolean) {
   if (!box) return;
   let last = "";
   let still = 0;
@@ -169,15 +195,84 @@ function settle(box: HTMLElement | null, done: () => void) {
     // At least 0.6 s, for the fit to start, and still for 0.3 s; never longer than 4 s.
     if (polls < 6 || (still < 3 && polls < 40)) return;
     window.clearInterval(timer);
-    if (reset && Number.parseInt(now, 10) > 100) {
+    const zoom = Number.parseInt(now, 10);
+    if (reset && zoom > 100) {
       reset.click();
       // The key's own move takes 120 ms.
       window.setTimeout(done, 160);
-    } else done();
+    } else if (zoom < READABLE && first?.()) window.setTimeout(done, 400);
+    else done();
   }, 100);
 }
 
-export function LevelGraph({ diagram, filename }: { diagram: Record<string, unknown>; filename: string }) {
+// The level a card is on, or opens: the card itself when something is inside it, else the one it's inside (null for
+// the top). `at` is a card's id or a task's number, as in the address.
+type Card = { id: string; parentId?: string | null; x: number; y: number; w: number; h: number };
+function levelOf(nodes: Card[], at: string | null): string | null {
+  const top = nodes.filter((n) => !n.parentId && !n.id.startsWith("bar:"));
+  if (!at) return top.length === 1 && top[0]!.id === NO_JOURNEY ? NO_JOURNEY : null;
+  const card = nodes.find((n) => n.id === at) ?? nodes.find((n) => n.id === `t${at}`);
+  if (!card) return null;
+  return nodes.some((n) => n.parentId === card.id) ? card.id : (card.parentId ?? null);
+}
+// How tall the sheet is for a level: its cards fitted to the sheet's width (at most at life size), with room around
+// them, under the editor's two bars; at least MIN, at most most of the window. A level wider than it is tall leaves no
+// band of empty sheet above and below it.
+const MIN_SHEET = 380;
+const BARS = 112;
+function sheetFor(nodes: Card[], level: string | null, width: number): number | null {
+  const on = nodes.filter((n) => (n.parentId ?? null) === level);
+  if (!on.length || width <= 0) return null;
+  const left = Math.min(...on.map((n) => n.x));
+  const right = Math.max(...on.map((n) => n.x + n.w));
+  const top = Math.min(...on.map((n) => n.y));
+  // A card's text wraps and it grows: a little more than it was given.
+  const bottom = Math.max(...on.map((n) => n.y + n.h + 36));
+  // The level's own frame around it, when inside a card, and the editor's margin when it fits.
+  const frame = level ? 96 : 48;
+  const scale = Math.min(1, (width - 48) / (right - left + frame));
+  return Math.round(Math.min(Math.max(MIN_SHEET, (bottom - top + frame) * scale + BARS + 56), window.innerHeight * 0.9));
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// The day in the browser's own zone, as a diagram dates a card (YYYY-MM-DD).
+const localDay = (at: string): string => {
+  const then = new Date(at);
+  const two = (n: number): string => String(n).padStart(2, "0");
+  return Number.isNaN(then.getTime()) ? at.slice(0, 10) : `${then.getFullYear()}-${two(then.getMonth() + 1)}-${two(then.getDate())}`;
+};
+
+// `moments`: when each dated card happened (a decision's id to its ISO time). The page dates them in UTC, not knowing
+// where its reader is; here they're dated again, by the reader's own day.
+export function LevelGraph({ diagram, filename, moments }: { diagram: Record<string, unknown>; filename: string; moments?: Record<string, string> }) {
+  const local = useMemo(() => {
+    const nodes = diagram["nodes"];
+    if (!moments || !Array.isArray(nodes)) return diagram;
+    // The days in words the page wrote in UTC ("25 Nov 2026", and "25 Nov" on the tasks a decision was about), in the
+    // reader's own: the same day the rest of the page gives.
+    const swaps = Object.values(moments).flatMap((at) => {
+      const then = new Date(at);
+      if (Number.isNaN(then.getTime())) return [];
+      const utc = [then.getUTCDate(), MONTHS[then.getUTCMonth()], then.getUTCFullYear()] as const;
+      const here = [then.getDate(), MONTHS[then.getMonth()], then.getFullYear()] as const;
+      return utc.join(" ") === here.join(" ")
+        ? []
+        : [
+            [utc.join(" "), here.join(" ")],
+            [`${utc[0]} ${utc[1]}`, `${here[0]} ${here[1]}`],
+          ];
+    });
+    const swap = (text: string) => swaps.reduce((out, [from, to]) => out.split(from!).join(to!), text);
+    return {
+      ...diagram,
+      nodes: nodes.map((n: { id: string; description?: string }) => ({
+        ...n,
+        ...(moments[n.id] ? { date: localDay(moments[n.id]!) } : {}),
+        ...(swaps.length && n.description ? { description: swap(n.description) } : {}),
+      })),
+    };
+  }, [diagram, moments]);
   const dark = useMedia(DARK);
   // On a phone the legend would cover most of the canvas.
   const narrow = useMedia(NARROW);
@@ -189,19 +284,79 @@ export function LevelGraph({ diagram, filename }: { diagram: Record<string, unkn
     const timer = window.setTimeout(() => setShown(true), 5000);
     return () => window.clearTimeout(timer);
   }, []);
-  const level = useCallback(() => settle(box.current, () => setShown(true)), []);
+  // The level it's on (undefined until it's known, in the browser), and the sheet's height for it.
+  const [focus, setFocus] = useState<string | null | undefined>(undefined);
+  const cards = useMemo(() => (Array.isArray(local["nodes"]) ? (local["nodes"] as Card[]) : []), [local]);
+  const handle = useRef<StudioHandle | null>(null);
+  const focused = useRef<string | null>(null);
+  focused.current = focus ?? null;
+  // Whether only the first steps of a level are in view, with more to drag to.
+  const [partial, setPartial] = useState(false);
+  // The cards of the level in view that fit its width at about 85%, from its left: fitted to those.
+  const first = useCallback((): boolean => {
+    const studio = handle.current;
+    const width = box.current?.clientWidth ?? 0;
+    const on = cards.filter((n) => (n.parentId ?? null) === focused.current);
+    if (!studio || !width || !on.length) return false;
+    const left = Math.min(...on.map((n) => n.x));
+    const fits = on.filter((n) => n.x + n.w <= left + (width - 80) / 0.85);
+    if (!fits.length || fits.length === on.length) return false;
+    studio.fitView(fits.map((n) => n.id));
+    setPartial(true);
+    return true;
+  }, [cards]);
+  const level = useCallback(() => {
+    setPartial(false);
+    settle(box.current, () => setShown(true), first);
+  }, [first]);
+  useEffect(() => setFocus(levelOf(cards, new URLSearchParams(window.location.search).get("at"))), [cards]);
+  const [sheet, setSheet] = useState<number | null>(null);
+  useEffect(() => {
+    if (focus === undefined || !box.current) return;
+    const size = () => setSheet(sheetFor(cards, focus, box.current?.clientWidth ?? 0));
+    size();
+    window.addEventListener("resize", size);
+    return () => window.removeEventListener("resize", size);
+  }, [cards, focus, narrow]);
+  // Once the editor has fitted a level, a new height fits it again, settled as any is.
+  const sized = useRef<number | null>(null);
+  useEffect(() => {
+    if (sheet === null) return;
+    const before = sized.current;
+    sized.current = sheet;
+    if (before === null || before === sheet) return;
+    const timer = window.setTimeout(() => {
+      handle.current?.fitView();
+      level();
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [sheet, level]);
+  const moved = useCallback(
+    (at: string | null) => {
+      setFocus(at);
+      level();
+    },
+    [level]
+  );
+  // On a phone the graph is a list (components/graph-steps.tsx): a drawing that wide would be too small to read.
+  if (narrow) return null;
   return (
     <div
       ref={box}
       className="level-graph"
+      style={sheet ? { height: sheet } : undefined}
       data-shown={shown ? "" : undefined}
-      // The editor's Fit keys fit at up to the same size: settled the same way.
+      data-partial={partial ? "" : undefined}
+      // The editor's Fit keys fit at up to the same size: settled the same way, but the whole level, as asked.
       onClickCapture={(event) => {
         const key = (event.target as Element).closest("button");
-        if (key?.matches(".react-flow__controls-fitview") || (key?.matches(".as-toolbar .as-btn") && key.textContent === "Fit")) level();
+        if (key?.matches(".react-flow__controls-fitview") || (key?.matches(".as-toolbar .as-btn") && key.textContent === "Fit")) {
+          setPartial(false);
+          settle(box.current, () => setShown(true));
+        }
       }}
     >
-      <Studio diagram={diagram} dark={dark} narrow={narrow} filename={filename} onLevel={level} />
+      <Studio diagram={local} dark={dark} narrow={narrow} filename={filename} onLevel={moved} handle={handle} partial={partial} />
     </div>
   );
 }

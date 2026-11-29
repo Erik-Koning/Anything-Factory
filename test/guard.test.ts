@@ -585,6 +585,16 @@ describe("guard", () => {
         `this machine is too busy to start another member now \\(its load is ${cores * 3} on ${cores} cores\\): start the builder at your next wake`
       )
     );
+    // A councillor starts all the same: it runs no build or test, and its council waits only so long for its seats.
+    const council = makeRepo(baseTeam({ board: "tasks", roles: { planner: {}, builder: {}, reviewer: {}, councillor: {} } }));
+    await holds([
+      tool(council, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-councillor", model: opus } }, "allow", {
+        env: { A6G_MACHINE_LOAD: String(cores * 3) },
+      }),
+      tool(council, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-builder", model: opus }, isolation: "worktree" }, "refuse", {
+        env: { A6G_MACHINE_LOAD: String(cores * 3) },
+      }),
+    ]);
     const draining = makeRepo();
     mkdirSync(join(draining, ".a6g/run/state"), { recursive: true });
     writeFileSync(join(draining, ".a6g/run/state/drain"), "builder tester\n");

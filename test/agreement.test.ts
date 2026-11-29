@@ -18,6 +18,7 @@ import {
   RESERVED,
   route,
   sameAgreement,
+  settingOf,
   tableOf,
   TOPICS,
 } from "../lib/tasks/agreement.ts";
@@ -110,7 +111,7 @@ describe("what the working agreement does with a question", () => {
 
 describe("the default", () => {
   test("a change of scope is asked until the operator gives it to the level or to the team", () => {
-    assert.deepEqual(DEFAULT_AGREEMENT, { level: "balanced", topics: { scope: "ask" }, notes: "" });
+    assert.deepEqual(DEFAULT_AGREEMENT, { level: "balanced", topics: { scope: "ask" }, council: ["scope"], notes: "" });
     assert.deepEqual(route(DEFAULT_AGREEMENT, { topic: "scope", stakes: "low", confidence: "high" }), {
       route: "ask",
       rule: "the agreement always asks about scope",
@@ -123,6 +124,45 @@ describe("the default", () => {
       "Always asked: scope. Always the operator's: privacy, rules.",
     ]);
   });
+
+  test("it leaves a change of scope to the council, where the team has one: asked all the same, and said apart", () => {
+    assert.equal(settingOf(DEFAULT_AGREEMENT, "scope"), "council");
+    assert.equal(settingOf(DEFAULT_AGREEMENT, "product"), "follow");
+    // Still a question, whatever it would cost and however sure the planner is: never the planner's alone.
+    assert.equal(route(DEFAULT_AGREEMENT, { topic: "scope", stakes: "low", confidence: "high" }).route, "ask");
+    assert.equal(
+      agreementLines(DEFAULT_AGREEMENT, { technical: true, council: true })[1],
+      "Left to the council, which settles it when every seat agrees (asked when it doesn't): scope. Always the operator's: privacy, rules."
+    );
+    // The operator keeps it theirs, or leaves another topic to the council, by name.
+    const kept = made({ level: "balanced", topics: { scope: "ask", cost: "council" } });
+    assert.deepEqual([settingOf(kept, "scope"), settingOf(kept, "cost")], ["ask", "council"]);
+    assert.deepEqual(kept, { level: "balanced", topics: { scope: "ask", cost: "ask" }, council: ["cost"], notes: "" });
+    assert.equal(
+      agreementLines(kept, { technical: true, council: true })[1],
+      "Always asked: scope. Left to the council, which settles it when every seat agrees (asked when it doesn't): cost. Always the operator's: privacy, rules."
+    );
+    assert.equal(agreementLines(kept)[1], "Always asked: scope, cost. Always the operator's: privacy, rules.");
+    assert.deepEqual(agreementChanges(DEFAULT_AGREEMENT, kept), [
+      "scope: always asked",
+      "cost: left to the council, which settles it when it agrees (asked when it doesn't, or the team has none)",
+    ]);
+    assert.ok(!sameAgreement(DEFAULT_AGREEMENT, made({ level: "balanced", topics: { scope: "ask" } })));
+    assert.ok(sameAgreement(DEFAULT_AGREEMENT, made({ level: "balanced", topics: { scope: "council" } })));
+  });
+
+  test("an agreement stored before a topic could be left to the council is read with the default's choice", () => {
+    // Nobody had said, of scope always asked, whether a council might settle it.
+    assert.equal(settingOf(normalised({ level: "hands-on", topics: { scope: "ask", cost: "ask" }, notes: "" }), "scope"), "council");
+    assert.equal(settingOf(normalised({ level: "hands-on", topics: { scope: "ask", cost: "ask" }, notes: "" }), "cost"), "ask");
+    // Once it's said, it's kept: none left to the council, or another; and never a topic that isn't always asked.
+    assert.equal(settingOf(normalised({ level: "hands-on", topics: { scope: "ask" }, council: [], notes: "" }), "scope"), "ask");
+    assert.deepEqual(
+      normalised({ level: "balanced", topics: { scope: "decide", cost: "ask" }, council: ["scope", "cost", "privacy"], notes: "" }).council,
+      ["cost"]
+    );
+    assert.equal(settingOf(normalised({ level: "balanced", topics: {}, notes: "" }), "scope"), "follow");
+  });
 });
 
 describe("setting the agreement", () => {
@@ -132,7 +172,12 @@ describe("setting the agreement", () => {
       topics: { scope: "ask", cost: "follow", design: "decide", product: "" },
       notes: "  Away until Monday.‮\r\n\r\n\r\n\r\nBatch\u0007 it all.  ",
     });
-    assert.deepEqual(agreement, { level: "hands-on", topics: { scope: "ask", design: "decide" }, notes: "Away until Monday.\n\nBatch  it all." });
+    assert.deepEqual(agreement, {
+      level: "hands-on",
+      topics: { scope: "ask", design: "decide" },
+      council: [],
+      notes: "Away until Monday.\n\nBatch  it all.",
+    });
     assert.equal(cleanNotes("a​b"), "a b");
   });
 
@@ -145,7 +190,10 @@ describe("setting the agreement", () => {
     assert.match(problem({ level: "balanced", topics: { pricing: "ask" } }), /no topic pricing/);
     assert.match(problem({ level: "balanced", topics: { privacy: "decide" } }), /privacy is always asked \(Article 3\)/);
     assert.match(problem({ level: "balanced", topics: { rules: "ask" } }), /rules is always asked/);
-    assert.match(problem({ level: "balanced", topics: { scope: "sometimes" } }), /scope: always ask, never ask, or follow the level/);
+    assert.match(
+      problem({ level: "balanced", topics: { scope: "sometimes" } }),
+      /scope: always ask, leave it to the council, never ask, or follow the level/
+    );
     assert.match(problem({ level: "balanced", notes: "x".repeat(NOTES_MAX + 1) }), /2,000 characters/);
     assert.equal(problem({ level: "balanced", notes: "x".repeat(NOTES_MAX) }), "");
   });
@@ -158,14 +206,14 @@ describe("setting the agreement", () => {
     assert.equal(agreementOf([first, budget]).control?.id, first.id);
     const inForce = agreementOf([first, budget, second]);
     assert.equal(inForce.control?.id, second.id);
-    assert.deepEqual(inForce.agreement, { level: "hands-off", topics: { scope: "ask" }, notes: "Ship it." });
+    assert.deepEqual(inForce.agreement, { level: "hands-off", topics: { scope: "ask" }, council: [], notes: "Ship it." });
     // One written by something else is read without throwing: what it can't mean falls back.
     const odd = control({
       ...agreementControl("fixture", "operator", DEFAULT_AGREEMENT),
       agreement: { level: "wild", topics: { privacy: "decide", scope: "ask" }, notes: 7 } as never,
     });
-    assert.deepEqual(agreementOf([odd]).agreement, { level: "balanced", topics: { scope: "ask" }, notes: "7" });
-    assert.deepEqual(normalised(null), { level: "balanced", topics: {}, notes: "" });
+    assert.deepEqual(agreementOf([odd]).agreement, { level: "balanced", topics: { scope: "ask" }, council: ["scope"], notes: "7" });
+    assert.deepEqual(normalised(null), { level: "balanced", topics: {}, council: [], notes: "" });
   });
 
   test("in words: what it is, and what changed", () => {

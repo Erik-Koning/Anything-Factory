@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { DecidedItem } from "../../../../components/decided.tsx";
 import { Notice, param, type SearchParams } from "../../../../components/ui.tsx";
 import { checkIns } from "../../../../../lib/tasks/decisions.ts";
+import { lineage } from "../../../../../lib/tasks/graph.ts";
 import { can } from "../../../../server/access.ts";
 import { type Decided, decidedLog, readsAgreement } from "../../../../server/decided.ts";
 import { controlsFor, decisionsFor, readAhead, tasksOf, teamFor } from "../team.ts";
@@ -29,10 +30,28 @@ export default async function DecidedPage({ params, searchParams }: { params: Pr
   const log = decidedLog(decisions, controls);
   const stats = checkIns(decisions, tasks, controls, new Date(Date.now() - DAYS * 86_400_000).toISOString());
   const titles = new Map(tasks.map((t) => [t.id, t.title]));
+  // Each decision's place in the task graph: the work that followed from it, and whether the graph draws it.
+  const lines = new Map(
+    lineage(
+      tasks.filter((t) => t.status !== "rejected"),
+      decisions
+    ).map((line) => [line.decision.id, line])
+  );
+  const followed = (id: string): string[] => tasks.filter((t) => t.decision === id).map((t) => t.id);
   const standing = everything ? log.standing : log.standing.slice(0, SHOWN);
   const base = `/t/${team.name}`;
   const item = (d: Decided, folded = false) => (
-    <DecidedItem key={d.record.id} team={team.name} d={d} titles={titles} review={review} agreement={agreement} folded={folded} />
+    <DecidedItem
+      key={d.record.id}
+      team={team.name}
+      d={d}
+      titles={titles}
+      review={review}
+      agreement={agreement}
+      led={followed(d.record.id).filter((id) => !d.record.tasks.includes(id))}
+      drawn={lines.has(d.record.id)}
+      folded={folded}
+    />
   );
   return (
     <>

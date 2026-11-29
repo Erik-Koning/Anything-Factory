@@ -1,21 +1,27 @@
 "use client";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { type ReactNode, useActionState, useEffect, useRef, useState } from "react";
 import { type AnswerFormState, answerAction } from "../app/t/[team]/actions.ts";
 import { LIMITS } from "../server/access.ts";
+import { Confidence } from "./confidence.tsx";
 import { toast } from "./toaster.tsx";
 
+// One of a question's options as the form offers it. Where a council weighed the question: its score, 0 to 100, drawn
+// beside it, and `detail`, what each seat made of it (components/council.tsx), opened by the council's mark.
 export interface AnswerChoice {
   key: string;
   text: string;
   recommended: boolean;
+  score?: number | undefined;
+  detail?: ReactNode;
 }
 
 const EMPTY: AnswerFormState = { error: null, pick: "", extra: "" };
 
-// The answer to what waits on the operator: one of the options the question offers (the team's recommendation marked),
-// or their own words; or, for one they answered already, more words.
+// The answer to what waits on the operator: one of the options the question offers (the team's recommendation marked,
+// and under a council each with its score and the seats' reasoning a tap away), or their own words; or, for one they
+// answered already, more words.
 // `shown` is the question as this form was drawn (server/inbox.ts shownAs): the action sends an answer to one the
-// team changed since back here, with the question as it stands.
+// team changed since back here, with the question as it stands. `mark` is the council's mark, drawn by the page.
 export function AnswerForm({
   team,
   id,
@@ -25,6 +31,7 @@ export function AnswerForm({
   shown,
   adding = false,
   waits = false,
+  mark,
 }: {
   team: string;
   id: string;
@@ -35,6 +42,7 @@ export function AnswerForm({
   adding?: boolean;
   // No Mac runs the team now (server/views.ts quietSince): the answer waits for one.
   waits?: boolean;
+  mark?: ReactNode;
 }) {
   // Said in a toast once it's sent: the question leaves the page as it refreshes, this form with it.
   const [state, action, pending] = useActionState(async (previous: AnswerFormState, form: FormData) => {
@@ -46,6 +54,8 @@ export function AnswerForm({
   const [typed, setTyped] = useState(state.extra.trim() !== "");
   // Words beside a chosen option are a line to open: the options are the answer, and most need nothing added.
   const [noting, setNoting] = useState(false);
+  // The option whose council breakdown is open, one at a time.
+  const [weighed, setWeighed] = useState<string | null>(null);
   const words = useRef<HTMLTextAreaElement>(null);
   const offered = !adding && (choices.length > 0 || recommendation !== null);
   const recommendedChoice = choices.some((c) => c.recommended);
@@ -70,41 +80,70 @@ export function AnswerForm({
       <input type="hidden" name="back" value={back} />
       {shown ? <input type="hidden" name="shown" value={shown} /> : null}
       {offered ? (
-        <fieldset className="choices">
-          <legend>Your answer to #{id}</legend>
-          {choices.map((c) => (
-            <label key={c.key} className="check choice">
-              <input type="radio" name="pick" value={c.key} required defaultChecked={state.pick === c.key} onChange={() => setPick(c.key)} />
-              <span>
-                <b>({c.key})</b> {c.text}
-                {c.recommended ? (
+        <fieldset className="choices options">
+          <legend className="sr">Your answer to #{id}</legend>
+          {choices.map((c) => {
+            const panel = `weighed-${team}-${id}-${c.key}`;
+            const open = weighed === c.key;
+            return (
+              <div key={c.key} className={`option${c.detail ? " by-council" : ""}`}>
+                <label className="check choice">
+                  <input type="radio" name="pick" value={c.key} required defaultChecked={state.pick === c.key} onChange={() => setPick(c.key)} />
+                  <span className="says">
+                    <b>({c.key})</b> {c.text}
+                    {c.recommended ? (
+                      <>
+                        {" "}
+                        <span className="chip ok">recommended</span>
+                      </>
+                    ) : null}
+                  </span>
+                  {c.score === undefined ? null : <Confidence score={c.score} />}
+                </label>
+                {c.detail ? (
                   <>
-                    {" "}
-                    <span className="chip ok">recommended</span>
+                    <button
+                      type="button"
+                      className="quiet council-open"
+                      aria-label={`How the council weighed (${c.key})`}
+                      title={`How the council weighed (${c.key})`}
+                      aria-expanded={open}
+                      aria-controls={panel}
+                      onClick={() => setWeighed(open ? null : c.key)}
+                    >
+                      {mark}
+                    </button>
+                    <div id={panel} className="weighing" hidden={!open}>
+                      {c.detail}
+                    </div>
                   </>
                 ) : null}
-              </span>
-            </label>
-          ))}
+              </div>
+            );
+          })}
           {recommendation && !recommendedChoice ? (
-            <label className="check choice">
-              <input
-                type="radio"
-                name="pick"
-                value="recommended"
-                required
-                defaultChecked={state.pick === "recommended"}
-                onChange={() => setPick("recommended")}
-              />
-              <span>
-                <b>Go with the recommendation:</b> {recommendation} <span className="chip ok">recommended</span>
-              </span>
-            </label>
+            <div className="option">
+              <label className="check choice">
+                <input
+                  type="radio"
+                  name="pick"
+                  value="recommended"
+                  required
+                  defaultChecked={state.pick === "recommended"}
+                  onChange={() => setPick("recommended")}
+                />
+                <span className="says">
+                  <b>Go with the recommendation:</b> {recommendation} <span className="chip ok">recommended</span>
+                </span>
+              </label>
+            </div>
           ) : null}
-          <label className="check choice">
-            <input type="radio" name="pick" value="other" required defaultChecked={state.pick === "other"} onChange={() => setPick("other")} />
-            <span>Something else: I&apos;ll say what below</span>
-          </label>
+          <div className="option">
+            <label className="check choice other">
+              <input type="radio" name="pick" value="other" required defaultChecked={state.pick === "other"} onChange={() => setPick("other")} />
+              <span className="says">Something else: I&apos;ll say what below</span>
+            </label>
+          </div>
         </fieldset>
       ) : null}
       {writing ? (

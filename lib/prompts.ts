@@ -14,6 +14,19 @@ import { contactRule } from "./contact.ts";
 import { PLANNER_LABEL } from "./labels.ts";
 import { policyStates } from "./policies.ts";
 import { CONFIDENCE_MEANS, GRADES, RESERVED, STAKES_MEAN, TOPIC_MEANS, TOPICS } from "./tasks/agreement.ts";
+import {
+  CONTEND_WITHIN,
+  COUNCIL_LIMITS,
+  COUNCIL_SIZE,
+  quorumOf,
+  SCORE,
+  SEAT_FIRST,
+  SEAT_LENS,
+  SEAT_NAMES,
+  SEATS,
+  seatsFor,
+  SURE,
+} from "./tasks/council.ts";
 import { multiMachine } from "./tasks/machines.ts";
 import { CLAIMANTS, CONFIDENCE, DIMENSIONS, SCORE_ANCHORS, SCREEN_RISKS, SIZES } from "./tasks/model.ts";
 import { hash, localTime, writeFileAtomic } from "./util.ts";
@@ -128,6 +141,20 @@ function commandsFor(team: Team, role: string): string {
         "`a6g task pace`: the pace again, as your context gives it every wake: what the budget can finish, so how many builders and testers to start now. Run it after you approve or reshape work in the middle of a turn; the guard holds your starts to it.",
         '`a6g decision route --topic … --stakes … --confidence …`, `a6g decision record "<question>" --decided "…" --because "…" --topic … --stakes … --confidence … [--options "a | b"] [--task n] [--undo "…"]`, `a6g decision list|show|note|agreement`: what you decide in the operator\'s place, routed by the working agreement and kept in the decision log (see The working agreement).'
       );
+    if (role === "planner" && team.roles["councillor"])
+      lines.push(
+        '`a6g council open <id> --topic … --stakes … --confidence … --headline "…" --options "<an outcome> | <another>" --reason "…"`, `a6g council close <id> --recommend "<the one reason for the option it ranks first>" [--lead "…"] [--undo "…"]`, `a6g council show <id>`, `a6g council list`: the council, which weighs every question before it reaches the operator (see The council). On this team `a6g task status <id> question` is refused for your own questions: the council\'s close raises what it doesn\'t settle.'
+      );
+    if (role === "councillor")
+      lines.push(
+        "`a6g council brief <task> --seat <seat>`: the question, its options, your lens and what to do next. Run it first; your brief names the task and your seat.",
+        '`a6g council propose <task> --seat <seat> --option "<an outcome, in a few words>" --why "<what the others leave out>"`, or `--none`: your one turn to add an option.',
+        '`a6g council opinion <task> --seat <seat> --a "<score> <why, in a line>" --b "…" … --confidence low|medium|high --why "<your reasoning>"`: your score for every option, on your own.',
+        "`a6g council wait <task> --seat <seat>`: returns when the council moves on, with what's next for your seat. It can hold for nine minutes: give Bash a 10-minute timeout, and run it again if it says so.",
+        '`a6g council revise <task> --seat <seat> --a "…" --b "…" … --confidence … --why "<what changed your scores>"`, or `a6g council hold <task> --seat <seat> --why "<what stands>"`: your one answer to the others, only if the council debates. Either takes `--if-<letter> "<the one change that would make that option your first choice>"`.',
+        '`a6g council confirm <task> --seat <seat> --accept --confidence low|medium|high --why "…"`, or `--decline --why "…"`: your answer to the last question, only if the council asks one.',
+        "`a6g council show <task>`: the whole council, once your own opinion is in."
+      );
     if (role === "planner" && team.roles["innovator"])
       lines.push(
         '`a6g task stream <id> want --why "<why it\'s worth one>"`, `a6g task stream <id> build concept|retreat [--note "…"]`, `a6g task stream <id> off --reason "…"`: a thinking stream, for the few tasks where how it feels matters most. A task you mark is labelled wherever it shows, and nobody claims it until you settle which is built: the innovator\'s concept, or its retreat.'
@@ -228,6 +255,8 @@ function boardText(team: Team, role: string): string {
     tester: `Take your task with \`a6g task claim\` (the next approved test work, or the one your brief names), hand it in with \`a6g task submit <id>\`, or back with \`a6g task release <id> --blocked "<why>"\`. ${finding}`,
     scaffolder: `Take your task with \`a6g task claim\` (the next approved scaffold or test-infra work, then test work where the team has no tester, or the one your brief names), hand it in with \`a6g task submit <id>\` once it's committed and the gate passes, or hand it back with \`a6g task release <id> --blocked "<why>"\`. What a feature needs from you comes as a test-infra task the feature waits for. ${finding}`,
     approver: `You decide on proposals: \`a6g task approve <id> [--note]\`, \`reject <id> --reason\`, \`research <id> --note "<what to find out>"\`, or \`escalate <id> --reason\` (it goes to the operator). ${approvalText(team)}`,
+    councillor:
+      "You read and weigh, and file nothing: your part is your seat's scores and reasons on the council's task (`a6g council`), which the operator reads beside each option. `a6g task show <id>` has the task the question is about, and the tasks it names.",
     innovator:
       'You file ideas, not work to build: each goes to triage, where the planner checks it, scores it and proposes it. File each as `a6g task add "<the outcome>" --kind feature --body-file <file>`, with `--area` and `--files` when you can tell where it lands; polish of what exists as a UX finding (`--kind ux --sev major|minor`). Search `a6g task list --all` first, rejected ideas included and why, so you don\'t repeat one; add new evidence to an existing task with `a6g task note <id> "…"`.',
   };
@@ -264,11 +293,21 @@ function approvalText(team: Team): string {
       : "";
   return proposalsText(team) + findings;
 }
+// Whose a change of scope is, in a few words: the operator's, by way of the council where the team has one.
+const scopeIs = (team: Team): string =>
+  team.board.type === "tasks" && team.roles["councillor"]
+    ? "the team's council weighs before it's the operator's, who decides whatever the council doesn't settle"
+    : "the operator decides";
 function proposalsText(team: Team): string {
   if (team.approval.mode === "operator") return "Proposals wait for the operator to approve them (team.json approval).";
   if (team.approval.mode === "full")
     return "The approver approves proposals of any size (team.json approval: full); privacy, policy unlocks, promotion and rule changes stay the operator's.";
-  return `The approver approves proposals up to size ${team.approval.maxSize}; anything larger, or a change of scope, is escalated to the operator (team.json approval). A journey only groups tasks: nobody approves it, only its tasks.`;
+  // On a team with a council, a change of scope is weighed there before it's the operator's (the default agreement).
+  const scope =
+    team.board.type === "tasks" && team.roles["councillor"]
+      ? ` On this team a change of scope goes to the council first, unless the operator's agreement keeps it theirs: the approver sends such a proposal back (${code('a6g task research <id> --note "scope: <the decision, and the outcomes it sees>"')}), the planner puts it to the council (topic ${code("scope")}), and a proposal whose change of scope a recorded decision settled isn't sent up for it again.`
+      : "";
+  return `The approver approves proposals up to size ${team.approval.maxSize}; anything larger, or a change of scope, is escalated to the operator (team.json approval).${scope} A journey only groups tasks: nobody approves it, only its tasks.`;
 }
 
 // The working agreement, for the planner: what it judges about a question, rendered from the constants the route
@@ -289,12 +328,91 @@ function agreementText(team: Team): string {
       `**Confidence** (\`--confidence\`), how sure you are of what the operator would choose: ${graded(CONFIDENCE_MEANS, [...GRADES].reverse())}.`,
     ]),
     "",
-    "The agreement turns the three into what happens: the question is **asked** (`a6g task status <id> question`, with the three), **decided and flagged** for the operator to review, or **decided** (both recorded with `a6g decision record`, with the three). `a6g decision route --topic … --stakes … --confidence …` says which before you act, and each command refuses what belongs to the other. It routes judgments only: what only the operator knows or holds (a fact about their business, an account, a key) is raised as a block, whatever the agreement.",
-    `${RESERVED.map(code).join(" and ")} are always asked, whatever the agreement says (Article 3), and ${code("scope")} is asked until the operator's agreement says otherwise.${
+    "The agreement turns the three into what happens: the question is **asked** (" +
+      (team.roles["councillor"]
+        ? "`a6g council open <id>`, with the three: on this team it goes to the council first"
+        : "`a6g task status <id> question`, with the three") +
+      "), **decided and flagged** for the operator to review, or **decided** (both recorded with `a6g decision record`, with the three). `a6g decision route --topic … --stakes … --confidence …` says which before you act, and each command refuses what belongs to the other. It routes judgments only: what only the operator knows or holds (a fact about their business, an account, a key) is raised as a block, whatever the agreement.",
+    `${RESERVED.map(code).join(" and ")} are always asked, whatever the agreement says (Article 3), and ${code("scope")} ${
+      team.roles["councillor"]
+        ? "always goes to the council until the operator's agreement says otherwise: it's never yours alone, the council settles it only when every seat agrees, and the operator is asked when it doesn't"
+        : "is asked until the operator's agreement says otherwise"
+    }.${
       team.operator.technical
         ? ""
         : ` ${code("technical")} is never asked on this team, whose operator isn't technical: take the safer choice, and record it.`
     }`,
+    `What the team decides in the operator's place is part of the task graph. A decision flagged for them${
+      team.roles["councillor"] ? " (every one the council settles is)" : ""
+    } is drawn there as a team decision, dated, before the tasks it was decided on (${code("--task")}), so they can see when it was made and what came after it. Work that exists, or changes, because of a decision carries it: ${code('a6g task add "…" --decision <id>')}, ${code("a6g task edit <id> --decision <id>")}. A change of scope above all: every task it adds names the decision that added it, so no work is in the graph that neither the operator nor a recorded decision asked for.`,
+  ].join("\n");
+}
+
+// The council, for the planner that leads it and the councillors that sit on it: the seats and their lenses, who sits
+// for which topic and with what weight, the limits, and how the result is worked out. Rendered from the constants the
+// commands enforce (lib/tasks/council.ts), so the prose can't disagree with them.
+function councilRules(role: string): string {
+  const min = COUNCIL_LIMITS;
+  // Each seat with its lens and, under it, the questions it reasons from: first principles, on its own ground.
+  const seats = SEATS.map((seat) =>
+    [`- ${code(seat)}, ${SEAT_NAMES[seat].toLowerCase()}: ${SEAT_LENS[seat]}.`, ...SEAT_FIRST[seat].map((question) => `  - ${question}`)].join("\n")
+  ).join("\n");
+  const who = [
+    "| Topic | Who sits, in order, with each seat's weight |",
+    "| --- | --- |",
+    ...TOPICS.map(
+      (topic) =>
+        `| ${code(topic)} | ${seatsFor(topic, "high")
+          .map((s) => `${s.seat} ${s.weight}`)
+          .join(", ")} |`
+    ),
+  ].join("\n");
+  const sizes = `The first ${COUNCIL_SIZE.low} sit when a wrong call would cost little or something (low or medium stakes), all ${COUNCIL_SIZE.high} when it would be costly (high).`;
+  const limits = list([
+    `Options: ${min.fromPlanner.min} or ${min.fromPlanner.max} from the planner, ${min.options} in all; each seat may add one, an outcome the others leave out, in at most ${min.option} characters. The skeptic adds one, or says why there is none.`,
+    `Time: the council waits ${min.conveneMin} minutes for its first member; from then ${min.proposeMin} minutes for options, ${min.weighMin} for opinions, ${min.debateMin} for the debate. Each ends sooner, once every seat has had its turn. A seat that misses one is left out of it, and the council goes on.`,
+    `Words: what a seat reasons from ${min.ground} characters, a reason for one option ${min.note}, its reasoning ${min.why}, its answer in the debate ${min.reply}.`,
+    `One reply each in the debate, which is held only when the seats didn't agree. In it a seat may name the one change that would make another option its first choice (${min.change} characters). Where every seat that differs names one for the option that leads, there's one last question, with ${min.confirmMin} minutes to answer: does each seat take that option so changed?`,
+    `One council sits at a time, and a task gets ${min.perTask} at most.`,
+  ]);
+  const result = [
+    `**The score** of an option is 0 to 100: each seat's ${SCORE.min} to ${SCORE.max} for it, weighted by the seat's weight for the topic and by how sure the seat was (${Object.entries(
+      SURE
+    )
+      .map(([grade, factor]) => `${grade} ×${factor}`)
+      .join(", ")}). Nobody sets it by hand.`,
+    `**Settled** when every seat that sat ranked the same option first (or took it, changed as the seats that differed asked, in the last question), none of them at low confidence, no seat saying the question is the operator's to decide, and enough sat (all ${quorumOf(3)} of a small council, ${quorumOf(5)} of a full one). Whatever a wrong call would cost: the operator has the council decide for them where its seats agree, each having reasoned from first principles on its own ground. Then it's recorded in the decision log as decided and flagged, with every seat's reasoning, for the operator to review and overturn, and drawn in the task graph as a team decision, dated, before the task it was decided on.`,
+    `**With the operator** in every other case, with each option's score and each seat's reasoning: options some seat ranked first, or within ${CONTEND_WITHIN} points of the first, are the contenders. Also whatever the seats found, when the question is one Article 3 keeps theirs (${RESERVED.join(", ")}), a topic their agreement always asks about and doesn't leave to the council (read again when the council closes; by default it leaves a change of scope to the council), one already with them (the approver's, or an older one), one an earlier council on the task didn't settle, or a topic on which the operator has overturned a council's decision since they last set the agreement: there the council only advises.`,
+    "**Nothing at all** when the operator got there first: they answered, approved or rejected while it sat, or someone else put the task to them. The council stands down, and their word stands.",
+  ].join("\n\n");
+  if (role === "councillor")
+    return [
+      "The seats, what each weighs, and the questions each reasons from (first principles: down to what is true on its ground, then up to what a right answer must do, and only then to the options):",
+      "",
+      seats,
+      "",
+      who,
+      "",
+      sizes,
+      "",
+      "The limits, which the commands hold you to:",
+      "",
+      limits,
+      "",
+      result,
+    ].join("\n");
+  return [
+    "This team has a council (team.json `roles.councillor`): a question the working agreement asks is weighed by a few members before it reaches the operator, each from one seat. You lead it: you bring the question and the options you see, start a councillor for each seat it names, and close it. You have no seat and no score of your own, so the ranking isn't yours to tilt (Article 4).",
+    "",
+    seats,
+    "",
+    who,
+    "",
+    sizes,
+    "",
+    limits,
+    "",
+    result,
   ].join("\n");
 }
 
@@ -380,15 +498,18 @@ export function compile(team: LoadedTeam, role: string): string {
         role === "planner" && team.board.type === "tasks" && team.roles["business-lead"]
           ? "Business lead: this team has one, its business, marketing and growth voice. It helps set the direction and the feature strategy, what gets built and for whom, never how: ask it to read each feature and to rank the plan, and alternate its growth passes with the innovator's (your instructions, The business lead). Nothing waits for its read; your context lists the features it hasn't read yet."
           : null,
+        role === "planner" && team.board.type === "tasks" && team.roles["councillor"]
+          ? "Council: this team has one. Every question the working agreement asks goes to it before the operator (your instructions and The council, below): what every seat ranks the same way is settled and flagged for them; the rest reaches them with each option's score."
+          : null,
         role === "business-lead"
           ? team.mode === "cycles"
             ? "The team works in cycles toward its direction: a growth idea beyond the documents is welcome when it follows the direction; mark it so, with the direction it follows."
-            : "This team works to a finish line, so a growth idea beyond the documents is a change of scope, which the operator decides (Article 3): mark it so, and file one only when it's worth their decision."
+            : `This team works to a finish line, so a growth idea beyond the documents is a change of scope, which ${scopeIs(team)} (Article 3): mark it so, and file one only when it's worth their decision.`
           : null,
         role === "innovator"
           ? team.mode === "cycles"
             ? "An idea beyond the documents is welcome when it follows the direction: mark it so, with the direction it follows."
-            : "This team works to a finish line, so an idea beyond the documents is a change of scope, which the operator decides (Article 3): mark it so, and file one only when it's worth their decision."
+            : `This team works to a finish line, so an idea beyond the documents is a change of scope, which ${scopeIs(team)} (Article 3): mark it so, and file one only when it's worth their decision.`
           : null,
         pushText(team),
         `Protected branches, never pushed or merged into by the team: ${team.protectedBranches.map(code).join(", ")}.`,
@@ -409,6 +530,9 @@ export function compile(team: LoadedTeam, role: string): string {
     `## The board\n\n${boardText(team, role)}`,
     team.board.type === "tasks" && ["planner", "approver", "innovator", "business-lead"].includes(role) ? `## Scoring\n\n${scoringText(team)}` : null,
     role === "planner" ? `## The working agreement\n\n${agreementText(team)}` : null,
+    team.board.type === "tasks" && team.roles["councillor"] && (role === "planner" || role === "councillor")
+      ? `## The council\n\n${councilRules(role)}`
+      : null,
     `## What this team never does\n\n${list([
       ...policyStates(team)
         .filter((policy) => policy.state === "deny")

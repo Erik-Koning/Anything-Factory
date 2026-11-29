@@ -127,14 +127,17 @@ Each entry in `roles` takes:
 | `deny`      | Regexes the role may never write, even inside `write`                                                                                                                                                                                                               |
 | `branch`    | The role's branch pattern (builders, testers and the scaffolder)                                                                                                                                                                                                    |
 | `mcp`       | Outside tools the role may call. The planner has the Gmail tools by default; the guard lets email go only to `owner`                                                                                                                                                |
-| `readOnly`  | Changes nothing in the checkout, not even its git state. The default for reviewer, security-reviewer, ux-specialist, innovator and business-lead                                                                                                                    |
+| `readOnly`  | Changes nothing in the checkout, not even its git state. The default for reviewer, security-reviewer, ux-specialist, innovator, business-lead, approver and councillor                                                                                              |
 | `compactAt` | (planner) The window T3 Code compacts the planner's context in, in tokens. Left out, it fits what the planner carries: its rules, decisions, lessons and CLAUDE.md, plus 80,000 to work in (160,000 at least). `a6g doctor` says when a registered one is too small |
 | `model`     | The model the role runs on: `fable`, `opus`, `sonnet` or `haiku`, or a model id. See [Models](#models)                                                                                                                                                              |
 | `minQueue`  | (innovator) The planner starts the innovator whenever fewer than this many ideas (features not yet started) are queued (default 5; 0 leaves it to the planner)                                                                                                      |
 
 The roles are planner, builder, tester, scaffolder, reviewer, security-reviewer, ux-specialist, innovator,
-business-lead and approver (the reviewer, the security reviewer, the UX specialist, the innovator, the business lead and
-the approver are read-only). The business lead is optional (`"business-lead": {"limit": 1}`): the team's business,
+business-lead, approver and councillor (the reviewer, the security reviewer, the UX specialist, the innovator, the
+business lead, the approver and the councillors are read-only). The councillors are optional (`"councillor": {}`,
+limit 5): they're the council, which weighs a question the working agreement would ask before it reaches you, each
+from one seat; a question every seat ranks the same way is decided and flagged, and the rest reach you with each
+option's score ([the plan](plans/council.md)). The business lead is optional (`"business-lead": {"limit": 1}`): the team's business,
 marketing and growth voice. The planner starts it on every feature proposed before the approver decides it, and it
 notes its read on the task: who it's for, how people will hear of it, its measure and what it could grow into. It
 helps set the direction and the feature strategy, mostly what gets built and never how, and nothing waits for its
@@ -224,10 +227,10 @@ says so in its record.
 Each role runs on one model. Left out, the roles that decide what gets built and on what run on Fable, and the roles
 that build it and check it on Opus:
 
-| Role                                                                  | Default            |
-| --------------------------------------------------------------------- | ------------------ |
-| planner, innovator, business-lead, scaffolder                         | `claude-fable-5-2` |
-| builder, tester, reviewer, security-reviewer, ux-specialist, approver | `claude-opus-5-5`  |
+| Role                                                                              | Default            |
+| --------------------------------------------------------------------------------- | ------------------ |
+| planner, innovator, business-lead, scaffolder                                     | `claude-fable-5-2` |
+| builder, tester, reviewer, security-reviewer, ux-specialist, approver, councillor | `claude-opus-5-5`  |
 
 A wrong plan or a wrong foundation costs every task built on it, so the dearer model goes where a mistake travels
 furthest; most of a team's tokens go to building and checking, which stay on Opus. To change it:

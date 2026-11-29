@@ -43,6 +43,9 @@ async function graph() {
   return { run, store, add, record };
 }
 
+// A team with no council has held none.
+const NO_COUNCILS = { held: 0, settled: 0, asked: 0, sentUp: 0, overturned: 0 };
+
 describe("recording a decision", () => {
   test("it keeps the question, the choice, why, and why the operator wasn't asked", async () => {
     const { store, add, record } = await graph();
@@ -231,12 +234,12 @@ describe("the operator's review", () => {
     const overturned = await record({}, { stakes: "high", confidence: "high" });
     await requestReview(store, "fixture", { id: overturned.id, verdict: "overturned", note: "No.", by: OPERATOR });
     const stats = checkIns(await store.decisions.all(), await store.tasks.all(), await store.controls.all(), since);
-    assert.deepEqual(stats, { asked: 1, decided: 3, flagged: 2, overturned: 1, toReview: 1 });
+    assert.deepEqual(stats, { council: NO_COUNCILS, asked: 1, decided: 3, flagged: 2, overturned: 1, toReview: 1 });
     assert.deepEqual(
       toReview(await store.decisions.all(), await store.controls.all()).map((d) => d.id),
       [flaggedOne.id]
     );
-    assert.deepEqual(checkIns([], [], [], since), { asked: 0, decided: 0, flagged: 0, overturned: 0, toReview: 0 });
+    assert.deepEqual(checkIns([], [], [], since), { council: NO_COUNCILS, asked: 0, decided: 0, flagged: 0, overturned: 0, toReview: 0 });
     assert.equal(DEFAULT_AGREEMENT.level, "balanced");
   });
 });

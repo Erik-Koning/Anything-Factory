@@ -94,10 +94,14 @@ async function graph(): Promise<string | null> {
           }
         : undefined;
       const business = team.roles["business-lead"] ? { running: counts ? atWork("business-lead") : null } : undefined;
+      const council = team.roles["councillor"] ? { running: counts ? atWork("councillor") : null } : undefined;
       // How readily to ask the operator, as it stands now (the working agreement), and what they overturned.
-      const checkIns = agreementContext(await store.controls.all(), await store.decisions.all(), team.operator);
+      const checkIns = agreementContext(await store.controls.all(), await store.decisions.all(), {
+        technical: team.operator.technical,
+        council: Boolean(team.roles["councillor"]),
+      });
       return [
-        clip(summary(all, { approval: team.approval.mode, requests: await store.requests.all(), ideas, business }), 2500),
+        clip(summary(all, { approval: team.approval.mode, requests: await store.requests.all(), ideas, business, council }), 2500),
         paceText,
         clip(checkIns, 2800),
       ].join("\n");

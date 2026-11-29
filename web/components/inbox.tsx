@@ -1,10 +1,14 @@
-// What waits on the operator on one team, from server/inbox.ts: each question as a decision in a line, with its options
-// and the team's recommendation, and the reasoning behind it a tap away; each blocked task the same; an answer form for
-// either; and what the planner has yet to act on or settled lately. The pages pass the team's inbox in; the forms write through the team's server actions.
+// What waits on the operator on one team, from server/inbox.ts: each question first and alone, then its options to
+// pick from (under a council, each with its score, and what every seat made of it behind the council's mark), then the
+// answer; everything else the team said about it is behind Show more. Each blocked task the same; and what the planner
+// has yet to act on or settled lately. The pages pass the team's inbox in; the forms write through the team's server
+// actions.
 import Link from "next/link";
+import { phaseOf } from "../../lib/tasks/council.ts";
 import { OPERATOR, type Task } from "../../lib/tasks/model.ts";
 import { type Inbox, type Settled, shownAs, type Waiting } from "../server/inbox.ts";
 import { AnswerForm } from "./answer-form.tsx";
+import { CouncilDialog, councilDialogId, CouncilIcon, OptionBreakdown } from "./council.tsx";
 import { LinkedText } from "./linked-text.tsx";
 import { Ago, Chip, clip } from "./ui.tsx";
 import { Verdict } from "./verdict.tsx";
@@ -115,6 +119,45 @@ function Heading({ base, task, journey }: { base: string; task: Task; journey: T
   );
 }
 
+// What a waiting task is, in a line over its question: its number and the team's name for it (the number alone when the
+// title is itself the question below), what kind of work, and its journey.
+function Context({ base, task, journey, titled }: { base: string; task: Task; journey: Task | null; titled: boolean }) {
+  return (
+    <div className="head context">
+      {titled ? (
+        <>
+          <span className="id">#{task.id}</span>
+          <Link className="title" href={`${base}/tasks/${task.id}`}>
+            {task.title}
+          </Link>
+        </>
+      ) : (
+        <Link className="id" href={`${base}/tasks/${task.id}`} aria-label={`Task #${task.id}`}>
+          #{task.id}
+        </Link>
+      )}
+      <Chip tone="">{task.kind}</Chip>
+      {task.severity ? <Chip tone={task.severity === "blocker" ? "warn" : ""}>{task.severity}</Chip> : null}
+      {journey ? (
+        <Link className="chip link" href={`${base}/tasks/${journey.id}`}>
+          {journey.title}
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
+const sentence = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`.replace(/[.\s]+$/, "");
+
+// What a council still at work on a question is doing, in a few words.
+const SITTING: Record<string, string> = {
+  proposing: "adding any option the team missed",
+  weighing: "scoring the options, each seat on its own",
+  debating: "reading each other's reasoning",
+  ready: "finished, and waiting for the planner to close it",
+  closed: "closed",
+};
+
 function WaitingItem({
   team,
   base,
@@ -139,26 +182,35 @@ function WaitingItem({
   const repeats = Boolean(w.why && fromNote && w.question.text.includes(w.why));
   const shown = repeats ? t.body : w.question.shown;
   const byOperator = t.ask?.by === OPERATOR;
+  // The council that weighed it: each option opens what the seats made of it, and from there the whole council. One
+  // that was called and that nobody sat on scored nothing: the question reads as any other, and says so in a line.
+  const council = w.council && w.weighedBy > 0 ? w.council : null;
+  const dialog = council ? councilDialogId(team, t.id, council) : null;
+  const choices = w.choices.map((c) => ({
+    key: c.key,
+    text: c.text,
+    recommended: c.recommended,
+    score: c.score,
+    detail: council && dialog ? <OptionBreakdown council={council} optionKey={c.key} dialog={dialog} /> : undefined,
+  }));
   return (
     <li id={`task-${t.id}`} className="waiting">
-      <Heading base={base} task={t} journey={w.journey} />
-      {/* The decision as the operator takes it in at a glance: the headline, the team's recommendation in a line, and
-        the answer. Why it's theirs, the detail and the notes are kept whole behind Show reasoning. */}
+      <Context base={base} task={t} journey={w.journey} titled={Boolean(w.headline)} />
+      {/* The decision as the operator takes it in: the question, alone; its options, each with the council's score where
+        one weighed it; and the answer. Who asked, why it's theirs, what the team recommends in its own words, the detail,
+        the notes and deciding the task outright are kept whole behind Show more, between the question and the options. */}
       <div className="decide">
-        {w.headline ? <p className="headline">{w.headline}</p> : null}
-        <p className="small muted">
-          {t.status === "question" ? "Asked" : "Blocked"} by the {w.askedBy} <Ago at={w.since} />
-          {w.holds.length ? ` · holds up ${w.holds.length} task${w.holds.length === 1 ? "" : "s"}` : ""}
-        </p>
-        {w.recommendation ? (
-          <p className="recommend-line">
-            <span className="chip ok">Recommended</span> <LinkedText text={clip(w.recommendation, 240)} base={base} titles={titles} />
-          </p>
-        ) : null}
-        <AnswerForm team={team} id={t.id} back={back} choices={w.choices} recommendation={w.recommendation} shown={shownAs(w)} waits={waits} />
-        <details className="more reasoning">
-          <summary>Show reasoning</summary>
+        <h3 className="headline title">{w.headline ?? t.title}</h3>
+        <details className="more context">
+          <summary>
+            <span className="shut">Show more</span>
+            <span className="opened">Show less</span>
+          </summary>
           <div className="reasoning-body">
+            <p className="small muted">
+              {t.status === "question" ? "Asked" : "Blocked"} by the {w.askedBy} <Ago at={w.since} />
+              {w.holds.length ? ` · holds up ${w.holds.length} task${w.holds.length === 1 ? "" : "s"}` : ""}
+            </p>
             <dl className="raised">
               <div className="why">
                 <dt>Why it&apos;s yours</dt>
@@ -191,8 +243,8 @@ function WaitingItem({
             </dl>
             {t.status === "question" && t.ask?.rule ? (
               /* A question the planner raised says which rule of the working agreement made it the operator's, and how
-                it judged it; one the approver escalated says the approval rule, which is the team's own setting and not
-                the agreement's to change. */
+                it judged it (and what its council found, where one weighed it); one the approver escalated says the
+                approval rule, which is the team's own setting and not the agreement's to change. */
               <p className="small muted asked-because">
                 Asked because: {t.ask.rule}
                 {t.ask.topic && t.ask.stakes && t.ask.confidence ? ` (${t.ask.topic}: ${t.ask.stakes} stakes, ${t.ask.confidence} confidence)` : ""}.{" "}
@@ -271,46 +323,72 @@ function WaitingItem({
                 </ul>
               </div>
             ) : null}
+            {/* The design check-in is answered, never approved or rejected (lib/tasks/model.ts). */}
+            {t.kind === "design" ? null : (
+              <details className="more">
+                <summary>{`Or decide #${t.id} yourself`}</summary>
+                <div className="verdicts">
+                  {approvable(t) ? (
+                    <Verdict
+                      team={team}
+                      id={t.id}
+                      decision="approve"
+                      label={t.status === "blocked" ? "Approve again" : "Approve"}
+                      field="Note (optional)"
+                      required={false}
+                      back={back}
+                      seen={t.version}
+                    />
+                  ) : null}
+                  <Verdict
+                    team={team}
+                    id={t.id}
+                    decision="reject"
+                    label="Reject"
+                    field="Why it's rejected"
+                    required
+                    className="reject"
+                    back={back}
+                    seen={t.version}
+                  />
+                </div>
+                {approvable(t) ? null : (
+                  <p className="hint">
+                    {t.kind === "research"
+                      ? "A question has nothing to build: answer it, or reject it."
+                      : "It isn't scored yet, so it can't be approved: answer it instead."}
+                  </p>
+                )}
+              </details>
+            )}
           </div>
         </details>
-        {/* The design check-in is answered, never approved or rejected (lib/tasks/model.ts). */}
-        {t.kind === "design" ? null : (
-          <details className="more">
-            <summary>{`Or decide #${t.id} yourself`}</summary>
-            <div className="verdicts">
-              {approvable(t) ? (
-                <Verdict
-                  team={team}
-                  id={t.id}
-                  decision="approve"
-                  label={t.status === "blocked" ? "Approve again" : "Approve"}
-                  field="Note (optional)"
-                  required={false}
-                  back={back}
-                  seen={t.version}
-                />
-              ) : null}
-              <Verdict
-                team={team}
-                id={t.id}
-                decision="reject"
-                label="Reject"
-                field="Why it's rejected"
-                required
-                className="reject"
-                back={back}
-                seen={t.version}
-              />
-            </div>
-            {approvable(t) ? null : (
-              <p className="hint">
-                {t.kind === "research"
-                  ? "A question has nothing to build: answer it, or reject it."
-                  : "It isn't scored yet, so it can't be approved: answer it instead."}
-              </p>
-            )}
-          </details>
-        )}
+        {w.council && w.weighedBy === 0 ? (
+          <p className="small council-sitting">
+            <Chip tone="caution">no council</Chip> A council was called on this, and no member weighed in in time: the options carry no scores.
+          </p>
+        ) : council && w.short ? (
+          <p className="small council-sitting">
+            <Chip tone="caution">few seats</Chip> {sentence(council.outcome?.why ?? "")}. The scores are those seats&apos; alone.
+          </p>
+        ) : null}
+        {w.sitting ? (
+          <p className="small council-sitting">
+            <Chip tone="caution">council sitting</Chip> A council is weighing this now ({SITTING[phaseOf(w.sitting).phase]}): each option&apos;s score
+            shows here once it has finished. You can answer before it does.
+          </p>
+        ) : null}
+        <AnswerForm
+          team={team}
+          id={t.id}
+          back={back}
+          choices={choices}
+          recommendation={w.recommendation}
+          shown={shownAs(w)}
+          waits={waits}
+          mark={<CouncilIcon />}
+        />
+        {council && dialog ? <CouncilDialog id={dialog} council={council} /> : null}
       </div>
     </li>
   );

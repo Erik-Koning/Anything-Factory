@@ -167,6 +167,29 @@ a solution reaches, refactors, tests) stays the tech side's call. It ranks the p
 public pages, how the product pays) alternate with the innovator's when ideas run low. It builds nothing, sends
 nothing outside the team, and leaves money to you.
 
+A team can have a council too (`"councillor": {}`). A question the working agreement would bring to you is weighed
+first by three or five members, each from one seat: the people who use the product, your own intent, the business,
+engineering, risk, the experience, and a skeptic. Each reasons from first principles on its own ground: down to what
+is true (what it checked, what you wrote, what binds), up to what a right answer must do, and only then to the
+options. It says what it reasons from, and you read that beside its scores. The planner brings the options it sees; each seat may add one it
+finds missing, then scores every option on its own, and where they don't agree they read each other once and revise
+or hold. A seat may also say what one change would make another option its first choice; where every seat that
+differs names one for the option that leads, each is asked once whether it takes it so changed. If every seat ranks
+the same option first (or takes it so changed), none unsure, and no seat saying the question is yours whatever its
+ranking, the question is decided and flagged for you to review under Decided for you,
+whatever a wrong call would cost. Overturn one, and the council only advises on that topic until you leave it to the
+council again. Otherwise it reaches Waiting on you with each option's score, and an icon beside each
+that opens what every seat scored it and why. What is always yours (privacy, the team's rules, a topic your agreement
+always asks about, anything the approver sends up) reaches you whatever the council finds. A change of scope is left
+to the council unless you keep it yours: never the planner's alone, settled only when every seat agrees. The limits
+are fixed: five options at most, a few hundred characters a seat, about half an hour, one debate round, two councils
+a task ([the plan](docs/plans/council.md)).
+
+What a team decides in your place is part of its task graph. Each decision it flagged for you, and every one its
+council settled, is drawn as a team decision with the day it was made, before the task it was decided on and the
+work that followed from it. The planner ties that work to the decision (`a6g task add "…" --decision d7`), so you can
+read back when a call was made, what came after it, and why a task exists.
+
 To stop a team gracefully, let what it's doing finish first: `a6g pause my-app --after tasks` lets the work under way
 (being built, in review, sent back for changes) finish and merge while nothing new is claimed; `--after journeys` lets
 the journeys under way (or `--journeys 3,7`) finish, their verification and polish included. Once nothing in it can
@@ -197,7 +220,8 @@ team runs:
 ```bash
 a6g agreement my-app                                   # the one in force, how it has gone, and every earlier version
 a6g agreement my-app --level hands-on                  # or balanced (the default), or hands-off
-a6g agreement my-app --ask scope,cost --never design   # topics always asked, and never asked
+a6g agreement my-app --ask cost --never design         # topics always asked, and never asked
+a6g agreement my-app --council scope                   # left to the team's council (the default for scope)
 a6g agreement my-app --notes "I'm away until Monday: batch everything. Never add a dependency without asking."
 a6g agreement my-app --messages digest --every 2h      # how often a message may reach you (or priority, or team)
 ```
@@ -217,8 +241,10 @@ what you'd choose. The agreement turns those into what happens:
 - **decide:** the team decides and records it.
 
 A topic you set to `--ask` is always asked; one you set to `--never` is decided, and flagged where it would have been
-asked; `--follow` gives it back to the level. A change of scope starts out always asked, as Article 3 makes it yours:
-`--follow scope` gives it to the level, `--never scope` to the team. The topics are `product`, `scope`, `design`, `technical`, `cost` and
+asked; `--follow` gives it back to the level. One you set to `--council` is never the planner's alone: it always goes
+to the team's council, which settles it when every seat agrees and asks you when they don't (on a team with no
+council it's always asked). A change of scope starts out that way: `--ask scope` keeps it yours whatever the council
+finds, `--follow scope` gives it to the level, `--never scope` to the team. The topics are `product`, `scope`, `design`, `technical`, `cost` and
 `security`. Two more, `privacy` and `rules` (unlocking a policy, promoting to production, checking less), are always
 asked and can't be set. A team whose operator isn't technical (`operator.technical`) is never asked `technical`
 questions, whatever the agreement says. Your standing instructions go to the planner in your own words, up to 2,000

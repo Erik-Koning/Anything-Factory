@@ -89,7 +89,8 @@ request (Article 8).
   button on the site works this way: the page refreshes where it is, and a toast says what happened. Then
   **⚙ Settings** (the gear alone on a phone), which opens the team's Settings.
 - `/t/<team>` Overview: status, progress, journeys (and which are due their verification); for members and admins the
-  graph (the factory's own `layout`, as SVG) and recent merges. For admins, Status also says how far each subscription
+  graph (the factory's own `layout`, as SVG, a team decision a rounded box with its day and lines to what came
+  after it) and recent merges. For admins, Status also says how far each subscription
   the team spends on is through its week: how much is used, when it resets, and when, at the week's pace so far, it
   would be used up (once six hours of the week have run), with a way to the budget. Then **Controls**: while it's
   pausing, what's still going and what can't move without you; once paused, the report of where it stands; what came
@@ -119,10 +120,17 @@ request (Article 8).
 - `/t/<team>/inbox` **Waiting on you** (admins), with its count on the tab, in the header on every page (all teams:
   `/inbox`), on the Teams page and at the top of the overview: each question the planner or the approver put to the
   operator, and each block raised to them (a block the team sorts out, or that waits on other tasks, isn't listed).
-  Every one shows why it's theirs and what the team recommends (the task's `ask`, which raising it requires; from its
-  own words for one raised before, or said to be missing), the task's options read out of it ("(a) … (b) …") as
-  choices with the recommended one marked, what it holds up and the other questions it mentions. An
-  answer is an option, the recommendation or the admin's own words, with anything added: the factory's `answer`
+  Every one leads with its question (the `ask`'s headline, or the task's title), then its options as choices with the
+  recommended one marked (the ask's own, or read out of the task's words, "(a) … (b) …"), then the answer. Everything
+  else is behind **Show more**, between the question and the options: who asked, why it's theirs and what the team
+  recommends in its own words (the task's `ask`, which raising it requires; from its own words for one raised before,
+  or said to be missing), what it holds up, the other questions it mentions, the notes, and deciding the task outright.
+  Where the team's council weighed the question first (`lib/tasks/council.ts`: the task's `council`, which its `ask`
+  names), the options come in the council's order, each with its confidence (the council's score for it, 0 to 100) and
+  the council's mark, which opens what each seat scored it and why; from there, the whole council opens over the page:
+  what came of it, the ranking, each seat's reasoning and what it said in the debate, and the lead planner's line. A
+  council still sitting, one too few seats sat on, and one nobody sat on (which scores nothing) each say so in a line.
+  An answer is an option, the recommendation or the admin's own words, with anything added: the factory's `answer`
   (`lib/tasks/answer.ts`), a note by the operator marked as the answer, which leaves the task where it is. The lead's
   watchdog passes it to the planner within a minute, which records it in its decisions and moves the task on; until
   then it's under "Answered, with the planner" (marked when the planner hasn't acted for 15 minutes), and once it has,
@@ -151,6 +159,12 @@ request (Article 8).
   waits on is a dashed line. The editor's checks leave out what doesn't fit a task graph (tasks with no dependencies,
   nobody holding open work); a deadlock still shows. Each card links (↗) to the task's page. The level is in the address (`?at=<id>`), which a task's
   page links to ("In the graph"); the breadcrumbs and Esc come back out. The overview's graph links here.
+  For those who may read the decision log, what the team decided in the operator's place is drawn too (`lineage`): a
+  decision it flagged, its council's among them, or one that work follows from, is a Team decision card on the level
+  of the task it was decided on, in the column that task would have had. It carries the day it was made (by the
+  reader's own day: the page dates it in UTC and the browser dates it again), who decided and how it was reviewed, an
+  arrow to each task it was decided on ("decided") and each that follows from it ("led to"), and ↗ to its record;
+  `?at=<decision id>` opens the level it's on, which the record links to. An overturned one is dimmed.
 - `/t/<team>/add`, from the board's button: Add a task (admins: a proposal, or approved as it's added, under a
   journey, after other tasks) or Suggest a task (members: title, kind, how bad it is for a bug or a UX problem, and
   what's needed, at least 20 characters; it goes to triage, and the planner never approves it itself: it makes it its
@@ -172,6 +186,18 @@ request (Article 8).
   instead; a review the team's Mac hasn't written onto the record yet says so, and an overturned one shows what the
   planner noted it did. The tab counts what an admin has left to review. The app only reads decisions: a review is a
   control, as a pause is, which the lead's watchdog writes onto the record and, for an overturn, passes to the planner.
+  A decision the team's council settled (a question the agreement asks, on which every seat ranked the same option
+  first) says so, shows each option weighed with its score, and opens the whole council: each seat's reasoning. Where
+  the seats settled on an option only as changed (each seat that differed named its change, and every seat then took
+  it), the decision is the option with its changes, and the council's view has the last question: the option, each
+  change and whose it was, who would take it and who wouldn't (`lastQuestion`, `server/council-view.ts`). The same
+  view shows what each seat reasons from (its first principles) before its reasoning, a seat's word that the question
+  is the operator's whatever the ranking (which is why a council that agreed didn't settle), and what the seats
+  couldn't check, which a settled decision lists too. A
+  task's own page opens the same for the council on that task. Each decision says the day it was made (in the
+  reader's own zone), the tasks it was decided on, the work that followed from it (the tasks that name it,
+  `Task.decision`) and, where the graph draws it, links to its card there; a task's page says which decision it
+  follows from and which were made on it.
 - `/t/<team>/agreement` (admins), from Settings: the working agreement, how readily the team brings a question to the
   operator.
   What's in force and who set it; how the last 30 days went (asked, decided, flagged, overturned); what the
@@ -180,8 +206,14 @@ request (Article 8).
   take the team's recommendation as it stood every time is one the team could decide. Each hint says what was seen
   and the change it points to, and nothing is changed for them; each level's table of what happens to a question, by
   what a wrong call costs and how sure the team is; the form that changes it (the level, each topic as follows the
-  level, always ask or never ask, how often a message may reach them, and standing instructions in the operator's
-  words), at once; and every version, with what it changed and who made it.
+  level, always ask, leave it to the council or never ask, how often a message may reach them, and standing
+  instructions in the operator's words), at once; and every version, with what it changed and who made it. A topic
+  left to the council is settled there when every seat agrees and asked otherwise; the page says so apart on a team
+  that has a council (its published roles list `councillor`), and lists it as always asked on one that has none. With
+  the last 30 days it gives the council's own numbers (held, settled, left with the operator, sent up by a seat,
+  settled then overturned). A topic on which the operator overturned a council's decision says the council only
+  advises there, and how to leave it to the council again: the same form, which records the agreement anew even
+  where nothing else changed.
   How often a message may reach the operator is the team's own setting (`contact` in its `team.json`) until the
   agreement sets it: a digest with its window in hours, or each message as soon as it's needed. Privacy and the
   team's own rules are always the operator's and aren't offered; nor are the platform and the stack on a team whose
@@ -597,7 +629,11 @@ changing the domain means adding passkeys again.
   `stakeholderFor`, `addTask`, `decide`); `server/views.ts`: what the pages work out from a graph (progress, journeys,
   merges, proposals, the board's lanes).
 - `server/inbox.ts`: what waits on the operator, from a team's graph: the questions and blocked work, the options and
-  recommendation read out of each, what's answered and what was settled (pure).
+  recommendation read out of each (with a council's score and order, where one weighed the question), what's answered
+  and what was settled (pure). `server/council-view.ts`: a council as the pages show it, from the task's or the
+  decision's record: one option seat by seat, each seat's reasoning, what came of it in words (pure; the ranking itself
+  is the factory's, `../lib/tasks/council.ts`). `components/council.tsx` draws both: under an option, and the whole
+  council in a dialog.
 - `server/decided.ts`: what the Decided for you and Agreement pages show, from a team's decision log and the
   operator's controls: what's to review, what stands, what was overturned, each topic as the agreement has it, the
   agreement's versions, a hint in the form's words, and the form's fields for how often a message may go (pure). The

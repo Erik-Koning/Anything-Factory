@@ -1,5 +1,73 @@
 # Changelog
 
+## Unreleased: A council weighs every question before it reaches you, and Waiting on you leads with the decision
+
+- **A council.** A team whose rules list `councillor` puts every question the working agreement would ask to a
+  council first: three members, or five when a wrong call would be costly, each from one seat (the people who use the
+  product, your intent, the business, engineering, risk, the experience, a skeptic), chosen and weighted by what the
+  question is about. The planner brings the options it sees; each seat may add one, scores every option on its own,
+  and answers the others once if they didn't agree. `a6g council open|brief|propose|opinion|wait|revise|hold|close|show`.
+- **It reaches you only when they don't agree.** A question every seat ranked the same way, none unsure, is recorded in
+  the decision log as decided and flagged, with each seat's reasoning, for you to review or overturn. Any other is
+  raised to you with each option's score. What's always yours (privacy, the team's rules, a topic your agreement always
+  asks about, what the approver sends up) reaches you whatever the council finds, with its ranking beside it.
+- **A change of scope is left to the council.** The working agreement has a fourth setting for a topic, beside always
+  ask, never ask and follow the level: leave it to the council (`a6g agreement <team> --council scope`, or the
+  agreement's form). Such a topic is never the planner's alone: it always goes to the council, which settles it when
+  every seat agrees and asks you when they don't. It's the default for scope, where it used to be always asked; on a
+  team with no council it's always asked, as before. `--ask scope` keeps it yours whatever the council finds. An
+  agreement saved before this is read with the default's choice for scope.
+- **A team decision is part of the task graph.** Each decision the team flagged for you, and every one its council
+  settled, is a card in the graph with the day it was made, hung in a lane straight over the task it was about: a
+  dashed line down to that task, a solid one to each piece of work that followed from it. It isn't a step in the work,
+  so the work keeps its own order; the tasks it touched say so too ("a decision about it, 25 Nov"). On the web app's
+  Graph and overview, `a6g serve` and `a6g task graph`. The planner ties the work to the decision (`a6g task add "…"
+--decision d7`, `a6g task edit <id> --decision d7`), `a6g decision show` lists what it was decided on and what it
+  led to, and Decided for you and each task's page link the two.
+- **The graph, easier to read.** Every card says where its work stands in the same words in every drawing and the
+  key (ready to build, in progress, done, waiting on #…, not approved yet, a question for you, blocked and why), one
+  colour each, and who it came from: work you gave the team is tagged **You**, work waiting on you **Needs you**; the
+  rest says which member added it, or who requested it. A box over the graph lists what's waiting on you and the team
+  decisions for you to review, counted as Waiting on you counts them. Ideas not approved yet that nothing waits on
+  are set apart from the steps. The overview fits its panel and each box opens its task. The Graph tab shows cards
+  whole, rows sized to them, a status bar over each journey on its top level, and leaves out what the drawing editor
+  had for drawing architecture (its level names, tools and counts). On a phone, both are a list in order instead:
+  what's waiting on you first, then each journey's steps, with what can happen at the same time and what was decided
+  where.
+- **It never acts over you.** A council settles only a question that hasn't reached you: one already in your inbox is
+  advised on, and its options and recommendation aren't replaced while it waits. If you answer, approve or reject
+  while a council sits, it stands down and your word stands. Your working agreement is read again when it closes.
+- **A gap the seats say how to close.** In the debate a seat may name the one change that would make another option
+  its first choice ("with orders closing at 8 pm"). Where every seat that differs names one for the option that
+  leads, each seat is asked once whether it takes that option so changed. All would, none unsure: the council has
+  agreed, and settles on the option with its change, word for word. One wouldn't: it's yours, with who would and who
+  wouldn't beside it.
+- **Every seat reasons from first principles.** Each seat has its own questions that take it down to what is true on
+  its ground and up to what a right answer must do, before it reads the options. An opinion says what it reasons from
+  (`--from`) and then how its first choice follows, and you read both beside its scores. A council that agrees so
+  decides for you whatever a wrong call would cost.
+- **What makes an agreement settle anything.** The skeptic looks for the option nobody listed, and says why when
+  there is none; the planner brings two or three, so two seats always have room. Any seat can say a question is yours
+  whatever its ranking (`--theirs "<why>"`), and then the council doesn't settle: for a question you've already
+  decided otherwise, or one that turns on something only you can supply. A settlement with another option close
+  behind says so. What a seat couldn't check (`--unknown`) is shown with
+  the decision and handed to the planner to find out or ask.
+- **An overturn tightens it.** Overturn a decision a council settled and it only advises on that topic until you leave
+  the topic to it again (the agreement's form, or `a6g agreement <team> --council <topic>`). The agreement's page and
+  `a6g agreement` show the council's own numbers: held, settled, left with you, sent up by a seat, and overturned.
+- **Limits it can't talk its way past:** five options, one added per seat; a few hundred characters a seat; about half
+  an hour, with a seat that's late left out; one reply each in the debate; one council at a time and two a task. The
+  result is worked out from the scores by the command that closes it, and the planner, which leads, has no vote.
+- **Waiting on you leads with the decision.** Each item is the question, a quiet "Show more" that holds everything
+  else, then the options with their scores and the answer. An icon beside each option opens what every seat scored it
+  and why; Decided for you shows the same for what a council settled.
+- **Tried with real agents** (the factory's own flags, guard and commands, on a throwaway team): eight councils, one
+  of them led by a real planner, then one through T3 Code on a lab team. What that changed: councillors start whatever the machine's load, since a council waits only so long for
+  its seats and a councillor runs no build or test; a councillor reads tasks and files none; every command says how
+  much may be written, in words as well as characters; a seat's last message is one line.
+- A team gets its council with `"councillor": {}` in team.json's `roles`, then `a6g upgrade <team>` and
+  `a6g rotate <team>`. Questions already waiting are put to it by the planner. Without the role nothing changes.
+
 ## 0.8.22: A planner with room to work, one that stalled is woken, and a retired one stays retired
 
 - **The planner's context window fits what it carries.** Every turn starts with the team's rules, its decisions and

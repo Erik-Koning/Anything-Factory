@@ -286,6 +286,14 @@ export const ROLES: Record<string, RoleDefaults> = {
     write: [],
   },
   approver: { summary: "approves or sends back the planner's proposals, within the team's approval rules", limit: 1, readOnly: true, write: [] },
+  // Optional: the council's members. A question the working agreement would bring to the operator is weighed first by a
+  // few of them, each from one seat (lib/tasks/council.ts, plugin/agents/councillor.md). The limit is a full council.
+  councillor: {
+    summary: "sits on the council from one seat: scores the options of a question before it reaches the operator, and says why",
+    limit: 5,
+    readOnly: true,
+    write: [],
+  },
 };
 
 const KNOWN_KEYS = new Set([

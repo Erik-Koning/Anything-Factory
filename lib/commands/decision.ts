@@ -33,6 +33,8 @@ export const USAGE = `usage: a6g decision <command>
          [--options "one | another"] [--task 12,14] [--undo "how it's undone"]
       (the planner: a decision made in the operator's place. It goes in the decision log, and its line in
        .a6g/decisions.md. Refused when the agreement makes the question theirs: a6g task status <id> question …)
+      --task: the tasks it was decided on. Work it leads to carries it (a6g task add … --decision <id>, a6g task edit
+      <id> --decision <id>): a flagged decision is a card in the task graph, dated, with both after it
       --topic product|scope|design|technical|cost|security|privacy|rules
       --stakes low|medium|high (what a wrong call costs)   --confidence low|medium|high (how sure of what they'd choose)
   list [--flagged] [--to-review] [--overturned] [--json]   ·   show <id> [--json]
@@ -61,7 +63,9 @@ const routeCommand: Handler = async ({ team, store }, _positional, options) => {
   const routed = route(agreement, call, team.operator);
   const next =
     routed.route === "ask"
-      ? `Raise it: a6g task status <id> question --topic ${call.topic} --stakes ${call.stakes} --confidence ${call.confidence} --headline "…" --recommend "…" --reason "…"`
+      ? team.roles["councillor"]
+        ? `Put it to the council: a6g council open <id> --topic ${call.topic} --stakes ${call.stakes} --confidence ${call.confidence} --headline "…" --options "<an outcome> | <another>" --reason "…"`
+        : `Raise it: a6g task status <id> question --topic ${call.topic} --stakes ${call.stakes} --confidence ${call.confidence} --headline "…" --recommend "…" --reason "…"`
       : `Decide it, and record it: a6g decision record "<the question>" --decided "…" --because "…" --topic ${call.topic} --stakes ${call.stakes} --confidence ${call.confidence}${
           routed.route === "tell" ? "\nIt's flagged for the operator: name it in your next message to them, under what you decided for them." : ""
         }`;
@@ -76,13 +80,28 @@ const showAgreement: Handler = async ({ team, store }) => {
       control
         ? `The working agreement (${control.id}, set by ${whoSet(control)} at ${when(control.at)}):`
         : "The working agreement (the default: the operator hasn't changed it):",
-      ...agreementLines(agreement, team.operator),
+      ...agreementLines(agreement, { technical: team.operator.technical, council: Boolean(team.roles["councillor"]) }),
       "",
       agreement.notes ? `The operator's standing instructions:\n\n${agreement.notes}` : "No standing instructions.",
     ].join("\n")
   );
   return 0;
 };
+
+// A decision's line added to .a6g/decisions.md, the team's working memory of rulings, compiled into every member's
+// rules: the same decision, said once. False when the file couldn't be written.
+export function fileDecision(home: string, made: Pick<DecisionRecord, "id" | "question" | "decision" | "because" | "tasks" | "by">): boolean {
+  const file = join(home, ".a6g", "decisions.md");
+  try {
+    if (!existsSync(file))
+      writeFileSync(file, "# Decisions\n\nOne line each: the question, the decision, and the direction or earlier decision it follows.\n\n");
+    const before = readFileSync(file, "utf8");
+    appendFileSync(file, `${before.endsWith("\n") || !before ? "" : "\n"}${decisionLine(made)}\n`);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const record: Handler = async ({ home, team, store, who }, positional, options) => {
   const call = judgedFrom({ topic: optionText(options["topic"]), stakes: optionText(options["stakes"]), confidence: optionText(options["confidence"]) });
@@ -102,23 +121,19 @@ const record: Handler = async ({ home, team, store, who }, positional, options) 
     who,
     team.operator
   );
-  // The team's working memory of rulings, compiled into every member's rules: the same decision, said once.
-  const file = join(home, ".a6g", "decisions.md");
-  const line = decisionLine(made);
-  let filed = true;
-  try {
-    if (!existsSync(file))
-      writeFileSync(file, "# Decisions\n\nOne line each: the question, the decision, and the direction or earlier decision it follows.\n\n");
-    const before = readFileSync(file, "utf8");
-    appendFileSync(file, `${before.endsWith("\n") || !before ? "" : "\n"}${line}\n`);
-  } catch {
-    filed = false;
-  }
+  const filed = fileDecision(home, made);
   console.info(
     [
       `${made.id} recorded: ${ROUTE_WORDS[made.route]} (${made.rule}).`,
-      filed ? "Its line is in .a6g/decisions.md: commit it with your lane's files." : `Couldn't write .a6g/decisions.md: add its line yourself:\n${line}`,
-      ...(flagged(made) ? ["It's flagged for the operator: name it in your next message to them, under what you decided for them."] : []),
+      filed
+        ? "Its line is in .a6g/decisions.md: commit it with your lane's files."
+        : `Couldn't write .a6g/decisions.md: add its line yourself:\n${decisionLine(made)}`,
+      ...(flagged(made)
+        ? [
+            "It's flagged for the operator: name it in your next message to them, under what you decided for them.",
+            `The task graph draws it, dated, before the work it was decided on. Work it adds or changes carries it: a6g task add "…" --decision ${made.id}, a6g task edit <id> --decision ${made.id}.`,
+          ]
+        : []),
     ].join("\n")
   );
   return 0;
@@ -133,17 +148,18 @@ const state = (d: DecisionRecord, controls: Control[]): string => {
 const line = (d: DecisionRecord, controls: Control[]): string =>
   `${pad(d.id, 5)} ${pad(d.at.slice(0, 10), 10)} ${pad(d.topic, 9)} ${pad(flagged(d) ? "flagged" : "", 7)} ${pad(state(d, controls), 12)} ${d.question} → ${d.decision}`;
 
-function detail(d: DecisionRecord, controls: Control[]): string {
+function detail(d: DecisionRecord, controls: Control[], led: string[] = []): string {
   const review = reviewOf(d, controls);
   const out = [
     `${d.id} ${d.question}`,
-    `decided by the ${d.by} at ${when(d.at)}: ${d.decision}`,
+    `${d.council ? `settled by the council (${d.council.opinions.map((o) => o.seat).join(", ")}), recorded by the ${d.by}` : `decided by the ${d.by}`} at ${when(d.at)}: ${d.decision}`,
     `because: ${d.because}`,
     ...(d.options.length ? [`weighed: ${d.options.join(" | ")}`] : []),
     `${d.topic} · stakes ${d.stakes} · confidence ${d.confidence}`,
     `not asked: ${ROUTE_WORDS[d.route]} (${d.rule}; ${d.agreement ? `agreement ${d.agreement}` : "the default agreement"})`,
     ...(d.undo ? [`to undo: ${d.undo}`] : []),
-    ...(d.tasks.length ? [`tasks: ${d.tasks.map((id) => `#${id}`).join(", ")}`] : []),
+    ...(d.tasks.length ? [`decided on: ${d.tasks.map((id) => `#${id}`).join(", ")}`] : []),
+    ...(led.length ? [`led to: ${led.map((id) => `#${id}`).join(", ")}`] : []),
     review
       ? `the operator ${review.verdict === "agreed" ? "agreed" : "overturned it"} at ${when(review.at)}${review.pending ? " (not applied yet)" : ""}${review.note ? `: ${review.note}` : ""}`
       : flagged(d)
@@ -175,7 +191,9 @@ const getDecision = async (store: Store, id: string | undefined): Promise<Decisi
 const show: Handler = async ({ store, who }, [id], options) => {
   const found = await getDecision(store, id);
   const controls = await store.controls.all();
-  console.info(options["json"] ? JSON.stringify(found, null, 2) : detail(found, controls));
+  // The work that follows from it (a6g task add --decision), which the graph draws after it.
+  const led = (await store.tasks.all()).filter((t) => t.decision === found.id && !found.tasks.includes(t.id)).map((t) => t.id);
+  console.info(options["json"] ? JSON.stringify({ ...found, led }, null, 2) : detail(found, controls, led));
   if (!options["json"] && who === OPERATOR && reviewOf(found, controls)?.verdict !== "overturned")
     console.info(`\nYours to review: a6g decision review ${found.id} agree, or overturn --note "<what to do instead>"`);
   return 0;

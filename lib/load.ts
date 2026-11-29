@@ -6,6 +6,11 @@ import { cpus, loadavg } from "node:os";
 
 // Load per core past which no member starts.
 export const BUSY_PER_CORE = 2;
+// The roles whose members start whatever the load. A councillor reads a few files and runs a handful of the factory's
+// commands: no build, no test, no browser. And its council waits only so long for its seats (lib/tasks/council.ts):
+// held back while the machine is busy, a council would lapse with nobody on it exactly when its teams are busiest,
+// and the question would reach the operator unweighed.
+export const LIGHT_ROLES: readonly string[] = ["councillor"];
 
 // Why the machine is too busy to start one more member, or null.
 export function machineBusy(): string | null {

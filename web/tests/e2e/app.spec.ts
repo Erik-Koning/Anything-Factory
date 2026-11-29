@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { answersMessage, answersSince } from "../../../lib/tasks/answer.ts";
 import { actedControl, type Control, holdOf, holdReport, startingControl } from "../../../lib/tasks/controls.ts";
+import { standDown } from "../../../lib/tasks/council.ts";
 import { applyReview, noteDecision } from "../../../lib/tasks/decisions.ts";
 import { newTask, type Task, withEvent } from "../../../lib/tasks/model.ts";
 import { type MongoClientLike, storeOver } from "../../../lib/tasks/mongo.ts";
 import { update } from "../../../lib/tasks/store.ts";
 import { DEFAULT_IP, ORIGIN_SECRET } from "../../playwright.config.ts";
+import { agreedCouncil, amendedCouncil, councilDecision, councilQuestion, splitCouncil } from "./councils.ts";
 import {
   actionIdOn,
   closeDatabases,
@@ -166,6 +168,13 @@ test("a member sees the board, the graph and every request, senders by role only
   await signInByLink(page, state().member);
   await page.goto("/t/shop");
   await expect(page.getByRole("img", { name: "The task graph" })).toBeVisible();
+  // A call the team made in the operator's place and flagged is drawn with the tasks: what it decided, and who.
+  await expect(page.locator(".graph .node.decision")).toHaveCount(1);
+  await expect(page.locator(".graph .node.decision")).toContainText("Do guests check out without an account? → Yes: guests check out");
+  await expect(page.locator(".graph .dep.from-decision")).toHaveCount(1);
+  // Each box says where the work stands and who it came from; the key under it says what the colours mean.
+  await expect(page.locator(".graph .node").filter({ hasText: "Save the card for next time" })).toContainText("in progress · added by the planner");
+  await expect(page.locator(".graph-key").getByText("Team decision", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Recent merges" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Recent merges" }).getByText("Pay by card")).toBeVisible();
   await page.getByRole("link", { name: "Board", exact: true }).click();
@@ -204,21 +213,38 @@ test("a member opens the graph by level: the journeys first, a journey's tasks i
   await page.getByRole("link", { name: "Graph", exact: true }).click();
   await expect(page).toHaveURL(/\/t\/shop\/graph$/);
   const graph = page.locator(".level-graph");
-  // The top level (C1): the journey, and a card for the work in none; no task of its own.
+  // The level it's inside, named above the drawing; none on the top level.
+  const inside = graph.locator(".as-focusbar");
+  // The top level: the journey, and a card for the work in none; no task of its own.
   const checkout = graph.locator(".react-flow__node").filter({ hasText: "Checkout" });
   await expect(checkout).toBeVisible();
   await expect(checkout.getByText("Journey")).toBeVisible();
-  await expect(graph.getByText("C2 · Containers")).toHaveCount(0);
-  await expect(checkout.getByText("approved · 1 of 2 done")).toBeVisible();
+  await expect(inside).toHaveCount(0);
+  // How far it has come: done, under way, and what was decided in it.
+  await expect(
+    checkout.getByText(
+      /^approved · added by the planner[\s\S]2 tasks · 1 team decision[\s\S]1 done · 1 in progress[\s\S]1 decision to review[\s\S]latest decision \d{1,2} \w{3}$/
+    )
+  ).toBeVisible();
+  // The editor's own words for its levels (C4's) and its drawing tools aren't a task graph's.
+  await expect(graph.getByText("C2 · Containers")).toBeHidden();
+  await expect(graph.getByRole("button", { name: "Cursor" })).toBeHidden();
   await expect(graph.locator(".react-flow__node").filter({ hasText: "Not in a journey" })).toBeVisible();
   await expect(graph.getByText("Pay by card")).toHaveCount(0);
   // A level down (C2): the journey's tasks, in the order they're built, and the level in the address.
   await checkout.dblclick();
-  await expect(graph.getByText("C2 · Containers")).toBeVisible();
+  await expect(inside).toContainText("#1 Checkout");
   await expect(graph.locator(".react-flow__node").filter({ hasText: "Pay by card" })).toBeVisible();
   const saving = graph.locator(".react-flow__node").filter({ hasText: "Save the card for next time" });
   await expect(saving).toBeVisible();
-  await expect(saving.getByText("feature · building")).toBeVisible();
+  await expect(saving.getByText("In progress", { exact: true })).toBeVisible();
+  await expect(saving.getByText("the builder is on it · added by the planner")).toBeVisible();
+  // What the team decided in the operator's place and flagged is a card on the level of the task it was decided on,
+  // with who decided and where its review stands.
+  const decision = graph.locator(".react-flow__node").filter({ hasText: "Do guests check out without an account?" });
+  await expect(decision.getByText("Team decision", { exact: true })).toBeVisible();
+  await expect(decision.getByText(/^→ Yes: guests check out[\s\S]*\d{4} · the planner · product[\s\S]*about #2$/)).toBeVisible();
+  await expect(decision.getByText("To review")).toBeVisible();
   await expect(page).toHaveURL(/\/t\/shop\/graph\?at=\d+$/);
   const at = new URL(page.url()).searchParams.get("at");
   // Coming back to the page opens the same level, though it was opened at the top, and so does a reload; the
@@ -227,22 +253,24 @@ test("a member opens the graph by level: the journeys first, a journey's tasks i
   await expect(page).toHaveURL(/\/t\/shop\/board$/);
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`/t/shop/graph\\?at=${at}$`));
-  await expect(graph.getByText("C2 · Containers")).toBeVisible();
+  await expect(inside).toContainText("#1 Checkout");
   await expect(saving).toBeVisible();
   await page.reload();
-  await expect(graph.getByText("C2 · Containers")).toBeVisible();
+  await expect(inside).toContainText("#1 Checkout");
   await expect(saving).toBeVisible();
   await graph.getByRole("navigation", { name: "Diagram level" }).getByRole("button", { name: "Shop: task graph" }).click();
   const loose = graph.locator(".react-flow__node").filter({ hasText: "Not in a journey" });
   await expect(loose).toBeVisible();
-  await expect(graph.getByText("C2 · Containers")).toHaveCount(0);
+  await expect(inside).toHaveCount(0);
   await expect(page).toHaveURL(/\/t\/shop\/graph$/);
   // The work in no journey: only what a member may build is a task; the rest says what it waits for.
   await loose.dblclick();
   await expect(page).toHaveURL(/\/t\/shop\/graph\?at=none$/);
   const card = (title: string) => graph.locator(".react-flow__node").filter({ hasText: title });
-  await expect(card("Totals round the wrong way").getByText("Task", { exact: true })).toBeVisible();
-  await expect(card("Export orders as CSV").getByText("Not approved", { exact: true })).toBeVisible();
+  await expect(card("Totals round the wrong way").getByText("Ready to build", { exact: true })).toBeVisible();
+  await expect(card("Export orders as CSV").getByText("Not approved yet", { exact: true })).toBeVisible();
+  // Work someone asked for says so.
+  await expect(card("Export orders as CSV").getByText("requested by customer", { exact: true })).toBeVisible();
   await expect(card("who sees a customer's past orders?").getByText("Question", { exact: true })).toBeVisible();
   await expect(card("Ship to Canada").getByText("Blocked", { exact: true })).toBeVisible();
   // The journey's page links to its level.
@@ -735,16 +763,20 @@ test("the admin sees what waits on them and answers a question with one of its o
   await expect(page).toHaveURL(/\/t\/shop\/inbox$/);
   await expect(page.getByRole("navigation", { name: "Team" }).getByRole("link", { name: /Waiting on you/ })).toHaveAttribute("aria-current", "page");
 
-  // The question as the planner put it: what the team recommends, in a line, and its options; why it's the operator's
-  // is a tap away, with the rest of the reasoning.
+  // The question first and alone, then its options, the one the team recommends marked; who asked, why it's the
+  // operator's and the rest of what the team said are a tap away, behind Show more.
   const item = page.locator(`#task-${question}`);
-  await expect(item.locator(".recommend-line")).toContainText("(b), behind the same sign-in as checkout.");
+  await expect(item.getByRole("heading", { name: "Q: who sees a customer's past orders?" })).toBeVisible();
   await expect(item.getByText("who sees an order is the operator's")).toBeHidden();
-  await item.getByText("Show reasoning").click();
-  await expect(item.getByText("who sees an order is the operator's")).toBeVisible();
-  await expect(item.getByRole("definition").filter({ hasText: "(b), behind the same sign-in as checkout." })).toBeVisible();
+  await expect(item.getByRole("definition").filter({ hasText: "(b), behind the same sign-in as checkout." })).toBeHidden();
   await expect(item.getByRole("radio")).toHaveCount(4);
   await expect(item.locator("label", { hasText: "(b) open them to signed-in customers" }).getByText("recommended")).toBeVisible();
+  // No council weighed this one: its options carry no score and no council's mark.
+  await expect(item.locator(".confidence")).toHaveCount(0);
+  await expect(item.getByRole("button", { name: /^How the council weighed/ })).toHaveCount(0);
+  await item.getByText("Show more").click();
+  await expect(item.getByText("who sees an order is the operator's")).toBeVisible();
+  await expect(item.getByRole("definition").filter({ hasText: "(b), behind the same sign-in as checkout." })).toBeVisible();
   // A research question has nothing to approve: answer it, or reject it.
   await item.getByText(`Or decide #${question} yourself`).click();
   await expect(item.getByRole("button", { name: `Approve #${question}` })).toHaveCount(0);
@@ -791,10 +823,11 @@ test("the admin approves blocked work again from the inbox, and comes back to it
   await expect(page.getByRole("heading", { name: "Waiting on you", level: 1 })).toBeVisible();
   await expect(page.getByText("1 waiting for your answer.")).toBeVisible();
   const item = page.locator(`#task-${blocked}`);
-  // The decision in a line and what the team recommends, first; why it's the operator's behind Show reasoning.
-  await expect(item.getByText("Add the carrier's key so customers in Canada can order?")).toBeVisible();
-  await expect(item.locator(".recommend-line")).toContainText("add the key to the vault, then approve it again");
-  await item.getByText("Show reasoning").click();
+  // The decision in a line, and what the team recommends as the answer to pick; why it's the operator's behind Show more.
+  await expect(item.getByRole("heading", { name: "Add the carrier's key so customers in Canada can order?" })).toBeVisible();
+  await expect(item.getByRole("radio", { name: /^Go with the recommendation: add the key to the vault, then approve it again/ })).toBeVisible();
+  await expect(item.getByText("needs the carrier's API key")).toBeHidden();
+  await item.getByText("Show more").click();
   await expect(item.getByText("needs the carrier's API key")).toBeVisible();
   await expect(item.getByRole("definition").filter({ hasText: "add the key to the vault, then approve it again" })).toBeVisible();
   await item.getByText(`Or decide #${blocked} yourself`).click();
@@ -1004,6 +1037,45 @@ test("the admin adds a proposal, and a task approved under a journey after anoth
   await lane(page, "Done").getByRole("link", { name: "show them" }).click();
   await expect(page).toHaveURL(/\/t\/shop\/board\?done=all$/);
   await expect(lane(page, "Rejected").getByRole("link", { name: "Dark mode for receipts" })).toBeVisible();
+});
+
+test("on a phone the graph is a list in order: a journey's steps, its decisions and what they led to, the operator's own work tagged", async ({
+  browser,
+}) => {
+  const { context, page } = await newPage(browser, { storageState: await admin.context.storageState() });
+  const { graph } = await databases();
+  // Work the operator gave the team, in the checkout journey.
+  await graph.collection("tasks").insertOne({
+    _id: "shop:960" as never,
+    ...newTask({ team: "shop", by: "operator", title: "Gift wrap at checkout", kind: "feature", status: "approved", parent: "1" }),
+    id: "960",
+    version: 1,
+  });
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/t/shop/graph");
+    const list = page.locator(".graph-steps");
+    await expect(list).toBeVisible();
+    // No drawing too small to read.
+    await expect(page.locator(".level-graph")).toHaveCount(0);
+    const checkout = list.getByRole("region", { name: "Journey #1" });
+    await expect(checkout.getByRole("link", { name: "#2 Pay by card" })).toBeVisible();
+    await expect(checkout.locator(".step-item.k-decision")).toContainText("about #2");
+    await expect(checkout.locator(".step-item").filter({ hasText: "Gift wrap at checkout" }).locator(".you-tag")).toHaveText("You");
+    // The journey asked for, and the way back to all of them.
+    await page.goto("/t/shop/graph?at=1");
+    await expect(list.getByRole("region", { name: "Not in a journey" })).toHaveCount(0);
+    await list.getByRole("link", { name: "← All journeys" }).click();
+    await expect(page).toHaveURL(/\/t\/shop\/graph$/);
+    await expect(list.getByRole("region", { name: "Not in a journey" })).toBeVisible();
+    // The overview's drawing is the same list there.
+    await page.goto("/t/shop");
+    await expect(page.locator(".graph-steps")).toBeVisible();
+    await expect(page.getByRole("img", { name: /^The task graph/ })).toBeHidden();
+  } finally {
+    await graph.collection("tasks").deleteOne({ _id: "shop:960" as never });
+    await context.close();
+  }
 });
 
 test("a contributor neither sees the work nor adds to it, by page or by calling the action", async () => {
@@ -1571,8 +1643,10 @@ test("the admin changes the working agreement at once: the level, a topic and st
   await expect(tabs.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
   const inForce = page.getByRole("region", { name: "In force" });
   await expect(inForce.getByText("balanced", { exact: true })).toBeVisible();
+  // This team has no council, so what the default leaves to one is always asked.
   await expect(inForce.getByText("Nobody has changed it: this is the default, which asks about a change of scope.")).toBeVisible();
   await expect(inForce.getByText("scope", { exact: true })).toBeVisible();
+  await expect(inForce.getByText("Left to the council")).toHaveCount(0);
   // Each level's table, the one in force marked: balanced asks in one case of nine, hands-off in none.
   const levels = page.getByRole("region", { name: "What each level does with a question" });
   await expect(levels.getByRole("table")).toHaveCount(3);
@@ -1586,8 +1660,16 @@ test("the admin changes the working agreement at once: the level, a topic and st
 
   const form = page.getByRole("region", { name: "Change it" });
   await form.getByRole("radio", { name: /^Hands-on/ }).check();
-  // A change of scope is asked until the operator says otherwise: the form starts there.
-  await expect(form.getByLabel(/^Scope/)).toHaveValue("ask");
+  // A change of scope is never the planner's alone until the operator says otherwise: the form starts with it left
+  // to the council, which on a team with none means always asked, as the form says.
+  await expect(form.getByLabel(/^Scope/)).toHaveValue("council");
+  await expect(form.getByLabel(/^Scope/).getByRole("option")).toHaveText([
+    "Follows the level",
+    "Always ask me",
+    "Leave it to the council",
+    "Never ask me",
+  ]);
+  await expect(form.getByText("This team has no council yet, so until it has, such a topic is always asked.")).toBeVisible();
   await form.getByLabel(/^Design/).selectOption("decide");
   await form.getByLabel(/^Standing instructions/).fill("Away until Monday: batch what can wait.");
   // What's always the operator's isn't offered.
@@ -1601,7 +1683,7 @@ test("the admin changes the working agreement at once: the level, a topic and st
   expect(made).toMatchObject({
     kind: "agreement",
     by: expect.stringMatching(/^web:s\d+$/),
-    agreement: { level: "hands-on", topics: { scope: "ask", design: "decide" }, notes: "Away until Monday: batch what can wait." },
+    agreement: { level: "hands-on", topics: { scope: "ask", design: "decide" }, council: ["scope"], notes: "Away until Monday: batch what can wait." },
   });
   // In force from the moment it's recorded; the planner hears once the team's Mac has it.
   await expect(inForce.getByText("hands-on", { exact: true })).toBeVisible();
@@ -1615,7 +1697,7 @@ test("the admin changes the working agreement at once: the level, a topic and st
   await expect(versions.getByText("an admin, here")).toBeVisible();
   // The form starts from the agreement as it now is, and the same again is refused, what was chosen kept.
   await expect(form.getByRole("radio", { name: /^Hands-on/ })).toBeChecked();
-  await expect(form.getByLabel(/^Scope/)).toHaveValue("ask");
+  await expect(form.getByLabel(/^Scope/)).toHaveValue("council");
   await form.getByRole("button", { name: "Change the agreement" }).click();
   await expect(form.getByRole("alert")).toContainText("Nothing changed");
 
@@ -1671,7 +1753,7 @@ test("a question says which rule of the agreement made it the operator's; a team
   try {
     await page.goto("/t/shop/inbox");
     const item = page.locator("#task-900");
-    await item.getByText("Show reasoning").click();
+    await item.getByText("Show more").click();
     await expect(item.getByText("Asked because: the agreement always asks about scope (scope: medium stakes, low confidence).")).toBeVisible();
     await expect(item.getByRole("link", { name: "Change what the team asks you" })).toHaveAttribute("href", "/t/shop/agreement");
     // A question from before the agreement says nothing of the kind.
@@ -1687,6 +1769,266 @@ test("a question says which rule of the agreement made it the operator's; a team
   await page.goto("/t/blog/decided");
   await expect(page.getByText("This team's factory version doesn't keep a decision log yet.")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Team" }).getByRole("link", { name: "Decided for you" })).toHaveText("Decided for you");
+});
+
+test("a question its council weighed shows each option's score and what every seat made of it; a decision one settled says so", async () => {
+  const { page } = admin;
+  const { graph } = await databases();
+  // As a6g council close raises one the council couldn't settle, and records one it could (councils.ts).
+  await graph
+    .collection("tasks")
+    .insertOne({ _id: "shop:920" as never, ...newTask({ team: "shop", by: "planner", ...councilQuestion() }), id: "920", version: 1 });
+  await graph.collection("decisions").insertOne({ _id: "shop:d920" as never, ...councilDecision("d920"), version: 1 });
+  try {
+    await page.goto("/t/shop/inbox");
+    const item = page.locator("#task-920");
+    // The question, alone, with the team's name for the task over it.
+    await expect(item.getByRole("heading", { name: "Offer free returns on every order?" })).toBeVisible();
+    await expect(item.getByRole("link", { name: "Returns policy" })).toHaveAttribute("href", "/t/shop/tasks/920");
+    // Its options in the council's order, the highest score first, each keeping its letter; the first is recommended.
+    const options = item.locator(".option.by-council");
+    await expect(options.locator(".says > b")).toHaveText(["(b)", "(a)", "(d)", "(c)"]);
+    await expect(options.locator(".confidence > b")).toHaveText(["72", "60", "52", "35"]);
+    await expect(options.first().getByText("recommended")).toBeVisible();
+    await expect(item.getByRole("radio")).toHaveCount(5);
+    // Everything else is behind Show more, under the question and over the options: who asked, why, what the council found.
+    await expect(item.getByText(/^Asked because/)).toBeHidden();
+    await item.getByText("Show more").click();
+    await expect(
+      item.getByText(
+        "Asked because: balanced: high stakes with low confidence is asked, and the council didn't agree (3 seats (operator, skeptic, business) ranked (b) first; 2 seats (user, experience) ranked (a) first) (product: high stakes, low confidence)."
+      )
+    ).toBeVisible();
+    await item.getByText("Show less").click();
+    await expect(item.getByText(/^Asked because/)).toBeHidden();
+
+    // The council's mark beside an option opens what each seat made of it, under the option.
+    const mark = item.getByRole("button", { name: "How the council weighed (d)" });
+    await expect(mark).toHaveAttribute("aria-expanded", "false");
+    await mark.click();
+    await expect(mark).toHaveAttribute("aria-expanded", "true");
+    const weighed = item.locator("#weighed-shop-920-d");
+    await expect(weighed.getByText("Added by the skeptic seat: the doubt is at the first order; after it people know how the sizes run")).toBeVisible();
+    await expect(weighed.getByText("No seat's first choice, of the 5 that weighed it.")).toBeVisible();
+    await expect(weighed.getByRole("listitem")).toHaveCount(5);
+    const skeptic = weighed.getByRole("listitem").filter({ hasText: "The skeptic" });
+    await expect(skeptic.locator(".score")).toHaveText("6/10");
+    await expect(skeptic.getByText("still the cheapest evidence, but harder to show at checkout")).toBeVisible();
+    // One at a time: another option's mark closes this one.
+    await item.getByRole("button", { name: "How the council weighed (b)" }).click();
+    await expect(weighed).toBeHidden();
+    const first = item.locator("#weighed-shop-920-b");
+    await expect(first.getByText("First choice of 3 of the 5 seats that weighed it.")).toBeVisible();
+    await expect(first.getByText("first choice", { exact: true })).toHaveCount(3);
+
+    // From there, the whole council: what came of it, the ranking, the lead planner's line and each seat's reasoning.
+    await first.getByRole("button", { name: "The whole council, and what each seat reasoned" }).click();
+    const whole = page.getByRole("dialog", { name: "How the council weighed it" });
+    await expect(whole.getByText("The council didn't agree, so it's yours to decide.")).toBeVisible();
+    await expect(whole.getByRole("definition").filter({ hasText: "(b) most orders are over 50 dollars" })).toBeVisible();
+    await expect(whole.getByText("I'd revisit the threshold after 200 orders.")).toBeVisible();
+    await expect(whole.locator(".council-ranking .confidence > b")).toHaveText(["72", "60", "52", "35"]);
+    const seat = whole.locator(".council-seats > li").filter({ hasText: "The skeptic" });
+    await expect(seat.getByText("Read the others, and changed its scores:")).toBeVisible();
+    await expect(seat.getByText("Before: (a) 3, (b) 6, (c) 5, (d) 8, medium confidence.")).toBeVisible();
+    await whole.getByRole("button", { name: "Close" }).click();
+    await expect(whole).toBeHidden();
+
+    // An option the council added is answered by its letter, like any other.
+    await item.getByRole("radio", { name: /^\(d\) Free returns on a customer's first order only/ }).check();
+    await item.getByRole("button", { name: "Send the answer on #920" }).click();
+    await expect(page.getByRole("status")).toContainText("Answer sent on #920.");
+    const answered = (await graph.collection("tasks").findOne({ _id: "shop:920" as never })) as unknown as Task;
+    expect(answered.notes.at(-1)).toMatchObject({
+      by: "operator",
+      kind: "answer",
+      text: "(d) Free returns on a customer's first order only.",
+      topic: "product",
+    });
+
+    // Decided for you: one the council settled says so, with each option's score and the same breakdown.
+    await page.goto("/t/shop/decided");
+    const decided = page.locator("#d920");
+    await expect(decided.getByText("The council settled on")).toBeVisible();
+    await expect(decided.getByText("Weighed by 3 seats: experience, user, skeptic.")).toBeVisible();
+    // Why the operator wasn't asked: the agreement would have, and every seat agreed.
+    await expect(
+      decided
+        .getByRole("definition")
+        .filter({ hasText: "the council settled it: every seat that sat (3 of 3) ranked (a) first, and none was unsure of it" })
+    ).toBeVisible();
+    await expect(decided.locator(".weighed .confidence > b")).toHaveText(["88", "37"]);
+    await decided.getByRole("button", { name: "How the council weighed it" }).click();
+    const settled = page.getByRole("dialog", { name: "How the council weighed it" });
+    await expect(settled.getByText("The council settled it, and flagged it for you to review.")).toBeVisible();
+    await expect(settled.locator(".council-seats > li")).toHaveCount(3);
+    await settled.getByRole("button", { name: "Close" }).click();
+    // It's reviewed like any other flagged call.
+    await expect(decided.getByRole("button", { name: "Overturn d920" })).toBeVisible();
+
+    // The task's own page keeps its council. One that stood down (the operator answered while it sat) decided nothing
+    // and asked nothing: the page says so, with no lead planner's line, and the question carries no scores.
+    await page.goto("/t/shop/tasks/920");
+    await expect(page.locator(".council-settled").getByText("The council didn't agree, so it's yours to decide.")).toBeVisible();
+    const { outcome: _closed, ...sitting } = splitCouncil();
+    const changed = new Date().toISOString();
+    await graph.collection("tasks").updateOne({ _id: "shop:920" as never }, {
+      $set: { council: standDown(sitting, "the operator answered it while the council sat", "planner"), updatedAt: changed },
+      $unset: { "ask.council": "" },
+      $inc: { version: 1 },
+    } as never);
+    await page.reload();
+    await expect(page.locator(".council-settled").getByText("Nothing came of the council: the operator answered it while the council sat.")).toBeVisible();
+    await page.getByRole("button", { name: "How the council weighed it" }).click();
+    const stoodDown = page.getByRole("dialog", { name: "How the council weighed it" });
+    await expect(stoodDown.locator(".council-seats > li")).toHaveCount(5);
+    await expect(stoodDown.getByText("The lead planner, from the ranking")).toHaveCount(0);
+    await stoodDown.getByRole("button", { name: "Close" }).click();
+    await page.goto("/t/shop/inbox");
+    await expect(page.locator("#task-920 .confidence")).toHaveCount(0);
+  } finally {
+    await graph.collection("tasks").deleteOne({ _id: "shop:920" as never });
+    await graph.collection("decisions").deleteOne({ _id: "shop:d920" as never });
+  }
+});
+
+test("a decision the council settled is in the task graph: dated, before the task it was decided on and the work that followed", async () => {
+  const { page } = admin;
+  const { graph } = await databases();
+  // As a6g council close records one (councils.ts), on a task; and a task the planner added because of it
+  // (a6g task add … --decision d930).
+  const task = (id: string, fields: Partial<Task> & Pick<Task, "title" | "kind" | "status">) =>
+    graph.collection("tasks").insertOne({ _id: `shop:${id}` as never, ...newTask({ team: "shop", by: "planner", ...fields }), id, version: 1 });
+  await task("930", { title: "Order confirmation page", kind: "feature", status: "approved" });
+  await task("931", { title: "Show the carrier's estimate as an estimate", kind: "feature", status: "proposed", decision: "d930" });
+  const record = { ...councilDecision("d930"), tasks: ["930"] };
+  await graph.collection("decisions").insertOne({ _id: "shop:d930" as never, ...record, version: 1 });
+  try {
+    // Decided for you: where it was decided, what it led to, the day, and the way to its place in the graph.
+    await page.goto("/t/shop/decided");
+    const decided = page.locator("#d930");
+    await expect(decided.getByText(/^Settled by the council on \d{1,2} \w{3} \d{4} \(/)).toBeVisible();
+    const fact = (term: string) => decided.locator(`dl.facts dt:text-is("${term}") + dd`);
+    await expect(fact("Decided on").getByRole("link", { name: "#930 Order confirmation page" })).toHaveAttribute("href", "/t/shop/tasks/930");
+    await expect(fact("Led to").getByRole("link", { name: "#931 Show the carrier's estimate as an estimate" })).toBeVisible();
+    await fact("In the graph").getByRole("link").click();
+    await expect(page).toHaveURL(/\/t\/shop\/graph\?at=d930$/);
+    // On the level of the task it was decided on: a card of its own kind, saying who settled it and what.
+    const cards = page.locator(".level-graph .react-flow__node");
+    const card = cards.filter({ hasText: "What does the order confirmation say first?" });
+    await expect(card.getByText("Team decision", { exact: true })).toBeVisible();
+    await expect(card.getByText(/^→ When it will arrive[\s\S]*council of 3 · design[\s\S]*about #930 · led to #931$/)).toBeVisible();
+    await expect(card.getByText("To review")).toBeVisible();
+    await expect(cards.filter({ hasText: "Order confirmation page" })).toBeVisible();
+    await expect(cards.filter({ hasText: "Show the carrier's estimate as an estimate" })).toBeVisible();
+    // The key above the drawing says what it is.
+    await expect(page.locator(".graph-key").getByText("Team decision", { exact: true })).toBeVisible();
+
+    // The work that followed says which decision it follows from; the task it was decided on, what was decided there.
+    await page.goto("/t/shop/tasks/931");
+    const stands = page.getByRole("region", { name: "Where it stands" });
+    await expect(
+      stands.locator('dt:text-is("Follows from") + dd').getByRole("link", { name: /^d930 What does the order confirmation say first\?/ })
+    ).toHaveAttribute("href", "/t/shop/decided?all=yes#d930");
+    await page.goto("/t/shop/tasks/930");
+    await expect(stands.locator('dt:text-is("Decided here") + dd')).toContainText(
+      "d930 What does the order confirmation say first? → When it will arrive"
+    );
+
+    // The overview's drawing has it too, with its lines to both tasks.
+    await page.goto("/t/shop");
+    const box = page.locator(".graph .node.decision").filter({ hasText: "d930" });
+    await expect(box).toContainText("What does the order confirmation say first? → When it will arrive (team decision by council of 3)");
+    // Overturned, it's struck through there, and marked on its card.
+    await graph.collection("decisions").updateOne({ _id: "shop:d930" as never }, {
+      $set: { review: { verdict: "overturned", note: "Lead with the order number.", by: "operator", at: new Date().toISOString(), control: "k0" } },
+    } as never);
+    await page.reload();
+    await expect(page.locator(".graph .node.decision.overturned").filter({ hasText: "d930" })).toHaveCount(1);
+    await page.goto("/t/shop/graph?at=d930");
+    await expect(card.getByText(/council of 3 · design · you overturned it/)).toBeVisible();
+  } finally {
+    await graph.collection("tasks").deleteMany({ _id: { $in: ["shop:930", "shop:931"] } as never });
+    await graph.collection("decisions").deleteOne({ _id: "shop:d930" as never });
+  }
+});
+
+test("a council that settled on an option as its seats would change it says so: the change, the last question, and each seat's answer", async () => {
+  const { page } = admin;
+  const { graph } = await databases();
+  // As a6g council close records one where the seat that differed named its change and every seat took it (councils.ts).
+  await graph.collection("decisions").insertOne({ _id: "shop:d940" as never, ...councilDecision("d940", amendedCouncil()), version: 1 });
+  try {
+    await page.goto("/t/shop/decided");
+    const decided = page.locator("#d940");
+    // What it settled on is the option with its change, word for word.
+    await expect(
+      decided.getByText(
+        "Next opening only: after closing, orders are for next morning; no day to pick, with: next-morning orders closing at a set evening time"
+      )
+    ).toBeVisible();
+    await decided.getByRole("button", { name: "How the council weighed it" }).click();
+    const whole = page.getByRole("dialog", { name: "How the council weighed it" });
+    await expect(
+      whole.getByText(/took \(d\) as its first choice with “next-morning orders closing at a set evening time” \(asked for by the business seat\)/)
+    ).toBeVisible();
+    const last = whole.locator(".last-question");
+    await expect(last.getByRole("heading", { name: "The last question" })).toBeVisible();
+    await expect(last.getByText("with, from the business:")).toBeVisible();
+    await expect(last.getByText("all would")).toBeVisible();
+    await expect(last.getByText("operator, business, skeptic would.")).toBeVisible();
+    // Each seat's own part in it: the change it named, and its answer.
+    const business = whole.locator(".council-seats > li").filter({ hasText: "The business" });
+    await expect(business.getByText("Would rank (d) first with:")).toBeVisible();
+    await expect(business.getByText("Asked last, would take it so changed (medium confidence):")).toBeVisible();
+    await whole.getByRole("button", { name: "Close" }).click();
+  } finally {
+    await graph.collection("decisions").deleteOne({ _id: "shop:d940" as never });
+  }
+});
+
+test("a council's seats say what they reason from; one that says it's the operator's sends an agreed council to them, with what nobody could check", async () => {
+  const { page } = admin;
+  const { graph } = await databases();
+  const WHY = "It changes what the shop promises a customer, which you wrote.";
+  // As a6g council close raises one its seats agreed on and a seat sent up, and records one it settled (councils.ts).
+  const sent = councilQuestion(agreedCouncil({ theirs: WHY }), "Order confirmation", "What the confirmation page leads with.");
+  await graph.collection("tasks").insertOne({ _id: "shop:945" as never, ...newTask({ team: "shop", by: "planner", ...sent }), id: "945", version: 1 });
+  await graph.collection("decisions").insertOne({ _id: "shop:d945" as never, ...councilDecision("d945"), version: 1 });
+  try {
+    // Waiting on you: agreed, and yours all the same. Why is behind Show more, and in the council's own view.
+    await page.goto("/t/shop/inbox");
+    const item = page.locator("#task-945");
+    await expect(item.getByRole("heading", { name: "What does the order confirmation say first?" })).toBeVisible();
+    await item.getByText("Show more").click();
+    await expect(
+      item.getByText(
+        /the council agreed \(every seat that sat \(3 of 3\) ranked \(a\) first, and none was unsure of it; the user seat asked that the operator decide/
+      )
+    ).toBeVisible();
+    await item.getByRole("button", { name: "How the council weighed (a)" }).click();
+    await item.getByRole("button", { name: "The whole council, and what each seat reasoned" }).click();
+    const whole = page.getByRole("dialog", { name: "How the council weighed it" });
+    await expect(whole.getByText("The council agreed, and it's yours to decide all the same.")).toBeVisible();
+    await expect(whole.locator(".sent-up").getByText("The people who use it said it's yours to decide:")).toBeVisible();
+    await expect(whole.locator(".sent-up").getByText(WHY)).toBeVisible();
+    // Each seat's ground, before its reasoning; and what it couldn't check.
+    const user = whole.locator(".council-seats > li").filter({ hasText: "The people who use it" });
+    await expect(user.getByText("Reasons from:")).toBeVisible();
+    await expect(user.getByText(/After paying, people come back to the page to see when the order arrives/)).toBeVisible();
+    await expect(user.getByText("Says it's yours to decide:")).toBeVisible();
+    await expect(whole.getByRole("heading", { name: "What the seats couldn't check" })).toBeVisible();
+    await expect(whole.locator(".unchecked").getByText("whether the carrier's estimate is good enough to show as a date")).toBeVisible();
+    await whole.getByRole("button", { name: "Close" }).click();
+    // Decided for you: what a settled council couldn't check is said with the decision.
+    await page.goto("/t/shop/decided");
+    await expect(page.locator('#d945 dl.facts dt:text-is("Couldn\'t check") + dd')).toContainText(
+      "whether the carrier's estimate is good enough to show as a date (the skeptic)"
+    );
+  } finally {
+    await graph.collection("tasks").deleteOne({ _id: "shop:945" as never });
+    await graph.collection("decisions").deleteOne({ _id: "shop:d945" as never });
+  }
 });
 
 test("the admin sets how often a message may reach them; answers that take the recommendation say so, and the hints come from those", async () => {
@@ -1769,13 +2111,13 @@ test("the admin sets how often a message may reach them; answers that take the r
     await page.goto("/t/shop/inbox");
     // An escalation says the approval rule that sent it up: the team's own setting, so nothing here changes it.
     const escalated = page.locator("#task-904");
-    await escalated.getByText("Show reasoning").click();
+    await escalated.getByText("Show more").click();
     await expect(escalated.getByText("Asked because: the approval rules: size L is over this team's M (team.json approval).")).toBeVisible();
     await expect(escalated.getByRole("link", { name: "Change what the team asks you" })).toHaveCount(0);
     // The third: the option the recommendation names, with nothing added, is the recommendation as it stood, and is
     // recorded in the recommendation's own words.
     const item = page.locator("#task-903");
-    await item.getByText("Show reasoning").click();
+    await item.getByText("Show more").click();
     await expect(item.getByRole("link", { name: "Change what the team asks you" })).toBeVisible();
     await item.getByRole("radio", { name: /^\(a\) the smaller plan, 20 dollars a month/ }).check();
     await item.getByRole("button", { name: "Send the answer on #903" }).click();

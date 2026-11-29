@@ -54,10 +54,20 @@ export const isReserved = (topic: Topic): boolean => RESERVED.includes(topic);
 // What the operator may say of a topic: always ask about it, or never (decided, and flagged when it would have been asked).
 export const TOPIC_RULES = ["ask", "decide"] as const;
 export type TopicRule = (typeof TOPIC_RULES)[number];
+// A topic as the operator sets it, which is one more than is stored for it: it follows the level; it's always asked;
+// it's left to the team's council (council.ts), which settles it when it agrees, so they're asked only when it doesn't,
+// or the team has no council; or it's never asked.
+export const TOPIC_SETTINGS = ["follow", "ask", "council", "decide"] as const;
+export type TopicSetting = (typeof TOPIC_SETTINGS)[number];
 
 export interface Agreement {
   level: Level;
   topics: Partial<Record<Topic, TopicRule>>;
+  // Of the topics always asked, those left to the council. Kept beside `topics`, not as a rule of its own, so a factory
+  // version from before the council reads such a topic as always asked: what it is on a team with no council. An
+  // agreement stored before there was the choice has no list, and is read with the default's (normalised): nobody
+  // had said, of a topic always asked, whether a council might settle it.
+  council?: Topic[];
   // The operator's standing instructions to the planner, in their words.
   notes: string;
   // How often the planner's messages may reach the operator, in place of the team's own setting (team.json contact,
@@ -73,9 +83,10 @@ export interface AgreementContact {
 export const CONTACT_MODES = ["digest", "priority"] as const;
 // A digest's window: from a quarter of an hour to a week.
 export const CONTACT_EVERY = { min: 15, max: 7 * 24 * 60 } as const;
-// What a team works under until its operator says otherwise: what its rules always said. A change of scope is the
-// operator's (Article 3) until they leave it to the level or to the team, so the default asks about it.
-export const DEFAULT_AGREEMENT: Agreement = { level: "balanced", topics: { scope: "ask" }, notes: "" };
+// What a team works under until its operator says otherwise. A change of scope is never the planner's alone (Article
+// 3): the default always asks about it, and leaves it to the council where the team has one, which settles it only
+// when every seat agrees and records it as a team decision in the task graph (graph.ts).
+export const DEFAULT_AGREEMENT: Agreement = { level: "balanced", topics: { scope: "ask" }, council: ["scope"], notes: "" };
 export const NOTES_MAX = 2000;
 
 const isOneOf = <T extends string>(value: unknown, values: readonly T[]): value is T =>
@@ -84,6 +95,10 @@ export const isLevel = (value: unknown): value is Level => isOneOf(value, LEVELS
 export const isGrade = (value: unknown): value is Grade => isOneOf(value, GRADES);
 export const isTopic = (value: unknown): value is Topic => isOneOf(value, TOPICS);
 export const isTopicRule = (value: unknown): value is TopicRule => isOneOf(value, TOPIC_RULES);
+export const settingOf = (agreement: Pick<Agreement, "topics" | "council">, topic: Topic): TopicSetting => {
+  const rule = agreement.topics[topic];
+  return rule === "ask" && agreement.council?.includes(topic) ? "council" : (rule ?? "follow");
+};
 
 // By level, then what a wrong call costs, then how sure the team is. `balanced` is what the planner's rules always
 // said: ask only when two options still fit and a wrong call would be costly.
@@ -180,27 +195,54 @@ export const everyWords = (minutes: number): string =>
 export const contactWords = (contact: AgreementContact): string =>
   contact.mode === "priority" ? "each as soon as it's needed" : `a digest, at most one every ${everyWords(contact.everyMin)}`;
 
-// An agreement from what a form or a command gave, or what's wrong with it.
-export function agreementFrom(input: { level?: unknown; topics?: unknown; notes?: unknown; contact?: unknown }): Agreement | { problem: string } {
+// The topics left to the council, of those named: only ones the agreement always asks about.
+const leftToCouncil = (topics: Agreement["topics"], named: unknown, also: Iterable<Topic> = []): Topic[] => {
+  const left = new Set<unknown>([...(Array.isArray(named) ? named : []), ...also]);
+  return TOPICS.filter((topic) => left.has(topic) && topics[topic] === "ask");
+};
+
+// An agreement from what a form or a command gave, or what's wrong with it. Each topic comes as it's set (a
+// TopicSetting); one that was stored comes as its rule, with the list of those left to the council beside it.
+export function agreementFrom(input: {
+  level?: unknown;
+  topics?: unknown;
+  council?: unknown;
+  notes?: unknown;
+  contact?: unknown;
+}): Agreement | { problem: string } {
   if (!isLevel(input.level)) return { problem: `Choose a level: ${LEVELS.join(", ")}.` };
   const topics: Agreement["topics"] = {};
+  const left: Topic[] = [];
   for (const [topic, rule] of Object.entries((input.topics ?? {}) as Record<string, unknown>)) {
     if (rule === undefined || rule === null || rule === "" || rule === "follow") continue;
     if (!isTopic(topic)) return { problem: `There's no topic ${topic}: ${TOPICS.filter((t) => !isReserved(t)).join(", ")}.` };
     if (isReserved(topic)) return { problem: `${topic} is always asked (Article 3): it isn't the agreement's to set.` };
-    if (!isTopicRule(rule)) return { problem: `${topic}: always ask, never ask, or follow the level.` };
+    if (rule === "council") {
+      topics[topic] = "ask";
+      left.push(topic);
+      continue;
+    }
+    if (!isTopicRule(rule)) return { problem: `${topic}: always ask, leave it to the council, never ask, or follow the level.` };
     topics[topic] = rule;
   }
   const notes = cleanNotes(typeof input.notes === "string" ? input.notes : "");
   if (notes.length > NOTES_MAX) return { problem: `Keep the standing instructions to ${NOTES_MAX.toLocaleString("en")} characters.` };
   const contact = contactFrom(input.contact);
   if (contact && "problem" in contact) return contact;
-  return { level: input.level, topics, notes, ...(contact ? { contact } : {}) };
+  return { level: input.level, topics, council: leftToCouncil(topics, input.council, left), notes, ...(contact ? { contact } : {}) };
 }
 
-// An agreement as stored, read back whatever wrote it: an unknown level or topic falls back rather than throwing.
+// An agreement as stored, read back whatever wrote it: an unknown level or topic falls back rather than throwing. One
+// stored before a topic could be left to the council has no list of those: the default's holds.
 export function normalised(agreement: Partial<Agreement> | null | undefined): Agreement {
-  const made = agreementFrom({ level: agreement?.level, topics: agreement?.topics, notes: agreement?.notes, contact: agreement?.contact });
+  const council = agreement?.council ?? DEFAULT_AGREEMENT.council;
+  const made = agreementFrom({
+    level: agreement?.level,
+    topics: agreement?.topics,
+    council,
+    notes: agreement?.notes,
+    contact: agreement?.contact,
+  });
   if (!("problem" in made)) return made;
   const contact = contactFrom(agreement?.contact);
   const topics = Object.fromEntries(
@@ -209,6 +251,7 @@ export function normalised(agreement: Partial<Agreement> | null | undefined): Ag
   return {
     level: isLevel(agreement?.level) ? agreement.level : DEFAULT_AGREEMENT.level,
     topics,
+    council: leftToCouncil(topics, council),
     notes: cleanNotes(String(agreement?.notes ?? "")).slice(0, NOTES_MAX),
     ...(contact && !("problem" in contact) ? { contact } : {}),
   };
@@ -217,25 +260,24 @@ export function normalised(agreement: Partial<Agreement> | null | undefined): Ag
 const sameContact = (a: AgreementContact | undefined, b: AgreementContact | undefined): boolean =>
   (a?.mode ?? null) === (b?.mode ?? null) && (a?.everyMin ?? null) === (b?.everyMin ?? null);
 export const sameAgreement = (a: Agreement, b: Agreement): boolean =>
-  a.level === b.level &&
-  a.notes === b.notes &&
-  sameContact(a.contact, b.contact) &&
-  TOPICS.every((topic) => (a.topics[topic] ?? null) === (b.topics[topic] ?? null));
-
-const topicsSet = (agreement: Agreement, rule: TopicRule): Topic[] => TOPICS.filter((topic) => agreement.topics[topic] === rule);
+  a.level === b.level && a.notes === b.notes && sameContact(a.contact, b.contact) && TOPICS.every((topic) => settingOf(a, topic) === settingOf(b, topic));
 
 // The agreement in a few lines, for the planner's context, a6g agreement and a6g status. Without the standing
-// instructions, which the caller places (clipped in a context, whole in a message).
-export function agreementLines(agreement: Agreement, operator: { technical: boolean } = { technical: true }): string[] {
+// instructions, which the caller places (clipped in a context, whole in a message). `operator.council`: the team has a
+// council, so what's left to it is said apart; on a team with none such a topic is always asked, and is listed so.
+export function agreementLines(agreement: Agreement, operator: { technical: boolean; council?: boolean } = { technical: true }): string[] {
   // A team whose operator isn't technical never asks the stack, whatever the agreement says of it.
   const theirs = (topic: Topic): boolean => topic !== "technical" || operator.technical;
-  const asked = topicsSet(agreement, "ask").filter(theirs);
-  const never = topicsSet(agreement, "decide").filter(theirs);
+  const set = (...settings: TopicSetting[]): Topic[] => TOPICS.filter((topic) => settings.includes(settingOf(agreement, topic)) && theirs(topic));
+  const asked = operator.council ? set("ask") : set("ask", "council");
+  const left = operator.council ? set("council") : [];
+  const never = set("decide");
   if (!operator.technical) never.push("technical");
   return [
     `Level ${agreement.level}: the team ${LEVEL_MEANS[agreement.level]}.`,
     [
       asked.length ? `Always asked: ${asked.join(", ")}.` : null,
+      left.length ? `Left to the council, which settles it when every seat agrees (asked when it doesn't): ${left.join(", ")}.` : null,
       never.length ? `Never asked (decided, and flagged when it matters): ${never.join(", ")}.` : null,
       `Always the operator's: ${RESERVED.join(", ")}.`,
     ]
@@ -245,14 +287,19 @@ export function agreementLines(agreement: Agreement, operator: { technical: bool
   ];
 }
 
+const SETTING_WORDS: Record<TopicSetting, string> = {
+  ask: "always asked",
+  council: "left to the council, which settles it when it agrees (asked when it doesn't, or the team has none)",
+  decide: "never asked",
+  follow: "follows the level again",
+};
 // What changed between two agreements, in words, for the history and the message to the planner.
 export function agreementChanges(before: Agreement, after: Agreement): string[] {
   const changes: string[] = [];
   if (before.level !== after.level) changes.push(`level ${before.level} → ${after.level}`);
   for (const topic of TOPICS) {
-    const was = before.topics[topic] ?? null;
-    const now = after.topics[topic] ?? null;
-    if (was !== now) changes.push(`${topic}: ${now === "ask" ? "always asked" : now === "decide" ? "never asked" : "follows the level again"}`);
+    const now = settingOf(after, topic);
+    if (settingOf(before, topic) !== now) changes.push(`${topic}: ${SETTING_WORDS[now]}`);
   }
   if (before.notes !== after.notes)
     changes.push(after.notes ? (before.notes ? "standing instructions changed" : "standing instructions added") : "standing instructions removed");

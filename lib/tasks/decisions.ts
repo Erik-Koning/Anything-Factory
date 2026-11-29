@@ -21,6 +21,7 @@ import {
   GRADES,
 } from "./agreement.ts";
 import { agreementOf, type Control, REVIEW_VERDICTS, reviewControl, type ReviewVerdict } from "./controls.ts";
+import type { Council } from "./council.ts";
 import { type Actor, type Doc, type Event, type Note, nowIso, OPERATOR, Refused, type Task, withEvent } from "./model.ts";
 import { type Store, update } from "./store.ts";
 
@@ -56,6 +57,9 @@ export interface DecisionRecord extends Doc {
   // How it's undone if the operator disagrees.
   undo: string;
   tasks: string[];
+  // The council that settled it, as it closed (council.ts): every seat ranked the same option first. Kept whole on the
+  // record, so what each seat scored and why is shown wherever the decision is, whatever becomes of its task.
+  council?: Council;
   by: string;
   at: string;
   review: Review | null;
@@ -93,14 +97,17 @@ export interface DecisionInput {
 }
 
 // The planner records a decision it made for the operator. Throws a Refused saying why when it can't: something's
-// missing, or the agreement in force makes this question the operator's, which is raised instead.
+// missing, or the agreement in force makes this question the operator's, which is raised instead. `council`: a question
+// the agreement asks that its council settled (a6g council close, the only caller that gives one): it's recorded as
+// decided and flagged, with the council as why the operator wasn't asked.
 export async function recordDecision(
   store: Store,
   team: string,
   input: DecisionInput,
   call: Judged,
   who: Actor,
-  operator: { technical: boolean } = { technical: true }
+  operator: { technical: boolean } = { technical: true },
+  council?: Council
 ): Promise<DecisionRecord> {
   if (who !== "planner") throw new Refused(`the planner records what it decides for the operator; you're the ${who}`);
   const question = oneLine(input.question);
@@ -125,10 +132,13 @@ export async function recordDecision(
   const tasks = [...new Set((input.tasks ?? []).map((id) => id.trim().replace(/^#/, "")).filter(Boolean))];
   for (const id of tasks) if (!(await store.tasks.get(id))) throw new Refused(`--task: there's no task #${id}`);
   const { agreement, control } = agreementOf(await store.controls.all());
-  const routed = route(agreement, call, operator);
+  if (council && council.outcome?.result !== "settled") throw new Refused(`council ${council.id} didn't settle it: it's the operator's to decide`);
+  const routed: { route: "ask" | "tell" | "decide"; rule: string } = council?.outcome
+    ? { route: "tell", rule: `the agreement asks, and the council settled it: ${council.outcome.why}` }
+    : route(agreement, call, operator);
   if (routed.route === "ask")
     throw new Refused(
-      `this one is the operator's to decide (${routed.rule}): raise it instead: a6g task status <id> question --topic ${call.topic} --stakes ${call.stakes} --confidence ${call.confidence} --headline "…" --recommend "…" --reason "…"`
+      `this one is the operator's to decide (${routed.rule}): raise it instead: a6g task status <id> question --topic ${call.topic} --stakes ${call.stakes} --confidence ${call.confidence} --headline "…" --recommend "…" --reason "…" (on a team with a council, a6g council open <id> with the same three, the headline, --options and --reason)`
     );
   const at = nowIso();
   return store.decisions.create({
@@ -143,12 +153,23 @@ export async function recordDecision(
     agreement: control?.id ?? null,
     undo,
     tasks,
+    ...(council ? { council } : {}),
     by: who,
     at,
     review: null,
     notes: [],
     updatedAt: at,
-    history: [{ at, by: who, what: routed.route === "tell" ? "decided, and flagged for the operator" : "decided" }],
+    history: [
+      {
+        at,
+        by: who,
+        what: council
+          ? "settled by the council, and flagged for the operator"
+          : routed.route === "tell"
+            ? "decided, and flagged for the operator"
+            : "decided",
+      },
+    ],
   });
 }
 
@@ -251,6 +272,25 @@ export function overturnedMessage(records: DecisionRecord[]): string {
   ].join("\n");
 }
 
+// A decision a council settled on `topic` that the operator has overturned since they last set the agreement: its id,
+// or null. While there is one, a council on that topic only advises (council.ts settlesUnder): their review is the one
+// measure of whether a settlement was right. Setting the agreement again, the topic among it, starts afresh.
+export function councilOverturned(decisions: DecisionRecord[], controls: Control[], topic: Topic): string | null {
+  const set = agreementOf(controls).control?.at ?? "";
+  const found = decisions.findLast((d) => {
+    if (!d.council || d.topic !== topic) return false;
+    const review = reviewOf(d, controls);
+    return review?.verdict === "overturned" && review.at >= set;
+  });
+  return found?.id ?? null;
+}
+// Every topic so tightened, with the decision that did it.
+export const councilTightened = (decisions: DecisionRecord[], controls: Control[]): { topic: Topic; decision: string }[] =>
+  TOPICS.flatMap((topic) => {
+    const decision = councilOverturned(decisions, controls, topic);
+    return decision ? [{ topic, decision }] : [];
+  });
+
 // The decisions still to review: flagged, with no review yet (one asked for and not applied counts as given).
 export const toReview = (decisions: DecisionRecord[], controls: Control[]): DecisionRecord[] =>
   decisions.filter((d) => flagged(d) && !reviewOf(d, controls));
@@ -263,10 +303,24 @@ export interface CheckIns {
   flagged: number;
   overturned: number;
   toReview: number;
+  // What the team's councils did in that time: how many closed, how many settled their question, how many left it
+  // with the operator, how many of those because a seat said it was theirs, and how many settlements the operator
+  // overturned. Whether the council's agreement stands in for the operator well is read off these.
+  council: { held: number; settled: number; asked: number; sentUp: number; overturned: number };
 }
 export function checkIns(decisions: DecisionRecord[], tasks: Task[], controls: Control[], since: string): CheckIns {
   const recent = decisions.filter((d) => d.at >= since);
+  // A council is kept on its task (the latest on each), and whole on the decision it settled.
+  const closed = tasks.flatMap((t) => (t.council?.outcome && t.council.outcome.result !== "moot" && t.council.outcome.at >= since ? [t.council] : []));
+  const settled = recent.filter((d) => d.council);
   return {
+    council: {
+      held: closed.length,
+      settled: closed.filter((c) => c.outcome?.result === "settled").length,
+      asked: closed.filter((c) => c.outcome?.result === "asked").length,
+      sentUp: closed.filter((c) => c.outcome?.result === "asked" && c.opinions.some((o) => o.theirs)).length,
+      overturned: settled.filter((d) => reviewOf(d, controls)?.verdict === "overturned").length,
+    },
     asked: tasks.reduce((n, t) => n + t.history.filter((e) => e.to === "question" && e.by !== OPERATOR && e.at >= since).length, 0),
     decided: recent.length,
     flagged: recent.filter(flagged).length,

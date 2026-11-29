@@ -9,6 +9,7 @@ import { acquireSlot } from "../lock.ts";
 import { hash, localTime, readJson, writeJson } from "../util.ts";
 import {
   type Actor,
+  answersOn,
   asksForIdeas,
   awaitsStream,
   CLAIMS,
@@ -43,7 +44,8 @@ import { boardDir } from "../paths.ts";
 import { runningByInstance, startedByInstance } from "../t3.ts";
 import { agreementLines } from "./agreement.ts";
 import { agreementOf, type Control, holdOf } from "./controls.ts";
-import { type DecisionRecord, overturnedOpen } from "./decisions.ts";
+import { COUNCIL_LIMITS, councilLine } from "./council.ts";
+import { councilTightened, type DecisionRecord, overturnedOpen } from "./decisions.ts";
 import type { Spend } from "./spend.ts";
 import { openStore, type Store, update } from "./store.ts";
 
@@ -346,6 +348,25 @@ export const readByBusiness = (t: Task): boolean => t.notes.some((note) => note.
 // Features proposed that the business lead hasn't read: the planner starts it on them, and nothing waits for it.
 export const awaitingBusinessRead = (all: Task[]): Task[] => all.filter((t) => t.kind === "feature" && t.status === "proposed" && !readByBusiness(t));
 
+// The council, on a team with councillors: how many are at work now (null: unknown).
+export interface CouncilState {
+  running: number | null;
+}
+// Questions with the operator, not yet answered, that no council has weighed: the approver's escalations, and ones from
+// before the team had a council. Not the design check-in, which the operator agrees themselves, nor a task that has
+// had its councils.
+export const unweighed = (all: Task[]): Task[] =>
+  all.filter(
+    (t) =>
+      t.status === "question" &&
+      t.kind !== "design" &&
+      t.kind !== "journey" &&
+      !answersOn(t).length &&
+      !t.ask?.council &&
+      !(t.council && !t.council.outcome) &&
+      (t.council?.n ?? 0) < COUNCIL_LIMITS.perTask
+  );
+
 // After a pass that filed nothing, the next isn't asked for (only started with a focus) for this long.
 export const IDEAS_RETRY_MIN = 360;
 // Proposals waiting for the operator past which the planner is asked to propose no more but what outranks them.
@@ -361,7 +382,15 @@ export function summary(
     requests = [],
     ideas,
     business,
-  }: { now?: number; approval: string; requests?: FeatureRequest[]; ideas?: IdeasState | undefined; business?: BusinessState | undefined }
+    council,
+  }: {
+    now?: number;
+    approval: string;
+    requests?: FeatureRequest[];
+    ideas?: IdeasState | undefined;
+    business?: BusinessState | undefined;
+    council?: CouncilState | undefined;
+  }
 ): string {
   const by = (status: Status) => all.filter((t) => t.status === status);
   const counts = (["triage", "proposed", "researching", "approved", "building", "review", "question", "blocked"] as Status[])
@@ -372,6 +401,25 @@ export function summary(
   // A stakeholder's own words, quoted (lib/untrusted.ts): this goes in the planner's context.
   const line = (t: Task) => `#${t.id} ${theirWords(t) ? quoted(t.title, 70) : t.title.slice(0, 70)}`;
   const parts = [`Task graph: ${counts || "empty"} (done ${by("done").length}).`];
+  // The council: one sitting is the planner's to see through (its members wake it, and it closes it), and a question
+  // already with the operator that none has weighed gets one, so it reaches them with its options scored.
+  if (council) {
+    const sitting = all.filter((t) => t.council && !t.council.outcome);
+    for (const t of sitting) {
+      const said = t.council ? councilLine(t.council, t, now) : null;
+      if (said) parts.push(said);
+    }
+    const bare = unweighed(all);
+    if (bare.length && !sitting.length)
+      parts.push(
+        `With the operator, and no council has weighed ${bare.length === 1 ? "it" : "them"}: ${bare
+          .slice(0, 5)
+          .map((t) => `#${t.id}`)
+          .join(
+            ", "
+          )}. Put ${bare.length === 1 ? "it" : "the oldest"} to the council now, so it reaches them with its options scored: a6g council open ${bare[0]?.id} --topic … --stakes … --confidence … (its headline, options and reason are the question's own; give --options when it has fewer than two). One council sits at a time.`
+      );
+  }
   const building = by("building");
   if (building.length)
     parts.push(
@@ -516,7 +564,7 @@ export function summary(
 export function agreementContext(
   controls: Control[],
   decisions: DecisionRecord[],
-  operator: { technical: boolean } = { technical: true },
+  operator: { technical: boolean; council?: boolean } = { technical: true },
   { notesMax = 1200 }: { notesMax?: number } = {}
 ): string {
   const { agreement, control } = agreementOf(controls);
@@ -525,6 +573,12 @@ export function agreementContext(
     ? `Working agreement (${control.id}, set by ${who} at ${localTime(new Date(control.at))})`
     : "Working agreement (the default: the operator hasn't changed it)";
   const parts = [`${head}. ${agreementLines(agreement, operator).join(" ")}`];
+  // An overturn of a council's decision tightens it on that topic, until the operator sets the topic again.
+  if (operator.council)
+    for (const t of councilTightened(decisions, controls))
+      parts.push(
+        `The council only advises on ${t.topic}: the operator overturned ${t.decision}, which it had settled. Put ${t.topic} questions to it all the same; they decide.`
+      );
   const open = overturnedOpen(decisions);
   if (open.length)
     parts.push(

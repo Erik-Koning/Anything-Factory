@@ -8,6 +8,7 @@ import { keyHash } from "../lib/tasks/requests.ts";
 import { startServer } from "../lib/commands/serve.ts";
 import { loadTeam } from "../lib/config.ts";
 import { fileStore } from "../lib/tasks/files.ts";
+import { recordDecision } from "../lib/tasks/decisions.ts";
 import { newTask, type Score, type Task } from "../lib/tasks/model.ts";
 
 const SCORE: Score = {
@@ -343,6 +344,32 @@ describe("a6g serve", () => {
       // The dependency's line, under the two boxes.
       assert.match(page, /<svg[\s\S]*<path class="dep"[\s\S]*#1 Record[\s\S]*#2 Resume[\s\S]*<\/svg>/);
 
+      // What the team decided for the operator and flagged is drawn too: a dated box before the task it was decided on.
+      const made = await recordDecision(
+        s.store,
+        "fixture",
+        { question: "Keep a recording after a year?", decision: "Delete it", because: "the direction keeps little", tasks: [first.id] },
+        { topic: "product", stakes: "high", confidence: "high" },
+        "planner"
+      );
+      const drawn = (await (await fetch(`${s.url}/api/graph`)).json()) as {
+        nodes: { id: string; kind: string; date?: string }[];
+        edges: { source: string; target: string; label: string }[];
+      };
+      assert.deepEqual(
+        drawn.nodes.filter((n) => n.id === made.id).map((n) => [n.kind, n.date]),
+        [["decision", made.at.slice(0, 10)]]
+      );
+      assert.deepEqual(
+        drawn.edges.filter((e) => e.source === made.id).map((e) => `${e.target} ${e.label}`),
+        [`t${first.id} decided`]
+      );
+      const again = await (await fetch(s.url)).text();
+      assert.match(
+        again,
+        /<path class="dep from-decision"[\s\S]*<g class="node decision">\s*<title>d1 Keep a recording after a year\? → Delete it \(team decision, /
+      );
+      assert.match(again, /The boxes with a date are what the team decided for you/);
       assert.equal((await fetch(`${s.url}/nope`)).status, 404);
       assert.equal((await post(`${s.url}/api/tasks/1x/approve`, {})).status, 404, "a task id is a number");
       assert.equal((await post(`${s.url}/api/tasks/../approve`, {})).status, 404);

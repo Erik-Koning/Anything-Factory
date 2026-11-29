@@ -68,6 +68,11 @@ function settings(
   };
 }
 
+// A question a council weighed and couldn't settle, and a decision one settled (councils.ts): made with the factory's
+// own functions at fixed times. They aren't in the story's world, whose counts the tests count on: a test that reads
+// one puts it in the graph for as long as it looks, as the tests do with other questions.
+export { agreedCouncil, amendedCouncil, councilDecision, councilQuestion, splitCouncil } from "./councils.ts";
+
 export async function seed(): Promise<World> {
   const shop = storeFor("shop");
   await shop.publish(

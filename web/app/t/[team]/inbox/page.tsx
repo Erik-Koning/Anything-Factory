@@ -30,6 +30,10 @@ export default async function TeamInboxPage({ params, searchParams }: { params: 
           <Link href={`/t/${team.name}/proposals`}>Decisions</Link>; how you hear about new ones is in{" "}
           <Link href="/account/notifications">Notifications</Link>.
         </p>
+        <p>
+          Where the team&apos;s council weighed a question first, each option shows its confidence: the council&apos;s score for it, out of 100. The mark
+          beside an option opens what each seat made of it. Everything else the team said is behind Show more.
+        </p>
       </details>
       {quiet ? <QuietNote last={quiet.last} /> : null}
       <TeamInbox
