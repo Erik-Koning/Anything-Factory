@@ -53,13 +53,13 @@ const PICTURE: Record<WorkKind, PixelKind> = { thinking: "spark", building: "bui
 const WORD: Record<WorkKind, string> = { thinking: "Thinking", building: "Building", reviewing: "Reviewing", testing: "Testing", exploring: "Exploring" };
 
 // A team at work, beside its name: the picture of its main work, a word for it, and who is at work for a screen reader
-// and on hover. `compact`: the picture alone, for a row that has no room for the word (the Teams list's).
-export function Working({ activity, size = "m", compact = false }: { activity: Activity; size?: "s" | "m" | "l"; compact?: boolean }) {
+// and on hover.
+export function Working({ activity, size = "m" }: { activity: Activity; size?: "s" | "m" | "l" }) {
   return (
-    <span className={compact ? "working compact" : "working"} title={activity.said}>
+    <span className="working" title={activity.said}>
       <PixelLoader kind={PICTURE[activity.main]} size={size} />
-      {compact ? <span className="sr">{activity.said}</span> : <span className="working-word">{WORD[activity.main]}</span>}
-      {compact ? null : <span className="sr">: {activity.said}</span>}
+      <span className="working-word">{WORD[activity.main]}</span>
+      <span className="sr">: {activity.said}</span>
     </span>
   );
 }

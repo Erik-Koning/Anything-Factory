@@ -6,11 +6,12 @@ import { TeamRepo } from "../../../components/team-repo.tsx";
 import { type SwitchTo, TeamSwitcher } from "../../../components/team-switcher.tsx";
 import Link from "next/link";
 import { Working } from "../../../components/pixel-loader.tsx";
+import { Refresh } from "../../../components/refresh.tsx";
 import { Ago, Chip, QuietMark } from "../../../components/ui.tsx";
 import { can, roleIn, TEAM_PARAM, type Viewer } from "../../../server/access.ts";
 import { allTeams, retiredOf } from "../../../server/factory.ts";
 import { waitingCount } from "../../../server/inbox.ts";
-import { activityOf } from "../../../server/activity.ts";
+import { activityOf, WORK_REFRESH_MIN, WORK_REFRESH_S } from "../../../server/activity.ts";
 import { offSite, quietSince } from "../../../server/views.ts";
 import { toReview } from "../../../../lib/tasks/decisions.ts";
 import { controlsFor, decisionsFor, tasksOf, teamFor } from "./team.ts";
@@ -120,6 +121,9 @@ export default async function TeamLayout({ children, params }: { children: React
           }))}
       />
       {children}
+      {/* At work: every page of the team reads itself again each minute while it's in view, so a tab left open
+          follows the team, and stops showing it at work once its Mac says it stopped (server/activity.ts). */}
+      {activity ? <Refresh every={WORK_REFRESH_S} forMinutes={WORK_REFRESH_MIN} /> : null}
     </>
   );
 }
