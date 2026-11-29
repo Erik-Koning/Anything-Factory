@@ -2612,6 +2612,8 @@ test("a notice is shown only as the app wrote it", async () => {
 });
 
 test("a team at work shows it: an orange matrix of lamps for each kind of work, still when less motion is asked, gone when it stops", async () => {
+  // The last step waits for an open page to read itself again, as it does each minute.
+  test.setTimeout(180_000);
   const { page } = admin;
   const { graph } = await databases();
   const teams = graph.collection<{ _id: string; status?: Record<string, unknown> }>("teams");
@@ -2675,6 +2677,10 @@ test("a team at work shows it: an orange matrix of lamps for each kind of work, 
     await page.goto("/t/shop");
     await expect(page.locator(".team-head .working")).toContainText("Thinking");
     await expect(page.locator(".team-head .working svg.px-spark")).toHaveCount(1);
+    // A page left open follows the team: once its Mac reports nobody at work, the picture goes, with no reload.
+    await report("shop", {});
+    await expect(page.locator(".team-head .working")).toHaveCount(0, { timeout: 75_000 });
+    await expect(page.getByRole("region", { name: "Status" }).locator("dd").nth(1)).toHaveText("nobody");
   } finally {
     await teams.updateOne({ _id: "shop" }, { $set: { status: was.shop } });
     await teams.updateOne({ _id: "blog" }, { $set: { status: was.blog } });

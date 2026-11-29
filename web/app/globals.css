@@ -5151,10 +5151,6 @@ ol.setup > li > * {
 .working .px {
   filter: drop-shadow(0 0 2px color-mix(in srgb, var(--work) 35%, transparent));
 }
-.working.compact {
-  gap: 0;
-  vertical-align: middle;
-}
 /* Who is at work, in a fact's value: each with their picture, in a row that wraps between them, never inside one. */
 .at-work {
   display: inline-flex;
