@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.8.23: The operator's answer moves the task, and a large task graph is read in seconds
+
+Found on a team whose operator waited two hours and twenty minutes from an answer to its merge: nine minutes for the
+answer to reach the planner, an hour for the planner to act on it, and one question that came back three times.
+
+- **A whole read of a team's tasks in Mongo brings only what changed.** Every `a6g task` command and every watchdog
+  run read the whole graph. A hosted database can carry very little: one team's 1,037 tasks (5.6 MB) took 62 seconds
+  a read, whatever the compression, so a watchdog run that reads it six times took five to eight minutes and every
+  member's command waited a minute. Each machine now keeps the tasks it last read in the team's run folder
+  (`kept/tasks/`), asks the database for each task's version and when it changed, and brings only the tasks it
+  doesn't hold as they are now. The same read took 3 seconds, and gave the same tasks. The database stays the only
+  truth: a kept task is one the database gave, used only at the version it just named, and every write goes to the
+  database alone. `A6G_KEPT=0` reads the graph whole every time, as before. The web app already kept its own.
+- **An answer that takes the option marked as building the task approves it there and then.** A question's options
+  can say what they do to the task: `--builds <letter>` names the one that means "build this task as it is written
+  now", `--drops <letter>` the one that means it won't be built (`a6g task status <id> question`, `a6g task ask`,
+  `a6g task escalate`). When the operator's answer takes the building option (the recommendation as it stands, the
+  option's letter, or a choice in the web app), the task is approved in the same write, as the operator's approval,
+  and a builder can claim it without waiting for the planner's turn; taking the dropping option rejects it. Any other
+  answer, and any answer in the operator's own words, goes to the planner as before. `a6g task show` says beside each
+  option what an answer that takes it does, and `a6g task answer` says what it did. The planner is told of the move
+  as the operator's decision, and still records the answer in `.a6g/decisions.md`.
+- **The team says what its options do.** A question raised with options is refused until it says which one builds
+  the task, or `--builds none`. A proposal the approval rules keep from the approver (over the size, screened risky,
+  a stakeholder's words where the operator approves those) goes up as a choice of two or more options with the one
+  that approves it marked, as in `--options "Build it as proposed | Not now" --builds a --drops b`. Before, the
+  operator's yes to such a proposal sent it back to an approver who could only escalate it again: the answer was no
+  approval, and nothing short of `a6g task approve` ended the round.
+- **The operator's controls and answers go first on every watchdog run.** launchd starts no run while one is still
+  going, so when full runs took longer than the five minutes between them, each followed the last and the pass that
+  carries a pause, a resume or an answer "within a minute" never ran. It now runs at the start of every run, the
+  full ones too.
+- **An answer given in a web app from before this version is moved by the watchdog.** The web app that's deployed
+  answers as it did, leaving the task where it was; the lead's watchdog moves it, by the same rules, before it tells
+  the planner. The web app moves it itself from its next deploy.
+
 ## 0.8.22: A planner with room to work, one that stalled is woken, and a retired one stays retired
 
 - **The planner's context window fits what it carries.** Every turn starts with the team's rules, its decisions and
