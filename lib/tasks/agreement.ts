@@ -35,7 +35,7 @@ export const ROUTES = ["ask", "tell", "decide"] as const;
 export type Route = (typeof ROUTES)[number];
 export const ROUTE_WORDS: Record<Route, string> = { ask: "asked", tell: "decided and flagged", decide: "decided" };
 
-export const TOPICS = ["product", "scope", "design", "technical", "cost", "security", "privacy", "rules"] as const;
+export const TOPICS = ["product", "scope", "design", "technical", "cost", "security", "privacy", "rules", "direction"] as const;
 export type Topic = (typeof TOPICS)[number];
 export const TOPIC_MEANS: Record<Topic, string> = {
   product: "what a person sees or can do: a behaviour, a default, a limit, an empty or error state",
@@ -46,9 +46,11 @@ export const TOPIC_MEANS: Record<Topic, string> = {
   security: "who can see or do what: sign-in, permissions, what's exposed",
   privacy: "personal data: collecting, showing, moving or keeping it",
   rules: "the team's own rules and its brief: unlocking a policy, promoting to production, checking less, a brief that contradicts itself or can't be met",
+  direction: "where the product goes: a direction proposal, a bigger scope or a new direction, put to the operator as one decision (a6g direction)",
 };
-// Always the operator's, whatever the agreement says (Article 3): asked, and not for an agreement to set.
-export const RESERVED: readonly Topic[] = ["privacy", "rules"];
+// Always the operator's, whatever the agreement says (Article 3): asked, and not for an agreement to set. The direction
+// is theirs (.a6g/direction.md): a council on a direction proposal advises, and they decide.
+export const RESERVED: readonly Topic[] = ["privacy", "rules", "direction"];
 export const isReserved = (topic: Topic): boolean => RESERVED.includes(topic);
 
 // What the operator may say of a topic: always ask about it, or never (decided, and flagged when it would have been asked).
@@ -73,6 +75,40 @@ export interface Agreement {
   // How often the planner's messages may reach the operator, in place of the team's own setting (team.json contact,
   // lib/contact.ts): absent, the team's own holds.
   contact?: AgreementContact;
+  // Whether the team proposes where the product goes next when it has capacity (lib/tasks/direction.ts): absent, as
+  // its mode has it (directionSetting).
+  direction?: DirectionSetting;
+}
+// Direction proposals: proposed when the team has capacity, and every `every` cycles ("on"); only when the operator
+// asks for one ("asked"); or never ("off").
+export const DIRECTION_REVIEWS = ["on", "asked", "off"] as const;
+export type DirectionReviews = (typeof DIRECTION_REVIEWS)[number];
+export interface DirectionSetting {
+  reviews: DirectionReviews;
+  every: number;
+}
+export const DIRECTION_EVERY = { min: 1, max: 12, standard: 3 } as const;
+export const DIRECTION_REVIEW_WORDS: Record<DirectionReviews, string> = {
+  on: "when the team has capacity, and every few cycles",
+  asked: "only when the operator asks for one",
+  off: "never",
+};
+// The setting in force: the agreement's, else a team in cycles proposes ("on") and one with a finish line only when
+// asked, where anything past the finish line is a change of scope.
+export const directionSetting = (agreement: Pick<Agreement, "direction">, mode: "finish" | "cycles"): DirectionSetting =>
+  agreement.direction ?? { reviews: mode === "cycles" ? "on" : "asked", every: DIRECTION_EVERY.standard };
+export const directionWords = (setting: DirectionSetting): string =>
+  setting.reviews === "on"
+    ? `when the team has capacity, and a step back every ${setting.every} cycle${setting.every === 1 ? "" : "s"}`
+    : DIRECTION_REVIEW_WORDS[setting.reviews];
+function directionFrom(input: unknown): DirectionSetting | null | { problem: string } {
+  if (input === undefined || input === null || input === "") return null;
+  const raw = input as { reviews?: unknown; every?: unknown };
+  if (!isOneOf(raw.reviews, DIRECTION_REVIEWS)) return { problem: `Direction proposals: ${DIRECTION_REVIEWS.join(", ")}.` };
+  const every = raw.every === undefined || raw.every === null || raw.every === "" ? DIRECTION_EVERY.standard : Number(raw.every);
+  if (!Number.isInteger(every) || every < DIRECTION_EVERY.min || every > DIRECTION_EVERY.max)
+    return { problem: `A step back every ${DIRECTION_EVERY.min} to ${DIRECTION_EVERY.max} cycles.` };
+  return { reviews: raw.reviews, every };
 }
 // As team.json's contact: everything open together at most once per `everyMin` ("digest"), or each message as soon as
 // it's needed ("priority", whose everyMin is 0).
@@ -209,6 +245,7 @@ export function agreementFrom(input: {
   council?: unknown;
   notes?: unknown;
   contact?: unknown;
+  direction?: unknown;
 }): Agreement | { problem: string } {
   if (!isLevel(input.level)) return { problem: `Choose a level: ${LEVELS.join(", ")}.` };
   const topics: Agreement["topics"] = {};
@@ -229,7 +266,16 @@ export function agreementFrom(input: {
   if (notes.length > NOTES_MAX) return { problem: `Keep the standing instructions to ${NOTES_MAX.toLocaleString("en")} characters.` };
   const contact = contactFrom(input.contact);
   if (contact && "problem" in contact) return contact;
-  return { level: input.level, topics, council: leftToCouncil(topics, input.council, left), notes, ...(contact ? { contact } : {}) };
+  const direction = directionFrom(input.direction);
+  if (direction && "problem" in direction) return direction;
+  return {
+    level: input.level,
+    topics,
+    council: leftToCouncil(topics, input.council, left),
+    notes,
+    ...(contact ? { contact } : {}),
+    ...(direction ? { direction } : {}),
+  };
 }
 
 // An agreement as stored, read back whatever wrote it: an unknown level or topic falls back rather than throwing. One
@@ -242,9 +288,11 @@ export function normalised(agreement: Partial<Agreement> | null | undefined): Ag
     council,
     notes: agreement?.notes,
     contact: agreement?.contact,
+    direction: agreement?.direction,
   });
   if (!("problem" in made)) return made;
   const contact = contactFrom(agreement?.contact);
+  const direction = directionFrom(agreement?.direction);
   const topics = Object.fromEntries(
     Object.entries(agreement?.topics ?? {}).filter(([topic, rule]) => isTopic(topic) && !isReserved(topic) && isTopicRule(rule))
   ) as Agreement["topics"];
@@ -254,13 +302,20 @@ export function normalised(agreement: Partial<Agreement> | null | undefined): Ag
     council: leftToCouncil(topics, council),
     notes: cleanNotes(String(agreement?.notes ?? "")).slice(0, NOTES_MAX),
     ...(contact && !("problem" in contact) ? { contact } : {}),
+    ...(direction && !("problem" in direction) ? { direction } : {}),
   };
 }
 
 const sameContact = (a: AgreementContact | undefined, b: AgreementContact | undefined): boolean =>
   (a?.mode ?? null) === (b?.mode ?? null) && (a?.everyMin ?? null) === (b?.everyMin ?? null);
+const sameDirection = (a: DirectionSetting | undefined, b: DirectionSetting | undefined): boolean =>
+  (a?.reviews ?? null) === (b?.reviews ?? null) && (a?.every ?? null) === (b?.every ?? null);
 export const sameAgreement = (a: Agreement, b: Agreement): boolean =>
-  a.level === b.level && a.notes === b.notes && sameContact(a.contact, b.contact) && TOPICS.every((topic) => settingOf(a, topic) === settingOf(b, topic));
+  a.level === b.level &&
+  a.notes === b.notes &&
+  sameContact(a.contact, b.contact) &&
+  sameDirection(a.direction, b.direction) &&
+  TOPICS.every((topic) => settingOf(a, topic) === settingOf(b, topic));
 
 // The agreement in a few lines, for the planner's context, a6g agreement and a6g status. Without the standing
 // instructions, which the caller places (clipped in a context, whole in a message). `operator.council`: the team has a
@@ -284,6 +339,7 @@ export function agreementLines(agreement: Agreement, operator: { technical: bool
       .filter(Boolean)
       .join(" "),
     ...(agreement.contact ? [`Messages to the operator, by the agreement: ${contactWords(agreement.contact)}.`] : []),
+    ...(agreement.direction ? [`Direction proposals, by the agreement: ${directionWords(agreement.direction)}.`] : []),
   ];
 }
 
@@ -305,5 +361,7 @@ export function agreementChanges(before: Agreement, after: Agreement): string[] 
     changes.push(after.notes ? (before.notes ? "standing instructions changed" : "standing instructions added") : "standing instructions removed");
   if (!sameContact(before.contact, after.contact))
     changes.push(after.contact ? `messages: ${contactWords(after.contact)}` : "messages: as the team's own settings say again");
+  if (!sameDirection(before.direction, after.direction))
+    changes.push(after.direction ? `direction proposals: ${directionWords(after.direction)}` : "direction proposals: as the team's mode has them again");
   return changes;
 }

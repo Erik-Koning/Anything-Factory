@@ -155,6 +155,20 @@ function commandsFor(team: Team, role: string): string {
         '`a6g council confirm <task> --seat <seat> --accept --confidence low|medium|high --why "…"`, or `--decline --why "…"`: your answer to the last question, only if the council asks one.',
         "`a6g council show <task>`: the whole council, once your own opinion is in."
       );
+    if (role === "planner")
+      lines.push(
+        `\`a6g direction due\`, \`a6g direction ask [--focus "…"] --why "…"\`, ${team.roles["councillor"] ? "" : '`a6g direction raise <id> --recommend "(a) … because …"`, '}\`a6g direction done <id>\`, \`a6g direction show|list\`: direction proposals, where the product goes next (see Direction proposals). Your context says when a pass is due; ask for one only then, and only one at a time.${team.roles["councillor"] ? " A drafted one goes to the council: `a6g council open <id>` takes its question from the proposal." : ""}`
+      );
+    if (role === "innovator")
+      lines.push(
+        "`a6g direction show <id>`, `a6g direction help draft`, `a6g direction draft <id> --file <proposal.json>`: a direction pass, on the task the planner briefs you with. Write the file under `.a6g/run/scratch/`."
+      );
+    if (role === "business-lead")
+      lines.push(
+        '`a6g direction show <id>`, `a6g direction read <id> --text "…"`: your read of a direction proposal, on the task the planner briefs you with.'
+      );
+    if (role === "councillor")
+      lines.push("`a6g direction show <id>`: a direction proposal in full, where the council's question is one (its topic is direction).");
     if (role === "planner" && team.roles["innovator"])
       lines.push(
         '`a6g task stream <id> want --why "<why it\'s worth one>"`, `a6g task stream <id> build concept|retreat [--note "…"]`, `a6g task stream <id> off --reason "…"`: a thinking stream, for the few tasks where how it feels matters most. A task you mark is labelled wherever it shows, and nobody claims it until you settle which is built: the innovator\'s concept, or its retreat.'
@@ -333,7 +347,7 @@ function agreementText(team: Team): string {
         ? "`a6g council open <id>`, with the three: on this team it goes to the council first"
         : "`a6g task status <id> question`, with the three") +
       "), **decided and flagged** for the operator to review, or **decided** (both recorded with `a6g decision record`, with the three). `a6g decision route --topic … --stakes … --confidence …` says which before you act, and each command refuses what belongs to the other. It routes judgments only: what only the operator knows or holds (a fact about their business, an account, a key) is raised as a block, whatever the agreement.",
-    `${RESERVED.map(code).join(" and ")} are always asked, whatever the agreement says (Article 3), and ${code("scope")} ${
+    `${RESERVED.map(code).slice(0, -1).join(", ")} and ${code(RESERVED.at(-1) ?? "")} are always asked, whatever the agreement says (Article 3), and ${code("scope")} ${
       team.roles["councillor"]
         ? "always goes to the council until the operator's agreement says otherwise: it's never yours alone, the council settles it only when every seat agrees, and the operator is asked when it doesn't"
         : "is asked until the operator's agreement says otherwise"

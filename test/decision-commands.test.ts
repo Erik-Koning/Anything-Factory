@@ -222,7 +222,7 @@ describe("a6g decision", () => {
     const { as, store } = setup();
     assert.match(
       (await a6g(["decision", "agreement"], as("planner"))).out,
-      /^The working agreement \(the default: the operator hasn't changed it\):\nLevel balanced: .*\nAlways asked: scope\. Always the operator's: privacy, rules\.\n\nNo standing instructions\.$/m
+      /^The working agreement \(the default: the operator hasn't changed it\):\nLevel balanced: .*\nAlways asked: scope\. Always the operator's: privacy, rules, direction\.\n\nNo standing instructions\.$/m
     );
     const set = await store().controls.create(
       agreementControl("fixture", "web:s2", { level: "hands-off", topics: { cost: "ask" }, notes: "Away until Monday.\nBatch everything." })
@@ -231,7 +231,7 @@ describe("a6g decision", () => {
     assert.match(shown, new RegExp(`^The working agreement \\(${set.id}, set by the operator, on the web app at `));
     assert.match(
       shown,
-      /Always asked: cost\. Always the operator's: privacy, rules\.\n\nThe operator's standing instructions:\n\nAway until Monday\.\nBatch everything\.$/m
+      /Always asked: cost\. Always the operator's: privacy, rules, direction\.\n\nThe operator's standing instructions:\n\nAway until Monday\.\nBatch everything\.$/m
     );
   });
 
@@ -380,7 +380,7 @@ describe("the guard, the rules and the context", () => {
     assert.match(planner, /\*\*Confidence\*\* \(`--confidence`\), .*: `high` \(the direction, a recorded decision or the brief says so\); `medium`/);
     assert.match(
       planner,
-      /`privacy` and `rules` are always asked, whatever the agreement says \(Article 3\), and `scope` is asked until the operator's agreement says otherwise\.\n/
+      /`privacy`, `rules` and `direction` are always asked, whatever the agreement says \(Article 3\), and `scope` is asked until the operator's agreement says otherwise\.\n/
     );
     assert.match(planner, /`a6g decision route --topic … --stakes … --confidence …`, `a6g decision record/);
     assert.doesNotMatch(planner, /is never asked on this team/);
@@ -407,7 +407,7 @@ describe("the guard, the rules and the context", () => {
     const store = fileStore(run, "fixture");
     assert.equal(
       agreementContext([], []),
-      "Working agreement (the default: the operator hasn't changed it). Level balanced: the team asks only when two options still fit and a wrong call would be costly. Always asked: scope. Always the operator's: privacy, rules."
+      "Working agreement (the default: the operator hasn't changed it). Level balanced: the team asks only when two options still fit and a wrong call would be costly. Always asked: scope. Always the operator's: privacy, rules, direction."
     );
     await store.controls.create(
       agreementControl("fixture", "web:s2", {
@@ -429,7 +429,7 @@ describe("the guard, the rules and the context", () => {
     const lines = context.split("\n");
     assert.match(
       lines[0] ?? "",
-      /^Working agreement \(k1, set by the operator, on the web app at .*\)\. Level hands-on: .* Always asked: scope\. Never asked \(decided, and flagged when it matters\): design, technical\. Always the operator's: privacy, rules\.$/
+      /^Working agreement \(k1, set by the operator, on the web app at .*\)\. Level hands-on: .* Always asked: scope\. Never asked \(decided, and flagged when it matters\): design, technical\. Always the operator's: privacy, rules, direction\.$/
     );
     assert.equal(
       lines[1],

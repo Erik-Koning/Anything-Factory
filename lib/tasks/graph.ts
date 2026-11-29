@@ -7,7 +7,7 @@
 // council's among them) is a card of its own, dated, drawn before the task it was decided on and before the work that
 // follows from it (Task.decision), so when it was made and what came after it can be read back.
 import type { DecisionRecord } from "./decisions.ts";
-import { claimOrder, fromStakeholder, journeyDue, type Kind, OPERATOR, streamLabel, type Task } from "./model.ts";
+import { claimOrder, fromStakeholder, ideasQueued, journeyDue, type Kind, OPERATOR, streamLabel, type Task } from "./model.ts";
 
 const W = 220;
 const H = 76;
@@ -27,7 +27,58 @@ const ICON: Record<Kind, string> = {
   research: "search",
   journey: "layers",
   design: "eye",
+  direction: "search",
 };
+
+// What a drawing draws: every task but those rejected (unless `all`) and a direction proposal, which is put to the
+// operator on a card of its own (web/components/direction-card.tsx), not drawn as work; and with `only`, just those.
+const drawable = (t: Task, all: boolean, only?: ReadonlySet<string>): boolean =>
+  (all || t.status !== "rejected") && t.kind !== "direction" && (!only || only.has(t.id));
+
+// --- The queue -------------------------------------------------------------------------------------------------------
+// The work queued to be built (model.ts ideasQueued: features from triage to approved that no builder has begun, the
+// count the planner keeps at the team's minimum), as a drawing shows it on its own: those features, inside the journeys
+// that hold them (`ids`, for a drawing's `only`). What comes before one and isn't drawn is said on its card instead,
+// with where it stands (`before`, unless it's done), so the order isn't lost; and the first a builder would take is
+// marked (`next`).
+export interface QueuedView {
+  ids: Set<string>;
+  queued: Task[];
+  next: string | null;
+  before: Map<string, string[]>;
+}
+export function queuedView(all: Task[]): QueuedView {
+  const byId = new Map(all.map((t) => [t.id, t]));
+  const queued = ideasQueued(all).sort(claimOrder);
+  const ids = new Set(queued.map((t) => t.id));
+  for (const t of queued) {
+    const seen = new Set<string>();
+    for (let p = t.parent; p && !seen.has(p) && byId.get(p)?.kind === "journey"; p = byId.get(p)?.parent ?? null) {
+      seen.add(p);
+      ids.add(p);
+    }
+  }
+  const before = new Map<string, string[]>();
+  for (const t of queued) {
+    const hidden = t.after.filter((id) => !ids.has(id) && byId.get(id)?.status !== "done");
+    if (hidden.length)
+      before.set(
+        t.id,
+        hidden.map((id) => `after #${id}, ${byId.has(id) ? standingOf(byId.get(id)!, byId) : "gone"}`)
+      );
+  }
+  const next = queued.find((t) => t.status === "approved" && !unfinishedBefore(t, byId).length && !t.stream)?.id ?? null;
+  return { ids, queued, next, before };
+}
+// How many tasks a journey (or NO_JOURNEY) holds in all, for a drawing of the queue to say how many of them are queued.
+export const tasksIn = (all: Task[], id: string): number =>
+  all.filter(
+    (t) =>
+      t.kind !== "journey" &&
+      t.kind !== "direction" &&
+      t.status !== "rejected" &&
+      (id === NO_JOURNEY ? !t.parent || all.find((j) => j.id === t.parent)?.kind !== "journey" : t.parent === id)
+  ).length;
 
 export interface Placed {
   task: Task;
@@ -178,9 +229,9 @@ function overColumns(wants: number[][], cols: number): { lane: number; col: numb
 // lanes. Ideas not approved yet that nothing waits on (looseIn) come after the rest, in a column of their own.
 export function layout(
   tasks: Task[],
-  { all = false, decisions = [] }: { all?: boolean; decisions?: Decided[] } = {}
+  { all = false, decisions = [], only }: { all?: boolean; decisions?: Decided[]; only?: ReadonlySet<string> | undefined } = {}
 ): { bands: Band[]; placed: Placed[]; decided: PlacedDecision[] } {
-  const shown = tasks.filter((t) => all || t.status !== "rejected");
+  const shown = tasks.filter((t) => drawable(t, all, only));
   const byId = new Map(shown.map((t) => [t.id, t]));
   const lines = lineage(shown, decisions);
   // Work that follows from a decision comes no earlier than the work it was decided on.
@@ -371,9 +422,12 @@ const waitsOn = (t: Task): string[] => [...new Set([...t.after, ...(t.wait?.on ?
 // with more cards than the level should be tall goes on in the next. A decision drawn (lineage) is a card on the level
 // of the first task it names, before the tasks it was decided on and the work that follows from it, and after whatever
 // those it was decided on come after; at the top of its column.
-export function levels(tasks: Task[], { all = false, decisions = [] }: { all?: boolean; decisions?: Decided[] } = {}): LevelCard[] {
+export function levels(
+  tasks: Task[],
+  { all = false, decisions = [], only }: { all?: boolean; decisions?: Decided[]; only?: ReadonlySet<string> | undefined } = {}
+): LevelCard[] {
   // By id, so the same graph is drawn the same way whatever order the store gives it in.
-  const shown = tasks.filter((t) => all || t.status !== "rejected").sort((a, b) => Number(a.id) - Number(b.id) || a.id.localeCompare(b.id));
+  const shown = tasks.filter((t) => drawable(t, all, only)).sort((a, b) => Number(a.id) - Number(b.id) || a.id.localeCompare(b.id));
   const byId = new Map(shown.map((t) => [t.id, t]));
   const rank = new Map(shown.map((t, i) => [t.id, i]));
   const parentOf = (t: Task): string | null => (t.parent && t.parent !== t.id && byId.has(t.parent) ? t.parent : null);
@@ -578,7 +632,10 @@ export const cardKind = (t: Task, byId: Map<string, Task>): string =>
 // task's own page. A decision drawn is a card of its own kind, dated with the day it was made (`day` gives it; in UTC
 // unless told), after the work it comes after and with an arrow to each task it was decided on and each that follows
 // from it; `decisionHref` links it to its record, and `reviewed` says how the operator reviewed it (as written on the
-// record, unless told). Every card's text is whole: it wraps.
+// record, unless told). Every card's text is whole: it wraps. With `queued` (queuedView), only the queue is drawn:
+// each journey says how many of its tasks are queued, a card says what comes before it that isn't drawn, and the first
+// a builder would take is tagged Next. With `proposed`, a direction proposal's first journeys are drawn dashed, beside the
+// journeys on the top level, each opening the proposal (`href`): what accepting it would add.
 export function levelDiagram(
   tasks: Task[],
   {
@@ -591,6 +648,8 @@ export function levelDiagram(
     day = dayOf,
     origin = originWords,
     you = false,
+    queued,
+    proposed,
   }: {
     title: string;
     all?: boolean;
@@ -602,9 +661,11 @@ export function levelDiagram(
     origin?: (task: Task) => string;
     // Whether the person looking is the operator: work they gave is tagged "You", and a question is "for you".
     you?: boolean;
+    queued?: QueuedView | undefined;
+    proposed?: { id: string; first: { title: string; does: string }[]; href?: string } | null | undefined;
   }
 ): Record<string, unknown> {
-  const cards = levels(tasks, { all, decisions });
+  const cards = levels(tasks, { all, decisions, only: queued?.ids });
   const made = new Set(cards.filter((c) => c.decision).map((c) => c.id));
   const nodeId = (id: string) => (id === NO_JOURNEY || made.has(id) ? id : `t${id}`);
   const everyTask = new Map(tasks.map((t) => [t.id, t]));
@@ -663,6 +724,33 @@ export function levelDiagram(
       [latest ? `latest decision ${latest}` : null],
     ]
       .map((line) => line.filter(Boolean).join(" · "))
+      .filter(Boolean)
+      .join("\n");
+  // Drawing the queue: how many of a card's tasks are queued, and where those stand.
+  const queuedIn = (id: string, list: Task[]): string =>
+    [
+      `${list.length} of ${count(tasksIn(tasks, id), "task") ?? "0 tasks"} queued`,
+      [
+        count(
+          where((k) => cardKind(k, everyTask) === LEVEL_KINDS.ready, list),
+          "ready to build",
+          "ready to build"
+        ),
+        count(
+          where((k) => cardKind(k, everyTask) === LEVEL_KINDS.waiting, list),
+          "waiting on other work",
+          "waiting on other work"
+        ),
+        count(
+          where((k) => KIND_OF[k.status] === LEVEL_KINDS.unapproved, list),
+          "not approved yet",
+          "not approved yet"
+        ),
+        count(where(needsYou, list), `waiting on ${you ? "you" : "the operator"}`, `waiting on ${you ? "you" : "the operator"}`),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ]
       .filter(Boolean)
       .join("\n");
   // The operator's own work wears a tag, so it can be picked out at a glance; the rest says who added it or asked.
@@ -745,7 +833,7 @@ export function levelDiagram(
         label: "Not in a journey",
         kind: LEVEL_KINDS.none,
         icon: "folder",
-        description: progress(inside(NO_JOURNEY), decidedIn(NO_JOURNEY), reviewIn(NO_JOURNEY)),
+        description: queued ? queuedIn(NO_JOURNEY, inside(NO_JOURNEY)) : progress(inside(NO_JOURNEY), decidedIn(NO_JOURNEY), reviewIn(NO_JOURNEY)),
         ...at,
       };
     const common = {
@@ -764,11 +852,13 @@ export function levelDiagram(
         icon: ICON.journey,
         description: [
           [state, originOf(t) === "operator" ? (you ? "from you" : "from the operator") : from(t)].filter(Boolean).join(" · "),
-          !kids.length
-            ? "no tasks yet"
-            : t.status === "done"
-              ? count(kids.length, "task")
-              : progress(kids, decidedIn(t.id), reviewIn(t.id), latestIn(t.id)),
+          queued
+            ? queuedIn(t.id, kids)
+            : !kids.length
+              ? "no tasks yet"
+              : t.status === "done"
+                ? count(kids.length, "task")
+                : progress(kids, decidedIn(t.id), reviewIn(t.id), latestIn(t.id)),
         ]
           .filter(Boolean)
           .join("\n"),
@@ -785,6 +875,7 @@ export function levelDiagram(
       // who holds it, in words rather than the editor's tab hanging under the card; who it came from.
       description: [
         [
+          queued?.next === t.id ? "next to build" : null,
           kind === LEVEL_KINDS.blocked
             ? blockedWhy(t)
             : kind === LEVEL_KINDS.waiting
@@ -797,6 +888,7 @@ export function levelDiagram(
           t.claim ? `the ${t.claim.role} is on it` : null,
           from(t),
           ...(decidedOn.get(t.id) ?? []),
+          ...(queued?.before.get(t.id) ?? []),
         ]
           .filter(Boolean)
           .join(" · "),
@@ -804,7 +896,7 @@ export function levelDiagram(
       ]
         .filter(Boolean)
         .join("\n"),
-      ...tagged(t),
+      ...(queued?.next === t.id && !Object.keys(tagged(t)).length ? { team: "Next" } : tagged(t)),
       // Not approved yet: outlined in dashes, as in the overview's drawing.
       ...(kind === LEVEL_KINDS.unapproved && t.status !== "rejected" ? { status: "proposed" } : {}),
     };
@@ -966,5 +1058,26 @@ export function levelDiagram(
         return [bar];
       });
     });
-  return { version: 1, meta: { title: `${title}: task graph` }, nodes: [...nodes, ...bars], edges };
+  // A proposal's first journeys, to the right of the top level's cards, one under another: not filed until accepted.
+  const tops = cards.filter((c) => c.inside === null).map((c) => spot.get(c.id)!);
+  const right = (tops.length ? Math.max(...tops.map((t) => t.x)) + CARD_COL : 0) + CARD_COL / 3;
+  const topY = tops.length ? Math.min(...tops.map((t) => t.y)) : 0;
+  const drafts = (proposed?.first ?? []).map((j, i) => ({
+    id: `proposed:${proposed!.id}:${i}`,
+    label: label(`Proposed: ${j.title}`, 90),
+    kind: LEVEL_KINDS.journey,
+    icon: ICON.journey,
+    description: `if you accept #${proposed!.id}\n${label(j.does, 160)}`,
+    status: "proposed",
+    team: "Proposed",
+    ...(proposed!.href ? { url: proposed!.href } : {}),
+    parentId: null,
+    x: right,
+    y: topY + i * (CARD_H + 110),
+    w: CARD_W,
+    h: CARD_H,
+    wrap: true,
+    fontSize: CARD_TYPE,
+  }));
+  return { version: 1, meta: { title: `${title}: task graph` }, nodes: [...nodes, ...bars, ...drafts], edges };
 }

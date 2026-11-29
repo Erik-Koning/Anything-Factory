@@ -127,6 +127,7 @@ test("each topic as the agreement has it; what isn't the agreement's to set says
       ["security", "follow", null],
       ["privacy", "follow", "always"],
       ["rules", "follow", "always"],
+      ["direction", "follow", "always"],
     ]
   );
   assert.match(rows[1]?.means ?? "", /what's in or out/);

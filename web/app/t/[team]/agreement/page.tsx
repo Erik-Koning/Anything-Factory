@@ -285,7 +285,10 @@ export default async function AgreementPage({ params, searchParams }: { params: 
               topics: Object.fromEntries(rows.filter((row) => !isReserved(row.topic)).map((row) => [row.topic, row.setting])),
               notes: agreement.notes,
               ...messagesFields(agreement.contact),
+              direction: agreement.direction?.reviews ?? "default",
+              directionEvery: String(agreement.direction?.every ?? 3),
             }}
+            mode={team.mode}
             never={rows.filter((row) => row.locked === "never").map((row) => row.topic)}
             council={council}
           />

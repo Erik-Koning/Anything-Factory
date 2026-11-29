@@ -5,7 +5,19 @@
 // last, apart from the steps.
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { blockedWhy, cardKind, type Decided, decidedBy, layout, LEVEL_KINDS, originOf, standingOf } from "../../lib/tasks/graph.ts";
+import {
+  blockedWhy,
+  cardKind,
+  type Decided,
+  decidedBy,
+  layout,
+  LEVEL_KINDS,
+  NO_JOURNEY,
+  originOf,
+  type QueuedView,
+  standingOf,
+  tasksIn,
+} from "../../lib/tasks/graph.ts";
 import { journeyDue, type Task } from "../../lib/tasks/model.ts";
 import { LocalDay } from "./local-moment.tsx";
 
@@ -133,6 +145,7 @@ export function GraphSteps({
   decisionHref,
   only,
   all,
+  queued,
 }: {
   tasks: Task[];
   decisions?: Decided[];
@@ -143,8 +156,10 @@ export function GraphSteps({
   // One band only (a journey's, j<id>, or "none"), with `all` the way back to every one.
   only?: string | null;
   all?: string;
+  // Only the queue (graph.ts queuedView): what comes before a task and isn't listed is said on it, and the next marked.
+  queued?: QueuedView | undefined;
 }) {
-  const { bands, placed, decided } = layout(tasks, { decisions });
+  const { bands, placed, decided } = layout(tasks, { decisions, only: queued?.ids });
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const title = (href: string | undefined, id: string, text: string) => {
     const words = (
@@ -236,6 +251,7 @@ export function GraphSteps({
             <li key={t.id} className={`step-item ${keyClass(t, byId)}`}>
               {title(taskHref?.(t), `#${t.id}`, t.title)}
               <span className="step-meta">
+                {queued?.next === t.id ? <span className="next-tag">Next</span> : null}
                 <b>{standing(t, byId, you)}</b>
                 {originOf(t) === "operator" ? (
                   <>
@@ -249,6 +265,9 @@ export function GraphSteps({
                   <span key={i}> · {words}</span>
                 ))}
                 {t.status !== "approved" && t.after.length ? <> · after {refs(t.after)}</> : null}
+                {(queued?.before.get(t.id) ?? []).map((words) => (
+                  <span key={words}> · {words}</span>
+                ))}
               </span>
             </li>
           );
@@ -272,7 +291,11 @@ export function GraphSteps({
             <p className="steps-sum">
               {[
                 j ? (journeyDue(j, tasks) ? "due its verification" : j.status) : null,
-                inBand.length ? `${done} of ${inBand.length} done` : "no tasks yet",
+                queued
+                  ? `${inBand.length} of ${tasksIn(tasks, j?.id ?? NO_JOURNEY)} tasks queued`
+                  : inBand.length
+                    ? `${done} of ${inBand.length} done`
+                    : "no tasks yet",
                 inBand.filter((t) => t.status === "blocked").length ? `${inBand.filter((t) => t.status === "blocked").length} blocked` : null,
                 inBand.filter((t) => ["triage", "proposed", "researching"].includes(t.status)).length
                   ? `${inBand.filter((t) => ["triage", "proposed", "researching"].includes(t.status)).length} not approved yet`

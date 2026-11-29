@@ -16,7 +16,8 @@ export const PROGRESS: { label: string; statuses: Status[] }[] = [
   { label: "Done", statuses: ["done"] },
 ];
 export function progress(tasks: Task[]): { label: string; count: number }[] {
-  const work = tasks.filter((t) => t.kind !== "journey");
+  // A direction proposal isn't work: it's on a card of its own (components/direction-card.tsx).
+  const work = tasks.filter((t) => t.kind !== "journey" && t.kind !== "direction");
   return PROGRESS.map(({ label, statuses }) => ({ label, count: work.filter((t) => statuses.includes(t.status)).length }));
 }
 
@@ -71,7 +72,7 @@ export const rejectionOf = (request: FeatureRequest): string | null =>
 export const PROPOSALS: Status[] = ["question", "proposed", "researching"];
 export function proposals(tasks: Task[]): Task[] {
   return tasks
-    .filter((t) => PROPOSALS.includes(t.status) && t.kind !== "journey" && t.kind !== "design")
+    .filter((t) => PROPOSALS.includes(t.status) && t.kind !== "journey" && t.kind !== "design" && t.kind !== "direction")
     .sort((a, b) => PROPOSALS.indexOf(a.status) - PROPOSALS.indexOf(b.status) || (b.priority ?? -1) - (a.priority ?? -1) || Number(a.id) - Number(b.id));
 }
 
@@ -116,7 +117,7 @@ const enteredAt = (t: Task): string => t.history.findLast((e) => e.to === t.stat
 // The board's columns; `rejected` adds a lane of the rejected work, otherwise only counted.
 export function kanban(tasks: Task[], { now = Date.now(), doneLimit = 8, rejected = false } = {}): { columns: Column[]; rejected: number } {
   const byId = new Map(tasks.map((t) => [t.id, t]));
-  const work = tasks.filter((t) => t.kind !== "journey");
+  const work = tasks.filter((t) => t.kind !== "journey" && t.kind !== "direction");
   const card = (task: Task): Card => ({
     task,
     lapsed: task.status === "building" && task.claim !== null && Date.parse(task.claim.until) <= now,

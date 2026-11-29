@@ -4,9 +4,11 @@
 import type { Grade, Topic } from "./agreement.ts";
 import { type Hold, holdRefusal, journeysUnderWay } from "./controls.ts";
 import type { Council } from "./council.ts";
+import type { Proposal } from "./direction.ts";
 
 // "design" is the design check-in: a new project's foundation, put to the operator before features are built on it.
-export const KINDS = ["feature", "bug", "ux", "test", "test-infra", "scaffold", "chore", "research", "journey", "design"] as const;
+// "direction" is a direction proposal (direction.ts): where the product goes next, put to the operator as one decision.
+export const KINDS = ["feature", "bug", "ux", "test", "test-infra", "scaffold", "chore", "research", "journey", "design", "direction"] as const;
 export type Kind = (typeof KINDS)[number];
 export const STATUSES = ["triage", "proposed", "researching", "approved", "building", "review", "done", "blocked", "question", "rejected"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -194,6 +196,9 @@ export interface Task extends Doc {
   screen?: Screen | null;
   // Marked for a thinking stream, and where that stands (below); none for most work.
   stream?: Stream | null;
+  // A direction proposal's own (kind "direction", direction.ts): what started it, its draft, the business read and the
+  // operator's answer.
+  proposal?: Proposal | null;
   createdAt: string;
   updatedAt: string;
   history: Event[];
@@ -662,6 +667,17 @@ function notFrom(t: Task, to: Status, via: Via): string {
   return `a ${t.status} task doesn't go to ${to}`;
 }
 
+// Why a direction proposal can't be moved this way: only the planner raises one, once its draft is in, or withdraws one
+// still being worked on; its answer and its end are a6g direction's.
+function directionMoveRefusal(t: Task, to: Status, via: Via, actor: Actor): string | null {
+  if (via === "status" && actor === "planner" && t.status === "researching" && to === "question")
+    return t.proposal?.draft
+      ? null
+      : `#${t.id} is a direction proposal with no draft yet: the innovator hands one in (a6g direction draft ${t.id} --file <proposal.json>)`;
+  if (via === "status" && actor === "planner" && t.status === "researching" && to === "rejected") return null;
+  return `#${t.id} is a direction proposal, which moves by a6g direction: the planner raises it (a6g direction raise ${t.id}, or a council's close), the operator answers it (a6g direction answer ${t.id} accept|smaller|later|no), and the planner writes what they accepted (a6g direction done ${t.id})`;
+}
+
 // Why `actor` can't move `task` to `to` through `via`, or null when it can.
 export function moveRefusal(task: Task, to: Status, via: Via, actor: Actor, ctx: MoveContext): string | null {
   if (task.status === to) return `task ${task.id} is already ${to}`;
@@ -676,6 +692,12 @@ export function moveRefusal(task: Task, to: Status, via: Via, actor: Actor, ctx:
         ? `a6g task answer ${task.id} "…" (agreed, or what to change)`
         : `the planner raises it once the foundation is built (it's ${task.status} now)`;
     return `#${task.id} is the design check-in, which you answer rather than approve or reject: ${how}. To end it yourself: a6g task status ${task.id} done (or rejected, to hold none)`;
+  }
+  // A direction proposal moves by its own commands (a6g direction, direction.ts). The one move made the usual way is
+  // the planner's raising it to the operator once its draft is in, as a council's close does, or its withdrawing it.
+  if (task.kind === "direction") {
+    const refusal = directionMoveRefusal(task, to, via, actor);
+    if (refusal) return refusal;
   }
   const theirs = RULES.filter((rule) => rule.via === via && rule.by.includes(actor));
   if (!theirs.length)

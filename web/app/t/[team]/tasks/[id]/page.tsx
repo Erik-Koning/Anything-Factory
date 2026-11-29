@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { CouncilDialog, CouncilOpen } from "../../../../../components/council.tsx";
 import { LocalDay } from "../../../../../components/local-moment.tsx";
 import { ScoreBars } from "../../../../../components/score-bars.tsx";
@@ -32,6 +32,8 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
     reads ? decisionsFor(team.name) : Promise.resolve([]),
   ]);
   if (!task) notFound();
+  // A direction proposal has a page of its own, where it's reviewed and answered.
+  if (task.kind === "direction") redirect(`/t/${team.name}/direction/${task.id}`);
   const follows = task.decision ? (decisions.find((d) => d.id === task.decision) ?? null) : null;
   const decidedHere = decisions.filter((d) => d.tasks.includes(task.id) && d.id !== follows?.id);
   const admin = can(viewer, "proposals:decide", team.name);

@@ -190,6 +190,18 @@ council settled, is drawn as a team decision with the day it was made, before th
 work that followed from it. The planner ties that work to the decision (`a6g task add "…" --decision d7`), so you can
 read back when a call was made, what came after it, and why a task exists.
 
+When a team has capacity it also proposes where the product goes next, as one decision for you: a **scope increase**
+(the direction stays, and the product takes on more: a journey, a kind of user, a channel) or a **direction change**
+(what it's for, who it serves first, what matters most). It's due when the ideas within the direction run thin, after
+a few cycles (the latest with a journey done), or after a day with nothing to build; at most one a week, one at a
+time, and only when you ask on a team with a finish line. The innovator drafts it from what's built, used and said;
+the business lead reads it; the council weighs it and only advises, since the direction is yours. It's then on every
+page of the team (the compass at the top right) until you answer: the direction today beside the proposed wording,
+why now, the opportunities and the risks (first, what the current plan loses), the first journeys and the cost. Accept
+it (edited, if you like), its smaller step, not now, or no. What you accept is in force at once, and `a6g direction
+done` writes it into `.a6g/direction.md` in your words: no agent ever edits that file. `a6g direction ask my-app`
+asks for one; `a6g agreement my-app --direction on|asked|off` sets how often ([the plan](docs/plans/direction-proposals.md)).
+
 To stop a team gracefully, let what it's doing finish first: `a6g pause my-app --after tasks` lets the work under way
 (being built, in review, sent back for changes) finish and merge while nothing new is claimed; `--after journeys` lets
 the journeys under way (or `--journeys 3,7`) finish, their verification and polish included. Once nothing in it can
@@ -712,10 +724,10 @@ factory's own files. A team adds its own rules in `never`, each with an example 
 
 `a6g help` lists them all.
 
-| For                                                    | Commands                                                                                                                                                                                                                                                                                                  |
-| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **The operator**                                       | `doctor`, `init`, `check`, `register` (alias `sync`), `start`, `pause`, `resume`, `budget`, `agreement`, `rotate`, `status`, `teams`, `metrics`, `prompt`, `upgrade`, `unregister`, `watchdog`, `connect`, `disconnect`, `ditto`, `serve`, `self-install`, `versions`, `harness allow`, `decision review` |
-| **Team members** (the guard decides who may run which) | `merge`, `verdict`, `log`, `lock`, `drain`, `gate`, `env`, `finish`, `complete`, `progress`, `pages`, `e2e`, `harness check`, `pr`, `task`, `decision`, `request`, `cycle`, `blast`                                                                                                                       |
+| For                                                    | Commands                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The operator**                                       | `doctor`, `init`, `check`, `register` (alias `sync`), `start`, `pause`, `resume`, `budget`, `agreement`, `rotate`, `status`, `teams`, `metrics`, `prompt`, `upgrade`, `unregister`, `watchdog`, `connect`, `disconnect`, `ditto`, `serve`, `self-install`, `versions`, `harness allow`, `decision review`, `direction ask\|answer` |
+| **Team members** (the guard decides who may run which) | `merge`, `verdict`, `log`, `lock`, `drain`, `gate`, `env`, `finish`, `complete`, `progress`, `pages`, `e2e`, `harness check`, `pr`, `task`, `decision`, `council`, `direction`, `request`, `cycle`, `blast`                                                                                                                        |
 
 ## T3 Code and Claude Code
 

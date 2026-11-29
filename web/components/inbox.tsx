@@ -9,6 +9,7 @@ import { OPERATOR, type Task } from "../../lib/tasks/model.ts";
 import { type Inbox, type Settled, shownAs, type Waiting } from "../server/inbox.ts";
 import { AnswerForm } from "./answer-form.tsx";
 import { CouncilDialog, councilDialogId, CouncilIcon, OptionBreakdown } from "./council.tsx";
+import { DirectionCard } from "./direction-card.tsx";
 import { LinkedText } from "./linked-text.tsx";
 import { Ago, Chip, clip } from "./ui.tsx";
 import { Verdict } from "./verdict.tsx";
@@ -37,6 +38,9 @@ export function TeamInbox({
 }) {
   const base = `/t/${team}`;
   const open = box.questions.length + box.blocked.length;
+  // A direction proposal is answered on its own review page: its card leads, apart from the questions.
+  const directions = box.questions.filter((w) => w.task.kind === "direction");
+  const questions = box.questions.filter((w) => w.task.kind !== "direction");
   return (
     <>
       {open === 0 && box.answered.length === 0 ? (
@@ -48,13 +52,16 @@ export function TeamInbox({
           </p>
         </div>
       ) : null}
-      {box.questions.length ? (
+      {directions.map((w) => (
+        <DirectionCard key={w.task.id} team={team} task={w.task} you />
+      ))}
+      {questions.length ? (
         <section className="panel" aria-labelledby={`${team}-questions`}>
           <h2 id={`${team}-questions`}>
-            Questions for you <span className="muted">{box.questions.length}</span>
+            Questions for you <span className="muted">{questions.length}</span>
           </h2>
           <ul className="plain rows">
-            {box.questions.map((w) => (
+            {questions.map((w) => (
               <WaitingItem key={w.task.id} team={team} base={base} w={w} back={back} titles={titles} agreement={agreement} waits={waits} />
             ))}
           </ul>
