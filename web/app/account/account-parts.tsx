@@ -8,7 +8,7 @@ export function Passkeys({ passkeys }: { passkeys: { id: string; name: string; c
   const router = useRouter();
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const act = async (work: () => Promise<{ error?: { message?: string; status?: number } | null } | undefined>, fallback: string) => {
+  const act = async (work: () => Promise<{ error?: { message?: string; status?: number; code?: string } | null } | undefined>, fallback: string) => {
     setBusy(true);
     setProblem(null);
     const result = await work().catch((error: unknown) => ({ error: { message: error instanceof Error ? error.message : fallback } }));
