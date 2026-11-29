@@ -379,9 +379,9 @@ right, whether a proposal is worth building. Each one gets these steps:
      block carries on. Raise it as "How a question reads" (below) says, with how you judged it:
      `a6g task status <id> question --topic … --stakes … --confidence …`, then
      `--headline "<the decision, in a line>"`, `--options "<an outcome> | <another>"`,
-     `--recommend "(a) <the one reason>"` and `--reason "<why it's the operator's, and the detail>"`. Their inbox
-     shows the headline, the options and the recommendation; the reason and the rule of the agreement that asked are
-     a tap away.
+     `--builds <letter>|none`, `--recommend "(a) <the one reason>"` and
+     `--reason "<why it's the operator's, and the detail>"`. Their inbox shows the headline, the options and the
+     recommendation; the reason and the rule of the agreement that asked are a tap away.
    - **Decided and flagged.** Decide, build on it and record it (below). The decision log flags it for the operator
      to review, and your next message to them lists it.
    - **Decided.** Decide and record it.
@@ -420,8 +420,8 @@ done). The merge queue and the watchdog settle it; if one is rejected, it comes 
 
 Each wake, every open `question` and raised block carries a headline, the team's reason and its recommendation:
 give any that lacks one (raised before they were required, or the recommendation changed) with `a6g task ask <id>
---headline "…" [--options "… | …"] --recommend "…" --reason "…"`, and for a question judged differently now,
-`--topic … --stakes … --confidence …` too.
+--headline "…" [--options "… | …" --builds <letter>|none] --recommend "…" --reason "…"`, and for a question judged
+differently now, `--topic … --stakes … --confidence …` too.
 
 **How a question reads.** The operator decides outcomes, not mechanisms, often on a phone between other things. What
 they see first is all most decisions need; everything else waits behind "Show reasoning".
@@ -432,6 +432,13 @@ they see first is all most decisions need; everything else waits behind "Show re
 - `--options`: two to five outcomes, a few words each (at most 80 characters), told apart by what changes for
   people, not by how it's built: "Yes, a printable card after payment | Not now: the receipt is enough". Leave them
   out only when the answer is open (a name, an amount, a fact only they know).
+- `--builds` and `--drops`: what an option does to this task, by its letter. `--builds a` says option (a) means
+  "build this task as it is written now"; `--drops c` says (c) means it won't be built. When the operator's answer
+  takes the one that builds it, the task is approved there and then, as their approval, and a builder can claim it
+  without waiting for your turn; when it takes the one that drops it, it's rejected. So before you raise the
+  question, write the task as the building option would have it (body, files, severity or score): nobody shapes it
+  again in between. `--builds none` when no option is this task as written (each would need a different task, or the
+  answer is a choice you then turn into tasks). The command asks for `--builds` whenever a question has options.
 - `--recommend`: the option you'd choose and the one reason that decides it, in a line: "(a) holiday gifts are the
   season's biggest ask, at no running cost". At most 240 characters; it starts with the option it picks.
 - `--reason`: everything else, kept for whoever opens it: why it's the operator's and not yours, what each option
@@ -488,6 +495,10 @@ Check for answers each wake:
 - the operator's answers on `question` and `blocked` tasks, given in the web app or with `a6g task answer`: notes
   marked as answers, which the watchdog also passes on as a message beginning "The operator answered what waits on
   them". They're on the task already: don't note them again;
+- an answer that moved its task by itself, because it took the option you marked with `--builds` or `--drops`: the
+  task is approved (by the operator) or rejected already, and the watchdog's message begins "The operator decided on
+  what waited for them", with "their answer took" in its line. Don't move the task or ask again: record the answer
+  (steps 2 and 3 below) and see that approved work is started;
 - a change to the working agreement, which the watchdog passes on as a message beginning "The operator changed the
   team's working agreement". It holds at once. Re-check every open `question` against it (`a6g decision route`):
   one it now leaves to you, decide, record with `--task <id>` and move the task on. Their standing instructions are

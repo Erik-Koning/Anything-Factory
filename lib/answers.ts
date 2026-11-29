@@ -6,8 +6,8 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Reply } from "./channels.ts";
 import type { RegistryEntry } from "./paths.ts";
-import { answer, answerKey, answersMessage, answersSince, decisionsMessage, decisionsSince } from "./tasks/answer.ts";
-import { designOpen, OPERATOR } from "./tasks/model.ts";
+import { answer, answerKey, answerOutcome, answersMessage, answersSince, decisionsMessage, decisionsSince, settleAnswered } from "./tasks/answer.ts";
+import { designOpen, OPERATOR, type Task } from "./tasks/model.ts";
 import { openStore } from "./tasks/store.ts";
 
 const DAY_MS = 86_400_000;
@@ -20,11 +20,24 @@ export async function relayAnswers(
   now = Date.now()
 ): Promise<void> {
   if (!entry.tasks || entry.worker) return;
+  const dir = join(entry.run, "replies");
+  const since = new Date(now - DAY_MS).toISOString();
+  const unpassed = (all: Task[]) => answersSince(all, since).filter((a) => !existsSync(join(dir, a.key)));
   let tasks;
   try {
     const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
     try {
       tasks = await store.tasks.all();
+      // An answer that takes the option marked as building or dropping its task moves it (lib/tasks/answer.ts). One
+      // given through a web app from before 0.8.23 left it where it was: it's moved here, once, before the planner
+      // hears, so the planner hears of approved work and not of an answer to act on.
+      const moves = unpassed(tasks).filter((a) => answerOutcome(a.task, a.note));
+      for (const { task } of moves) {
+        const moved = await settleAnswered(store, task.id);
+        if (moved)
+          log(`#${task.id}: the operator's answer ${moved.status === "approved" ? "approved" : "rejected"} it (${moved.history.at(-1)?.what ?? ""})`);
+      }
+      if (moves.length) tasks = await store.tasks.all();
     } finally {
       await store.close();
     }
@@ -32,9 +45,7 @@ export async function relayAnswers(
     problem(`couldn't read the task graph for the operator's answers: ${(error as Error).message.split("\n")[0]}`);
     return;
   }
-  const dir = join(entry.run, "replies");
-  const since = new Date(now - DAY_MS).toISOString();
-  const fresh = answersSince(tasks, since).filter((a) => !existsSync(join(dir, a.key)));
+  const fresh = unpassed(tasks);
   if (fresh.length) {
     if (!tell(answersMessage(fresh)))
       log(`couldn't pass the operator's answers on ${fresh.map((a) => `#${a.task.id}`).join(", ")} to the planner; trying again next run`);

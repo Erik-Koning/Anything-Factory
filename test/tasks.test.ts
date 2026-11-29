@@ -498,19 +498,23 @@ describe("a6g task, from proposal to merge", () => {
       /--recommend/,
       "raised without a recommendation"
     );
-    assert.equal(
-      (
-        await a6g(
-          ["task", "escalate", "2", "--reason", "it changes scope", "--headline", "Decide it?", "--recommend", "approve it: it's the launch"],
-          as("approver")
-        )
-      ).code,
-      0
+    // What only the operator may approve is put to them as a choice that says which option approves it.
+    const escalate = ["task", "escalate", "2", "--reason", "it changes scope", "--headline", "Decide it?"];
+    assert.match(
+      (await a6g([...escalate, "--recommend", "approve it: it's the launch"], as("approver"))).out,
+      /this one is the operator's to approve \(size L is over this team's M \(team\.json approval\)\): put the choice to them as options, and say which approves it/
     );
+    const choice = [...escalate, "--recommend", "(a) it's the launch", "--options", "Build it as proposed | Not now"];
+    assert.match((await a6g(choice, as("approver"))).out, /say which option builds this task as it is written now: --builds <its letter>/);
+    assert.equal((await store().tasks.get("2"))?.status, "proposed", "refused, nothing moved");
+    assert.equal((await a6g([...choice, "--builds", "a", "--drops", "b"], as("approver"))).code, 0);
     assert.deepEqual((await store().tasks.get("2"))?.ask, {
       reason: "it changes scope",
-      recommendation: "approve it: it's the launch",
+      recommendation: "(a) it's the launch",
       headline: "Decide it?",
+      options: ["Build it as proposed", "Not now"],
+      builds: "a",
+      drops: "b",
       by: "approver",
       at: (await store().tasks.get("2"))?.ask?.at,
       // Which approval rule sent it up: the operator's inbox says so.
@@ -733,7 +737,14 @@ describe("raising to the operator, and waiting on other tasks", () => {
       /under the working agreement this one is yours to decide \(balanced: low stakes with low confidence is decided\): decide it, and record it: a6g decision record .* --topic product --stakes low --confidence low --task 1/
     );
     assert.equal((await store().tasks.get("1"))?.status, "proposed", "refused, nothing moved");
-    const raised = await a6g([...question, "--topic", "product", "--stakes", "high", "--confidence", "low"], as("planner"));
+    // With options, it says what they do to the task: here neither is the task as written.
+    const asked = [...question, "--topic", "product", "--stakes", "high", "--confidence", "low"];
+    assert.match(
+      (await a6g(asked, as("planner"))).out,
+      /say which option builds this task as it is written now: --builds <its letter> .*or --builds none/
+    );
+    assert.equal((await store().tasks.get("1"))?.status, "proposed", "refused, nothing moved");
+    const raised = await a6g([...asked, "--builds", "none"], as("planner"));
     assert.equal(raised.code, 0, raised.out);
     assert.match(raised.out, /raised to the operator/);
     assert.deepEqual((({ at: _at, ...ask }) => ask)((await store().tasks.get("1"))?.ask ?? { at: "" }), {
@@ -1414,7 +1425,7 @@ describe("the audit's findings stay fixed", () => {
     await a6g(["task", "add", "Thing"], as("planner"));
     assert.match(
       (await a6g(["task", "status", "1", "rejected", "--sev", "minor"], as("planner"))).out,
-      /takes --reason, --recommend, --headline, --options, --waits-on, --then, --topic, --stakes, --confidence, not --sev/
+      /takes --reason, --recommend, --headline, --options, --builds, --drops, --waits-on, --then, --topic, --stakes, --confidence, not --sev/
     );
     assert.match((await a6g(["task", "graph", "--out", join(home, ".a6g/team.json")], as("reviewer"))).out, /run folder or \/tmp/);
     assert.equal((await a6g(["task", "graph", "--out", join(tmp(), "g.json")], as("reviewer"))).code, 0);
