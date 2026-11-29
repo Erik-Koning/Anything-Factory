@@ -6025,3 +6025,110 @@ ol.setup > li > * {
     white-space: nowrap;
   }
 }
+
+/* --- A team at work (components/pixel-loader.tsx) ------------------------------------------------------------- */
+/* Its lamp: Claude's clay orange, lit while the team's Mac reports a member or the planner at work. The picture is a
+   7 by 7 matrix of rounded lamps; the unlit ones glow faintly, the half-lit ones are a trail or a ghost. Every frame is
+   a layer, and px-frame shows each for an eighth of the cycle, in turn (--i). The picture is ≥3:1 on every surface and
+   the word beside it ≥4.5:1, in both themes. */
+:root {
+  --work: #c96442;
+  --work-ink: #9c4626;
+  /* How lit an unlit lamp is: on paper a faint grid, at night the glass of a dark panel. */
+  --work-off: 0.09;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --work: #d97757;
+    --work-ink: #e08a6c;
+    --work-off: 0.14;
+  }
+}
+@media (prefers-contrast: more) {
+  :root {
+    --work-ink: var(--ink);
+  }
+}
+/* Big enough that each lamp is a few pixels across, so the picture reads as one: 20 px at the least. */
+.px {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  color: var(--work);
+  fill: currentColor;
+  overflow: visible;
+}
+.px-s {
+  width: 20px;
+  height: 20px;
+}
+.px-l {
+  width: 34px;
+  height: 34px;
+}
+.px .off {
+  opacity: var(--work-off);
+}
+.px .half {
+  opacity: 0.5;
+}
+.px .f {
+  opacity: 0;
+  animation: px-frame var(--px-cycle) steps(1, end) infinite;
+  animation-delay: calc(var(--i) * var(--px-cycle) / 8);
+}
+/* A cycle each picture reads well at: the planner's asterisk breathes slower than blocks drop. */
+.px {
+  --px-cycle: 1.2s;
+}
+.px-spark {
+  --px-cycle: 1.6s;
+}
+.px-check,
+.px-scan {
+  --px-cycle: 1.4s;
+}
+@keyframes px-frame {
+  0% {
+    opacity: 1;
+  }
+  12.5%,
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .px .f {
+    animation: none;
+  }
+  .px .f.rest {
+    opacity: 1;
+  }
+}
+/* The picture and its word, beside a team's name: the word in the lamp's colour, the picture a little lit. */
+.working {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  /* As tall as the chip beside it: the picture overhangs a little, the line doesn't grow. */
+  margin-block: -3px;
+  align-self: center;
+  color: var(--work-ink);
+  font: 600 13px/1.2 var(--font-text);
+  white-space: nowrap;
+}
+.working .px {
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--work) 35%, transparent));
+}
+/* Who is at work, in a fact's value: each with their picture, in a row that wraps between them, never inside one. */
+.at-work {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.at-work-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}

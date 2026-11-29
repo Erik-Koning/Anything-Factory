@@ -522,13 +522,21 @@ describe("an answer that takes the recommendation, and an escalation that says w
     });
     const add = (fields: Partial<Task> = {}, status: Status = "proposed") =>
       store.tasks.create(newTask({ team: "fixture", title: "t", kind: "feature", status, by: "planner", score: score("S"), ...fields }));
-    const large = await decide(store, (await add({ score: score("L") })).id, "escalate", {
-      who: "approver",
-      approval,
-      text: "over the size",
-      recommendation: "build it",
-      headline: "Build the large one?",
+    const over = { who: "approver", approval, text: "over the size", headline: "Build the large one?" } as const;
+    const big = await add({ score: score("L") });
+    // What only the operator may approve goes up as a choice that says which option approves it.
+    await assert.rejects(
+      decide(store, big.id, "escalate", { ...over, recommendation: "build it" }),
+      /the operator's to approve \(size L is over this team's M/
+    );
+    const large = await decide(store, big.id, "escalate", {
+      ...over,
+      recommendation: "(a) build it",
+      options: ["Build it as proposed", "Not now"],
+      builds: "a",
+      marked: true,
     });
+    assert.equal(large.ask?.builds, "a");
     assert.equal(large.ask?.rule, "the approval rules: size L is over this team's M (team.json approval)");
     assert.equal("agreement" in (large.ask ?? {}), false, "not routed by the agreement");
     const scoped = await decide(store, (await add()).id, "escalate", {

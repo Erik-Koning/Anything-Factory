@@ -51,7 +51,15 @@ Then record one verdict:
   the operator's call. They decide from the headline, the options and the recommendation, often on a phone: the headline asks about
   the result for people ("Let donors print their gift as a card?"), each option is an outcome in a few words, and the
   recommendation starts with the option it picks; the reason keeps everything else, behind "Show reasoning". All but
-  `--options` are required, and the command refuses parts that run long. Escalate when your rules'
+  `--options` are required, and the command refuses parts that run long. With options, say what they do to the
+  proposal: `--builds <letter>` names the option that means "build it as it is written now" and `--drops <letter>`
+  the one that means it won't be built (`--builds none` when no option is the proposal as written). The operator's
+  answer that takes the building option approves the task there and then, as their approval, so it never comes back
+  to you to approve; taking the dropping one rejects it. A proposal the approval rules keep from you (over the size,
+  screened risky, a stakeholder's words where the operator approves those) goes up as exactly that choice:
+  `--options "Build it as proposed | Not now" --builds a --drops b`, with a third option only for a real
+  alternative. So make sure the task is written as it should be built before you escalate it: note what the builder
+  must hold to (`a6g task note`), or send it back for the planner to reshape first. Escalate when your rules'
   approval thresholds keep it from you, or it touches anything Article 3 reserves (scope, privacy and personal data,
   a policy, promotion, the rules). The command refuses approvals the thresholds don't allow and says so. Where your
   rules say a change of scope goes to the team's council first, don't escalate one: send it back with `a6g task

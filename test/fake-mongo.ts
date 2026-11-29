@@ -1,9 +1,13 @@
 // An in-memory stand-in for the few driver calls the Mongo store makes (lib/tasks/mongo.ts), for the tests.
 import type { MongoClientLike, MongoCollectionLike } from "../lib/tasks/mongo.ts";
 
-export function fakeMongo(): MongoClientLike {
+// `reads`: each find() is noted there as "<collection> whole|versions|by ids: <how many came back>".
+export function fakeMongo(reads?: string[]): MongoClientLike {
   const dbs = new Map<string, Map<string, Map<string, Record<string, unknown>>>>();
-  const matches = (doc: Record<string, unknown>, filter: Record<string, unknown>) => Object.entries(filter).every(([k, v]) => doc[k] === v);
+  const among = (v: unknown): unknown[] | null =>
+    v && typeof v === "object" && Array.isArray((v as { $in?: unknown }).$in) ? (v as { $in: unknown[] }).$in : null;
+  const matches = (doc: Record<string, unknown>, filter: Record<string, unknown>) =>
+    Object.entries(filter).every(([k, v]) => among(v)?.includes(doc[k]) ?? doc[k] === v);
   return {
     db(name) {
       const db = dbs.get(name) ?? new Map();
@@ -15,7 +19,14 @@ export function fakeMongo(): MongoClientLike {
           const clone = (d: Record<string, unknown> | undefined) => (d ? structuredClone(d) : null);
           return {
             findOne: async (filter) => clone([...docs.values()].find((d) => matches(d, filter))),
-            find: (filter) => ({ toArray: async () => [...docs.values()].filter((d) => matches(d, filter)).map((d) => structuredClone(d)) }),
+            find: (filter, options) => ({
+              toArray: async () => {
+                const found = [...docs.values()].filter((d) => matches(d, filter)).map((d) => structuredClone(d));
+                reads?.push(`${cname} ${options ? "versions" : among(filter["_id"]) ? "by ids" : "whole"}: ${found.length}`);
+                const only = options ? ["_id", ...Object.keys(options.projection)] : null;
+                return only ? found.map((d) => Object.fromEntries(Object.entries(d).filter(([k]) => only.includes(k)))) : found;
+              },
+            }),
             insertOne: async (doc) => {
               if (docs.has(String(doc._id))) throw Object.assign(new Error("duplicate"), { code: 11000 });
               docs.set(String(doc._id), structuredClone(doc));
