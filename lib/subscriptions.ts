@@ -87,7 +87,18 @@ export interface SubscriptionState {
   week: number | null;
   // Subscriptions whose folder is signed in to another account than their own, and since when: closed to the teams.
   held?: Record<string, string>;
+  // A model's own limit Claude turned a request away at, by subscription, as its transcripts said (noteLimitHits):
+  // the family, when it resets, and when it was seen. Kept beside the readings, which a later /usage report replaces
+  // whole: a report that doesn't name the limit yet mustn't put a role back on a model it can't use.
+  hits?: Record<string, LimitHitNote[]>;
 }
+export interface LimitHitNote {
+  family: string;
+  resetsAt: string;
+  at: string;
+}
+// When a hit that doesn't say when its limit resets is taken to end: Claude says again on the next turn if it hasn't.
+const HIT_UNDATED_MS = 60 * 60_000;
 
 // A subscription's limits, each in percent of its window: the share of it the factory's teams may take.
 export interface SubscriptionLimit {
@@ -291,7 +302,7 @@ export function withReading(
     report.percent >= MIN_PERCENT && spent >= MIN_SPENT
       ? [...kept, { at: reading.at, account, dollars: round(spent / (report.percent / 100)), plan: report.plan ?? null }].slice(-KEEP)
       : kept;
-  return { readings: { ...state.readings, [account]: reading }, estimates, week: median(estimates.map((e) => e.dollars)) ?? state.week };
+  return { ...state, readings: { ...state.readings, [account]: reading }, estimates, week: median(estimates.map((e) => e.dollars)) ?? state.week };
 }
 
 // One subscription's week in API-equivalent dollars: the median of its own estimates; else of those of subscriptions
@@ -532,16 +543,58 @@ export const owns = (name: string): string => `${name}'${name.endsWith("s") ? ""
 
 // The fallback for a role on `model` that runs on `subscription`, from its latest reading; null when it runs on its own.
 // A used-up limit is 100%, as a used-up week is (gate); one whose reset has passed says nothing, as a window's doesn't.
+// A limit Claude turned a request away at (state.hits) counts as soon as the watchdog reads it in a transcript, without
+// waiting for a /usage report to say so.
 export function fallbackFor(model: string, subscription: string | null, state: SubscriptionState, now = new Date()): Fallback | null {
   const to = fallbackModel(model);
-  const reading = subscription ? state.readings[subscription] : undefined;
-  if (!to || !subscription || !reading) return null;
+  if (!to || !subscription) return null;
   const family = familyOf(model);
-  const used = reading.scoped.find(
+  const reading = state.readings[subscription];
+  const used = reading?.scoped.find(
     (limit) => familyOf(limit.model) === family && limit.percent >= 100 && Date.parse(limit.resetsAt ?? reading.resetsAt) > now.getTime()
   );
-  if (!used) return null;
-  return { from: model, model: to, subscription, until: used.resetsAt ?? null, why: `${owns(subscription)} ${used.model} limit is used up` };
+  if (used) return { from: model, model: to, subscription, until: used.resetsAt ?? null, why: `${owns(subscription)} ${used.model} limit is used up` };
+  const hit = (state.hits?.[subscription] ?? [])
+    .filter((h) => h.family === family && Date.parse(h.resetsAt) > now.getTime())
+    .sort((a, b) => b.resetsAt.localeCompare(a.resetsAt))[0];
+  if (!hit) return null;
+  return {
+    from: model,
+    model: to,
+    subscription,
+    until: hit.resetsAt,
+    why: `${owns(subscription)} ${modelName(MODEL_ALIASES[family ?? ""] ?? model)} limit is used up`,
+  };
+}
+
+// Requests Claude turned away at a model's own limit (lib/usage.ts LimitHit), into the subscriptions' state at once, so
+// the roles on that model move to its fallback on the same watchdog run (fallbackFor, lib/steer.ts). Only a model's
+// own limit: the limit across all models has no fallback on the same subscription. A hit whose reset has passed, or
+// one older than the newest the state has for that family, adds nothing; spent ones are dropped. Resolves to what was
+// new, in words for the watchdog's log.
+export function noteLimitHits(hits: { account: string; family: string; resetsAt: Date | null; at: Date }[], now = new Date()): string[] {
+  if (!hits.length) return [];
+  const state = subscriptionState();
+  const notes: Record<string, LimitHitNote[]> = {};
+  for (const [account, list] of Object.entries(state.hits ?? {})) {
+    const live = list.filter((h) => Date.parse(h.resetsAt) > now.getTime());
+    if (live.length) notes[account] = live;
+  }
+  const said: string[] = [];
+  for (const hit of hits) {
+    const resetsAt = (hit.resetsAt ?? new Date(hit.at.getTime() + HIT_UNDATED_MS)).toISOString();
+    if (Date.parse(resetsAt) <= now.getTime()) continue;
+    const list = notes[hit.account] ?? [];
+    if (list.some((h) => h.family === hit.family && h.resetsAt >= resetsAt)) continue;
+    notes[hit.account] = [...list.filter((h) => h.family !== hit.family), { family: hit.family, resetsAt, at: hit.at.toISOString() }];
+    said.push(
+      `${owns(hit.account)} ${modelName(MODEL_ALIASES[hit.family] ?? hit.family)} limit turned a request away at ${hit.at.toISOString()}: its roles on it run on ${modelName(fallbackModel(MODEL_ALIASES[hit.family] ?? hit.family) ?? "")} until ${resetsAt}`
+    );
+  }
+  const { hits: _hits, ...rest } = state;
+  mkdirSync(SUBS, { recursive: true });
+  writeJson(stateFile, Object.keys(notes).length ? { ...rest, hits: notes } : rest);
+  return said;
 }
 
 // Whether a subscription is closed or within NEAR points of one of its limits (or the limit across all), or of a model's
