@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type FeatureRequest, MERGE, newTask, type Status, type Task } from "../../../lib/tasks/model.ts";
-import { budgetControl, type Control, pauseControl, restoreControl, resumeControl, retireControl } from "../../../lib/tasks/controls.ts";
+import { budgetControl, type Control, pauseControl, restoreControl, resumeControl, retireControl, settledControl } from "../../../lib/tasks/controls.ts";
 import type { TeamState } from "../../../lib/tasks/teams.ts";
 import {
   askedBy,
@@ -17,6 +17,7 @@ import {
   merges,
   progress,
   offSite,
+  operatorPaused,
   proposals,
   quietSince,
   rejectionOf,
@@ -228,6 +229,29 @@ test("a pause asked to end at the usage limit's reset says so, and the resume it
     ]
   );
   assert.equal(askedBy("reset"), "the team's Mac, as the pause asked");
+});
+
+test("a team a person paused or stopped, and hasn't resumed, isn't counted as waiting on you; one the budget paused is", () => {
+  let k = 0;
+  const control = (fields: Omit<Control, "id" | "version">): Control => ({ ...fields, id: `k${++k}`, version: 1 });
+  const stop = control(pauseControl([], "shop", { scope: "now", by: "web:s1" }));
+  const resume = control(resumeControl("shop", "web:s1"));
+  const graceful = control(pauseControl([{ id: "4", status: "building" }] as never, "shop", { scope: "tasks", by: "operator" }));
+  const budget = control(pauseControl([], "shop", { scope: "now", by: "budget", note: "the day's budget is spent, and more" }));
+  const budgetResume = control(resumeControl("shop", "budget", "a new day: the daily budget starts again"));
+  const settled = control(settledControl("shop", { control: "k9", scope: "tasks", tasks: ["4"], journeys: [], since: "", by: "budget", note: "" }));
+  const other = control(budgetControl("shop", "web:s1", null));
+  assert.equal(operatorPaused([]), false);
+  assert.equal(operatorPaused([stop]), true, "stopped");
+  assert.equal(operatorPaused([graceful]), true, "pausing, after the work under way");
+  assert.equal(operatorPaused([stop, other]), true, "a budget set since isn't a resume");
+  assert.equal(operatorPaused([stop, resume]), false, "resumed");
+  assert.equal(operatorPaused([stop, resume, graceful]), true, "paused again");
+  assert.equal(operatorPaused([budget]), false, "the budget paused it: it starts again by itself");
+  assert.equal(operatorPaused([budget, settled]), false, "the watchdog's record of the budget's pause settling");
+  assert.equal(operatorPaused([graceful, settled]), true, "the operator's pause, settled");
+  assert.equal(operatorPaused([budget, stop]), true, "stopped while the budget had it paused");
+  assert.equal(operatorPaused([stop, budgetResume]), false, "any resume ends it, as claims read it");
 });
 
 test("the spend chart: 14 days ending on the lead's day, every machine added, empty days at $0; clean axis steps", () => {
