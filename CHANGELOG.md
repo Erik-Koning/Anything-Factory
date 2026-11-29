@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.24: A team at work shows it, in the web app
+
+- **An orange matrix of lamps while a team works.** Beside a team's name on the Teams list and on its own pages, a
+  small 7 by 7 picture of rounded lamps in Claude's clay orange plays while the team's Mac reports the planner in a
+  turn or a member running, with a word for the work that leads: Building (blocks dropping onto a stack), Testing (a
+  tick drawn cell by cell), Reviewing (a bar passing down a page), Exploring (a light going round) or Thinking (the
+  planner alone: Claude's asterisk pulsing). The Status panel shows each kind of member at work with its own picture,
+  and the planner with the asterisk while it's in a turn. Who is at work is said for a screen reader and on hover.
+- **Only what a Mac reported.** A team paused, one whose report says nobody is at work, or one no Mac has reported for
+  a quarter of an hour shows nothing, whatever it was doing last.
+- **Played by CSS alone.** The pictures are drawn on the server and played by one keyframe rule: no script, nothing
+  to load. Asked for less motion, each stands still on a frame that reads alone. The lamps are at least 3:1 and the
+  word 4.5:1 on every surface, in both themes.
+
 ## 0.8.23: The operator's answer moves the task, and a large task graph is read in seconds
 
 Found on a team whose operator waited two hours and twenty minutes from an answer to its merge: nine minutes for the

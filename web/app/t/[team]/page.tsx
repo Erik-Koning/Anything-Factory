@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AtWork, PlannerState } from "../../../components/pixel-loader.tsx";
 import { TaskGraph } from "../../../components/task-graph.tsx";
 import { SpendPanel } from "../../../components/spend-panel.tsx";
 import { controlsToSay, TeamControls } from "../../../components/team-controls.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../../components/ui.tsx";
 import { WeekPace } from "../../../components/week-pace.tsx";
 import { can } from "../../../server/access.ts";
+import { activityOf } from "../../../server/activity.ts";
 import { limitsOf, storeFor, usageOf } from "../../../server/factory.ts";
 import { waitingCount } from "../../../server/inbox.ts";
 import { journeys, merges, progress } from "../../../server/views.ts";
@@ -29,6 +31,8 @@ export default async function OverviewPage({ params, searchParams }: { params: P
   const usage = control ? await usageOf(team.name, from ?? "0000-00-00") : [];
   const status = team.status;
   const atWork = status ? Object.entries(status.members).filter(([, n]) => n > 0) : [];
+  // At work now, as its Mac last reported: the pictures play only then (server/activity.ts).
+  const activity = activityOf(team);
   const details = can(viewer, "team:board", team.name);
   const shownJourneys = journeys(tasks);
   const waiting = can(viewer, "proposals:decide", team.name) ? waitingCount(tasks) : 0;
@@ -111,9 +115,17 @@ export default async function OverviewPage({ params, searchParams }: { params: P
           ) : null}
           <dl className="facts brief">
             <dt>Planner</dt>
-            <dd>{status?.planner ?? "not running"}</dd>
+            <dd>{activity ? <PlannerState planner={status?.planner} /> : (status?.planner ?? "not running")}</dd>
             <dt>At work</dt>
-            <dd>{atWork.length ? atWork.map(([role, n]) => `${n} ${role}${n === 1 ? "" : "s"}`).join(", ") : "nobody"}</dd>
+            <dd>
+              {activity && atWork.length ? (
+                <AtWork activity={activity} />
+              ) : atWork.length ? (
+                atWork.map(([role, n]) => `${n} ${role}${n === 1 ? "" : "s"}`).join(", ")
+              ) : (
+                "nobody"
+              )}
+            </dd>
             <dt>Aim</dt>
             <dd>{team.mode === "cycles" ? `cycles: cycle ${cycles.length + 1}${cycles.length ? `, ${cycles.length} closed` : ""}` : "its finish line"}</dd>
             <dt>Updated</dt>
