@@ -6,7 +6,7 @@ import { MainNav } from "../components/main-nav.tsx";
 import { NavProgress } from "../components/nav-progress.tsx";
 import { Toaster } from "../components/toaster.tsx";
 import { blocked, can } from "../server/access.ts";
-import { allTeams, tasksFor } from "../server/factory.ts";
+import { allTeams, pausedTeams, tasksFor } from "../server/factory.ts";
 import { waitingCount } from "../server/inbox.ts";
 import { getViewer, type Person } from "../server/viewer.ts";
 import { RememberName } from "./remember-name.tsx";
@@ -41,11 +41,12 @@ export const viewport: Viewport = {
   ],
 };
 
-// What waits on an admin, on every team they decide for: the header says how much on every page, and never fails one.
-// Streamed in (components/main-nav.tsx): no page waits for it.
+// What waits on an admin, on every team they decide for but those they've paused or stopped: the header says how much
+// on every page, and never fails one. Streamed in (components/main-nav.tsx): no page waits for it.
 async function waitingFor(viewer: Person): Promise<number> {
   try {
-    const teams = (await allTeams()).filter((team) => can(viewer, "proposals:decide", team.name));
+    const [every, paused] = await Promise.all([allTeams(), pausedTeams()]);
+    const teams = every.filter((team) => can(viewer, "proposals:decide", team.name) && !paused.has(team.name));
     const counts = await Promise.all(teams.map(async (team) => waitingCount(await tasksFor(team.name))));
     return counts.reduce((n, count) => n + count, 0);
   } catch {

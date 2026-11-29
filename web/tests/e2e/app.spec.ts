@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { answersMessage, answersSince } from "../../../lib/tasks/answer.ts";
-import { actedControl, type Control, holdOf, holdReport, startingControl } from "../../../lib/tasks/controls.ts";
+import { actedControl, type Control, holdOf, holdReport, pauseControl, resumeControl, startingControl } from "../../../lib/tasks/controls.ts";
 import { applyReview, noteDecision } from "../../../lib/tasks/decisions.ts";
 import { newTask, type Task, withEvent } from "../../../lib/tasks/model.ts";
 import { type MongoClientLike, storeOver } from "../../../lib/tasks/mongo.ts";
@@ -731,6 +731,36 @@ test("the admin sees what waits on them and answers a question with one of its o
   // Every page says how much waits; the overview asks for an answer.
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /Waiting on you/ })).toContainText("2");
   await expect(page.getByText("2 things are waiting on you.")).toBeVisible();
+
+  // Stopped (as a6g pause would, from the terminal), the team asks nothing of the operator until it's resumed: the
+  // header and the Teams page leave its questions out, and Waiting on you still lists them, not counted. Written
+  // straight to the store and taken out after, so the story's own pause, and its audit, come later as they did.
+  const held = (await databases()).graph.collection("controls");
+  const nav = page.getByRole("navigation", { name: "Main" });
+  const stop = { ...pauseControl([], "shop", { scope: "now", by: "operator" }), id: "k900", version: 1 };
+  const resume = { ...resumeControl("shop", "operator"), id: "k901", version: 1 };
+  await held.insertOne({ _id: "shop:k900", ...stop } as never);
+  try {
+    await page.goto("/inbox");
+    const lede = page.locator("p.lede");
+    await expect(lede).toContainText("Nothing is waiting on you.");
+    await expect(lede).toContainText("2 more on teams you've paused or stopped");
+    await expect(page.locator("section.team-inbox").filter({ has: page.locator("#team-shop") })).toContainText("2 waiting, not counted while it's paused");
+    // The header's count is streamed in after the page: once it's all here, there's none.
+    await page.waitForLoadState("networkidle");
+    await expect(nav.getByRole("link", { name: "Waiting on you", exact: true })).toBeVisible();
+    await page.goto("/");
+    await expect(page.getByRole("link", { name: "See what's waiting" })).toHaveCount(0);
+    await expect(page.locator("details#shop summary a", { hasText: "2 waiting on you" })).toBeVisible();
+    // Resumed, they count again.
+    await held.insertOne({ _id: "shop:k901", ...resume } as never);
+    await page.goto("/t/shop");
+    await expect(nav.getByRole("link", { name: /Waiting on you/ })).toContainText("2");
+    await expect(page.getByText("2 things are waiting on you.")).toBeVisible();
+  } finally {
+    await held.deleteMany({ _id: { $in: ["shop:k900", "shop:k901"] } } as never);
+  }
+
   await page.getByRole("link", { name: "Answer them" }).click();
   await expect(page).toHaveURL(/\/t\/shop\/inbox$/);
   await expect(page.getByRole("navigation", { name: "Team" }).getByRole("link", { name: /Waiting on you/ })).toHaveAttribute("aria-current", "page");

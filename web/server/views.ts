@@ -184,6 +184,15 @@ export function controlSaid(c: Control): string {
     : `Asked to pause after ${describeHold({ scope: c.scope, tasks: c.tasks, journeys: c.journeys })}${until}`;
 }
 
+// Whether a person has the team paused or stopped and hasn't resumed it since (in the terminal or here, or a start set
+// up to wait): what waits on such a team isn't counted as waiting on you. Read from the controls, as claims read them,
+// so it holds from the moment it's asked, with or without a Mac to apply it. A pause the budget made isn't a person's
+// (the team starts again by itself), nor is the watchdog's record of one settling. Controls oldest first.
+export const operatorPaused = (controls: Control[]): boolean =>
+  controls
+    .slice(controls.findLastIndex((c) => c.kind === "resume") + 1)
+    .some((c) => c.kind === "pause" && Boolean(c.scope) && c.by !== "budget" && c.by !== "watchdog");
+
 // What an action asked for, as a line of a list begins (lib/tasks/controls.ts ACTION_WORDS).
 export const actionSaid = (c: Control): string => (isTeamAction(c.action) ? ACTION_WORDS[c.action].asked : "Asked the team's Mac to do something");
 
