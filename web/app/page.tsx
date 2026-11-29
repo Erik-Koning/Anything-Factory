@@ -18,6 +18,7 @@ import {
   limitDollars,
   type Limits,
   limitsOf,
+  pausedTeams,
   retirements,
   type Spend,
   storeFor,
@@ -56,7 +57,13 @@ const unshownWhy = (store: MachineTeam["store"]): ReactNode =>
 export default async function TeamsPage({ searchParams }: { searchParams: SearchParams }) {
   // Every team that published its settings, those taken off the site among them (server/factory.ts retirements), and
   // every linked machine: read beside the session, and shown only as the person may see them.
-  const [viewer, every, off, all] = await Promise.all([requireViewer(), allTeams({ retired: true }), retirements(), linkedMachines()]);
+  const [viewer, every, off, all, paused] = await Promise.all([
+    requireViewer(),
+    allTeams({ retired: true }),
+    retirements(),
+    linkedMachines(),
+    pausedTeams(),
+  ]);
   const teams = every.filter((team) => !offSite(team, off.get(team.name) ?? null) && roleIn(viewer, team.name) !== null);
   const offTeams = viewer.admin ? every.filter((team) => offSite(team, off.get(team.name) ?? null)) : [];
   // Only the machines that report a team whose board the viewer sees.
@@ -68,7 +75,8 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
     Promise.all(teams.map(async (team) => ({ team, ...(await summary(team, can(viewer, "team:control", team.name))) }))),
     mayStart ? starts(new Set(every.map((team) => team.name))) : Promise.resolve([] as Start[]),
   ]);
-  const asking = rows.filter((c) => c.asks && can(viewer, "proposals:decide", c.team.name));
+  // A team the viewer has paused or stopped asks nothing of them until it's resumed (its row still says what waits).
+  const asking = rows.filter((c) => c.asks && can(viewer, "proposals:decide", c.team.name) && !paused.has(c.team.name));
   // A team shown at work: the page reads itself again each minute while it's in view, so a tab left open stops
   // showing a team at work once its Mac says it stopped (server/activity.ts, components/refresh.tsx).
   const anyAtWork = rows.some(({ team }) => activityOf(team) !== null);

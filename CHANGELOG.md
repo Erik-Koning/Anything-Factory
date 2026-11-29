@@ -67,6 +67,9 @@
   much may be written, in words as well as characters; a seat's last message is one line.
 - A team gets its council with `"councillor": {}` in team.json's `roles`, then `a6g upgrade <team>` and
   `a6g rotate <team>`. Questions already waiting are put to it by the planner. Without the role nothing changes.
+- **Waiting on you leaves out teams you paused or stopped.** The header's count and the Teams page's asks count only
+  the teams that run: one you paused or stopped asks nothing of you until you resume it. Waiting on you still lists
+  what waits on those teams, after the rest, said not to be counted.
 
 ## 0.8.26: Fable's limit moves its roles to Opus on the first request turned away, and the scaffolder builds on Opus
 
