@@ -8,6 +8,8 @@ import { loadTeam } from "../config.ts";
 import { PACKAGE, type RegistryEntry, versionDir } from "../paths.ts";
 import { operatorOnly } from "../session.ts";
 import {
+  DIRECTION_REVIEWS,
+  type DirectionSetting,
   type Agreement,
   type AgreementContact,
   agreementChanges,
@@ -41,6 +43,9 @@ const USAGE = `usage: a6g agreement <team>                      the working agre
                                                    how often a message may reach you: everything open together at
                                                    most once per window, each as soon as it's needed, or as the
                                                    team's own settings say (team.json contact)
+                            [--direction on|asked|off|default [--direction-every <cycles>]]
+                                                   direction proposals: when the team has capacity and a step back
+                                                   every few cycles; only when you ask; never; or as its mode has it
                             [--reset]              back to the default: balanced, scope left to the council (always
                                                    asked where the team has none), no instructions`;
 
@@ -75,7 +80,21 @@ export async function agreement(argv: string[]): Promise<number> {
     console.info(USAGE);
     return 0;
   }
-  const known = ["level", "ask", "council", "never", "follow", "notes", "notes-file", "clear-notes", "messages", "every", "reset"];
+  const known = [
+    "level",
+    "ask",
+    "council",
+    "never",
+    "follow",
+    "notes",
+    "notes-file",
+    "clear-notes",
+    "messages",
+    "every",
+    "direction",
+    "direction-every",
+    "reset",
+  ];
   const unknown = Object.keys(options).filter((key) => key !== "--" && !known.includes(key));
   if (unknown.length) die(`${USAGE}\n(not ${unknown.map((k) => `--${k}`).join(", ")})`);
   const entry = entryFor(positional[0] ?? die(USAGE));
@@ -193,12 +212,29 @@ export async function agreement(argv: string[]): Promise<number> {
     }
     contact = { mode: "digest", everyMin: Math.round(every) };
   }
+  // Direction proposals: on, only when asked, off, or as the team's mode has them again (default).
+  const DIRECTION = `--direction ${DIRECTION_REVIEWS.join("|")}|default [--direction-every <cycles>]`;
+  const directionArg = options["direction"] === undefined ? undefined : (optionText(options["direction"]) ?? die(DIRECTION));
+  if (directionArg !== undefined && ![...DIRECTION_REVIEWS, "default"].includes(directionArg)) die(DIRECTION);
+  if (options["direction-every"] !== undefined && directionArg !== "on") die(`--direction-every goes with --direction on: ${DIRECTION}`);
+  const directionOf = (base: Agreement): DirectionSetting | undefined =>
+    directionArg === undefined
+      ? base.direction
+      : directionArg === "default"
+        ? undefined
+        : ({ reviews: directionArg, every: optionText(options["direction-every"]) ?? base.direction?.every ?? 3 } as unknown as DirectionSetting);
   const build = (inForce: Agreement): Agreement => {
     const base = options["reset"] ? DEFAULT_AGREEMENT : inForce;
     // Each topic as it's set now (the list of those left to the council is made again from these).
     const topics: Record<string, TopicSetting> = Object.fromEntries(SETTABLE.map((topic) => [topic, settingOf(base, topic)]));
     for (const [topic, [, rule]] of named) topics[topic] = rule;
-    const made = agreementFrom({ level: level ?? base.level, topics, notes: notes ?? base.notes, contact: contact ?? base.contact });
+    const made = agreementFrom({
+      level: level ?? base.level,
+      topics,
+      notes: notes ?? base.notes,
+      contact: contact ?? base.contact,
+      direction: directionOf(base),
+    });
     return "problem" in made ? die(made.problem) : made;
   };
   // Leaving a topic to the council again, after an overturn made it advise there, is recorded though nothing in the

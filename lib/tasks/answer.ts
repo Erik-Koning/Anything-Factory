@@ -92,6 +92,9 @@ export async function answer(
   const wanted = id.replace(/^#/, "");
   const task = read?.id === wanted ? read : await store.tasks.get(wanted);
   if (!task) throw new Refused(`no task ${id}`);
+  // A direction proposal is answered with its own verdicts, which say what's accepted (direction.ts).
+  if (task.kind === "direction")
+    throw new Refused(`#${task.id} is a direction proposal: answer it on its review page, or a6g direction answer ${task.id} accept|smaller|later|no`);
   return update(
     store.tasks,
     task.id,

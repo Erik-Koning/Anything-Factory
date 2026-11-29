@@ -6132,3 +6132,296 @@ ol.setup > li > * {
   gap: 6px;
   white-space: nowrap;
 }
+
+/* --- The queue in the graph, and direction proposals ----------------------------------------------------------- */
+/* The graph's heading with what it shows beside it: all the work, or only the features queued to be built (the
+   count the planner keeps), and how that stands against the team's minimum. */
+.graph-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 8px;
+}
+.graph-head h2 {
+  margin: 0;
+}
+.graph-show {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  box-shadow: var(--sink);
+}
+.graph-show a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: calc(var(--r-ctl) - 2px);
+  color: var(--ink-2);
+  font-size: 13px;
+  text-decoration: none;
+}
+.graph-show a[aria-current="page"] {
+  background: var(--key);
+  box-shadow: var(--rim), var(--raise-s);
+  color: var(--ink);
+  font-weight: 600;
+}
+.graph-show .count {
+  font: 400 11.5px/1 var(--font-code);
+  color: var(--ink-3);
+}
+.queue-note {
+  margin: 0;
+  color: var(--ink-3);
+}
+.queue-note.under {
+  color: var(--k-question);
+}
+.next-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--k-ready);
+  color: var(--surface);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.graph-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+
+/* A direction proposal: where the product goes next, the operator's to answer. Its own hue, a deep teal, apart from
+   the graph's kinds of work and from the team's decisions (violet): a proposal isn't work, nor decided. */
+:root {
+  --direction: #0f766e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --direction: #5eead4;
+  }
+}
+.compass-icon {
+  flex: none;
+  vertical-align: -3px;
+}
+/* The key at the top right of every page of the team: quiet, or standing out with a dot while a proposal waits. */
+.direction-key.waiting {
+  border-color: color-mix(in srgb, var(--direction) 45%, transparent);
+  background: color-mix(in srgb, var(--direction) 10%, var(--surface));
+  color: var(--direction);
+  font-weight: 600;
+}
+.direction-key .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--direction);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--direction) 22%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .direction-key .dot {
+    animation: direction-pulse 2.4s var(--ease) infinite;
+  }
+}
+@keyframes direction-pulse {
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--direction) 0%, transparent);
+  }
+}
+/* On a phone the compass is its mark alone, beside the gear's, and both keys are narrow, so a team's keys stay on one
+   line under its name; a proposal waiting keeps its dot and its colour, and its card leads the Overview. */
+@media (max-width: 720px) {
+  .direction-key .direction-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .team-tools a.button.s.direction-key,
+  .team-tools a.button.s.settings-key {
+    gap: 5px;
+    padding: 0 8px;
+  }
+  .team-tools {
+    gap: 5px;
+  }
+}
+/* The card: on the Overview and Waiting on you, at the top; in the graph, in its corner. */
+.direction-card {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin: var(--gap) 0;
+  padding: 16px 20px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--direction) 9%, var(--surface)), var(--surface-lo));
+  border: 1px solid color-mix(in srgb, var(--direction) 35%, var(--line));
+  border-left: 4px solid var(--direction);
+  border-radius: var(--r-panel);
+  box-shadow: var(--rim), var(--raise);
+}
+.direction-card p {
+  margin: 0;
+}
+.direction-card .button {
+  margin-top: 6px;
+}
+.direction-card.accepted {
+  border-left-color: var(--ok);
+}
+.direction-card.corner {
+  float: right;
+  width: min(100%, 360px);
+  margin: 0 0 12px 16px;
+}
+.graph-drawing > :last-child {
+  clear: both;
+}
+@media (max-width: 560px) {
+  .direction-card.corner {
+    float: none;
+    width: auto;
+    margin: 0 0 12px;
+  }
+}
+.direction-kicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  color: var(--direction);
+  font-size: 12.5px;
+}
+.direction-kicker .kind {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  font-size: 11.5px;
+}
+.direction-headline {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+  text-wrap: balance;
+}
+h2.direction-headline {
+  font-size: 22px;
+  margin: 6px 0;
+}
+.direction-page h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.chip.direction {
+  --tone: var(--direction);
+  background: color-mix(in srgb, var(--direction) 9%, var(--surface));
+  border-color: color-mix(in srgb, var(--direction) 30%, transparent);
+  color: var(--direction);
+}
+/* The review page: the direction today and proposed side by side, what changes marked on each. */
+.direction-diff {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--gap);
+}
+.direction-diff figure {
+  margin: 0;
+}
+.direction-diff figcaption {
+  margin-bottom: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.direction-diff blockquote {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.direction-diff del {
+  background: color-mix(in srgb, var(--k-blocked) 12%, transparent);
+  color: var(--ink-2);
+  text-decoration-color: color-mix(in srgb, var(--k-blocked) 60%, transparent);
+}
+.direction-diff ins {
+  background: color-mix(in srgb, var(--direction) 16%, transparent);
+  color: var(--ink);
+  text-decoration: none;
+  border-radius: 3px;
+}
+.direction-smaller {
+  margin-top: 12px;
+}
+.direction-grounds {
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.55;
+}
+.direction-weigh {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: var(--gap);
+  margin: var(--gap) 0;
+}
+.direction-weigh > .panel {
+  margin: 0;
+}
+.direction-loses {
+  margin: 0 0 4px;
+  color: var(--k-question);
+  font-weight: 600;
+}
+.direction-first {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.direction-first li {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1.5px dashed color-mix(in srgb, var(--direction) 55%, var(--line));
+  border-radius: var(--r-ctl);
+  background: color-mix(in srgb, var(--direction) 5%, var(--surface));
+}
+.direction-answer textarea,
+.direction-ask input {
+  width: 100%;
+}
+.wait-row.direction-row .wait-what a {
+  font-weight: 600;
+}
+/* A direction proposal's first journeys in the graph (?show=proposal): dashed, in the proposal's hue, beside the
+   journeys there are, until it's accepted. */
+.level-graph .as-root .react-flow__node[data-id^="proposed:"] .as-node {
+  border-style: dashed;
+  border-color: var(--direction);
+  background: color-mix(in srgb, var(--direction) 6%, var(--surface));
+}
+.level-graph .as-root .react-flow__node[data-id^="proposed:"] .as-node__team {
+  background: var(--direction);
+  color: var(--surface);
+}

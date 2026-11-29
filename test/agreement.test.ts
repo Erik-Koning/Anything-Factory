@@ -121,7 +121,7 @@ describe("the default", () => {
     assert.equal(route(made({ level: "balanced", topics: { scope: "decide" } }), { topic: "scope", stakes: "high", confidence: "low" }).route, "tell");
     assert.deepEqual(agreementLines(DEFAULT_AGREEMENT), [
       "Level balanced: the team asks only when two options still fit and a wrong call would be costly.",
-      "Always asked: scope. Always the operator's: privacy, rules.",
+      "Always asked: scope. Always the operator's: privacy, rules, direction.",
     ]);
   });
 
@@ -132,7 +132,7 @@ describe("the default", () => {
     assert.equal(route(DEFAULT_AGREEMENT, { topic: "scope", stakes: "low", confidence: "high" }).route, "ask");
     assert.equal(
       agreementLines(DEFAULT_AGREEMENT, { technical: true, council: true })[1],
-      "Left to the council, which settles it when every seat agrees (asked when it doesn't): scope. Always the operator's: privacy, rules."
+      "Left to the council, which settles it when every seat agrees (asked when it doesn't): scope. Always the operator's: privacy, rules, direction."
     );
     // The operator keeps it theirs, or leaves another topic to the council, by name.
     const kept = made({ level: "balanced", topics: { scope: "ask", cost: "council" } });
@@ -140,9 +140,9 @@ describe("the default", () => {
     assert.deepEqual(kept, { level: "balanced", topics: { scope: "ask", cost: "ask" }, council: ["cost"], notes: "" });
     assert.equal(
       agreementLines(kept, { technical: true, council: true })[1],
-      "Always asked: scope. Left to the council, which settles it when every seat agrees (asked when it doesn't): cost. Always the operator's: privacy, rules."
+      "Always asked: scope. Left to the council, which settles it when every seat agrees (asked when it doesn't): cost. Always the operator's: privacy, rules, direction."
     );
-    assert.equal(agreementLines(kept)[1], "Always asked: scope, cost. Always the operator's: privacy, rules.");
+    assert.equal(agreementLines(kept)[1], "Always asked: scope, cost. Always the operator's: privacy, rules, direction.");
     assert.deepEqual(agreementChanges(DEFAULT_AGREEMENT, kept), [
       "scope: always asked",
       "cost: left to the council, which settles it when it agrees (asked when it doesn't, or the team has none)",
@@ -229,13 +229,13 @@ describe("setting the agreement", () => {
     assert.ok(sameAgreement(after, made({ level: "hands-on", topics: { scope: "ask", cost: "follow" }, notes: "New." })));
     assert.deepEqual(agreementLines(after), [
       "Level hands-on: the team asks whenever it's unsure and the call matters, and flags more of what it decides.",
-      "Always asked: scope. Always the operator's: privacy, rules.",
+      "Always asked: scope. Always the operator's: privacy, rules, direction.",
     ]);
     assert.match(agreementLines(before, { technical: false })[1] ?? "", /Never asked \(decided, and flagged when it matters\): design, technical\./);
     // Set to always ask, it still reads as never asked there.
     assert.equal(
       agreementLines(made({ level: "balanced", topics: { technical: "ask", cost: "ask" } }), { technical: false })[1],
-      "Always asked: cost. Never asked (decided, and flagged when it matters): technical. Always the operator's: privacy, rules."
+      "Always asked: cost. Never asked (decided, and flagged when it matters): technical. Always the operator's: privacy, rules, direction."
     );
   });
 });

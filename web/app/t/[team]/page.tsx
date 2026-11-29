@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { DirectionCard } from "../../../components/direction-card.tsx";
 import { originFor } from "../../../components/graph-key.tsx";
 import { AtWork, PlannerState } from "../../../components/pixel-loader.tsx";
 import { TaskGraph } from "../../../components/task-graph.tsx";
@@ -13,6 +14,8 @@ import { activityOf } from "../../../server/activity.ts";
 import { limitsOf, storeFor, usageOf } from "../../../server/factory.ts";
 import { waitingCount } from "../../../server/inbox.ts";
 import { journeys, merges, progress } from "../../../server/views.ts";
+import { proposalAccepted, proposalWaiting } from "../../../../lib/tasks/direction.ts";
+import { queuedView } from "../../../../lib/tasks/graph.ts";
 import { controlsFor, decisionsFor, readAhead, tasksOf, teamFor } from "./team.ts";
 
 export const metadata: Metadata = { title: "Overview" };
@@ -40,6 +43,9 @@ export default async function OverviewPage({ params, searchParams }: { params: P
   const details = can(viewer, "team:board", team.name);
   const shownJourneys = journeys(tasks);
   const waiting = can(viewer, "proposals:decide", team.name) ? waitingCount(tasks) : 0;
+  // Where the product goes next: a proposal waiting on the operator, or one they accepted that's in force, first.
+  const proposal = details ? (proposalWaiting(tasks) ?? proposalAccepted(tasks)) : null;
+  const queued = details ? queuedView(tasks).queued.length : 0;
   // What wakes an idle or finished team: new work, from whoever may give it some.
   const adds = can(viewer, "tasks:add", team.name) ? "add a task" : can(viewer, "tasks:suggest", team.name) ? "suggest a task" : null;
   const asks = can(viewer, "requests:send", team.name);
@@ -93,6 +99,7 @@ export default async function OverviewPage({ params, searchParams }: { params: P
   return (
     <>
       <Notice searchParams={searchParams} />
+      {proposal ? <DirectionCard team={team.name} task={proposal} you={can(viewer, "proposals:decide", team.name)} /> : null}
       {waiting ? (
         <div className="notice attention inline">
           <span>
@@ -206,9 +213,12 @@ export default async function OverviewPage({ params, searchParams }: { params: P
               taskHref={details ? (t) => `/t/${team.name}/tasks/${t.id}` : undefined}
               decisionHref={(d) => `/t/${team.name}/decided?all=yes#${d.id}`}
             />
-            <p className="small">
+            <p className="small graph-ways">
               <Link className="way" href={`/t/${team.name}/graph`}>
                 Each journey&apos;s work, on the Graph tab →
+              </Link>
+              <Link className="way" href={`/t/${team.name}/graph?show=queued`}>
+                {queued === 1 ? "1 feature" : `${queued} features`} queued →
               </Link>
             </p>
           </section>

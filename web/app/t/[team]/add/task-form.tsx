@@ -17,7 +17,10 @@ const KIND_LABEL: Record<Kind, string> = {
   scaffold: "Scaffolding (the repository's structure)",
   journey: "Journey (groups tasks)",
   design: "Design check-in (the foundation waits for your word)",
+  direction: "Direction proposal",
 };
+// A direction proposal is asked for on the Direction page (a6g direction ask), never added as a task.
+const ADDABLE = KINDS.filter((k) => k !== "direction");
 
 // An admin adds a task as the operator; anyone else suggests one for the planner to triage.
 export function TaskForm({ team, admin, journeys }: { team: string; admin: boolean; journeys: { id: string; title: string }[] }) {
@@ -55,7 +58,7 @@ export function TaskForm({ team, admin, journeys }: { team: string; admin: boole
         <label>
           Kind
           <select name="kind" defaultValue={state.kind} onChange={(event) => setKind(event.target.value)}>
-            {(admin ? KINDS : SUGGESTED_KINDS).map((k) => (
+            {(admin ? ADDABLE : SUGGESTED_KINDS).map((k) => (
               <option key={k} value={k}>
                 {KIND_LABEL[k]}
               </option>

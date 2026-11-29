@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased: The team proposes where the product goes next, and the graph shows its queue
+
+- **Direction proposals.** When a team has capacity, it proposes where the product goes next, as one decision for you:
+  a scope increase (more journeys, a new kind of user or channel, the direction as it is) or a direction change (what
+  the product is for, who it serves first, what matters most). It's due when the ideas within the direction run thin
+  (the queue under its minimum and the last pass brought fewer than two the planner kept, or most of two weeks' ideas
+  rejected), after a few cycles with a journey done, or after a day with nothing to build. One at a time, at most one
+  a week, never while the budget has room only for the work under way. `a6g direction ask|draft|read|raise|answer|done|due|show|list`.
+- **Drafted, read and weighed.** The innovator's direction pass drafts it: the move in a sentence, the part of the
+  direction it changes (quoted) and its new wording, why now with sources, the opportunities and the risks (the first
+  always what the current plan loses), the first journeys, the cost, and a smaller step where there is one. The
+  business lead reads it; the council weighs it on a new topic, `direction`, which is always yours (Article 3), so it
+  only advises.
+- **Hard to miss.** A compass at the top right of every page of the team stands out while one waits on you, and its
+  card leads the Overview, Waiting on you and the graph's corner. Its review page shows the direction today beside the
+  proposed wording, the words that change marked, and the council's scores. Accept it (edited first, if you like), its
+  smaller step, not now (a week, a month or three), or no with why. Being signed in is enough: no authenticator code.
+- **What you accept is in force at once.** The planner's context says it from that turn; `a6g direction done` writes
+  it into `.a6g/direction.md` in your words and commits it under the merge lock (Article 12: no agent edits that file),
+  and the planner files its first journeys as proposals.
+- **How often** is yours, in the working agreement (`a6g agreement <team> --direction on|asked|off|default
+[--direction-every <cycles>]`, or the Agreement form): by default on for a team in cycles, and only when you ask for
+  one with a finish line.
+- **The queue in the graph.** The Graph tab's `All work · Queued` shows only the features queued to be built, the count
+  the planner keeps at the team's minimum, inside their journeys: each says how many of its tasks are queued, the first
+  a builder would take is tagged Next, and what comes before one that isn't drawn is said on its card. The Overview
+  links to it. A direction proposal is never drawn as work, nor counted on the board.
+- **Upgrading.** A team gets it on this release with no change to `team.json`; `a6g register` publishes the queue's
+  minimum for the graph.
+
 ## 0.8.28: The account page opens however long ago you signed in
 
 - **Account opens on a sign-in older than a day.** The web app's Account page listed where you're signed in through

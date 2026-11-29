@@ -23,6 +23,7 @@ const ALLOWED = new Set([
   "lib/tasks/council.ts",
   "lib/tasks/spend.ts",
   "lib/tasks/start.ts",
+  "lib/tasks/direction.ts",
   "lib/fleet.ts",
 ]);
 

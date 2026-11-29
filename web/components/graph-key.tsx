@@ -27,7 +27,7 @@ export interface Drawn {
   operators: boolean;
 }
 export function drawnIn(tasks: Task[], decisions: Decided[] = []): Drawn {
-  const shown = tasks.filter((t) => t.status !== "rejected");
+  const shown = tasks.filter((t) => t.status !== "rejected" && t.kind !== "direction");
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const ids = new Set(shown.map((t) => t.id));
   const work = shown.filter((t) => t.kind !== "journey");

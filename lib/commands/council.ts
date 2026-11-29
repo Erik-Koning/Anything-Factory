@@ -32,6 +32,7 @@ import {
   tally,
 } from "../tasks/council.ts";
 import { councilOverturned, DECISION_LIMITS, judgedFrom, recordDecision } from "../tasks/decisions.ts";
+import { directionOptions, isDirection, proposalText } from "../tasks/direction.ts";
 import { type Ask, askOptions, askRefusal, move, nowIso, OPERATOR, statusRefusal, type Task, withEvent } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { Refused, type Store, update } from "../tasks/store.ts";
@@ -113,6 +114,13 @@ const open: Handler = async ({ team, store, who }, [id], options) => {
   if (task.kind === "journey") throw new Refused(`#${task.id} is a journey, which only groups tasks: open the council on the task the question is about`);
   if (task.kind === "design")
     throw new Refused(`#${task.id} is the design check-in, which the operator agrees themselves: raise it as your rules say, without a council`);
+  // A direction proposal goes to the council as it stands: its own headline, options and case, on the topic that's
+  // always the operator's, so the council advises and its close raises it to them (direction.ts).
+  const draft = isDirection(task) ? (task.proposal?.draft ?? null) : null;
+  if (isDirection(task) && (!draft || !task.proposal))
+    throw new Refused(`#${task.id} is a direction proposal with no draft yet: the innovator hands one in first (a6g direction draft ${task.id} --file …)`);
+  if (draft && optionText(options["topic"]) && optionText(options["topic"]) !== "direction")
+    throw new Refused(`#${task.id} is a direction proposal: its topic is direction, always the operator's`);
   const asked = task.status === "question";
   if (task.status === "blocked" && task.ask)
     throw new Refused(
@@ -130,9 +138,9 @@ const open: Handler = async ({ team, store, who }, [id], options) => {
     if (refusal) throw new Refused(`#${task.id} couldn't be raised as a question from where it is (${refusal}), so no council sits on it`);
   }
   const call = judgedFrom({
-    topic: optionText(options["topic"]),
-    stakes: optionText(options["stakes"]),
-    confidence: optionText(options["confidence"]),
+    topic: draft ? "direction" : optionText(options["topic"]),
+    stakes: optionText(options["stakes"]) ?? (draft ? "high" : undefined),
+    confidence: optionText(options["confidence"]) ?? (draft ? "medium" : undefined),
   });
   if ("problem" in call) throw new Refused(call.problem);
   const { agreement, control } = agreementOf(await store.controls.all());
@@ -172,9 +180,9 @@ const open: Handler = async ({ team, store, who }, [id], options) => {
   }
   const given = askOptions(optionText(options["options"]));
   const council = openCouncil({
-    headline: optionText(options["headline"]) ?? task.ask?.headline ?? "",
-    reason: optionText(options["reason"]) ?? task.ask?.reason ?? "",
-    options: given.length ? given : (task.ask?.options ?? []),
+    headline: optionText(options["headline"]) ?? (draft ? draft.headline.slice(0, 120) : (task.ask?.headline ?? "")),
+    reason: optionText(options["reason"]) ?? (draft && task.proposal ? proposalText(task.proposal, { short: true }) : (task.ask?.reason ?? "")),
+    options: given.length ? given : draft ? directionOptions(draft) : (task.ask?.options ?? []),
     ...call,
     ...standing,
     agreement: control?.id ?? null,
