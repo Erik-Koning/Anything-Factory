@@ -60,6 +60,17 @@ export class Refusal extends Error {
 }
 
 const WRITE_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
+// A command Claude Code stops to ask a person about, whatever the permission mode: one where two dollar signs run
+// straight into an opening bracket ("$${", "$$(", "$$["), anywhere in its text, quoted or in a heredoc. Claude Code
+// 2.1.326 says it "can't be sure it read this command the way the shell will"; a script carried in the command whose
+// template string prints a dollar amount is the usual carrier. In a team nobody answers that request, so the turn
+// would wait for good (it took a builder's place for seven hours): refused here, before Claude Code gets to ask,
+// with the way round it.
+const ASKS_A_PERSON = /\$\$[{([]/;
+export const asksAPerson = (command: string): string | null =>
+  ASKS_A_PERSON.test(command)
+    ? "this command has two dollar signs straight before a bracket in it (like $${), and Claude Code stops to ask a person before it runs one, whatever it's for. Nobody answers that here, so your turn would wait for good. Put that text in a file (the Write or Edit tool) and run or read the file, so the command itself doesn't carry it."
+    : null;
 const SETUP_COMMANDS = ["check", "register", "start", "doctor", "prompt", "teams", "status", "metrics", "versions", "help"];
 // git subcommands a read-only role doesn't run in the checkout, and those that move the branch checked out.
 const GIT_WRITES = [
@@ -1040,6 +1051,9 @@ export function check(input: HookInput): void {
   }
 
   function checkCommand(raw: string): void {
+    // Setup has a person at the keyboard to answer; a team's roles don't.
+    const asks = setup ? null : asksAPerson(raw);
+    if (asks) refuse(asks);
     const commands = parseShell(raw, start);
     const rules = setup ? commandRules(team).filter(({ rule }) => rule !== OPERATOR_COMMANDS) : commandRules(team);
     const owned = setup ? [] : ownedCommands(team);

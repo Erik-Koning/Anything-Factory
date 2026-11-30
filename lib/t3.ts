@@ -237,6 +237,24 @@ export const quietChildren = (parent: string, quietMin: number): string[] =>
     ) ?? []
   ).map((row) => row.title);
 
+// A member whose turn waits on a person at T3 Code: Claude Code stopped to ask before running a command ("command"),
+// or the member asked a question ("user_input"). Nobody answers a member's request (lib/guard.ts), so it never ends by
+// itself and holds its role's place. T3 Code keeps the request as a pending row; a T3 Code without that table reads as
+// nobody waiting, and the member is only named as quiet, which is why contract() doesn't ask for it. `min` is how
+// long the oldest request of the thread has waited.
+export interface WaitingMember {
+  thread: string;
+  title: string;
+  kind: string;
+  min: number;
+}
+export const waitingChildren = (parent: string, waitMin: number, now = Date.now()): WaitingMember[] =>
+  (
+    query<{ thread: string; title: string; kind: string; since: string }>(
+      `select s.child_thread_id as thread, t.title as title, r.kind as kind, min(r.created_at) as since from orchestration_v2_projection_subagents s join orchestration_v2_projection_threads t on t.thread_id = s.child_thread_id join orchestration_v2_projection_runtime_requests r on r.thread_id = s.child_thread_id where s.status in ${RUNNING} and s.thread_id = '${q(parent)}' and r.status = 'pending' and r.created_at < ${ago(waitMin)} group by s.child_thread_id order by since`
+    ) ?? []
+  ).map(({ thread, title, kind, since }) => ({ thread, title, kind, min: Math.floor((now - Date.parse(since)) / 60_000) }));
+
 // Worktrees of the project's members that are done with them: every thread that used one finished long enough ago,
 // completedAfterMin after it completed, and stoppedAfterMin after it was interrupted, failed or was cancelled (T3 can
 // resume an interrupted thread, and a failed one is often retried in place). A member is a thread a planner started
