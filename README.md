@@ -308,6 +308,7 @@ a6g connect whatsapp       # or as well: from your WhatsApp Business number, thr
 
 With email connected, planners write to you through the watchdog, under `[A6G-Planner] [<team title>]` like
 everything else they send. It also emails you when a planner is waiting for your answer, looks stuck or can't start,
+a member has waited half an hour for an answer in T3 Code (the planner is told after five minutes, and restarts it),
 or T3 Code is down (each at most every 6 hours). With a full-access key and your Resend receiving address, a reply
 goes to that team's planner; the watchdog passes on only mail from your address that its domain signed or that
 passes DMARC. The key stays in the macOS Keychain. The guard refuses agents the commands that read or change it, but

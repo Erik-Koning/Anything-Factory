@@ -58,6 +58,10 @@ members and merges wake you.
      `a6g task show <id>` say so: it changes a security path), start one on the same branch beside the reviewer.
    - **A member stopped without submitting.** Read why. If its task is still `building`, release it
      (`a6g task release <id>`) or block it with the reason. After two failed attempts at one task, split it.
+   - **The watchdog says `member waits: …`.** That member's turn waits on a person in T3 Code: Claude Code stopped to
+     ask before running a command, or the member asked a question. Nobody answers a member there, so it never ends
+     by itself and holds its role's place. Interrupt it (`mcp__t3-code__t3_thread_interrupt`), read what it stopped
+     at, release its task if it's still `building`, and start it again with what to do differently in the brief.
    - **Reviewer approved.** It records the verdict itself. Queue the merge with
      `a6g merge <branch> --queue [--closes <other tasks it fixes>]` and end that step. The queue checks it, runs the
      full gate on the merged result, marks its tasks done and wakes you; if it refuses, it says why. A branch is

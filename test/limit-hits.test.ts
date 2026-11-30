@@ -133,6 +133,55 @@ describe("noted at once, and held until it resets", () => {
   });
 });
 
+describe("a limit that was reset before the date the refusal gave", () => {
+  const HIT = { account: "work", family: "fable", resetsAt: new Date("2026-12-06T16:00:00Z"), at: new Date("2026-11-30T17:08:23Z") };
+  const stateFile = join(A6G_HOME, "subscriptions", "state.json");
+  // The state with a /usage report read at `at` that names Fable's limit at `percent` (null: it doesn't name it).
+  const read = (at: string, percent: number | null): SubscriptionState => {
+    const scoped = percent === null ? [] : [{ model: "Fable", percent, resetsAt: "2026-12-06T16:00:00Z" }];
+    const state = withReading(subscriptionState(), "work", { percent: 7, resetsAt: "2026-12-06T16:00:00Z", scoped }, {}, new Date(at));
+    writeFileSync(stateFile, JSON.stringify(state));
+    return state;
+  };
+
+  test("a reading that names the limit with room, well after the hit, puts the role back on its model", () => {
+    clearState();
+    noteLimitHits([HIT], new Date("2026-11-30T17:11:00Z"));
+    const at = (state: SubscriptionState, now: string) => fallbackFor(FABLE, "work", state, new Date(now))?.model ?? null;
+    assert.equal(at(read("2026-11-30T17:15:00Z", 2), "2026-11-30T17:15:01Z"), OPUS, "a report can lag a refusal: one read minutes after says nothing");
+    assert.equal(at(read("2026-11-30T21:06:00Z", null), "2026-11-30T21:06:01Z"), OPUS, "one that doesn't name the limit says nothing");
+    assert.equal(at(read("2026-11-30T21:06:00Z", 93), "2026-11-30T21:06:01Z"), OPUS, "one near the limit says nothing");
+    assert.equal(at(read("2026-11-30T21:06:00Z", 2), "2026-11-30T21:06:01Z"), null, "Fable again, six days before the date the refusal gave");
+  });
+
+  test("the limit turning a request away again after that reading counts afresh; an old refusal read late doesn't", () => {
+    clearState();
+    noteLimitHits([HIT], new Date("2026-11-30T17:11:00Z"));
+    read("2026-11-30T21:06:00Z", 2);
+    const late = { ...HIT, at: new Date("2026-11-30T17:20:00Z") };
+    assert.deepEqual(noteLimitHits([late], new Date("2026-11-30T21:10:00Z")), [], "read from a transcript after the reset: nothing new");
+    assert.equal(subscriptionState().hits, undefined, "and the overtaken note is dropped");
+    assert.equal(fallbackFor(FABLE, "work", subscriptionState(), new Date("2026-11-30T21:10:00Z")), null);
+    const again = { ...HIT, at: new Date("2026-12-01T15:00:00Z") };
+    assert.equal(noteLimitHits([again], new Date("2026-12-01T15:01:00Z")).length, 1);
+    assert.equal(fallbackFor(FABLE, "work", subscriptionState(), new Date("2026-12-01T15:01:00Z"))?.model, OPUS);
+  });
+
+  test("a note is as fresh as the limit's latest refusal", () => {
+    clearState();
+    noteLimitHits([HIT], new Date("2026-11-30T17:11:00Z"));
+    assert.deepEqual(
+      noteLimitHits([{ ...HIT, at: new Date("2026-11-30T20:58:00Z") }], new Date("2026-11-30T21:00:00Z")),
+      [],
+      "the same limit: nothing new to say"
+    );
+    assert.equal(subscriptionState().hits?.["work"]?.[0]?.at, "2026-11-30T20:58:00.000Z");
+    // A reading eight minutes after that refusal doesn't overtake it, though it's hours after the first.
+    const state = read("2026-11-30T21:06:00Z", 2);
+    assert.equal(fallbackFor(FABLE, "work", state, new Date("2026-11-30T21:06:01Z"))?.model, OPUS);
+  });
+});
+
 describe("the watchdog, when the planner's turn was turned away at Fable's limit", () => {
   test("the same run notes it, retires the planner and starts the next on Opus, before any /usage report says so", async () => {
     const { fakeWorld } = await import("./fake-t3.ts");
