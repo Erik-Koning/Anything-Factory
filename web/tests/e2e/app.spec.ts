@@ -36,6 +36,34 @@ let memberSession: Awaited<ReturnType<BrowserContext["storageState"]>>;
 // A lane of the board, by its name.
 const lane = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
+// The server actions a page posts to itself, held back a second and a half ("slow") or dropped as a lost connection
+// would drop them ("drop"), until the function it returns lets them through again: an item that leaves on a decision
+// (components/leaving.tsx) is gone before the server answers, and back if it never does.
+async function holdActions(page: Page, path: string, how: "slow" | "drop"): Promise<() => Promise<void>> {
+  const posts = (url: URL) => url.pathname === path;
+  await page.route(posts, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    if (how === "drop") return route.abort("connectionfailed");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    return route.continue();
+  });
+  return () => page.unroute(posts);
+}
+
+// Whether the item came back into sight after it left on a decision, before the page let it go: it never should.
+async function watchLeaving(page: Page, selector: string): Promise<() => Promise<boolean>> {
+  await page.evaluate((selector) => {
+    const item = document.querySelector(selector);
+    const seen = window as unknown as { cameBack?: boolean };
+    seen.cameBack = false;
+    if (!item) throw new Error(`No ${selector} on the page.`);
+    new MutationObserver(() => {
+      if (item.isConnected && !item.hasAttribute("data-leaving")) seen.cameBack = true;
+    }).observe(item, { attributes: true, attributeFilter: ["data-leaving"] });
+  }, selector);
+  return () => page.evaluate(() => (window as unknown as { cameBack?: boolean }).cameBack === true);
+}
+
 test.afterAll(async () => {
   await closeDatabases();
 });
@@ -714,12 +742,28 @@ test("the admin approves one proposal with a note and rejects another with a rea
     .getByLabel("Note (optional)")
     .and(page.locator(`#approve-${approve}`))
     .fill("Ship it before the holidays");
+  // It leaves the page the moment it's sent, while the server works on behind it, and never comes back into sight.
+  const slow = await holdActions(page, "/t/shop/proposals", "slow");
+  const cameBack = await watchLeaving(page, `#task-${approve}`);
   await page.getByRole("button", { name: `Approve #${approve}` }).click();
+  await expect(card).toBeHidden({ timeout: 500 });
+  // The keyboard goes with the page: to the heading of a proposal still in sight, not back to the top.
+  await expect(page.locator("li.to-decide:not([hidden]) h3:focus")).toHaveCount(1);
   await expect(page.getByRole("status")).toContainText(`#${approve} approved.`);
+  await expect(card).toHaveCount(0);
+  expect(await cameBack()).toBe(false);
+  await slow();
 
   // Rejecting takes a reason, so its field opens once it's chosen.
   await page.locator(`#task-${reject}`).getByText("Reject…", { exact: true }).click();
   await page.locator(`#reject-${reject}`).fill("Not this quarter");
+  // A send that never reaches the server brings it back as it was, with the key in focus to try again.
+  const drop = await holdActions(page, "/t/shop/proposals", "drop");
+  await page.getByRole("button", { name: `Reject #${reject}` }).click();
+  await expect(page.locator(".toast.error")).toContainText(`#${reject}: That didn't reach the server.`);
+  await expect(page.getByRole("button", { name: `Reject #${reject}` })).toBeFocused();
+  await expect(page.locator(`#reject-${reject}`)).toHaveValue("Not this quarter");
+  await drop();
   await page.getByRole("button", { name: `Reject #${reject}` }).click();
   await expect(page.getByRole("status")).toContainText(`#${reject} rejected.`);
 
@@ -819,8 +863,28 @@ test("the admin sees what waits on them and answers a question with one of its o
   await expect(item.getByLabel("Anything to add (optional)")).toHaveCount(0);
   await item.getByRole("button", { name: "Add a note" }).click();
   await item.getByLabel("Anything to add (optional)").fill("Show the totals too.");
+  // A send that never reaches the server brings it back, the answer as it was chosen and the key in focus.
+  const asking = page.locator(`li.waiting#task-${question}`);
+  const drop = await holdActions(page, "/t/shop/inbox", "drop");
   await item.getByRole("button", { name: `Send the answer on #${question}` }).click();
+  await expect(page.locator(".toast.error")).toContainText(`#${question}: That didn't reach the server.`);
+  await expect(asking).toBeVisible();
+  await expect(item.getByRole("button", { name: `Send the answer on #${question}` })).toBeFocused();
+  await expect(item.getByRole("radio", { name: /^\(b\) open them to signed-in customers/ })).toBeChecked();
+  await expect(item.getByLabel("Anything to add (optional)")).toHaveValue("Show the totals too.");
+  await drop();
+  // The question leaves the moment it's sent, and comes back only as answered, below.
+  const slow = await holdActions(page, "/t/shop/inbox", "slow");
+  const cameBack = await watchLeaving(page, `li.waiting#task-${question}`);
+  await item.getByRole("button", { name: `Send the answer on #${question}` }).click();
+  await expect(asking).toBeHidden({ timeout: 500 });
+  // It was the only question: the section's heading and count go with it, and the keyboard to the next heading down.
+  await expect(page.getByRole("heading", { name: /^Questions for you/ })).toBeHidden();
+  await expect(page.getByRole("heading", { name: /^Blocked/ })).toBeFocused();
   await expect(page.getByRole("status")).toContainText(`Answer sent on #${question}.`);
+  await expect(asking).toHaveCount(0);
+  expect(await cameBack()).toBe(false);
+  await slow();
 
   // It waits on the planner now, not on the admin.
   const answered = page.getByRole("region", { name: /^Answered, with the planner/ });
@@ -1597,8 +1661,12 @@ test("the admin reviews what the team decided for them: agrees with one call, an
   // What was never flagged keeps its review behind a line to open.
   await expect(standing.locator(`#${decisions.plain}`).getByRole("button", { name: `Agree with ${decisions.plain}` })).toBeHidden();
 
+  // It leaves To review the moment it's sent, and is on the record once the server has it.
+  const slowReview = await holdActions(page, "/t/shop/decided", "slow");
   await first.getByRole("button", { name: `Agree with ${decisions.agree}` }).click();
+  await expect(first).toBeHidden({ timeout: 500 });
   await expect(page.getByRole("status")).toContainText(`Agreed with ${decisions.agree}.`);
+  await slowReview();
   // A control, as a pause is, by the admin's stakeholder id; the app writes nothing onto the record itself.
   expect(await shopControls("review")).toMatchObject([
     { kind: "review", by: expect.stringMatching(/^web:s\d+$/), review: { decision: decisions.agree, verdict: "agreed", note: "" } },
@@ -2217,9 +2285,10 @@ test("an answer or a decision on a task the team changed after the page was load
     // (a) on this page is the post; on the task it's the courier now. The answer isn't recorded against either.
     await post.check();
     await item.getByRole("button", { name: "Send the answer on #911" }).click();
-    await expect(item.getByRole("alert")).toContainText(
-      "The team changed #911 after this page was loaded. It's shown as it stands now: read it again, then answer."
-    );
+    // Refused: it comes back, said in a toast and kept beside the question.
+    const changedWords = "The team changed #911 after this page was loaded. It's shown as it stands now: read it again, then answer.";
+    await expect(page.locator(".toast.error")).toContainText(changedWords);
+    await expect(item.locator(".notice.error")).toHaveText(changedWords);
     expect((await stored("911")).notes.filter((n) => n.by === "operator")).toHaveLength(0);
     const courier = item.getByRole("radio", { name: /^\(a\) a courier, at twice the price/ });
     await expect(courier).toBeVisible();

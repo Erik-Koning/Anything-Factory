@@ -14,6 +14,7 @@ import { type Decided, underAgreement } from "../server/decided.ts";
 import { ActionForm } from "./action-form.tsx";
 import { Confidence } from "./confidence.tsx";
 import { CouncilDialog, CouncilOpen } from "./council.tsx";
+import { LeavingItem } from "./leaving.tsx";
 import { LocalDay } from "./local-moment.tsx";
 import { SubmitButton } from "./submit-button.tsx";
 import { Ago, Chip } from "./ui.tsx";
@@ -106,7 +107,7 @@ export function DecidedItem({
   // How it was reviewed, what's become of that, and the forms: beside the decision where there's room.
   const reviewed = Boolean(d.review || d.withPlanner || r.notes.length || forms);
   return (
-    <li id={r.id} className="decided to-decide">
+    <LeavingItem id={r.id} name={r.id} className="decided to-decide">
       <div className="head">
         <span className="id">{r.id}</span>
         <h3 className="title">{r.question}</h3>
@@ -254,6 +255,6 @@ export function DecidedItem({
           {forms}
         </div>
       ) : null}
-    </li>
+    </LeavingItem>
   );
 }

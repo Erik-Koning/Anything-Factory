@@ -317,11 +317,15 @@ button[data-pending]::before {
   border-radius: 50%;
   animation: turn 700ms linear infinite;
 }
-/* A question being answered or decided, in Waiting on you: all but the form that's sending fades. */
-li.waiting:has(button[data-pending]) > :not(:has(button[data-pending])),
-li.waiting:has(button[data-pending]) .decide > :not(:has(button[data-pending])) {
-  opacity: 0.55;
-  transition: opacity 160ms ease;
+/* A proposal, question or decision whose answer is on its way (components/leaving.tsx): out of sight at once, whatever
+   display its list gives it, until the action is done or refused. */
+li[data-leaving] {
+  display: none !important;
+}
+/* A list whose every item is on its way: its section goes with them, heading and count too, and is back with any that's
+   refused. */
+section:has(> ul > li[data-leaving]):not(:has(> ul > li:not([data-leaving]))) {
+  display: none;
 }
 @keyframes turn {
   to {
