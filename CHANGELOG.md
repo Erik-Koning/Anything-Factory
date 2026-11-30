@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: A decision leaves the page the moment you send it
+## 0.8.30: A decision leaves the page the moment you send it, and a member that waits on a person is cleared
 
 - **No waiting on the server.** Approving, rejecting, researching or escalating a proposal on Decisions, answering or
   deciding a question or blocked work in Waiting on you, and agreeing with or overturning a decision on Decided for
@@ -18,6 +18,25 @@
 - **Which one failed.** Several can be on their way at once, so a refusal's toast names the item ("#12: That didn't
   reach the server.") where its words don't already.
 - **Elsewhere as before.** Adding to an answer you've sent, and a direction proposal's own page, keep their turning key.
+- **A member that waits on a person.** A member's Claude Code can stop to ask a person before running a command, and
+  nobody answers a member's request in T3 Code, so its turn never ended and it held its role's place: two did, for
+  seven hours and four. The watchdog now names such a member in its log and `a6g status` with how long it has waited
+  ("members waiting on a person: b12 (7 min)") instead of calling it quiet, tells the planner after five minutes and
+  every thirty while it lasts, and alerts you at thirty. The planner interrupts it and starts its task again, saying
+  what to do differently (its rules say so). You can still answer the request in T3 Code yourself.
+- **The command that made it ask is refused first.** Both were commands with two dollar signs straight before a
+  bracket in their text (`$${`, also `$$(` and `$$[`), quoted or in a heredoc: a script carried in the command whose
+  template string printed a dollar amount. Claude Code 2.1.326 asks a person about those whatever the permission mode
+  ("can't be sure it read this command the way the shell will"). The guard now refuses one before Claude Code gets to
+  ask, and tells the member to put that text in a file and run the file, so its turn goes on at once. Not in setup,
+  where you're at the keyboard to answer.
+- **A limit that's reset early gives the model back.** When Claude turns a request away at Fable's own limit, its roles
+  run on Opus until the date the refusal gave. If the limit was reset or raised before that date, they stayed on Opus
+  until it. Now a usage reading that names the limit with more than ten points of room, taken at least fifteen
+  minutes after the last refusal, ends the move, and the watchdog's next run says "runs on Fable again". A reading
+  that doesn't name the limit, or one near it, still changes nothing.
+- **Upgrading.** `a6g upgrade <team> 0.8.30` for the guard, the watchdog's note and the planner's rule; the web app
+  needs a deploy for the Decisions pages.
 
 ## 0.8.29: The team proposes where the product goes next, and the graph shows its queue
 
