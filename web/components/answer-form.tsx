@@ -2,7 +2,9 @@
 import { type ReactNode, useActionState, useEffect, useRef, useState } from "react";
 import { type AnswerFormState, answerAction } from "../app/t/[team]/actions.ts";
 import { LIMITS } from "../server/access.ts";
+import { named } from "./action-result.ts";
 import { Confidence } from "./confidence.tsx";
+import { useLeave } from "./leaving.tsx";
 import { toast } from "./toaster.tsx";
 
 // One of a question's options as the form offers it. Where a council weighed the question: its score, 0 to 100, drawn
@@ -44,12 +46,35 @@ export function AnswerForm({
   waits?: boolean;
   mark?: ReactNode;
 }) {
-  // Said in a toast once it's sent: the question leaves the page as it refreshes, this form with it.
+  // Said in a toast once it's sent: the question leaves the page as it refreshes, this form with it. In an item that
+  // leaves on a decision (components/leaving.tsx) it goes the moment it's sent; a refusal, or a send that never reached
+  // the server, brings it back with the answer as it was chosen, the key in focus and the reason in a toast.
+  const leave = useLeave();
+  const key = useRef<HTMLButtonElement>(null);
+  // What came of a send, kept until the action and the page it refreshed are in (as components/action-form.tsx).
+  const came = useRef<{ focus: HTMLElement | null } | null>(null);
   const [state, action, pending] = useActionState(async (previous: AnswerFormState, form: FormData) => {
-    const next = await answerAction(previous, form);
-    if (next.ok) toast(next.ok);
+    let next: AnswerFormState;
+    try {
+      next = await answerAction(previous, form);
+    } catch (error) {
+      if (error instanceof Error && /NEXT_REDIRECT/.test(error.message)) throw error;
+      next = {
+        error: "That didn't reach the server. Check your connection, then try again.",
+        pick: String(form.get("pick") ?? ""),
+        extra: String(form.get("extra") ?? ""),
+      };
+    }
+    came.current = { focus: next.error ? key.current : null };
+    if (next.error && leave) toast(named(leave.name, next.error), "error");
+    else if (next.ok) toast(next.ok);
     return next;
   }, EMPTY);
+  useEffect(() => {
+    if (pending || !came.current) return;
+    leave?.back(came.current.focus);
+    came.current = null;
+  }, [pending, leave]);
   const [pick, setPick] = useState(state.pick);
   const [typed, setTyped] = useState(state.extra.trim() !== "");
   // Words beside a chosen option are a line to open: the options are the answer, and most need nothing added.
@@ -69,9 +94,10 @@ export function AnswerForm({
   }, [pick, noting]);
   const field = `answer-${id}${adding ? "-more" : ""}`;
   return (
-    <form action={action} className="answer stack">
+    <form action={action} onSubmit={() => leave?.go()} className="answer stack">
+      {/* In an item that leaves, the toast says it aloud; the words stay here beside the question that came back. */}
       {state.error ? (
-        <p className="notice error" role="alert">
+        <p className="notice error" role={leave ? undefined : "alert"}>
           {state.error}
         </p>
       ) : null}
@@ -171,8 +197,8 @@ export function AnswerForm({
         </button>
       )}
       <div className="inline">
-        {/* While it's on its way, the question it answers fades (data-pending, globals.css). */}
-        <button type="submit" className={ready ? "primary" : undefined} disabled={pending} data-pending={pending || undefined}>
+        {/* While it's on its way, the question it answers is out of sight (components/leaving.tsx); outside one, the key turns. */}
+        <button ref={key} type="submit" className={ready ? "primary" : undefined} disabled={pending} data-pending={pending || undefined}>
           {pending ? "Sending…" : adding ? `Add to the answer on #${id}` : `Send the answer on #${id}`}
         </button>
         <span className="hint">

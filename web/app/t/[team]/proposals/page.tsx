@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { LeavingItem } from "../../../../components/leaving.tsx";
 import { ScoreBars } from "../../../../components/score-bars.tsx";
 import { Chip, clip, Notice, type SearchParams } from "../../../../components/ui.tsx";
 import { Verdict } from "../../../../components/verdict.tsx";
@@ -93,7 +94,7 @@ const CONFIDENCE_WORDS: Record<Score["confidence"], string> = {
 function Proposal({ team, task: t, origin }: { team: string; task: Task; origin: string }) {
   const last = t.notes.at(-1);
   return (
-    <li id={`task-${t.id}`} className="to-decide">
+    <LeavingItem id={`task-${t.id}`} name={`#${t.id}`} className="to-decide">
       <div className="head">
         <span className="id">#{t.id}</span>
         <h3 className="title">
@@ -186,6 +187,6 @@ function Proposal({ team, task: t, origin }: { team: string; task: Task; origin:
           </details>
         </div>
       </div>
-    </li>
+    </LeavingItem>
   );
 }

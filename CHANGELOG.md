@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased: A decision leaves the page the moment you send it
+
+- **No waiting on the server.** Approving, rejecting, researching or escalating a proposal on Decisions, answering or
+  deciding a question or blocked work in Waiting on you, and agreeing with or overturning a decision on Decided for
+  you each take the item off the page as you press the key, while the server does the work behind it: the next one
+  is there to read at once, and a toast says when it's done. Before, the item stayed on the page, its key turning,
+  until the team's graph had been written, which on a hosted database took seconds.
+- **A refusal brings it back.** If the server refuses (the team changed the item since the page was loaded, or the
+  move table says no) or the send never reaches it, the item comes back as you left it, what you chose and typed
+  still there and the key you pressed in focus, with the reason in a toast. One that's still on the page after it's
+  done, such as a proposal sent for research, comes back showing where it is now.
+- **You keep your place.** The keyboard goes to the heading of the next item still in sight (the one before, when it
+  was the last), never back to the top of the page; a refusal puts it back on the key you pressed, unless you've gone
+  on to something else since. When the last item of a list leaves, its section goes with it, heading and count too,
+  and the keyboard to the next heading down the page.
+- **Which one failed.** Several can be on their way at once, so a refusal's toast names the item ("#12: That didn't
+  reach the server.") where its words don't already.
+- **Elsewhere as before.** Adding to an answer you've sent, and a direction proposal's own page, keep their turning key.
+
 ## 0.8.29: The team proposes where the product goes next, and the graph shows its queue
 
 - **Direction proposals.** When a team has capacity, it proposes where the product goes next, as one decision for you:

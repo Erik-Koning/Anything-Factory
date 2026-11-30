@@ -10,6 +10,7 @@ import { type Inbox, type Settled, shownAs, type Waiting } from "../server/inbox
 import { AnswerForm } from "./answer-form.tsx";
 import { CouncilDialog, councilDialogId, CouncilIcon, OptionBreakdown } from "./council.tsx";
 import { DirectionCard } from "./direction-card.tsx";
+import { LeavingItem } from "./leaving.tsx";
 import { LinkedText } from "./linked-text.tsx";
 import { Ago, Chip, clip } from "./ui.tsx";
 import { Verdict } from "./verdict.tsx";
@@ -201,7 +202,7 @@ function WaitingItem({
     detail: council && dialog ? <OptionBreakdown council={council} optionKey={c.key} dialog={dialog} /> : undefined,
   }));
   return (
-    <li id={`task-${t.id}`} className="waiting">
+    <LeavingItem id={`task-${t.id}`} name={`#${t.id}`} className="waiting">
       <Context base={base} task={t} journey={w.journey} titled={Boolean(w.headline)} />
       {/* The decision as the operator takes it in: the question, alone; its options, each with the council's score where
         one weighed it; and the answer. Who asked, why it's theirs, what the team recommends in its own words, the detail,
@@ -397,7 +398,7 @@ function WaitingItem({
         />
         {council && dialog ? <CouncilDialog id={dialog} council={council} /> : null}
       </div>
-    </li>
+    </LeavingItem>
   );
 }
 
