@@ -89,7 +89,8 @@ export interface SubscriptionState {
   held?: Record<string, string>;
   // A model's own limit Claude turned a request away at, by subscription, as its transcripts said (noteLimitHits):
   // the family, when it resets, and when it was seen. Kept beside the readings, which a later /usage report replaces
-  // whole: a report that doesn't name the limit yet mustn't put a role back on a model it can't use.
+  // whole: a report that doesn't name the limit yet mustn't put a role back on a model it can't use. One that names
+  // it with room to spare, well after the hit, does (overtaken).
   hits?: Record<string, LimitHitNote[]>;
 }
 export interface LimitHitNote {
@@ -99,6 +100,15 @@ export interface LimitHitNote {
 }
 // When a hit that doesn't say when its limit resets is taken to end: Claude says again on the next turn if it hasn't.
 const HIT_UNDATED_MS = 60 * 60_000;
+// A hit a later reading has overtaken: the limit was reset or raised before the date the refusal gave (one was, six
+// days early), and the roles would otherwise stay off their model until that date. Only a reading that names that
+// model's limit, with more room than NEAR, taken this long after the hit: a report can lag a refusal, and one that
+// doesn't name the limit says nothing.
+const HIT_OVERTAKEN_AFTER_MS = 15 * 60_000;
+const overtaken = (hit: LimitHitNote, reading: Reading | undefined): boolean =>
+  !!reading &&
+  Date.parse(reading.at) - Date.parse(hit.at) >= HIT_OVERTAKEN_AFTER_MS &&
+  reading.scoped.some((limit) => familyOf(limit.model) === hit.family && limit.percent < 100 - NEAR);
 
 // A subscription's limits, each in percent of its window: the share of it the factory's teams may take.
 export interface SubscriptionLimit {
@@ -544,7 +554,7 @@ export const owns = (name: string): string => `${name}'${name.endsWith("s") ? ""
 // The fallback for a role on `model` that runs on `subscription`, from its latest reading; null when it runs on its own.
 // A used-up limit is 100%, as a used-up week is (gate); one whose reset has passed says nothing, as a window's doesn't.
 // A limit Claude turned a request away at (state.hits) counts as soon as the watchdog reads it in a transcript, without
-// waiting for a /usage report to say so.
+// waiting for a /usage report to say so, and until its reset or a reading that overtakes it (overtaken).
 export function fallbackFor(model: string, subscription: string | null, state: SubscriptionState, now = new Date()): Fallback | null {
   const to = fallbackModel(model);
   if (!to || !subscription) return null;
@@ -555,7 +565,7 @@ export function fallbackFor(model: string, subscription: string | null, state: S
   );
   if (used) return { from: model, model: to, subscription, until: used.resetsAt ?? null, why: `${owns(subscription)} ${used.model} limit is used up` };
   const hit = (state.hits?.[subscription] ?? [])
-    .filter((h) => h.family === family && Date.parse(h.resetsAt) > now.getTime())
+    .filter((h) => h.family === family && Date.parse(h.resetsAt) > now.getTime() && !overtaken(h, reading))
     .sort((a, b) => b.resetsAt.localeCompare(a.resetsAt))[0];
   if (!hit) return null;
   return {
@@ -569,23 +579,29 @@ export function fallbackFor(model: string, subscription: string | null, state: S
 
 // Requests Claude turned away at a model's own limit (lib/usage.ts LimitHit), into the subscriptions' state at once, so
 // the roles on that model move to its fallback on the same watchdog run (fallbackFor, lib/steer.ts). Only a model's
-// own limit: the limit across all models has no fallback on the same subscription. A hit whose reset has passed, or
-// one older than the newest the state has for that family, adds nothing; spent ones are dropped. Resolves to what was
-// new, in words for the watchdog's log.
+// own limit: the limit across all models has no fallback on the same subscription. A hit whose reset has passed, one
+// a reading has overtaken, or one older than the newest the state has for that family, adds nothing; spent and
+// overtaken ones are dropped. Resolves to what was new, in words for the watchdog's log.
 export function noteLimitHits(hits: { account: string; family: string; resetsAt: Date | null; at: Date }[], now = new Date()): string[] {
   if (!hits.length) return [];
   const state = subscriptionState();
   const notes: Record<string, LimitHitNote[]> = {};
   for (const [account, list] of Object.entries(state.hits ?? {})) {
-    const live = list.filter((h) => Date.parse(h.resetsAt) > now.getTime());
+    const live = list.filter((h) => Date.parse(h.resetsAt) > now.getTime() && !overtaken(h, state.readings[account]));
     if (live.length) notes[account] = live;
   }
   const said: string[] = [];
   for (const hit of hits) {
     const resetsAt = (hit.resetsAt ?? new Date(hit.at.getTime() + HIT_UNDATED_MS)).toISOString();
     if (Date.parse(resetsAt) <= now.getTime()) continue;
+    if (overtaken({ family: hit.family, resetsAt, at: hit.at.toISOString() }, state.readings[hit.account])) continue;
     const list = notes[hit.account] ?? [];
-    if (list.some((h) => h.family === hit.family && h.resetsAt >= resetsAt)) continue;
+    const known = list.find((h) => h.family === hit.family && h.resetsAt >= resetsAt);
+    if (known) {
+      // The same limit turned another request away: the note is as fresh as the latest (overtaken counts from it).
+      if (known.at < hit.at.toISOString()) known.at = hit.at.toISOString();
+      continue;
+    }
     notes[hit.account] = [...list.filter((h) => h.family !== hit.family), { family: hit.family, resetsAt, at: hit.at.toISOString() }];
     said.push(
       `${owns(hit.account)} ${modelName(MODEL_ALIASES[hit.family] ?? hit.family)} limit turned a request away at ${hit.at.toISOString()}: its roles on it run on ${modelName(fallbackModel(MODEL_ALIASES[hit.family] ?? hit.family) ?? "")} until ${resetsAt}`

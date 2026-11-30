@@ -51,3 +51,14 @@ CREATE TABLE orchestration_v2_projection_runs (
       completed_at TEXT,
       payload_json TEXT NOT NULL
     , provider_instance_id TEXT);
+CREATE TABLE orchestration_v2_projection_runtime_requests (
+      runtime_request_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      node_id TEXT NOT NULL,
+      provider_turn_id TEXT,
+      kind TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      resolved_at TEXT,
+      payload_json TEXT NOT NULL
+    );
