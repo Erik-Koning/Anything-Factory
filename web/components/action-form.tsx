@@ -2,9 +2,12 @@
 // A form whose server action does its work in place: the page stays where it is (the action refreshes its data, never
 // navigates), and what came of it is a toast (components/toaster.tsx), not a notice that pushes the page down. On
 // success the form is cleared and the dialog or the open part it's in closes; on a refusal what was typed stays, to
-// put right. The button that was pressed goes with the form, as a plain submit would send it.
-import { createContext, type FormEvent, type ReactNode, useContext, useTransition } from "react";
-import type { ActionResult } from "./action-result.ts";
+// put right. The button that was pressed goes with the form, as a plain submit would send it. In an item that leaves on
+// a decision (components/leaving.tsx) the item goes the moment it's sent and the action runs on behind it; a refusal
+// brings it back.
+import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useRef, useTransition } from "react";
+import { type ActionResult, named } from "./action-result.ts";
+import { useLeave } from "./leaving.tsx";
 import { toast } from "./toaster.tsx";
 
 export type { ActionResult };
@@ -28,12 +31,22 @@ export function ActionForm({
   label?: string;
 }) {
   const [pending, start] = useTransition();
+  const leave = useLeave();
+  // What came of a send, kept until the action and the page it refreshed are in: then the item comes back, if it's
+  // still on the page, and after a refusal with the key that was pressed in focus to try again.
+  const came = useRef<{ focus: HTMLElement | null } | null>(null);
+  useEffect(() => {
+    if (pending || !came.current) return;
+    leave?.back(came.current.focus);
+    came.current = null;
+  }, [pending, leave]);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pending) return;
     const form = event.currentTarget;
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const data = new FormData(form, submitter instanceof HTMLButtonElement ? submitter : null);
+    leave?.go();
     start(async () => {
       let result: ActionResult;
       try {
@@ -44,9 +57,11 @@ export function ActionForm({
         result = { error: "That didn't reach the server. Check your connection, then try again." };
       }
       if (result.error) {
-        toast(result.error, "error");
+        came.current = { focus: submitter instanceof HTMLElement ? submitter : null };
+        toast(named(leave?.name, result.error), "error");
         return;
       }
+      came.current = { focus: null };
       if (result.ok) toast(result.ok);
       form.reset();
       if (!keepOpen) {
