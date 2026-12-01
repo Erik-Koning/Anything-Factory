@@ -1745,19 +1745,76 @@ test("the admin changes the working agreement at once: the level, a topic and st
   await expect(inForce.getByText("Nobody has changed it: this is the default, which asks about a change of scope.")).toBeVisible();
   await expect(inForce.getByText("scope", { exact: true })).toBeVisible();
   await expect(inForce.getByText("Left to the council")).toHaveCount(0);
-  // Each level's table, the one in force marked: balanced asks in one case of nine, hands-off in none.
+  // The five levels beside each other, by the kind of question: each asks about one kind fewer, the last about none.
+  // (No council here, so there's no row for one that didn't agree: 4 kinds, asked at 4, 3, 2, 2 and 0 levels.)
   const levels = page.getByRole("region", { name: "What each level does with a question" });
-  await expect(levels.getByRole("table")).toHaveCount(3);
-  await expect(levels.getByRole("table", { name: /balanced/ }).getByText("in force")).toBeVisible();
-  await expect(levels.getByRole("table", { name: /balanced/ }).getByRole("cell", { name: "asks", exact: true })).toHaveCount(1);
-  await expect(levels.getByRole("table", { name: /hands-off/ }).getByRole("cell", { name: "asks", exact: true })).toHaveCount(0);
+  const reaches = levels.getByRole("table", { name: "What reaches you at each level" });
+  await expect(reaches.getByRole("columnheader")).toHaveText([
+    "Kind of question",
+    "Ask first",
+    "Balanced",
+    "When unclear",
+    "Only what's yours",
+    "On its own",
+  ]);
+  await expect(reaches.getByRole("cell", { name: "asks", exact: true })).toHaveCount(11);
+  // Then how a question is graded, the table in force marked: balanced asks in one case of nine, hands-off in none.
+  await expect(levels.getByRole("table")).toHaveCount(4);
+  await expect(levels.getByRole("table", { name: /^Balanced/ }).getByText("in force")).toBeVisible();
+  await expect(levels.getByRole("table", { name: /^Balanced/ }).getByRole("cell", { name: "asks", exact: true })).toHaveCount(1);
+  await expect(levels.getByRole("table", { name: /^When unclear/ }).getByRole("cell", { name: "asks", exact: true })).toHaveCount(0);
   // How the check-ins went: what the last test reviewed.
   const went = page.getByRole("region", { name: "The last 30 days" });
   await expect(went.getByRole("listitem").filter({ hasText: "Decided for you" })).toContainText("4");
   await expect(went.getByRole("listitem").filter({ hasText: "Overturned" })).toContainText("1");
 
-  const form = page.getByRole("region", { name: "Change it" });
-  await form.getByRole("radio", { name: /^Hands-on/ }).check();
+  // How much the team asks is a slider of five stops, first on the page, at the one in force; under it, what that
+  // stop asks.
+  const asks = page.getByRole("region", { name: "How much the team asks you" });
+  const slider = asks.getByRole("slider", { name: "How much the team asks you" });
+  await expect(slider).toHaveValue("2");
+  await expect(slider).toHaveAttribute("aria-valuetext", /^Balanced, 2 of 5: the team asks only when two options still fit/);
+  const now = asks.locator(".level-now");
+  await expect(now.getByRole("listitem").filter({ hasText: "Asks you" })).toHaveCount(3);
+  // The keyboard moves it. At the last stop the team decides what's otherwise always the operator's, and says so.
+  await slider.focus();
+  await page.keyboard.press("End");
+  await expect(slider).toHaveValue("5");
+  await expect(now.getByText("On its own", { exact: true })).toBeVisible();
+  await expect(now.getByRole("listitem").filter({ hasText: "Asks you" })).toHaveCount(0);
+  await expect(
+    now.getByText(/At this stop the team also decides what is otherwise always yours: questions of privacy and of its own rules\. Each one is flagged/)
+  ).toBeVisible();
+  await expect(now.getByText(/This team has no council, so work only you approve still comes to you\./)).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(now.getByText("Only what's yours", { exact: true })).toBeVisible();
+  await expect(now.getByText("This team has no council, so this stop asks what the one before it does.")).toBeVisible();
+  // A stop's name is a pointer's shortcut to it.
+  await asks.getByRole("button", { name: "Ask first" }).click();
+  await expect(slider).toHaveValue("1");
+  await expect(now.getByRole("listitem").filter({ hasText: "Asks you" })).toHaveCount(4);
+  // It's set on its own, at once: nothing else about the agreement changes.
+  await asks.getByRole("button", { name: "Set it" }).click();
+  const moved = "level balanced → hands-on";
+  await expect(page.getByRole("status")).toContainText(`The agreement changed: ${moved}.`);
+  const [level] = await shopControls("agreement");
+  expect(level).toMatchObject({
+    kind: "agreement",
+    by: expect.stringMatching(/^web:s\d+$/),
+    agreement: { level: "hands-on", topics: { scope: "ask" }, notes: "" },
+  });
+  await expect(inForce.getByText("hands-on", { exact: true })).toBeVisible();
+  await expect(inForce.getByRole("img", { name: "Stop 1 of 5" })).toBeVisible();
+  await expect(levels.getByRole("table", { name: /^Ask first/ }).getByText("in force")).toBeVisible();
+  // The slider starts from where it now is, and the same again is refused.
+  await expect(slider).toHaveValue("1");
+  await asks.getByRole("button", { name: "Set it" }).click();
+  await expect(asks.getByRole("alert")).toContainText('Nothing changed: the team is at "Ask first" already.');
+  await expect(slider).toHaveValue("1");
+
+  // The rest of the agreement has its own form, which leaves the level as the slider set it.
+  const form = page.getByRole("region", { name: "Change the rest" });
+  await expect(form.getByRole("slider")).toHaveCount(0);
   // A change of scope is never the planner's alone until the operator says otherwise: the form starts with it left
   // to the council, which on a team with none means always asked, as the form says.
   await expect(form.getByLabel(/^Scope/)).toHaveValue("council");
@@ -1775,9 +1832,9 @@ test("the admin changes the working agreement at once: the level, a topic and st
   // It takes no code: the change is made at once.
   await expect(form.getByLabel("Code from your authenticator")).toHaveCount(0);
   await form.getByRole("button", { name: "Change the agreement" }).click();
-  const changes = "level balanced → hands-on; design: never asked; standing instructions added";
+  const changes = "design: never asked; standing instructions added";
   await expect(page.getByRole("status")).toContainText(`The agreement changed: ${changes}.`);
-  const [made] = await shopControls("agreement");
+  const made = (await shopControls("agreement")).at(-1);
   expect(made).toMatchObject({
     kind: "agreement",
     by: expect.stringMatching(/^web:s\d+$/),
@@ -1789,12 +1846,11 @@ test("the admin changes the working agreement at once: the level, a topic and st
   await expect(inForce.getByText("design", { exact: true })).toBeVisible();
   await expect(inForce.getByText("Away until Monday: batch what can wait.")).toBeVisible();
   await expect(inForce.getByText("waiting for the team's Mac")).toBeVisible();
-  await expect(levels.getByRole("table", { name: /hands-on/ }).getByText("in force")).toBeVisible();
   const versions = page.getByRole("region", { name: /^Every version/ });
   await expect(versions.getByText(changes)).toBeVisible();
-  await expect(versions.getByText("an admin, here")).toBeVisible();
+  await expect(versions.getByText(moved)).toBeVisible();
+  await expect(versions.getByText("an admin, here")).toHaveCount(2);
   // The form starts from the agreement as it now is, and the same again is refused, what was chosen kept.
-  await expect(form.getByRole("radio", { name: /^Hands-on/ })).toBeChecked();
   await expect(form.getByLabel(/^Scope/)).toHaveValue("council");
   await form.getByRole("button", { name: "Change the agreement" }).click();
   await expect(form.getByRole("alert")).toContainText("Nothing changed");
@@ -1808,7 +1864,16 @@ test("the admin changes the working agreement at once: the level, a topic and st
     multipart: { ...Object.fromEntries(hidden), team: "shop", level: "hands-off", notes: "Ask nothing.", code: "123456" },
     headers: { origin: state().baseURL },
   });
-  expect(await shopControls("agreement")).toHaveLength(1);
+  expect(await shopControls("agreement")).toHaveLength(2);
+  // Nor does the slider's form, posted the same way, for someone who may not change the agreement.
+  const sliderFields = await asks
+    .locator("form input[type=hidden]")
+    .evaluateAll((inputs) => inputs.map((input) => [(input as HTMLInputElement).name, (input as HTMLInputElement).value]));
+  await contributor.page.request.post("/t/shop/agreement", {
+    multipart: { ...Object.fromEntries(sliderFields), team: "shop", step: "5" },
+    headers: { origin: state().baseURL },
+  });
+  expect(await shopControls("agreement")).toHaveLength(2);
   // Each written once its response has gone (after()).
   const audit = async () =>
     (await accounts.collection("audit").find({ team: "shop", action: "team.agreement" }).sort({ at: 1 }).toArray()).map((e) => [
@@ -1817,8 +1882,11 @@ test("the admin changes the working agreement at once: the level, a topic and st
       e.detail,
     ]);
   await expect.poll(audit).toEqual([
+    ["ok", level?.id, moved],
+    ["refused", null, 'Nothing changed: the team is at "Ask first" already.'],
     ["ok", made?.id, changes],
     ["refused", null, "Nothing changed: the agreement says that already."],
+    ["refused", null, "You can't do that here."],
     ["refused", null, "You can't do that here."],
   ]);
 });
@@ -2140,7 +2208,7 @@ test("the admin sets how often a message may reach them; answers that take the r
   await expect(hints).toHaveCount(0);
 
   // A digest, at most once every two hours, in place of the team's own setting.
-  const form = page.getByRole("region", { name: "Change it" });
+  const form = page.getByRole("region", { name: "Change the rest" });
   await expect(form.getByRole("radio", { name: /^As the team's own settings say/ })).toBeChecked();
   await form.getByRole("radio", { name: /^A digest/ }).check();
   const every = form.getByLabel("A digest's window, in hours");
@@ -2237,7 +2305,7 @@ test("the admin sets how often a message may reach them; answers that take the r
     await expect(hints.getByText("a6g agreement shop --never cost")).toBeVisible();
     await expect(hints.getByRole("link", { name: "below" })).toHaveAttribute("href", "#change");
     await expect(form.getByLabel(/^Cost/)).toHaveValue("follow");
-    expect(await shopControls("agreement")).toHaveLength(2);
+    expect(await shopControls("agreement")).toHaveLength(3);
   } finally {
     await graph.collection("tasks").deleteMany({ _id: { $in: ["shop:901", "shop:902", "shop:903", "shop:904"] as never[] } });
   }

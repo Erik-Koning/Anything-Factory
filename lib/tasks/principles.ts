@@ -10,6 +10,7 @@
 // nothing is stored twice. Free of the CLI, so the web app lists and withdraws with the same code.
 import type { Topic } from "./agreement.ts";
 import type { Control } from "./controls.ts";
+import { firstOf } from "./council.ts";
 import { type DecisionRecord, reviewOf } from "./decisions.ts";
 import { type Actor, ASK_LIMITS, nowIso, OPERATOR, Refused, type Task } from "./model.ts";
 import { type Store, update } from "./store.ts";
@@ -29,10 +30,16 @@ export const principleId = (task: string): string => `p${task}`;
 export const isPrincipleId = (value: string): boolean => /^p\d+$/.test(value);
 
 // A decision that followed principle `id`: one a council settled with a seat resting its first choice on it, or one
-// the planner recorded naming it in what the decision follows from (as its rules say to).
+// the planner recorded naming it in what the decision follows from (as its rules say to). Where the seats didn't
+// agree and the lead planner decided (Outcome.led), a seat whose first choice lost followed the principle to another
+// answer: overturning what was decided doesn't count against it.
+// Whether a seat's first choice, by its own scores, was `option`.
+const chose = (o: { scores?: Record<string, number> }, option: string): boolean =>
+  Object.keys(o.scores ?? {}).length > 0 && firstOf(o as Parameters<typeof firstOf>[0]) === option;
 export const followed = (d: Pick<DecisionRecord, "council" | "because">, id: string): boolean =>
   d.council
-    ? d.council.outcome?.result === "settled" && d.council.opinions.some((o) => o.follows === id)
+    ? d.council.outcome?.result === "settled" &&
+      d.council.opinions.some((o) => o.follows === id && (!d.council?.outcome?.led || chose(o, d.council.outcome.recommended)))
     : new RegExp(String.raw`(?<![\w-])${id}(?![\w-])`).test(d.because ?? "");
 
 // Every principle the operator confirmed, oldest first, each with why it ended when it has.

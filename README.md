@@ -250,7 +250,7 @@ team runs:
 
 ```bash
 a6g agreement my-app                                   # the one in force, how it has gone, and every earlier version
-a6g agreement my-app --level hands-on                  # or balanced (the default), or hands-off
+a6g agreement my-app --level hands-on                  # or balanced (the default), hands-off, yours-only, on-its-own
 a6g agreement my-app --ask cost --never design         # topics always asked, and never asked
 a6g agreement my-app --council scope                   # left to the team's council (the default for scope)
 a6g agreement my-app --notes "I'm away until Monday: batch everything. Never add a dependency without asking."
@@ -266,6 +266,28 @@ what you'd choose. The agreement turns those into what happens:
 | low stakes  | decide | decide  | decide |     | low        | decide | decide  | tell   |     | low         | decide | decide  | decide |
 | medium      | decide | decide  | tell   |     | medium     | decide | tell    | ask    |     | medium      | decide | decide  | decide |
 | high stakes | tell   | tell    | ask    |     | high       | tell   | ask     | ask    |     | high        | decide | tell    | tell   |
+
+The level is a slider of five stops on the team's Agreement page, and each stop asks you about one kind of question
+fewer than the one before it. The two past `hands-off` grade a question as it does (the third table):
+
+| What reaches you                                                    | `hands-on` | `balanced` | `hands-off` | `yours-only` | `on-its-own` |
+| ------------------------------------------------------------------- | ---------- | ---------- | ----------- | ------------ | ------------ |
+| A call that matters, when the team is fairly sure what you'd choose | asks       | decides    | decides     | decides      | decides      |
+| A costly call, when two options still fit                           | asks       | asks       | decides     | decides      | decides      |
+| A question its council didn't agree on                              | asks       | asks       | asks        | decides      | decides      |
+| Privacy, its rules or work only you approve, moving what you guard  | asks       | asks       | asks        | asks         | decides      |
+| A question about where the product goes                             | asks       | asks       | asks        | asks         | decides      |
+
+At `yours-only` the lead planner decides where the council didn't agree, on the council's ranking, and flags it: never
+a guarded question, and not where a seat said the question is yours or fewer than half the seats weighed it. At `on-its-own` the team decides what is otherwise always yours too: questions of privacy, its rules and the
+direction, each one flagged under Decided for you; overturn one and the team asks you about that topic again, until
+you next change the agreement. Work only you approve is built there only when every seat of the council agreed to
+build it (the approver then approves it); a split on building it, and any such work on a team with no council, still
+comes to you. At every stop these still reach you: what only you hold or unlock (a key, an account, money, a fact
+about your business, a policy only you unlock: a decision unlocks nothing), a direction proposal, ending a journey
+with finished work, and any topic you set to always ask. When you keep taking the team's recommendation as it
+stands (three answers in four, over five or more), the Agreement page suggests the next stop along; it never suggests
+the last, and nothing moves until you move it.
 
 - **ask:** it's a question on your Waiting on you page, which says which rule asked.
 - **tell:** the team decides, builds on it, and flags the decision for you to review.

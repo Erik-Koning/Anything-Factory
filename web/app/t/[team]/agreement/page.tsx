@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Fragment } from "react";
 import { ActionForm } from "../../../../components/action-form.tsx";
 import { AgreementForm } from "../../../../components/agreement-form.tsx";
+import { LevelForm } from "../../../../components/level-form.tsx";
 import { SubmitButton } from "../../../../components/submit-button.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../../../components/ui.tsx";
 import {
@@ -11,20 +12,27 @@ import {
   contactWords,
   GRADES,
   type Grade,
+  isLevel,
   isReserved,
+  KIND_MEANS,
+  KINDS,
   LEVEL_MEANS,
+  LEVEL_NAMES,
   LEVELS,
   type Level,
+  REACH,
+  releases,
   RESERVED,
   type Route,
   STAKES_MEAN,
+  stepOf,
   tableOf,
 } from "../../../../../lib/tasks/agreement.ts";
 import { GUARDED_TOPICS } from "../../../../../lib/tasks/council.ts";
 import { calibrationHints, checkIns, councilTightened } from "../../../../../lib/tasks/decisions.ts";
 import { principlesOf } from "../../../../../lib/tasks/principles.ts";
 import { can } from "../../../../server/access.ts";
-import { agreementHistory, agreementPending, hintSays, messagesFields, readsAgreement, topicRows, toYou } from "../../../../server/decided.ts";
+import { agreementHistory, agreementPending, hintSays, levelsRead, messagesFields, readsAgreement, topicRows, toYou } from "../../../../server/decided.ts";
 import { agreementOf } from "../../../../server/factory.ts";
 import { askedBy } from "../../../../server/views.ts";
 import { withdrawPrincipleAction } from "../actions.ts";
@@ -40,13 +48,28 @@ const SURE: Record<Grade, string> = { high: "Sure", medium: "Likely", low: "Unsu
 const COSTS: Record<Grade, string> = { low: "Low", medium: "Medium", high: "High" };
 const DOES: Record<Route, string> = { ask: "asks", tell: "flags", decide: "decides" };
 
-function Matrix({ level, inForce }: { level: Level; inForce: boolean }) {
+// The three ways a question is graded: the two levels past hands-off grade it as hands-off does.
+const GRADED: readonly Level[] = ["hands-on", "balanced", "hands-off"];
+const gradedAs = (level: Level): Level => (GRADED.includes(level) ? level : "hands-off");
+
+// A level as five dots, the ones up to it filled: the slider's stops, read at a glance.
+function Stops({ level }: { level: Level }) {
+  return (
+    <span className="level-dots" role="img" aria-label={`Stop ${stepOf(level)} of ${LEVELS.length}`}>
+      {LEVELS.map((stop, i) => (
+        <span key={stop} data-on={i < stepOf(level) || undefined} />
+      ))}
+    </span>
+  );
+}
+
+function Matrix({ level, inForce, title }: { level: Level; inForce: boolean; title: string }) {
   const table = tableOf(level);
   return (
     <div className={inForce ? "matrix-box in-force" : "matrix-box"}>
       <table className="figures matrix">
         <caption>
-          <span className="title">{level}</span> {inForce ? <Chip tone="ok">in force</Chip> : null}
+          <span className="title">{title}</span> {inForce ? <Chip tone="ok">in force</Chip> : null}
         </caption>
         <thead>
           <tr>
@@ -100,13 +123,21 @@ export default async function AgreementPage({ params, searchParams }: { params: 
   const stats = checkIns(decisions, tasks, controls, since);
   // What the operator's own reviews and answers under the agreement in force suggest about it (since it was last
   // changed, within that time); nothing is changed for them.
-  const hints = reads ? calibrationHints(decisions, tasks, controls, agreement, since, operator) : [];
+  // A stop the team's factory version can't be set to isn't one to suggest.
+  const hints = reads
+    ? calibrationHints(decisions, tasks, controls, agreement, since, { ...operator, council }).filter(
+        (hint) => hint.topic !== null || !isLevel(hint.set) || stepOf(hint.set) <= levelsRead(team)
+      )
+    : [];
   const base = `/t/${team.name}`;
   // Privacy and the team's rules are guarded where a council can tell what a choice moves: with none, or under a
   // hands-on agreement, they're always asked (lib/tasks/council.ts settlesUnder).
-  const guards = council && agreement.level !== "hands-on";
+  // At the slider's last stop the operator has left all three to the team.
+  const released = releases(agreement.level);
+  const guards = council && agreement.level !== "hands-on" && !released;
   const guarded = guards ? RESERVED.filter((topic) => GUARDED_TOPICS.includes(topic)) : [];
-  const always = RESERVED.filter((topic) => !guarded.includes(topic));
+  const always = released ? [] : RESERVED.filter((topic) => !guarded.includes(topic));
+  const kinds = KINDS.filter((kind) => council || kind !== "split");
   // What the operator confirmed with their answers, which the team decides by; and those that ended.
   const principles = principlesOf(tasks, decisions, controls);
   const inForce = principles.filter((p) => !p.ended);
@@ -137,6 +168,13 @@ export default async function AgreementPage({ params, searchParams }: { params: 
           , then <code>a6g rotate {team.name}</code>) and it can be set here.
         </p>
       )}
+      {/* First, the one control most changes are: how much the team asks. */}
+      {reads ? (
+        <section className="panel" aria-labelledby="asks">
+          <h2 id="asks">How much the team asks you</h2>
+          <LevelForm team={team.name} level={agreement.level} council={council} stops={levelsRead(team)} />
+        </section>
+      ) : null}
       {/* Each as tall as what it holds: the figures are short beside what's in force. */}
       <div className="grid uneven">
         <section className="panel" aria-labelledby="in-force">
@@ -144,7 +182,8 @@ export default async function AgreementPage({ params, searchParams }: { params: 
           <dl className="facts">
             <dt>Level</dt>
             <dd>
-              <Chip tone="">{agreement.level}</Chip> <span className="small">The team {LEVEL_MEANS[agreement.level]}.</span>
+              <Stops level={agreement.level} /> <b>{LEVEL_NAMES[agreement.level]}</b> <Chip tone="">{agreement.level}</Chip>{" "}
+              <span className="small">The team {LEVEL_MEANS[agreement.level]}.</span>
             </dd>
             <dt>Always asked</dt>
             <dd>{asked.length ? asked.join(", ") : <span className="muted">nothing beyond what&apos;s always yours</span>}</dd>
@@ -160,7 +199,18 @@ export default async function AgreementPage({ params, searchParams }: { params: 
             <dt>Never asked</dt>
             <dd>{never.length ? never.join(", ") : <span className="muted">nothing</span>}</dd>
             <dt>Always yours</dt>
-            <dd>{always.join(", ")}</dd>
+            <dd>
+              {always.length ? (
+                always.join(", ")
+              ) : (
+                <>
+                  a direction proposal{" "}
+                  <span className="small muted">
+                    at this level the team decides questions of privacy, its rules and the direction too, each flagged for you to review
+                  </span>
+                </>
+              )}
+            </dd>
             {guarded.length ? (
               <>
                 <dt>Yours where it moves what you guard</dt>
@@ -188,6 +238,13 @@ export default async function AgreementPage({ params, searchParams }: { params: 
               )}
             </dd>
           </dl>
+          {stepOf(agreement.level) > levelsRead(team) ? (
+            <p className="notice small">
+              This team&apos;s factory version ({team.factory}) doesn&apos;t read &ldquo;{LEVEL_NAMES[agreement.level]}&rdquo;: it takes it for its default
+              level, Balanced, which asks you more. Set a stop it reads with the slider above, or upgrade the team (<code>a6g upgrade {team.name}</code>
+              ).
+            </p>
+          ) : null}
           {tightened.map((t) => (
             <p key={t.topic} className="notice small">
               The council only advises on <b>{t.topic}</b> for now: you overturned <Link href={`${base}/decided?all=yes#${t.decision}`}>{t.decision}</Link>
@@ -227,6 +284,7 @@ export default async function AgreementPage({ params, searchParams }: { params: 
           {stats.council.held ? (
             <p className="small council-numbers">
               <b>Its council:</b> {stats.council.held} held, {stats.council.settled} settled
+              {stats.council.led ? ` (${stats.council.led} of them by the lead planner, where the seats didn't agree)` : ""}
               {stats.council.overturned ? ` (${stats.council.overturned} of them overturned by you)` : ""}, {stats.council.asked} left with you
               {stats.council.sentUp ? ` (${stats.council.sentUp} because a seat said it was yours)` : ""}.
             </p>
@@ -297,7 +355,7 @@ export default async function AgreementPage({ params, searchParams }: { params: 
           </h2>
           <p className="hint">
             From what you reviewed and answered under the agreement in force: since it was last changed, and at most the last {DAYS} days. Nothing changes
-            until you change it <a href="#change">below</a>.
+            until you change it: the level with the slider <a href="#asks">above</a>, a topic in the form <a href="#change">below</a>.
           </p>
           <ul className="plain rows hints">
             {hints.map((hint) => (
@@ -322,12 +380,50 @@ export default async function AgreementPage({ params, searchParams }: { params: 
       <section className="panel" aria-labelledby="levels">
         <h2 id="levels">What each level does with a question</h2>
         <p className="hint">
-          Down, what a wrong call would cost; across, how sure the team is of what you&apos;d choose. <b>asks</b>: you&apos;re asked, and the work it
-          blocks waits. <b>flags</b>: the team decides, and puts the call in front of you to review. <b>decides</b>: the team decides, on the record.
+          Each level asks you about one kind of question fewer than the one before it. <b>asks</b>: you&apos;re asked, and the work it blocks waits.{" "}
+          <b>decides</b>: the team decides, on the record, and flags the calls that matter for you to review.
+        </p>
+        <div className="reaches-box" role="region" aria-label="The levels compared (scrolls sideways on a small screen)" tabIndex={0}>
+          <table className="figures reaches" aria-label="What reaches you at each level">
+            <thead>
+              <tr>
+                <th scope="col">Kind of question</th>
+                {LEVELS.map((level) => (
+                  <th key={level} scope="col" data-now={level === agreement.level || undefined}>
+                    {LEVEL_NAMES[level]}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {kinds.map((kind) => (
+                <tr key={kind}>
+                  <th scope="row">{KIND_MEANS[kind]}</th>
+                  {LEVELS.map((level) => (
+                    <td key={level} data-route={REACH[level][kind] === "asks" ? "ask" : "decide"} data-now={level === agreement.level || undefined}>
+                      {REACH[level][kind]}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="hint">
+          {council
+            ? "A question about privacy, the rules or work only you approve goes to the team's council first: where every seat finds the choice moves nothing you guard, it's settled there and flagged, at every level but the first."
+            : "This team has no council, so nothing can be told to be agreed: what a council would weigh is asked."}{" "}
+          Below, how a question is graded before any of that: down, what a wrong call would cost; across, how sure the team is of what you&apos;d choose.{" "}
+          <b>flags</b>: the team decides, and puts the call in front of you to review.
         </p>
         <div className="matrices">
-          {LEVELS.map((level) => (
-            <Matrix key={level} level={level} inForce={level === agreement.level} />
+          {GRADED.map((level) => (
+            <Matrix
+              key={level}
+              level={level}
+              title={level === "hands-off" ? "When unclear, and the two past it" : LEVEL_NAMES[level]}
+              inForce={level === gradedAs(agreement.level)}
+            />
           ))}
         </div>
         <details className="more">
@@ -355,12 +451,12 @@ export default async function AgreementPage({ params, searchParams }: { params: 
 
       {reads ? (
         <section className="panel" aria-labelledby="change">
-          <h2 id="change">Change it</h2>
+          <h2 id="change">Change the rest</h2>
+          <p className="hint">Topics, messages, direction proposals and your standing instructions. The level is the slider at the top of this page.</p>
           {/* Kept across a change, which it then shows as it stands, so the change is said in a toast. */}
           <AgreementForm
             team={team.name}
             initial={{
-              level: agreement.level,
               topics: Object.fromEntries(rows.filter((row) => !isReserved(row.topic)).map((row) => [row.topic, row.setting])),
               notes: agreement.notes,
               ...messagesFields(agreement.contact),

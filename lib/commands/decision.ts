@@ -6,7 +6,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import type { Team } from "../config.ts";
 import { teamSession, asOperator } from "../session.ts";
-import { agreementLines, ROUTE_WORDS, route } from "../tasks/agreement.ts";
+import { agreementLines, isReserved, releases, ROUTE_WORDS, route } from "../tasks/agreement.ts";
 import { agreementOf, type Control } from "../tasks/controls.ts";
 import {
   type DecisionRecord,
@@ -14,6 +14,7 @@ import {
   flagged,
   judgedFrom,
   noteDecision,
+  overturnedOn,
   overturnedOpen,
   recordDecision,
   requestReview,
@@ -59,8 +60,14 @@ const whoSet = (control: Control): string => (control.by.startsWith("web:") ? "t
 const routeCommand: Handler = async ({ team, store }, _positional, options) => {
   const call = judgedFrom({ topic: optionText(options["topic"]), stakes: optionText(options["stakes"]), confidence: optionText(options["confidence"]) });
   if ("problem" in call) throw new Refused(call.problem);
-  const { agreement, control } = agreementOf(await store.controls.all());
-  const routed = route(agreement, call, team.operator);
+  const controls = await store.controls.all();
+  const { agreement, control } = agreementOf(controls);
+  const routed = route(
+    agreement,
+    call,
+    { ...team.operator, council: Boolean(team.roles["councillor"]) },
+    isReserved(call.topic) && releases(agreement.level) ? overturnedOn(await store.decisions.all(), controls, call.topic) : null
+  );
   const next =
     routed.route === "ask"
       ? team.roles["councillor"]
@@ -119,7 +126,7 @@ const record: Handler = async ({ home, team, store, who }, positional, options) 
     },
     call,
     who,
-    team.operator
+    { ...team.operator, council: Boolean(team.roles["councillor"]) }
   );
   const filed = fileDecision(home, made);
   console.info(

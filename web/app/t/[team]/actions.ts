@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import type { ActionResult } from "../../../components/action-result.ts";
 import { clip, withNotice } from "../../../components/ui.tsx";
-import { agreementFrom, isReserved, TOPICS } from "../../../../lib/tasks/agreement.ts";
+import { agreementFrom, DEFAULT_AGREEMENT, isLevel, isReserved, levelAt, TOPICS } from "../../../../lib/tasks/agreement.ts";
 import { DIRECTION_LIMITS, DIRECTION_VERDICTS, type DirectionVerdict, VERDICT_WORDS } from "../../../../lib/tasks/direction.ts";
 import { IDEAS_AREA } from "../../../../lib/tasks/model.ts";
 import {
@@ -23,7 +23,7 @@ import {
   taskProblem,
   TEAM_PARAM,
 } from "../../../server/access.ts";
-import { contactOfForm, readsAgreement } from "../../../server/decided.ts";
+import { contactOfForm, levelRefusal, readsAgreement } from "../../../server/decided.ts";
 import {
   ACTION_WORDS,
   actionFromWeb,
@@ -39,6 +39,7 @@ import {
   type HoldScope,
   isHoldScope,
   isTeamAction,
+  levelFromWeb,
   pauseFromWeb,
   Refused,
   restoreFromWeb,
@@ -618,9 +619,47 @@ export async function withdrawPrincipleAction(form: FormData): Promise<ActionRes
   return result;
 }
 
+// The slider on the agreement's page: the level alone, changed at once, the rest of the agreement as it stands.
+export interface LevelFormState {
+  error: string | null;
+  // The level the slider shows when the form is made again: what was asked for, or what's now in force.
+  level: string;
+  ok?: string;
+}
+export async function levelAction(_previous: LevelFormState, form: FormData): Promise<LevelFormState> {
+  const team = text(form, "team");
+  // The slider posts its stop (1 to 5), which is what it shows whether or not scripts ran; the level's name is the
+  // fallback, as a form without the slider posts it.
+  const level = levelAt(text(form, "step")) ?? text(form, "level");
+  const again = (error: string): LevelFormState => ({ error, level });
+  if (!TEAM_PARAM.test(team)) return again("No such team.");
+  let viewer = null;
+  let said: string;
+  try {
+    viewer = await allowed("team:control", team);
+    const doc = await teamDoc(team);
+    if (!doc) throw new Refused("No such team.");
+    if (!readsAgreement(doc)) throw new Refused("This team's factory version doesn't read the agreement yet: upgrade it first (a6g upgrade).");
+    if (!isLevel(level)) throw new Refused("Choose one of the slider's five stops.");
+    // A factory version that doesn't know a level reads it as its default, which asks more than the operator meant.
+    const unread = levelRefusal(doc, level);
+    if (unread) throw new Refused(unread);
+    const from = (await stakeholderOf(team, viewer, "operator")).id;
+    const { control, changes } = await levelFromWeb(team, { level, from });
+    said = changes.join("; ");
+    logged(viewer, { action: "team.agreement", outcome: "ok", team, target: control.id, detail: said });
+  } catch (error) {
+    const reason = reasonOf(error);
+    logged(viewer ?? (await getViewer()), { action: "team.agreement", outcome: "refused", team, target: null, detail: reason });
+    return again(reason);
+  }
+  revalidatePath("/", "layout");
+  refresh();
+  return { error: null, level, ok: `The agreement changed: ${clip(said, 200)}. The team follows it from now on.` };
+}
+
 export interface AgreementFormState {
   error: string | null;
-  level: string;
   // Each topic the agreement may set, as it's set (TopicSetting): "follow", "ask", "council" or "decide".
   topics: Record<string, string>;
   notes: string;
@@ -641,14 +680,14 @@ export interface AgreementFormState {
 // comes back with a refusal, so nothing is lost.
 export async function agreementAction(_previous: AgreementFormState, form: FormData): Promise<AgreementFormState> {
   const team = text(form, "team");
-  const level = text(form, "level");
+  // The level isn't this form's: the slider sets it on its own (levelAction), and what's in force stays.
   const topics = Object.fromEntries(TOPICS.filter((topic) => !isReserved(topic)).map((topic) => [topic, text(form, `topic-${topic}`) || "follow"]));
   const notes = text(form, "notes");
   const messages = text(form, "messages") || "team";
   const every = text(form, "every");
   const direction = text(form, "direction") || "default";
   const directionEvery = text(form, "direction-every") || "3";
-  const again = (error: string): AgreementFormState => ({ error, level, topics, notes, messages, every, direction, directionEvery });
+  const again = (error: string): AgreementFormState => ({ error, topics, notes, messages, every, direction, directionEvery });
   if (!TEAM_PARAM.test(team)) return again("No such team.");
   let viewer = null;
   let said: string;
@@ -660,12 +699,13 @@ export async function agreementAction(_previous: AgreementFormState, form: FormD
     const often = contactOfForm(messages, every);
     if ("problem" in often) throw new Refused(often.problem);
     const proposals = direction === "default" ? null : { reviews: direction, every: directionEvery };
-    const made = agreementFrom({ level, topics, notes, contact: often.contact, direction: proposals });
+    // Checked before anything is read: any level stands in for the one in force, which isn't this form's to say.
+    const made = agreementFrom({ level: DEFAULT_AGREEMENT.level, topics, notes, contact: often.contact, direction: proposals });
     if ("problem" in made) throw new Refused(made.problem);
     // Whether anything changed is judged where it's recorded (agreementFromWeb): the same agreement is recorded again
     // when it leaves to the council a topic the council only advises on since an overturn.
     const from = (await stakeholderOf(team, viewer, "operator")).id;
-    const { control, changes } = await agreementFromWeb(team, { level, topics, notes, contact: often.contact, direction: proposals, from });
+    const { control, changes } = await agreementFromWeb(team, { topics, notes, contact: often.contact, direction: proposals, from });
     said = changes.join("; ");
     logged(viewer, { action: "team.agreement", outcome: "ok", team, target: control.id, detail: said });
   } catch (error) {
@@ -677,7 +717,6 @@ export async function agreementAction(_previous: AgreementFormState, form: FormD
   refresh();
   return {
     error: null,
-    level,
     topics,
     notes,
     messages,

@@ -14,6 +14,7 @@ import {
   isGrade,
   isReserved,
   isTopic,
+  releases,
   route,
   type Topic,
   type TopicRule,
@@ -106,7 +107,7 @@ export async function recordDecision(
   input: DecisionInput,
   call: Judged,
   who: Actor,
-  operator: { technical: boolean } = { technical: true },
+  operator: { technical: boolean; council?: boolean } = { technical: true },
   council?: Council
 ): Promise<DecisionRecord> {
   if (who !== "planner") throw new Refused(`the planner records what it decides for the operator; you're the ${who}`);
@@ -130,12 +131,31 @@ export async function recordDecision(
   if (options.length > DECISION_LIMITS.options || options.some((o) => o.length > DECISION_LIMITS.option))
     throw new Refused(`--options: at most ${DECISION_LIMITS.options}, each up to ${DECISION_LIMITS.option} characters, separated by " | "`);
   const tasks = [...new Set((input.tasks ?? []).map((id) => id.trim().replace(/^#/, "")).filter(Boolean))];
-  for (const id of tasks) if (!(await store.tasks.get(id))) throw new Refused(`--task: there's no task #${id}`);
-  const { agreement, control } = agreementOf(await store.controls.all());
+  for (const id of tasks) {
+    const task = await store.tasks.get(id);
+    if (!task) throw new Refused(`--task: there's no task #${id}`);
+    // What only the operator can act on isn't decided for them at any level: a direction proposal is theirs to answer,
+    // and a journey with finished work is theirs to end.
+    if (!council && task.kind === "direction" && call.topic === "direction")
+      throw new Refused(
+        `#${id} is a direction proposal, which the operator answers at every level: put it to them (a6g direction raise ${id} --recommend "…")`
+      );
+    if (!council && task.kind === "journey" && call.topic === "rules")
+      throw new Refused(
+        `#${id} is a journey, and ending one is the operator's call at every level: raise it (a6g task status ${id} question --topic rules --stakes … --confidence … --headline "…" --recommend "…" --reason "…")`
+      );
+  }
+  const controls = await store.controls.all();
+  const { agreement, control } = agreementOf(controls);
   if (council && council.outcome?.result !== "settled") throw new Refused(`council ${council.id} didn't settle it: it's the operator's to decide`);
   const routed: { route: "ask" | "tell" | "decide"; rule: string } = council?.outcome
     ? { route: "tell", rule: settledBecause(council) }
-    : route(agreement, call, operator);
+    : route(
+        agreement,
+        call,
+        operator,
+        isReserved(call.topic) && releases(agreement.level) ? overturnedOn(await store.decisions.all(), controls, call.topic) : null
+      );
   if (routed.route === "ask")
     throw new Refused(
       `this one is the operator's to decide (${routed.rule}): raise it instead: a6g task status <id> question --topic ${call.topic} --stakes ${call.stakes} --confidence ${call.confidence} --headline "…" --recommend "…" --reason "…" (on a team with a council, a6g council open <id> with the same three, the headline, --options and --reason)`
@@ -276,9 +296,17 @@ export function overturnedMessage(records: DecisionRecord[]): string {
 // or null. While there is one, a council on that topic only advises (council.ts settlesUnder): their review is the one
 // measure of whether a settlement was right. Setting the agreement again, the topic among it, starts afresh.
 export function councilOverturned(decisions: DecisionRecord[], controls: Control[], topic: Topic): string | null {
+  return lastOverturned(decisions, controls, topic, true);
+}
+// The same of any decision made for the operator on `topic`, the planner's own among them: what the agreement's last
+// level leaves to the team on a topic that's otherwise theirs (agreement.ts route) is theirs again after one.
+export function overturnedOn(decisions: DecisionRecord[], controls: Control[], topic: Topic): string | null {
+  return lastOverturned(decisions, controls, topic, false);
+}
+function lastOverturned(decisions: DecisionRecord[], controls: Control[], topic: Topic, councils: boolean): string | null {
   const set = agreementOf(controls).control?.at ?? "";
   const found = decisions.findLast((d) => {
-    if (!d.council || d.topic !== topic) return false;
+    if ((councils && !d.council) || d.topic !== topic) return false;
     const review = reviewOf(d, controls);
     return review?.verdict === "overturned" && review.at >= set;
   });
@@ -306,7 +334,9 @@ export interface CheckIns {
   // What the team's councils did in that time: how many closed, how many settled their question, how many left it
   // with the operator, how many of those because a seat said it was theirs, and how many settlements the operator
   // overturned. Whether the council's agreement stands in for the operator well is read off these.
-  council: { held: number; settled: number; asked: number; sentUp: number; overturned: number };
+  // `led`: of those settled, the ones the lead planner decided on the ranking where the seats didn't agree (the
+  // agreement's last two levels); left out when there are none.
+  council: { held: number; settled: number; asked: number; sentUp: number; overturned: number; led?: number };
 }
 export function checkIns(decisions: DecisionRecord[], tasks: Task[], controls: Control[], since: string): CheckIns {
   const recent = decisions.filter((d) => d.at >= since);
@@ -320,6 +350,7 @@ export function checkIns(decisions: DecisionRecord[], tasks: Task[], controls: C
       asked: closed.filter((c) => c.outcome?.result === "asked").length,
       sentUp: closed.filter((c) => c.outcome?.result === "asked" && c.opinions.some((o) => o.theirs)).length,
       overturned: settled.filter((d) => reviewOf(d, controls)?.verdict === "overturned").length,
+      ...(closed.some((c) => c.outcome?.led) ? { led: closed.filter((c) => c.outcome?.led).length } : {}),
     },
     asked: tasks.reduce((n, t) => n + t.history.filter((e) => e.to === "question" && e.by !== OPERATOR && e.at >= since).length, 0),
     decided: recent.length,
@@ -345,7 +376,7 @@ export interface Hint {
 }
 // How much is enough to say so: overturns of a topic's decisions (and their share), answers that all took the
 // recommendation, and the same across every topic for the level.
-export const HINT_AT = { overturned: 2, share: 1 / 3, recommended: 3, levelOverturned: 3, levelRecommended: 5 } as const;
+export const HINT_AT = { overturned: 2, share: 1 / 3, recommended: 3, levelOverturned: 3, levelRecommended: 5, levelShare: 3 / 4 } as const;
 
 export function calibrationHints(
   decisions: DecisionRecord[],
@@ -353,7 +384,7 @@ export function calibrationHints(
   controls: Control[],
   agreement: Agreement,
   since: string,
-  operator: { technical: boolean } = { technical: true }
+  operator: { technical: boolean; council?: boolean } = { technical: true }
 ): Hint[] {
   // Only what happened under the agreement in force counts: what came before is what it was changed for, and
   // suggesting the same change again, or the next one along, would walk the agreement on with no new evidence.
@@ -390,9 +421,26 @@ export function calibrationHints(
       });
     }
   }
-  // Across topics, when no one topic explains it: a level closer, or (from hands-on only) one wider.
+  // Across topics, when no one topic explains it: a level closer, or one wider. The last level is never suggested: it
+  // hands over what Article 3 keeps the operator's, which is theirs to choose unprompted.
   const undone = recent.filter(overturned).length;
-  const closer: Record<Level, Level | null> = { "hands-off": "balanced", balanced: "hands-on", "hands-on": null };
+  const closer: Record<Level, Level | null> = {
+    "on-its-own": "yours-only",
+    "yours-only": "hands-off",
+    "hands-off": "balanced",
+    balanced: "hands-on",
+    "hands-on": null,
+  };
+  const wider: Record<Level, Level | null> = {
+    "hands-on": "balanced",
+    balanced: "hands-off",
+    "hands-off": "yours-only",
+    "yours-only": null,
+    "on-its-own": null,
+  };
+  const took = answers.filter((n) => n.took === "recommendation").length;
+  // On a team with no council, yours-only asks what hands-off does: nothing to suggest there.
+  const next = wider[agreement.level] === "yours-only" && !operator.council ? null : wider[agreement.level];
   if (!tighter.length && undone >= HINT_AT.levelOverturned && undone / recent.length >= HINT_AT.share && closer[agreement.level])
     tighter.push({
       topic: null,
@@ -400,19 +448,12 @@ export function calibrationHints(
       why: `You overturned ${undone} of the ${recent.length} decisions the team made, across topics.`,
       flag: `--level ${closer[agreement.level]}`,
     });
-  if (
-    !looser.length &&
-    !tighter.length &&
-    !undone &&
-    agreement.level === "hands-on" &&
-    answers.length >= HINT_AT.levelRecommended &&
-    answers.every((n) => n.took === "recommendation")
-  )
+  if (!looser.length && !tighter.length && !undone && next && answers.length >= HINT_AT.levelRecommended && took / answers.length >= HINT_AT.levelShare)
     looser.push({
       topic: null,
-      set: "balanced",
-      why: `You took the team's recommendation, as it stood, on all ${answers.length} questions it asked.`,
-      flag: "--level balanced",
+      set: next,
+      why: `You took the team's recommendation, as it stood, on ${took === answers.length ? `all ${answers.length}` : `${took} of the ${answers.length}`} questions it asked.`,
+      flag: `--level ${next}`,
     });
   return [...tighter, ...looser];
 }
