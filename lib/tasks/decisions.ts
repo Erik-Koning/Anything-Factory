@@ -21,7 +21,7 @@ import {
   GRADES,
 } from "./agreement.ts";
 import { agreementOf, type Control, REVIEW_VERDICTS, reviewControl, type ReviewVerdict } from "./controls.ts";
-import type { Council } from "./council.ts";
+import { type Council, settledBecause } from "./council.ts";
 import { type Actor, type Doc, type Event, type Note, nowIso, OPERATOR, Refused, type Task, withEvent } from "./model.ts";
 import { type Store, update } from "./store.ts";
 
@@ -134,7 +134,7 @@ export async function recordDecision(
   const { agreement, control } = agreementOf(await store.controls.all());
   if (council && council.outcome?.result !== "settled") throw new Refused(`council ${council.id} didn't settle it: it's the operator's to decide`);
   const routed: { route: "ask" | "tell" | "decide"; rule: string } = council?.outcome
-    ? { route: "tell", rule: `the agreement asks, and the council settled it: ${council.outcome.why}` }
+    ? { route: "tell", rule: settledBecause(council) }
     : route(agreement, call, operator);
   if (routed.route === "ask")
     throw new Refused(

@@ -315,8 +315,64 @@ An independent review of the first build (2026-11-28) found, and this build fixe
 makes the role's T3 instance, and `a6g rotate <team>` so the planner starts on the new rules. Without the role nothing
 changes: questions are raised as before.
 
-A question already with the operator when the team gets its council (and every escalation by the approver after) is
-listed in the planner's context as not yet weighed, and the planner opens an advisory council on it.
+A question already with the operator when the team gets its council is listed in the planner's context as not yet
+weighed, and the planner opens an advisory council on it.
+
+## Guarded questions, and deciding last (0.8.31)
+
+Three questions reached an operator in one evening that the team had already worked out: every seat agreed, and the
+operator took the recommendation. Each was forced by a gate that read a label, before anything the team had found:
+
+- a request screened risky passed its verdict to every task made of it, the part the screen itself called harmless
+  included;
+- "work screened risky is the operator's to approve" sent a proposal up though the team's choice was not to build it;
+- "privacy is always the operator's" asked whatever the seats found.
+
+So the gates now read what the chosen option does, and are read last.
+
+**A screen for each task.** A risky request's tasks each say what that task alone would need (`a6g task add
+--request rN --screen clear|risky --screen-note`). A clear request still passes its screen on.
+
+**Guarded, not always asked.** Privacy and the team's rules (Article 3), and what the approver sends up under an
+approval rule, are the operator's wherever the choice moves what they guard (`GUARDS` in `lib/tasks/council.ts`). A
+council on one may settle it, but agreement isn't enough: every seat that sat must also have said what its first
+choice rests on. `--keeps`: it moves none of what's guarded, with what stays as it is. `--follows`: it's what a
+principle the operator confirmed says. The close works it out (`heldWhy`): a seat without either, a choice taken only
+as changed in the last question, or the option that builds work only the operator approves (`theirBuild`), and the
+question is theirs, with the reason on it ("the risk seat didn't find that (b) keeps what the operator guards").
+Under a hands-on agreement, after an overturn on the topic, and on the direction, the council only advises, as before.
+
+On work only the operator approves, "which choice builds it" is the approver's word (`--builds <letter>`), and the
+council can only go by it. So it settles only a choice the approver put that isn't that one: an option a seat added
+may be the same work in another shape, and reaches the operator; and where the approver marked none (`--builds
+none`), the council only advises. Work made of a stakeholder's words that the approver sends up on its own call is
+held the same way: every such task carries the planner's own screen now, the approver sending one up is the check on
+that screen, and the team doesn't then settle on building it.
+
+**The approver's send-up waits for the council.** On a team with a council `a6g task escalate` no longer makes a
+question. The task waits as `researching` with what was sent up on it (`Task.sentUp`: the headline, the options and
+what each does to the task, the recommendation, the rule), the planner's context lists it, and `a6g council open`
+takes all of it as sent: the approver's options (the planner brings its own only where the approver gave fewer than
+two) and the approver's topic, which the command asks for, since what's guarded is told from it. The planner can't
+move a sent-up task before its council has closed, and can't decide it alone whatever the agreement would make of the
+question as its own: the approver is the check on the planner's proposals. The close settles it or raises it,
+carrying `--builds` and `--drops` through wherever the council weighed the asker's own options (with other options a
+letter would name another one, so they're dropped), so the operator's yes still approves the work there and then. Nothing reaches the operator before that close: it's the one
+place where what's asked of them is decided, with the approver's case, the business lead's read and every seat's
+reasoning in front of it. (An advising council used to drop `--builds` and `--drops` from the question it rewrote;
+that's fixed with it.)
+
+**Principles.** A question carries the principle that would settle it and others like it (`--principle`), and the
+operator's answer may confirm it: a tick beside the recommendation on the web app, `a6g task answer <id>
+--recommended --principle`, or their own words. It's kept on the answer (`Note.principle`), named for its task (p41),
+listed in the planner's context and every seat's brief, and in force until the operator withdraws it or overturns a
+decision that followed it (`lib/tasks/principles.ts`). That is the learning: the operator corrects an abstraction
+once, not each case, and their review is the measure of whether it was read right.
+
+What this doesn't do: it doesn't let the agreement set privacy to "never asked", it doesn't settle anything on a
+team with no council, and it doesn't judge whether a seat's `--keeps` is true. The seats are independent and say so
+in writing, every settlement is flagged for review with each seat's words, and one overturn stops the council
+settling that topic until the operator sets the agreement again.
 
 ## What it costs
 
@@ -330,7 +386,10 @@ council rarely.
   another seat. The guard is a seatbelt, not a sandbox (Part IV).
 - The seats and their weights are the factory's, the same for every team. A team can't yet add a seat of its own (a
   clinician, a lawyer).
-- A council settles by unanimity of first choices. It doesn't yet learn from the operator's reviews: an overturned
-  council decision should make the next like it harder to settle.
+- A council settles by unanimity of first choices. What it learns from the operator's reviews is coarse: an overturn
+  stops it settling that topic, and ends any principle the decision followed. It doesn't yet propose the narrower
+  principle by itself; the planner does, with the next question like it.
+- Whether a choice "moves nothing the operator guards" is each seat's own finding, written down and reviewed after.
+  Nothing checks it against the diff the task later produces.
 - `a6g serve`'s local page shows each option's score and who ranked it first, not each seat's reasoning
   (`a6g council show <task>` has it).

@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
+import { ActionForm } from "../../../../components/action-form.tsx";
 import { AgreementForm } from "../../../../components/agreement-form.tsx";
+import { SubmitButton } from "../../../../components/submit-button.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../../../components/ui.tsx";
 import {
   CONFIDENCE_MEANS,
@@ -18,11 +20,14 @@ import {
   STAKES_MEAN,
   tableOf,
 } from "../../../../../lib/tasks/agreement.ts";
+import { GUARDED_TOPICS } from "../../../../../lib/tasks/council.ts";
 import { calibrationHints, checkIns, councilTightened } from "../../../../../lib/tasks/decisions.ts";
+import { principlesOf } from "../../../../../lib/tasks/principles.ts";
 import { can } from "../../../../server/access.ts";
 import { agreementHistory, agreementPending, hintSays, messagesFields, readsAgreement, topicRows, toYou } from "../../../../server/decided.ts";
 import { agreementOf } from "../../../../server/factory.ts";
 import { askedBy } from "../../../../server/views.ts";
+import { withdrawPrincipleAction } from "../actions.ts";
 import { controlsFor, decisionsFor, readAhead, tasksOf, teamFor } from "../team.ts";
 
 export const metadata: Metadata = { title: "Agreement" };
@@ -97,6 +102,16 @@ export default async function AgreementPage({ params, searchParams }: { params: 
   // changed, within that time); nothing is changed for them.
   const hints = reads ? calibrationHints(decisions, tasks, controls, agreement, since, operator) : [];
   const base = `/t/${team.name}`;
+  // Privacy and the team's rules are guarded where a council can tell what a choice moves: with none, or under a
+  // hands-on agreement, they're always asked (lib/tasks/council.ts settlesUnder).
+  const guards = council && agreement.level !== "hands-on";
+  const guarded = guards ? RESERVED.filter((topic) => GUARDED_TOPICS.includes(topic)) : [];
+  const always = RESERVED.filter((topic) => !guarded.includes(topic));
+  // What the operator confirmed with their answers, which the team decides by; and those that ended.
+  const principles = principlesOf(tasks, decisions, controls);
+  const inForce = principles.filter((p) => !p.ended);
+  const ended = principles.filter((p) => p.ended);
+  const decides = can(viewer, "proposals:decide", team.name);
   return (
     <>
       <Notice searchParams={searchParams} />
@@ -145,7 +160,19 @@ export default async function AgreementPage({ params, searchParams }: { params: 
             <dt>Never asked</dt>
             <dd>{never.length ? never.join(", ") : <span className="muted">nothing</span>}</dd>
             <dt>Always yours</dt>
-            <dd>{RESERVED.join(", ")}</dd>
+            <dd>{always.join(", ")}</dd>
+            {guarded.length ? (
+              <>
+                <dt>Yours where it moves what you guard</dt>
+                <dd>
+                  {guarded.join(", ")}{" "}
+                  <span className="small muted">
+                    its council settles one only when every seat agrees and each finds the choice moves none of it, or follows a principle you confirmed;
+                    flagged for you to review, and asked in every other case
+                  </span>
+                </dd>
+              </>
+            ) : null}
             <dt>Messages</dt>
             <dd>{agreement.contact ? contactWords(agreement.contact) : <span className="muted">as the team&apos;s own settings say</span>}</dd>
             <dt>Set</dt>
@@ -210,6 +237,58 @@ export default async function AgreementPage({ params, searchParams }: { params: 
           </p>
         </section>
       </div>
+
+      {principles.length ? (
+        <section className="panel" aria-labelledby="principles">
+          <h2 id="principles">
+            Principles you confirmed <span className="muted">{inForce.length}</span>
+          </h2>
+          <p className="hint">
+            Each came with an answer of yours. The team settles the next question one covers by itself, and flags it for you under{" "}
+            <Link href={`${base}/decided`}>Decided for you</Link>. Overturning a decision that followed one ends it; so does withdrawing it here.
+          </p>
+          {inForce.length ? (
+            <ul className="plain rows principles">
+              {inForce.map((p) => (
+                <li key={p.id}>
+                  <p>
+                    <span className="id">{p.id}</span> {p.topic ? <Chip tone="">{p.topic}</Chip> : null} {p.text}
+                  </p>
+                  <p className="small muted">
+                    From your answer on <Link href={`${base}/tasks/${p.task}`}>#{p.task}</Link>, <Ago at={p.at} />
+                  </p>
+                  {decides ? (
+                    <ActionForm action={withdrawPrincipleAction}>
+                      <input type="hidden" name="team" value={team.name} />
+                      <input type="hidden" name="id" value={p.id} />
+                      <SubmitButton className="quiet">Withdraw {p.id}</SubmitButton>
+                    </ActionForm>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted small">None in force.</p>
+          )}
+          {ended.length ? (
+            <details className="more">
+              <summary>Ended ({ended.length})</summary>
+              <ul className="plain rows principles">
+                {ended.map((p) => (
+                  <li key={p.id}>
+                    <p>
+                      <span className="id">{p.id}</span> {p.text}
+                    </p>
+                    <p className="small muted">
+                      From <Link href={`${base}/tasks/${p.task}`}>#{p.task}</Link>: {p.ended}.
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </section>
+      ) : null}
 
       {hints.length ? (
         <section className="panel" aria-labelledby="hints">

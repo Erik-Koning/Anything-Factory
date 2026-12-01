@@ -2245,6 +2245,81 @@ test("the admin sets how often a message may reach them; answers that take the r
   await expect(hints).toHaveCount(0);
 });
 
+test("the admin confirms the principle a question carries with their answer, reads it on the agreement's page, and withdraws it", async () => {
+  const { page } = admin;
+  const { graph, accounts } = await databases();
+  const tasks = graph.collection("tasks");
+  const at = new Date().toISOString();
+  const PRINCIPLE = "What the first customers haven't shown is counted before it's built";
+  await tasks.insertOne({
+    _id: "shop:931" as never,
+    ...newTask({
+      team: "shop",
+      title: "Q: a gift receipt?",
+      kind: "research",
+      status: "question",
+      by: "planner",
+      body: "Some customers buy for someone else.",
+      ask: {
+        reason: "nobody knows how many buy for someone else",
+        recommendation: "(b) it costs a line on the order page, and shows whether it's wanted",
+        headline: "Offer a gift receipt at checkout?",
+        options: ["Yes, build it now", "Count how many ask first"],
+        by: "planner",
+        at,
+        topic: "product",
+        stakes: "high",
+        confidence: "low",
+        rule: "hands-on: high stakes with low confidence is asked",
+        agreement: null,
+        principle: PRINCIPLE,
+      },
+    }),
+    id: "931",
+    version: 1,
+  });
+  try {
+    await page.goto("/t/shop/inbox");
+    const item = page.locator("#task-931");
+    // The tick goes with the team's recommendation as it stands: not before an answer is chosen, nor with another.
+    const tick = item.getByRole("checkbox", { name: /^Decide ones like this yourselves from now on/ });
+    await expect(tick).toHaveCount(0);
+    await item.getByRole("radio", { name: /^\(a\) Yes, build it now/ }).check();
+    await expect(tick).toHaveCount(0);
+    await item.getByRole("radio", { name: /^\(b\) Count how many ask first/ }).check();
+    await expect(tick).toBeVisible();
+    await expect(tick).not.toBeChecked();
+    await expect(item.getByText(PRINCIPLE)).toBeVisible();
+    await tick.check();
+    await item.getByRole("button", { name: "Send the answer on #931" }).click();
+    await expect(page.getByRole("status")).toContainText("The team decides the next question like it by p931, and flags it for you.");
+    const answered = (await tasks.findOne({ _id: "shop:931" as never })) as unknown as Task;
+    expect(answered.notes.at(-1)).toMatchObject({ by: "operator", kind: "answer", took: "recommendation", topic: "product", principle: PRINCIPLE });
+    expect(answered.history.at(-1)?.what).toMatch(/; confirmed the principle p931$/);
+
+    // On the agreement's page, with the answer it came from. Withdrawn there, the team no longer decides by it.
+    await page.goto("/t/shop/agreement");
+    const principles = page.getByRole("region", { name: /^Principles you confirmed/ });
+    await expect(principles.getByText(PRINCIPLE)).toBeVisible();
+    await expect(principles.getByRole("link", { name: "#931" })).toHaveAttribute("href", "/t/shop/tasks/931");
+    await principles.getByRole("button", { name: "Withdraw p931" }).click();
+    await expect(page.getByRole("status")).toContainText("Withdrawn. The team no longer decides by p931");
+    await expect(principles.getByText("None in force.")).toBeVisible();
+    await principles.getByText("Ended (1)").click();
+    await expect(principles.getByText(/the operator withdrew it on \d{4}-\d\d-\d\d\./)).toBeVisible();
+    const kept = (await tasks.findOne({ _id: "shop:931" as never })) as unknown as Task;
+    expect(kept.notes.at(-1)?.withdrawn).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(kept.history.at(-1)).toMatchObject({ by: "operator", what: "withdrew principle p931" });
+    await expect
+      .poll(() => accounts.collection("audit").findOne({ action: "principle.withdrawn", outcome: "ok" }))
+      .toMatchObject({ team: "shop", target: "p931", detail: PRINCIPLE });
+  } finally {
+    await tasks.deleteOne({ _id: "shop:931" as never });
+  }
+  await page.goto("/t/shop/agreement");
+  await expect(page.getByRole("region", { name: /^Principles you confirmed/ })).toHaveCount(0);
+});
+
 test("an answer or a decision on a task the team changed after the page was loaded comes back with the task as it stands", async () => {
   const { page } = admin;
   const { graph } = await databases();

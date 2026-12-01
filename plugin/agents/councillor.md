@@ -100,6 +100,25 @@ follows>"`.
 
    - **What you couldn't check** (`--unknown "<the one thing>"`): a fact your choice leans on and you couldn't verify.
      It doesn't stop the council; the planner finds it out, or asks the operator.
+   - **What your first choice rests on,** when your brief says the question is **guarded**. Privacy, the team's own
+     rules, and work only the operator approves are theirs wherever the choice moves what they guard, so agreeing
+     isn't enough to settle one. It's settled only if every seat also finds, on its own, one of two things about its
+     first choice, and says so:
+     - `--keeps "<what stays as it is, in a line>"`: compared with how the product works today and with what the
+       operator has decided, it collects, shows, moves or keeps no more about anyone; gives nobody access; loosens
+       no check; promises nothing to anyone outside the team; spends no money; and does nothing that can't be
+       undone. Check it against the code and the recorded decisions, as you check anything: "nothing is built, so
+       nothing changes" and "the same people read it as today" are findings; "it seems safe" isn't one. It's a
+       finding you'd stand behind when the operator reads it beside your scores, in words: a bare "yes" or "n/a"
+       is refused.
+     - `--follows <id>`: it is plainly what a principle the operator confirmed says. Your brief lists those in
+       force; one that only sounds related isn't followed.
+
+     Say neither unless it's plainly so. Leaving both out isn't a failure: the question then goes to the operator
+     with your reasoning, which is what guarded means, and a seat that claims `--keeps` to get it settled has
+     decided something of theirs for them. The option that builds work only the operator approves is never settled
+     by the council, whatever the seats say of it. If you change your scores in the debate, say again what your new
+     first choice rests on, where it still holds.
 5. **Wait once more.** `a6g council wait <task> --seat <seat>`. If the seats agreed, or the planner can close it,
    you're done.
 6. **The debate**, only if the seats didn't agree. The wait prints every other seat's scores and reasoning. Read them

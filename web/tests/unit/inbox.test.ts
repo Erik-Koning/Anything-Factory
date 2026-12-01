@@ -309,6 +309,12 @@ test("shownAs: the answer form's token changes with what the form offers, and wi
   assert.notEqual(token(reput), before);
   // The same key is another option now: what an answer by key would be read against.
   assert.equal(waitingOf(reput, [reput]).choices[0]?.text, "open them to everyone");
+  // The principle the question carries is confirmed as it was read: one the team changed is another form.
+  assert.equal(waitingOf(asked, [asked]).principle, null);
+  const principled = other({ principle: " Orders are read only by the customer who placed them " });
+  assert.equal(waitingOf(principled, [principled]).principle, "Orders are read only by the customer who placed them");
+  assert.notEqual(token(principled), before);
+  assert.notEqual(token(other({ principle: "Signed-in customers read each other's orders" })), token(principled));
 });
 
 test("a question its council weighed carries each option's score, in the ranking's order, and who added it", () => {

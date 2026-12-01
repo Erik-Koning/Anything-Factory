@@ -12,9 +12,11 @@ import {
   nowIso,
   OPERATOR,
   Refused,
+  type Screen,
   type Severity,
   type Status,
   type Task,
+  type Verdict,
   withEvent,
 } from "./model.ts";
 import { type Store, update } from "./store.ts";
@@ -35,6 +37,9 @@ export interface TaskInput {
   from?: string | null;
   // The team decision it follows from (Task.decision).
   decision?: string | null;
+  // The planner's screen of this task itself, where it's made of a request (a6g task add --screen): what this part
+  // alone would need. A request screened risky doesn't pass its verdict on: each task made of it says its own.
+  screen?: { verdict: Verdict; note: string } | null;
 }
 
 // Who proposes work rather than filing it for triage.
@@ -83,7 +88,19 @@ export async function addTask(store: Store, team: string, input: TaskInput, who:
     // The planner makes work of a stakeholder's words only once it has screened them; the operator decides for itself.
     if (who !== OPERATOR && !promoted.screen)
       throw new Refused(`screen request ${request} first: a6g request screen ${request} clear|risky --note "what you checked"`);
+    // A risky request is risky for what some part of it asks. Each task made of it is screened for what that task
+    // alone would need, so a part that needs none of it isn't held as the operator's with the part that does.
+    if (who !== OPERATOR && promoted.screen?.verdict === "risky" && !input.screen)
+      throw new Refused(
+        `request ${request} was screened risky (${promoted.screen.note}). Say what this task alone would need: --screen risky --screen-note "<which of it this part needs>", or --screen clear --screen-note "<what you checked: it needs none of it>". A clear part is the approver's to decide like any proposal; a risky one is the operator's`
+      );
   }
+  if (input.screen && !request) throw new Refused("--screen is for a task made of a request (--request rN): the team's own work isn't screened");
+  if (input.screen && who !== "planner") throw new Refused(`screening a stakeholder's words is the planner's; you're the ${who}`);
+  if (input.screen && !input.screen.note.trim()) throw new Refused('say what you checked, and for risky what this task would need: --screen-note "…"');
+  const screen: Screen | null = input.screen
+    ? { verdict: input.screen.verdict, by: who, at: nowIso(), note: input.screen.note.trim() }
+    : (promoted?.screen ?? null);
   const fields = newTask({
     team,
     title,
@@ -99,7 +116,7 @@ export async function addTask(store: Store, team: string, input: TaskInput, who:
     by: who,
     ...(input.from ? { from: input.from } : {}),
     ...(decision ? { decision } : {}),
-    ...(promoted?.screen ? { screen: promoted.screen } : {}),
+    ...(screen ? { screen } : {}),
   });
   if (status === "approved") fields.approval = { by: OPERATOR, at: nowIso(), note: "added approved by the operator" };
   // Who it came from, in its history too: the history is what the planner and the operator read back.
