@@ -5,9 +5,9 @@
 // decision log, flagged for the operator; any other is raised to them with each option's score and each seat's reasoning.
 import type { Team } from "../config.ts";
 import { asOperator, teamSession } from "../session.ts";
-import { route } from "../tasks/agreement.ts";
+import { type Agreement, isReserved, leadDecides, releases, route, type Topic } from "../tasks/agreement.ts";
 import { answersOn } from "../tasks/answer.ts";
-import { agreementOf } from "../tasks/controls.ts";
+import { agreementOf, type Control } from "../tasks/controls.ts";
 import {
   arrive,
   askedBecause,
@@ -32,7 +32,7 @@ import {
   tally,
 } from "../tasks/council.ts";
 import { isApprovalRule, OWN_CALL } from "../tasks/decide.ts";
-import { councilOverturned, DECISION_LIMITS, judgedFrom, recordDecision } from "../tasks/decisions.ts";
+import { councilOverturned, DECISION_LIMITS, type DecisionRecord, judgedFrom, overturnedOn, recordDecision } from "../tasks/decisions.ts";
 import { directionOptions, isDirection, proposalText } from "../tasks/direction.ts";
 import { type Ask, askOptions, askRefusal, fromStakeholder, move, nowIso, OPERATOR, statusRefusal, type Task, withEvent } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
@@ -113,6 +113,12 @@ const change = (store: Store, task: Task, what: string | null, by: string, make:
     return what ? withEvent(next, by, what) : { ...next, updatedAt: nowIso() };
   });
 
+// The decision on `topic` the operator overturned since they last set the agreement, which keeps a council to
+// advising on it: one a council settled; and where the agreement's last level has left a topic of theirs to the team,
+// any decision made for them on it, the planner's own from before the team had a council among them.
+const overturnedFor = (agreement: Agreement, decisions: DecisionRecord[], controls: Control[], topic: Topic): string | null =>
+  isReserved(topic) && releases(agreement.level) ? overturnedOn(decisions, controls, topic) : councilOverturned(decisions, controls, topic);
+
 const open: Handler = async ({ team, store, who }, [id], options) => {
   if (who !== "planner") throw new Refused(`the planner opens a council; you're the ${who}`);
   if (!team.roles["councillor"])
@@ -171,7 +177,15 @@ const open: Handler = async ({ team, store, who }, [id], options) => {
   // own, or the planner's from before the team had a council) stays theirs: the council advises. The planner's own, not
   // yet asked, goes by the agreement: only one it asks has a council, and a clear result may settle it, unless an
   // earlier council on the task didn't.
-  let standing: { settles: boolean; advises?: string | undefined; guarded?: string | undefined; theirBuild?: string | undefined; rule: string };
+  let standing: {
+    settles: boolean;
+    advises?: string | undefined;
+    guarded?: string | undefined;
+    theirBuild?: string | undefined;
+    released?: string | undefined;
+    releasedBuild?: string | undefined;
+    rule: string;
+  };
   if (sent && (isApprovalRule(sent.rule) || fromStakeholder(task))) {
     // Work only the operator approves. The council may settle on not building it, where every seat finds that choice
     // moves nothing they guard; building it stays theirs, whatever the seats find. Under a hands-on agreement, or
@@ -179,13 +193,15 @@ const open: Handler = async ({ team, store, who }, [id], options) => {
     // Work made of a stakeholder's words that the approver sent up on its own call is held the same way: each such
     // task carries the planner's own screen, and the approver sending one up is the check on that screen, so the
     // team doesn't then settle on building it.
+    // At the agreement's last level the operator has released this too: the council settles it like any question,
+    // building it included, and the approver then approves what it settled on (model.ts settledToBuild).
     const rule = isApprovalRule(sent.rule)
       ? (sent.rule ?? OWN_CALL)
       : "the approver sent up work made of a stakeholder's words, which is then the operator's to approve";
     const controls = await store.controls.all();
     // What the agreement says of the topic holds here too: one it always asks about, or on which the operator
     // overturned a settlement, is theirs whatever the seats find.
-    const under = settlesUnder(agreement, call.topic, councilOverturned(await store.decisions.all(), controls, call.topic));
+    const under = settlesUnder(agreement, call.topic, overturnedFor(agreement, await store.decisions.all(), controls, call.topic));
     const builds = (sent.options?.length ?? 0) >= 2 ? sent.builds : undefined;
     standing = !under.settles
       ? { settles: false, advises: under.advises, rule }
@@ -198,7 +214,14 @@ const open: Handler = async ({ team, store, who }, [id], options) => {
               advises: `${rule}, and the approver named no option as the proposal as written, so the council can't tell which choice builds it: the council advises, and they decide`,
               rule,
             }
-          : { settles: true, guarded: `${rule}, so only a choice that doesn't build it can be settled here`, theirBuild: builds, rule };
+          : releases(agreement.level)
+            ? {
+                settles: true,
+                released: `${rule}, and their agreement is ${agreement.level}: the council decides it for them`,
+                releasedBuild: builds,
+                rule,
+              }
+            : { settles: true, guarded: `${rule}, so only a choice that doesn't build it can be settled here`, theirBuild: builds, rule };
   } else if (asked) {
     const by = task.ask?.by;
     const from =
@@ -210,7 +233,12 @@ const open: Handler = async ({ team, store, who }, [id], options) => {
     const rule = task.ask?.rule ?? from;
     standing = { settles: false, advises: `${by && by !== "planner" ? rule : from}: the council advises, and they decide`, rule };
   } else {
-    const routed = route(agreement, call, team.operator);
+    const routed = route(
+      agreement,
+      call,
+      { ...team.operator, council: true },
+      isReserved(call.topic) && releases(agreement.level) ? overturnedOn(await store.decisions.all(), await store.controls.all(), call.topic) : null
+    );
     // The planner's own question the agreement leaves to it needs no council. What the approver sent up on its own
     // call always gets one, whatever the agreement would make of it as the planner grades it: the approver is the
     // check on the planner's proposals, so the planner doesn't decide alone what the approver thought the operator's.
@@ -219,7 +247,12 @@ const open: Handler = async ({ team, store, who }, [id], options) => {
         `under the working agreement this one is yours to decide (${routed.rule}), so it needs no council: decide it, and record it: a6g decision record "<the question>" --decided "…" --because "…" --topic ${call.topic} --stakes ${call.stakes} --confidence ${call.confidence} --task ${task.id}`
       );
     const controls = await store.controls.all();
-    const under = settlesUnder(agreement, call.topic, councilOverturned(await store.decisions.all(), controls, call.topic));
+    // A direction proposal rewrites the direction the whole team works to: theirs to answer at every level.
+    const plain = settlesUnder(agreement, call.topic, overturnedFor(agreement, await store.decisions.all(), controls, call.topic));
+    const under =
+      draft && plain.settles
+        ? { settles: false, advises: "a direction proposal is the operator's to answer at every level (Article 3): the council advises, and they decide" }
+        : plain;
     const unsettled = before?.outcome && before.outcome.result !== "settled";
     const rule = sent ? (sent.rule ?? OWN_CALL) : routed.rule;
     standing =
@@ -530,7 +563,9 @@ const close: Handler = async ({ home, team, store, who }, [id], options) => {
   const settledWords = (settled: Council, made: { id: string; filed: boolean }, status: string): string => {
     const winner = settled.options.find((o) => o.key === settled.outcome?.recommended);
     return [
-      `Settled by the council: (${winner?.key}) ${settledOn(settled) || winner?.text}. ${settled.outcome?.why}.`,
+      settled.outcome?.led
+        ? `The council didn't agree (${settled.outcome.why}), and ${settled.outcome.led}: (${winner?.key}) ${settledOn(settled) || winner?.text}, first on it.`
+        : `Settled by the council: (${winner?.key}) ${settledOn(settled) || winner?.text}. ${settled.outcome?.why}.`,
       `Recorded as ${made.id}, flagged for the operator: they review it under Decided for you, with each seat's reasoning, and can overturn it. Name it in your next message to them.`,
       made.filed ? "Its line is in .a6g/decisions.md: commit it with your lane's files." : "Couldn't write .a6g/decisions.md: add its line yourself.",
       `It's a team decision in the task graph, dated, before #${task.id}. Work it adds or changes carries it, so what it led to can be read back: a6g task add "…" --decision ${made.id}, a6g task edit <id> --decision ${made.id}.`,
@@ -546,7 +581,9 @@ const close: Handler = async ({ home, team, store, who }, [id], options) => {
     if (key && key === settled.drops)
       return `The approver sent #${task.id} up, and (${key}) means it isn't built: reject it, naming the decision (a6g task status ${task.id} rejected --reason "${decision}: …").`;
     if (key && key === settled.builds)
-      return `The approver sent #${task.id} up on its own call, and (${key}) builds it as written: bring it back for the approver, who judges the rest (a6g task status ${task.id} proposed), with a note naming ${decision}.`;
+      return settled.releasedBuild === key
+        ? `The approver sent #${task.id} up as the operator's to approve, and under their agreement the council decided for them: (${key}) builds it as written. Bring it back for the approver, who may approve it now and judges the rest (a6g task status ${task.id} proposed), with a note naming ${decision}.`
+        : `The approver sent #${task.id} up on its own call, and (${key}) builds it as written: bring it back for the approver, who judges the rest (a6g task status ${task.id} proposed), with a note naming ${decision}.`;
     return `The approver sent #${task.id} up. Act on it as decided: reshape it and bring it back for the approver (a6g task status ${task.id} proposed), block it on what it now waits for, or reject it; note ${decision} on it either way.`;
   };
   const undo = (optionText(options["undo"]) ?? "").replace(/\s+/g, " ").trim();
@@ -578,18 +615,29 @@ const close: Handler = async ({ home, team, store, who }, [id], options) => {
   // and what it always asks about is theirs.
   const controls = await store.controls.all();
   const agreed = agreementOf(controls).agreement;
-  const under = settlesUnder(agreed, before.topic, councilOverturned(await store.decisions.all(), controls, before.topic));
-  // A guarded question is never settled under a hands-on agreement, whatever its topic.
+  const under = settlesUnder(agreed, before.topic, overturnedFor(agreed, await store.decisions.all(), controls, before.topic));
+  // A guarded question is never settled under a hands-on agreement, whatever its topic. And one that was the team's
+  // only by the agreement's last level is the operator's again once they've moved off that level.
   const now =
     under.settles && before.guarded && agreed.level === "hands-on"
       ? { settles: false, advises: `${before.guarded}, and their agreement is hands-on now: the council advises, and they decide` }
-      : under;
+      : under.settles && before.released && !releases(agreed.level)
+        ? {
+            settles: false,
+            advises: `the operator's agreement left this question to the team when the council opened, and at ${agreed.level} it's theirs again: the council advises, and they decide`,
+          }
+        : under;
+  // Where the seats didn't agree, the lead decides on their ranking from yours-only up: never what's guarded, and
+  // below the last level only a ranking half the seats made, with no seat saying it's the operator's.
+  const unclear = leadDecides(agreed.level) ? `under the operator's ${agreed.level} agreement the lead planner decides on the council's ranking` : null;
   const live = before.settles && !now.settles ? { ...before, settles: false, ...(now.advises ? { advises: now.advises } : {}) } : before;
   const closed = closeCouncil(live, {
     recommendation: optionText(options["recommend"]) ?? "",
     lead: optionText(options["lead"]) ?? "",
     by: who,
     inForce: (await inForce(store, all)).map((p) => p.id),
+    unclear,
+    whatever: releases(agreed.level),
   });
   const outcome = closed.outcome;
   if (!outcome) throw new Refused("the council didn't close");
@@ -603,7 +651,7 @@ const close: Handler = async ({ home, team, store, who }, [id], options) => {
   if (outcome.result === "settled") {
     if (closed.stakes !== "low" && !undo)
       throw new Refused(
-        `the council agreed on (${outcome.recommended}), so it's settled and recorded for the operator to review: say how it's undone if they overturn it, --undo "…" (the stakes are ${closed.stakes})`
+        `${outcome.led ? `the council didn't agree, and ${outcome.led}: (${outcome.recommended}) is first on it` : `the council agreed on (${outcome.recommended})`}, so it's settled and recorded for the operator to review: say how it's undone if they overturn it, --undo "…" (the stakes are ${closed.stakes})`
       );
     // The council first, so one close wins and no other records anything; then the decision, and its id on the task.
     await update(store.tasks, task.id, (t) => {
@@ -612,7 +660,7 @@ const close: Handler = async ({ home, team, store, who }, [id], options) => {
       return withEvent(
         { ...t, council: closed, ...(t.sentUp ? { sentUp: null } : {}) },
         who,
-        `council ${closed.id} settled it: (${winner?.key}) ${settledOn(closed) || winner?.text}`
+        `council ${closed.id} ${outcome.led ? "didn't agree, and the lead planner decided on its ranking" : "settled it"}: (${winner?.key}) ${settledOn(closed) || winner?.text}`
       );
     });
     console.info(settledWords(closed, await record(closed, undo), task.status));
@@ -654,7 +702,7 @@ const close: Handler = async ({ home, team, store, who }, [id], options) => {
   console.info(
     [
       `${closed.asked ? "With the operator, now with the council's ranking" : "Raised to the operator"}: ${closed.headline}`,
-      `${outcome.verdict === "clear" ? `The council agreed, and it's theirs all the same${outcome.held ? ` (${outcome.held})` : ""}` : "The council didn't settle it"}: ${outcome.why}.`,
+      `${outcome.verdict === "clear" ? `The council agreed, and it's theirs all the same${outcome.held ? ` (${outcome.held})` : ""}` : `The council didn't settle it${outcome.held ? ` (${outcome.held})` : ""}`}: ${outcome.why}.`,
       ...(counted.voters.length
         ? counted.ranked.map((key) => {
             const o = counted.options.find((x) => x.key === key);

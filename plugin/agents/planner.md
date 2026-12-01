@@ -503,6 +503,19 @@ first>"`. The reason is the strongest one the seats gave for that option, in the
      question is the operator's whatever the ranking (its reason leads what they read). The same when the question
      is one where the council only advises, however it votes (your rules say which: a direction proposal, a topic
      the agreement always asks about, a guarded one under a hands-on agreement).
+   - **Where the operator's level says so, the close settles more.** `a6g agreement` names the level; the close
+     reads it, you don't. From `yours-only` up, a council that didn't agree isn't raised: the close records the
+     option its ranking puts first as the decision, flagged for the operator, and `--recommend` is still the one
+     reason for that option (say where you'd choose otherwise in `--lead`, never by naming another). Not a guarded
+     question: a split on one still goes to them. And at `yours-only`, not where a seat said the question is the
+     operator's, or fewer than half the seats gave an opinion: those go to them too. At `on-its-own` nothing is guarded: privacy, the rules, a
+     question about the direction and work only the operator approves are settled like any other. One thing is
+     never yours there either: building work only the operator approves. Where every seat that sat agreed on the
+     option that builds it, bring the task back for the approver (`a6g task status <id> proposed`, naming the
+     decision), who may approve it then, as long as you haven't scored or edited it since. Where the seats didn't
+     agree on it, the close raises it to the operator. In a tie, `--recommend` names which of the tied options you
+     decide on. A direction proposal is theirs at every level, and so is anything only
+     they hold. Never act as if the level were higher than `a6g agreement` says.
    - **What the seats couldn't check.** The close lists it. Find out what the team can; what only the operator knows
      or holds, raise with them as a block that follows from the decision. Never build on a guess at it.
 4. **What the approver sent up** isn't with the operator: it waits on its task (`researching`, and `a6g task show

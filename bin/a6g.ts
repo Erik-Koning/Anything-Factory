@@ -37,7 +37,8 @@ Set up and run a team (the operator)
                                       what the team (or one role) runs on here, in order: the next when one closes
   a6g subscriptions limit <sub|all> [--weekly <n>%] [--session <n>%]
                                       how much of a subscription the teams may use (all: their weeks added up)
-  a6g agreement <team> [--level hands-on|balanced|hands-off] [--ask <topics>] [--never <topics>] [--follow <topics>]
+  a6g agreement <team> [--level hands-on|balanced|hands-off|yours-only|on-its-own] [--ask <topics>] [--never <topics>]
+                                      [--follow <topics>]
                                       [--notes "…" | --notes-file <f> | --clear-notes] [--reset]
                                       [--messages digest --every <2h|30m|1d> | --messages priority | --messages team]
                                       the working agreement: how readily the team asks you, what's always or never

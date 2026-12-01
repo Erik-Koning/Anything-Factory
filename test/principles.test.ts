@@ -30,17 +30,22 @@ const answered = (id: string, note: Partial<Note>): Task => ({
   version: 1,
   notes: [{ at: "2026-11-30T10:00:00.000Z", by: "operator", text: "Go with your recommendation: (b) count first", kind: "answer", ...note }],
 });
-// A decision a council settled, one of its seats resting its first choice on `follows`.
-const settledBy = (id: string, follows: string, review: DecisionRecord["review"] = null): DecisionRecord =>
+// A decision a council settled on (b), one of its seats resting its first choice on `follows`: (b), or with `lost`
+// the option that wasn't settled on (the lead planner decided a split the other way).
+const settledBy = (id: string, follows: string, review: DecisionRecord["review"] = null, lost = false): DecisionRecord =>
   ({
     id,
     at: "2026-11-30T12:00:00.000Z",
     review,
     council: {
-      outcome: { result: "settled" },
+      outcome: {
+        result: "settled",
+        recommended: "b",
+        ...(lost ? { led: "under the operator's yours-only agreement the lead planner decides on the council's ranking" } : {}),
+      },
       opinions: [
-        { seat: "risk", follows },
-        { seat: "user", keeps: "nothing changes" },
+        { seat: "risk", follows, scores: lost ? { a: 9, b: 2 } : { a: 2, b: 9 } },
+        { seat: "user", keeps: "nothing changes", scores: { a: 2, b: 9 } },
       ],
     },
   }) as unknown as DecisionRecord;
@@ -70,6 +75,13 @@ describe("a principle", () => {
     // A decision that followed it, reviewed and agreed, changes nothing; overturned, it ends the principle.
     assert.equal(followed(settledBy("d1", "p12"), "p12"), true);
     assert.equal(followed(settledBy("d1", "p12"), "p7"), false);
+    // A seat that followed it to the option that lost didn't have it followed by the decision: overturning that
+    // decision sides with the principle, and leaves it in force.
+    assert.equal(followed(settledBy("d1", "p12", null, true), "p12"), false);
+    assert.deepEqual(
+      principlesInForce(tasks, [settledBy("d1", "p12", OVERTURNED, true)]).map((p) => p.id),
+      ["p7", "p12"]
+    );
     assert.deepEqual(
       principlesInForce(tasks, [settledBy("d1", "p12")]).map((p) => p.id),
       ["p7", "p12"]
