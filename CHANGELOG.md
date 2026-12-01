@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.8.31: What you're asked depends on what the team's choice would do, and it's decided last
+
+Three questions reached an operator in one evening that their team had already worked out: every seat of its council
+agreed each time, and the operator took the recommendation. Each was asked because a gate read a label ("risky",
+"privacy") before anything the team had found. Now the gates read what the chosen option does, and they're read at
+the planner's last step, with everything the team has said in front of it.
+
+- **A screen for each task.** A request screened risky used to make every task made of it yours to approve, the part
+  the screen itself called harmless included. Each task now says what it alone would need (`a6g task add …
+--request r3 --screen clear|risky --screen-note "…"`): a part that needs none of it is the approver's to decide
+  like any proposal, and only the risky part is yours. A clear request still passes its screen on.
+- **Privacy and the team's rules are guarded, not always asked.** On a team with a council, such a question is yours
+  wherever the choice moves what you guard: more about a person collected, shown, moved or kept, access given, a
+  check loosened, a promise made outside the team, money spent, or anything that can't be undone. A council that
+  agrees settles one, flagged for your review, only when every seat also found, on its own, that its choice moves
+  none of that (`--keeps`), or is what a principle you confirmed says (`--follows`). One seat that didn't, and it
+  reaches you with the reason on it. The direction stays yours always; under a hands-on agreement, and on a team
+  with no council, privacy and rules are asked as before. Article 3 says so.
+- **The same for work only you may approve.** What the approver sends up because it's screened risky, a
+  stakeholder's words, or over the team's size can be settled by the council only on a choice the approver put that
+  doesn't build it ("not yet", "count first"). The option that builds it always reaches you, and your yes approves
+  it there and then; so does an option a seat added, which may be the same work in another shape. Where the approver
+  marked no option as the proposal as written, the council only advises. A stakeholder's work the approver sends up
+  on its own call, though the planner screened it clear, is held the same way.
+- **Nothing reaches you before the council's close.** On a team with a council the approver's escalation used to
+  land in Waiting on you at once, and the council weighed it after. Now it waits on its task for the planner
+  (`a6g task show` says "sent up by the approver, for the council first"), the council weighs it with the approver's
+  case, under the approver's topic and options, and the close settles it or raises it. That close is the one place
+  where what's asked of you is decided. The planner can't move a sent-up task before it, nor decide it alone: the
+  approver is the check on the planner's proposals. `a6g task escalate` asks for `--topic` on such a team.
+- **Principles: you correct the rule once, not each case.** A question can carry the principle that would settle it
+  and others like it, in a line. Tick "Decide ones like this yourselves from now on" beside your answer (or `a6g
+task answer <id> --recommended --principle`, or `--principle "<in your words>"`), and it's in force: the planner
+  and every seat read it, and the next question it covers is settled and flagged instead of asked. They're on the
+  Agreement page and in `a6g principle list`. Withdraw one (`a6g principle withdraw p41`, or the page), or overturn
+  a decision that followed it, and the team stops deciding by it.
+- **Every one of these is flagged, with each seat's words, under Decided for you.** Overturn one and the council
+  stops settling that topic until you set the agreement again, as before.
+- **Fixed with it:** a council that advised on a question already with you dropped which option builds the task and
+  which drops it, so your answer no longer approved it by itself; they're kept now wherever the council weighed the
+  question's own options. A council opened on a task doesn't settle or ask over an approval, a rejection or a
+  send-back you made while it sat.
+- **Upgrading.** `a6g upgrade <team>`: the planner, approver and councillor rules change, so the planner restarts.
+  Nothing stored changes shape. Questions already with you stay as they are.
+
 ## 0.8.30: A decision leaves the page the moment you send it, and a member that waits on a person is cleared
 
 - **No waiting on the server.** Approving, rejecting, researching or escalating a proposal on Decisions, answering or
