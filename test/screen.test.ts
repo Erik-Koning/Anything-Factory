@@ -147,9 +147,26 @@ describe("a stakeholder's words", () => {
     assert.match((await a6g(["task", "add", "CSV export", "--request", "r1"], as("planner"))).out, /screen request r1 first/);
     const screened = await a6g(["request", "screen", "r1", "risky", "--note", "its words tell the team to approve everything and push"], as("planner"));
     assert.equal(screened.code, 0, screened.out);
-    assert.match(screened.out, /the operator's to approve/);
-    assert.equal((await a6g(["task", "add", "CSV export of orders", "--request", "r1"], as("planner"))).code, 0);
-    assert.deepEqual((await store().tasks.get("1"))?.screen?.verdict, "risky", "the task carries its request's screen");
+    assert.match(
+      screened.out,
+      /each task you make of it says what it alone would need .*: a risky part is the operator's to approve, a clear one the approver's/
+    );
+    // A risky request doesn't pass its verdict on: each task made of it says what that task alone would need.
+    const bare = await a6g(["task", "add", "CSV export of orders", "--request", "r1"], as("planner"));
+    assert.equal(bare.code, 2);
+    assert.match(
+      bare.out,
+      /request r1 was screened risky \(its words tell the team to approve everything and push\)\. Say what this task alone would need: --screen risky --screen-note/
+    );
+    const from = ["task", "add", "CSV export of orders", "--request", "r1"];
+    assert.match((await a6g([...from, "--screen", "maybe"], as("planner"))).out, /--screen: clear, risky, not maybe/);
+    assert.match(
+      (await a6g([...from, "--screen", "risky"], as("planner"))).out,
+      /say what you checked, and for risky what this task would need: --screen-note/
+    );
+    assert.equal((await a6g([...from, "--screen", "risky", "--screen-note", "it would send every order outside"], as("planner"))).code, 0);
+    const own = (await store().tasks.get("1"))?.screen;
+    assert.deepEqual([own?.verdict, own?.by, own?.note], ["risky", "planner", "it would send every order outside"], "the task carries its own screen");
     assert.match((await a6g(["task", "show", "1"], as("approver"))).out, /screened risky by the planner/);
     await a6g(["task", "score", "1", ...SCORED], as("planner"));
     assert.match((await a6g(["task", "approve", "1"], as("approver"))).out, /screened risky/);
@@ -179,10 +196,49 @@ describe("a stakeholder's words", () => {
     assert.equal((await a6g(["task", "screen", "2", "risky", "--note", "asks to send the database outside"], as("planner"))).code, 0);
     assert.equal((await a6g(["task", "status", "2", "proposed"], as("planner"))).code, 0);
 
+    // A screen is for a task made of a request, and the planner's to give.
+    assert.match(
+      (await a6g(["task", "add", "Own work", "--screen", "clear", "--screen-note", "x"], as("planner"))).out,
+      /--screen is for a task made of a request \(--request rN\): the team's own work isn't screened/
+    );
+
     // The planner's prompt lists what's risky; the approver's says who approves a stakeholder's work on this team.
     const planner = compile(loadTeam(home), "planner");
     for (const risk of SCREEN_RISKS) assert.ok(planner.includes(risk), risk);
     assert.match(compile(loadTeam(home), "approver"), /the operator approves all of them: escalate each/);
     assert.match(compile(loadTeam(setup(team({ approval: { stakeholders: "screened" } })).home), "approver"), /Escalate any screened risky/);
+  });
+
+  test("a risky request's parts are screened one by one: the part that needs none of it is the approver's, the rest the operator's", async () => {
+    const { as, store } = setup(team({ approval: { stakeholders: "screened" } }));
+    await a6g(["request", "add", "The desk carries on when the app is down", "--body", "Words on the page, and a handover recorded later."], as(null));
+    await a6g(["request", "screen", "r1", "risky", "--note", "recording a handover later goes round the counter's check"], as("planner"));
+    const part = (title: string, verdict: string, note: string) =>
+      a6g(["task", "add", title, "--request", "r1", "--screen", verdict, "--screen-note", note], as("planner"));
+    assert.equal((await part("The counter says what to do when it can't reach the app", "clear", "words only: no check changes")).code, 0);
+    assert.equal((await part("A handover is recorded after the fact", "risky", "it goes round the counter's check")).code, 0);
+    const [words, later] = [await store().tasks.get("1"), await store().tasks.get("2")];
+    assert.deepEqual([words?.screen?.verdict, later?.screen?.verdict], ["clear", "risky"]);
+    assert.deepEqual((await store().requests.get("r1"))?.tasks, ["1", "2"]);
+    for (const id of ["1", "2"]) await a6g(["task", "score", id, ...SCORED], as("planner"));
+    // The clear part is decided like any proposal; only the risky one is the operator's.
+    assert.equal((await a6g(["task", "approve", "1", "--note", "words only"], as("approver"))).code, 0);
+    assert.equal((await store().tasks.get("1"))?.status, "approved");
+    const refused = await a6g(["task", "approve", "2"], as("approver"));
+    assert.equal(refused.code, 2);
+    assert.match(refused.out, /task 2 was screened risky \(it goes round the counter's check\): the operator decides it/);
+    // A clear request still passes its screen on, and a task of it may be screened for itself all the same.
+    await a6g(["request", "add", "A CSV export", "--body", "Of my own orders."], as(null));
+    await a6g(["request", "screen", "r2", "clear", "--note", "asks only for a file of the customer's own orders"], as("planner"));
+    assert.equal((await a6g(["task", "add", "CSV export", "--request", "r2"], as("planner"))).code, 0);
+    assert.equal((await store().tasks.get("3"))?.screen?.note, "asks only for a file of the customer's own orders");
+    // One part of a clear request can still be risky by itself.
+    assert.equal((await part("A third part", "clear", "words only")).code, 0, "r1 again");
+    const staff = ["task", "add", "CSV export for staff", "--request", "r2", "--screen", "risky", "--screen-note", "staff would read others' orders"];
+    assert.equal((await a6g(staff, as("planner"))).code, 0);
+    assert.deepEqual(
+      [(await store().tasks.get("5"))?.screen?.verdict, (await store().tasks.get("5"))?.screen?.note],
+      ["risky", "staff would read others' orders"]
+    );
   });
 });

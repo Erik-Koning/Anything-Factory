@@ -20,6 +20,7 @@ import {
   type Status,
   type Task,
 } from "./model.ts";
+import { confirmedPrinciple } from "./principles.ts";
 import { type Store, update } from "./store.ts";
 
 // What waits on the operator: every question, and blocked work raised to them (with an ask: a block that waits on
@@ -61,7 +62,9 @@ export function answerOutcome(t: Pick<Task, "status" | "kind" | "ask">, note: Pi
 // as the operator read it: one the planner changed since is refused, never taken unread. `read`: the task as the
 // caller read it just now (the web app's action reads it first), so it isn't read again. `approval`: the team's
 // approval rules, for the move an answer makes by itself; `held` hears why such a move couldn't be made (the task isn't
-// scored yet, say), and the answer then waits for the planner like any other.
+// scored yet, say), and the answer then waits for the planner like any other. `principle`: the answer also confirms
+// the principle that settles this question and others like it, so the team decides the next one itself
+// (principles.ts): `true` for the team's own as the question carries it, or the operator's words.
 export async function answer(
   store: Store,
   id: string,
@@ -73,9 +76,11 @@ export async function answer(
     read,
     approval,
     held,
+    principle,
   }: {
     who: Actor;
     text: string;
+    principle?: string | true | undefined;
     recommended?: boolean;
     seen?: string | undefined;
     read?: Task | undefined;
@@ -115,6 +120,7 @@ export async function answer(
         said = `Go with your recommendation: ${recommendation}`;
       }
       const at = nowIso();
+      const confirmed = confirmedPrinciple(principle, t.ask?.principle, recommended);
       const note: Note = {
         at,
         by: who,
@@ -122,12 +128,16 @@ export async function answer(
         kind: "answer",
         ...(recommended ? { took: "recommendation" } : {}),
         ...(t.ask?.topic ? { topic: t.ask.topic } : {}),
+        ...(confirmed ? { principle: confirmed } : {}),
       };
       const answered: Task = {
         ...t,
         notes: [...t.notes, note],
         updatedAt: at,
-        history: [...t.history, { at, by: who, what: `answered: ${clip(said.replace(/\s+/g, " "), 120)}` }].slice(-200),
+        history: [
+          ...t.history,
+          { at, by: who, what: `answered: ${clip(said.replace(/\s+/g, " "), 120)}${confirmed ? `; confirmed the principle p${t.id}` : ""}` },
+        ].slice(-200),
       };
       const moved = movedBy(t, answered, note, approval);
       if (moved && "held" in moved) held?.(moved.held);

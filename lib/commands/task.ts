@@ -12,7 +12,7 @@ import { leakRefusal, leaksInWorktree } from "../secrets.ts";
 import { asOperator, teamSession } from "../session.ts";
 import { route, settingOf } from "../tasks/agreement.ts";
 import { agreementOf, describeHold, holdOf } from "../tasks/controls.ts";
-import { cameOf, phaseOf } from "../tasks/council.ts";
+import { cameOf, COUNCIL_LIMITS, phaseOf } from "../tasks/council.ts";
 import { judgedFrom } from "../tasks/decisions.ts";
 import { betterDiagram } from "../tasks/graph.ts";
 import {
@@ -81,8 +81,10 @@ import { git, gitOk, list, type Options, parseArgs, text as optionText } from ".
 
 export const USAGE = `usage: a6g task <command>
   add "<title>" [--kind k] [--sev s] [--body "…" | --body-file f] [--area a] [--files p,q] [--parent id] [--after id,id] [--request rN]
-      [--decision dN]
+      [--decision dN] [--screen clear|risky --screen-note "…"]
       (a member's finding goes to triage; the planner's work is proposed; yours may be --approved)
+      --screen: the planner's screen of a task made of a request, for what this task alone would need. A request
+      screened risky asks for it on every task: a part that needs none of what made it risky is clear
       --decision: the team decision the work follows from (a6g decision list): work that exists, or changed, because of
       what the team decided in the operator's place. The graph draws the decision, dated, with this after it
       --kind design: the design check-in, which the planner raises to you once the foundation is built; until you've
@@ -119,8 +121,14 @@ export const USAGE = `usage: a6g task <command>
       takes the team's recommendation as it stands. An answer that takes the option marked as building the task
       approves it at once, and one that takes the option marked as dropping it rejects it (a6g task show says which
       they are); any other answer the planner hears within a minute and acts on
+      [--principle | --principle "<in your words>"]: also confirm the principle that settles this question and others
+      like it, as the team wrote it (with --recommended) or in your own words. The team then decides the next one it
+      covers itself, and flags it for your review (a6g principle list shows them; a6g principle withdraw <id> ends one)
   approve <id> [--note "…"]   ·   reject <id> --reason "…"   ·   research <id> --note "…"
   escalate <id> --headline "…" [--options "… | …" --builds <letter>|none [--drops <letter>]] --recommend "…" --reason "…" [--topic t]
+           [--principle "what would settle this and others like it"]
+      (on a team with a council, what the approver sends up goes to the planner's council first, and its close settles
+       it or raises it to the operator: a6g task show says where it stands)
       (the approver: --topic says what it's about, as a question's does; --builds as for a question)
   claim [<id>] [--kind k]   ·   release <id> [--blocked "…"]   ·   submit <id>   ·   fetch <id> (a worker's branch, on the lead)
   migrate --to mongo|files [--dry-run]   (yours: the whole graph into the other store)`;
@@ -249,6 +257,19 @@ export function detail(t: Task): string {
           ]
         : [])
     );
+  if (t.ask?.principle) out.push(`the principle that would settle it and others like it: ${t.ask.principle}`);
+  if (t.sentUp)
+    out.push(
+      `sent up by the ${t.sentUp.by}, for the council first (it isn't with the operator): ${t.sentUp.headline ?? ""}`,
+      ...(t.sentUp.options ?? []).map((o, i) => `  (${String.fromCharCode(97 + i)}) ${o}${optionDoes(t.sentUp, String.fromCharCode(97 + i))}`),
+      `  why: ${t.sentUp.reason}`,
+      `  the ${t.sentUp.by} recommends: ${t.sentUp.recommendation}`,
+      ...(t.sentUp.rule ? [`  sent up because: ${t.sentUp.rule}${t.sentUp.topic ? ` (${t.sentUp.topic})` : ""}`] : []),
+      ...(t.sentUp.principle ? [`  the principle that would settle it and others like it: ${t.sentUp.principle}`] : []),
+      ...(t.council && !t.council.outcome
+        ? []
+        : [`  the planner opens the council on it: a6g council open ${t.id} --stakes … --confidence … (the rest defaults to what was sent up)`])
+    );
   if (t.council) {
     const c = t.council;
     out.push(
@@ -276,6 +297,14 @@ export function detail(t: Task): string {
 
 type Handler = (ctx: Context, positional: string[], options: Options) => Promise<number>;
 
+// A task's own screen as it's added from a request: --screen clear|risky --screen-note "…".
+function screenOf(options: Options): { verdict: (typeof VERDICTS)[number]; note: string } | null {
+  if (options["screen"] === undefined && options["screen-note"] === undefined) return null;
+  const verdict = oneOf(optionText(options["screen"]), VERDICTS, "--screen");
+  if (!verdict) throw new Refused('--screen clear|risky, with --screen-note "what this task alone would need"');
+  return { verdict, note: optionText(options["screen-note"]) ?? "" };
+}
+
 const add: Handler = async ({ team, store, who }, positional, options) => {
   if (who === "unknown") throw new Refused("only the team's members add tasks");
   const title = positional.join(" ").trim();
@@ -297,6 +326,7 @@ const add: Handler = async ({ team, store, who }, positional, options) => {
       request: optionText(options["request"]) ?? null,
       approved: Boolean(options["approved"]),
       decision: optionText(options["decision"]) ?? null,
+      screen: screenOf(options),
     },
     who
   );
@@ -358,7 +388,9 @@ const answerTask: Handler = async ({ team, store, who }, [id, ...rest], options)
   if (recommended && said.trim())
     throw new Refused("--recommended takes the team's recommendation as it stands; to change it, say your answer in words instead");
   let heldBy = "";
-  const task = await answer(store, id, { who, text: said, recommended, approval: team.approval, held: (why) => (heldBy = why) });
+  // Bare, it confirms the team's principle as the question carries it; with words, the operator's own.
+  const principle = options["principle"] === true ? true : optionText(options["principle"]);
+  const task = await answer(store, id, { who, text: said, recommended, approval: team.approval, held: (why) => (heldBy = why), principle });
   const given = task.notes.findLast((n) => n.kind === "answer");
   const then =
     task.status === "approved"
@@ -369,7 +401,11 @@ const answerTask: Handler = async ({ team, store, who }, [id, ...rest], options)
           ? `The planner hears within a minute and moves it on (your answer couldn't approve it straight away: ${heldBy}).`
           : "The planner hears within a minute and moves it on.";
   console.info(
-    `task ${task.id}: answered${recommended ? ` with the team's recommendation (${given?.text.replace(/^Go with your recommendation: /, "")})` : ""}. ${then}`
+    `task ${task.id}: answered${recommended ? ` with the team's recommendation (${given?.text.replace(/^Go with your recommendation: /, "")})` : ""}. ${then}${
+      given?.principle
+        ? `\nConfirmed as principle p${task.id}: ${given.principle}\nThe team decides the next question it covers itself, and flags it for you to review. a6g principle withdraw p${task.id} ends it.`
+        : ""
+    }`
   );
   return 0;
 };
@@ -616,12 +652,20 @@ const score: Handler = async ({ team, store, who }, [id], options) => {
 
 // The decision the operator reads first, as --headline and --options give it: only the parts given, so an ask without
 // them stays as it was.
-const askHead = (options: Options): Pick<Ask, "headline" | "options" | "builds" | "drops"> => {
+const askHead = (options: Options): Pick<Ask, "headline" | "options" | "builds" | "drops" | "principle"> => {
   const headline = optionText(options["headline"])?.trim();
   const listed = askOptions(optionText(options["options"]));
   const builds = optionMark(options["builds"]);
   const drops = optionMark(options["drops"]);
-  return { ...(headline ? { headline } : {}), ...(listed.length ? { options: listed } : {}), ...(builds ? { builds } : {}), ...(drops ? { drops } : {}) };
+  // The principle that would settle the question and others like it, which the operator's answer may confirm.
+  const principle = optionText(options["principle"])?.replace(/\s+/g, " ").trim();
+  return {
+    ...(headline ? { headline } : {}),
+    ...(listed.length ? { options: listed } : {}),
+    ...(builds ? { builds } : {}),
+    ...(drops ? { drops } : {}),
+    ...(principle ? { principle } : {}),
+  };
 };
 // --builds a, --builds "(a)" or --builds none: the option's letter, or null for none; undefined when it wasn't said.
 const optionMark = (value: Options[string]): string | null | undefined => {
@@ -850,6 +894,18 @@ const proposalVerdict =
       const first = await scopeToCouncil(team, store, await getTask(store, id));
       if (first) throw new Refused(first);
     }
+    // On a team with a council, what the approver sends up is held for it: the planner's close settles or raises it.
+    // A council sitting on the task is weighing it now, and its close covers what the approver would send. A task
+    // that has had its councils gets no other, so what's sent up goes straight to the operator, as on a team with none.
+    let held = false;
+    if (decision === "escalate" && who !== OPERATOR && team.roles["councillor"]) {
+      const sat = (await getTask(store, id)).council;
+      if (sat && !sat.outcome)
+        throw new Refused(
+          `council ${sat.id} is weighing #${id?.replace(/^#/, "")} now, and its close settles it or raises it to the operator: add what you'd send up as a note (a6g task note), and decide the proposal once the council has closed`
+        );
+      held = (sat?.n ?? 0) < COUNCIL_LIMITS.perTask;
+    }
     try {
       const task = await decide(store, id ?? "", decision, {
         who,
@@ -858,8 +914,13 @@ const proposalVerdict =
         recommendation,
         ...(decision === "escalate" ? { ...askHead(options), marked: options["builds"] !== undefined } : {}),
         topic: options["topic"] === undefined ? undefined : (optionText(options["topic"]) ?? ""),
+        council: held,
       });
-      console.info(`task ${task.id}: ${task.status}`);
+      console.info(
+        task.sentUp
+          ? `task ${task.id}: sent up. It isn't with the operator yet: the planner puts it to the council (a6g council open ${task.id}), whose close settles it, where every seat agrees and the choice moves nothing the operator guards, or raises it to them with each option's score. Say so in your report.`
+          : `task ${task.id}: ${task.status}`
+      );
       return 0;
     } catch (error) {
       if (error instanceof Refused && error.message === "say why") throw new Refused(`say why: --${flag} "…"`);
@@ -1193,7 +1254,7 @@ const migrateTasks: Handler = async ({ team, run, store, who }, _positional, opt
 
 // The options each subcommand reads.
 const OPTIONS: Record<string, string[]> = {
-  add: ["kind", "sev", "body", "body-file", "area", "files", "parent", "after", "request", "approved", "decision"],
+  add: ["kind", "sev", "body", "body-file", "area", "files", "parent", "after", "request", "approved", "decision", "screen", "screen-note"],
   list: ["status", "kind", "all", "claimable", "json"],
   show: ["json"],
   note: ["text"],
@@ -1201,13 +1262,13 @@ const OPTIONS: Record<string, string[]> = {
   stream: ["why", "move", "record", "note", "reason"],
   edit: ["title", "body", "body-file", "kind", "sev", "area", "files", "parent", "after", "headline", "decision"],
   score: [...DIMENSIONS, "confidence", "size", "why", "asked", "simplify", "simplest", "headline"],
-  status: ["reason", "recommend", "headline", "options", "builds", "drops", "waits-on", "then", "topic", "stakes", "confidence"],
-  ask: ["reason", "recommend", "headline", "options", "builds", "drops", "topic", "stakes", "confidence"],
-  answer: ["text", "recommended"],
+  status: ["reason", "recommend", "headline", "options", "builds", "drops", "waits-on", "then", "topic", "stakes", "confidence", "principle"],
+  ask: ["reason", "recommend", "headline", "options", "builds", "drops", "topic", "stakes", "confidence", "principle"],
+  answer: ["text", "recommended", "principle"],
   approve: ["note"],
   reject: ["reason"],
   research: ["note"],
-  escalate: ["reason", "recommend", "headline", "options", "builds", "drops", "topic"],
+  escalate: ["reason", "recommend", "headline", "options", "builds", "drops", "topic", "principle"],
   claim: ["kind"],
   release: ["blocked"],
   submit: [],
