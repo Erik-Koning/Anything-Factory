@@ -342,6 +342,34 @@ as changed in the last question, or the option that builds work only the operato
 question is theirs, with the reason on it ("the risk seat didn't find that (b) keeps what the operator guards").
 Under a hands-on agreement, after an overturn on the topic, and on the direction, the council only advises, as before.
 
+**Two levels past hands-off (0.8.32).** An operator who took the team's recommendation on most of what it asked
+wanted to be asked less, by a setting of their own for each team: a slider. The agreement's level became that
+slider: five stops, each asking about one kind of question fewer than the one before (`REACH` in
+`lib/tasks/agreement.ts`, which the web app's slider and the Agreement page's table are drawn from). The first three
+are the levels there were. The two new ones move two lines of this document, and nothing else:
+
+- `yours-only` (`leadDecides`): a council that didn't agree is settled at the close on the option its ranking puts
+  first, `Outcome.led` saying why it could be. It's recorded and flagged like any settlement. Never a guarded
+  question: what the operator guards is settled by seats that agree, or by them. And a ranking is one at least half
+  the seats made, with no seat saying the question is the operator's: a council nobody came to has weighed nothing,
+  and a seat that says "they ruled on this" is usually right. At `on-its-own` neither holds (`whatever`): the
+  operator has said nothing is to come back.
+- `on-its-own` (`releases`): what Article 3 keeps the operator's is the team's. `settlesUnder` returns `released`
+  (the words for what was theirs) in place of `guarded` or `advises` for privacy, rules and direction, and
+  `a6g council open` does the same for what the approver sent up under an approval rule: no seat has to say what its
+  choice keeps, and the option that builds the work can win (`releasedBuild`), but only by seats that agree: the
+  lead never decides to build work only the operator approves (a split, a tie or an empty council on that option is
+  raised, `Outcome.held` saying why), since the planner made the proposal. When the seats did agree, the approver may
+  approve the task (`settledToBuild` in `lib/tasks/model.ts`, read off the council's own record; `decide` checks it
+  still stands: the level still releases, the decision isn't overturned, and the task wasn't screened, scored or
+  edited since). On a team with no council the planner decides a question on a released topic and it's flagged
+  (`route` returns "tell"), until the operator overturns one on that topic (`overturnedOn`); work only they approve
+  stays theirs there.
+
+What no level moves: a direction proposal (its council advises at every level), a topic the operator set to always
+ask, the tightening after an overturn, and what only the operator holds, which was never a judgment to route. The
+agreement is read again at the close, so a level lowered while a council sat takes the question back.
+
 On work only the operator approves, "which choice builds it" is the approver's word (`--builds <letter>`), and the
 council can only go by it. So it settles only a choice the approver put that isn't that one: an option a seat added
 may be the same work in another shape, and reaches the operator; and where the approver marked none (`--builds
