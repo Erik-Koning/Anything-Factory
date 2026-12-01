@@ -70,6 +70,10 @@ export interface SeatView {
     // Its word that the question is the operator's whatever the ranking, and the one thing it couldn't check.
     theirs: string | null;
     unknown: string | null;
+    // What its first choice rests on, on a guarded question: that it moves nothing the operator guards, or the
+    // principle of theirs it follows.
+    keeps: string | null;
+    follows: string | null;
     first: string;
     scores: { key: string; score: number; note: string }[];
     reply: {
@@ -97,6 +101,8 @@ export function seatViews(council: Council): SeatView[] {
             why: o.why,
             theirs: o.theirs ?? null,
             unknown: o.unknown ?? null,
+            keeps: o.keeps ?? null,
+            follows: o.follows ?? null,
             first: firstOf(o),
             scores: council.options.map((option) => ({ key: option.key, score: o.scores[option.key] ?? 0, note: o.notes[option.key] ?? "" })),
             reply: o.reply

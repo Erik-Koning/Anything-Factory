@@ -132,7 +132,7 @@ describe("the default", () => {
     assert.equal(route(DEFAULT_AGREEMENT, { topic: "scope", stakes: "low", confidence: "high" }).route, "ask");
     assert.equal(
       agreementLines(DEFAULT_AGREEMENT, { technical: true, council: true })[1],
-      "Left to the council, which settles it when every seat agrees (asked when it doesn't): scope. Always the operator's: privacy, rules, direction."
+      "Left to the council, which settles it when every seat agrees (asked when it doesn't): scope. The operator's: direction always; privacy and rules wherever a choice moves what they guard (the council settles one only when every seat finds its choice moves none of it, or follows a principle they confirmed)."
     );
     // The operator keeps it theirs, or leaves another topic to the council, by name.
     const kept = made({ level: "balanced", topics: { scope: "ask", cost: "council" } });
@@ -140,7 +140,7 @@ describe("the default", () => {
     assert.deepEqual(kept, { level: "balanced", topics: { scope: "ask", cost: "ask" }, council: ["cost"], notes: "" });
     assert.equal(
       agreementLines(kept, { technical: true, council: true })[1],
-      "Always asked: scope. Left to the council, which settles it when every seat agrees (asked when it doesn't): cost. Always the operator's: privacy, rules, direction."
+      "Always asked: scope. Left to the council, which settles it when every seat agrees (asked when it doesn't): cost. The operator's: direction always; privacy and rules wherever a choice moves what they guard (the council settles one only when every seat finds its choice moves none of it, or follows a principle they confirmed)."
     );
     assert.equal(agreementLines(kept)[1], "Always asked: scope, cost. Always the operator's: privacy, rules, direction.");
     assert.deepEqual(agreementChanges(DEFAULT_AGREEMENT, kept), [

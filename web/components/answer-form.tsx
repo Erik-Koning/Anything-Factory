@@ -34,6 +34,7 @@ export function AnswerForm({
   adding = false,
   waits = false,
   mark,
+  principle = null,
 }: {
   team: string;
   id: string;
@@ -45,6 +46,9 @@ export function AnswerForm({
   // No Mac runs the team now (server/views.ts quietSince): the answer waits for one.
   waits?: boolean;
   mark?: ReactNode;
+  // The principle the team reads as settling this question and others like it (server/inbox.ts): offered beside its
+  // recommendation, for the operator to confirm with a tick, so the team settles the next one like it itself.
+  principle?: string | null;
 }) {
   // Said in a toast once it's sent: the question leaves the page as it refreshes, this form with it. In an item that
   // leaves on a decision (components/leaving.tsx) it goes the moment it's sent; a refusal, or a send that never reached
@@ -88,6 +92,9 @@ export function AnswerForm({
   // The key takes the solid once there's an answer to send: a page of questions has one solid, on the one being
   // answered, not one under each.
   const ready = own ? typed : pick !== "";
+  // The team's principle goes with its recommendation as it stands: offered once that's the answer, with nothing added.
+  const recommendedKey = choices.find((c) => c.recommended)?.key ?? (recommendation ? "recommended" : null);
+  const confirms = Boolean(principle) && offered && pick !== "" && pick === recommendedKey && !typed;
   const writing = own || noting || typed;
   useEffect(() => {
     if (pick === "other" || noting) words.current?.focus();
@@ -196,6 +203,15 @@ export function AnswerForm({
           Add a note
         </button>
       )}
+      {confirms ? (
+        <label className="check principle">
+          <input type="checkbox" name="principle" value="1" />
+          <span className="says">
+            <b>Decide ones like this yourselves from now on.</b> The team settles the next question this covers and flags it for you to review:{" "}
+            <q>{principle}</q>
+          </span>
+        </label>
+      ) : null}
       <div className="inline">
         {/* While it's on its way, the question it answers is out of sight (components/leaving.tsx); outside one, the key turns. */}
         <button ref={key} type="submit" className={ready ? "primary" : undefined} disabled={pending} data-pending={pending || undefined}>

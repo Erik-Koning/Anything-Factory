@@ -395,6 +395,7 @@ function WaitingItem({
           shown={shownAs(w)}
           waits={waits}
           mark={<CouncilIcon />}
+          principle={w.recommendationFrom === "asked" ? w.principle : null}
         />
         {council && dialog ? <CouncilDialog id={dialog} council={council} /> : null}
       </div>

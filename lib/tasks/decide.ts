@@ -1,10 +1,15 @@
 // Decisions on proposals: approving, rejecting, sending back for research and escalating to the operator. The CLI
 // (a6g task approve/reject/research/escalate) and the web app both decide through here, by the move table in model.ts
 // (who may decide what, from where), with the team's approval rules; each is checked again as it's written.
+//
+// On a team with a council the approver's escalation doesn't reach the operator by itself: it's held on the task
+// (Task.sentUp) for the planner, whose council weighs it, and the council's close, the last step, settles it or raises
+// it. So what's asked of the operator is decided once, with everything the team has said in front of it.
 import { isTopic, type Topic } from "./agreement.ts";
 import {
   type ApprovalRules,
   type Actor,
+  type Ask,
   askRefusal,
   BUILDS_NEEDED,
   fromStakeholder,
@@ -22,6 +27,8 @@ import { type Store, update } from "./store.ts";
 
 export type Decision = "approve" | "reject" | "research" | "escalate";
 const TO: Record<Decision, Status> = { approve: "approved", reject: "rejected", research: "researching", escalate: "question" };
+// An approval rule's escalation: work only the operator may approve, whatever anyone finds.
+export const isApprovalRule = (rule: string | undefined): boolean => Boolean(rule?.startsWith("the approval rules:"));
 
 // Why an escalation is the operator's, in words, as a planner's question carries the rule of the working agreement
 // that asked it: the approval rule that sent it up, or the approver's own call. The agreement doesn't route these (who
@@ -57,9 +64,15 @@ export async function decide(
     drops,
     marked = false,
     topic,
+    principle,
+    council = false,
   }: {
     who: Actor;
     approval: ApprovalRules;
+    // The principle that would settle the question and others like it (Ask.principle).
+    principle?: string | undefined;
+    // The team has a council: the approver's escalation is held for it (Task.sentUp), and its close raises or settles it.
+    council?: boolean;
     text?: string;
     recommendation?: string;
     headline?: string | undefined;
@@ -76,7 +89,8 @@ export async function decide(
   const all = await store.tasks.all();
   const task = all.find((t) => t.id === id.replace(/^#/, ""));
   if (!task) throw new Refused(`no task ${id}`);
-  const to = TO[decision];
+  const held = decision === "escalate" && council && who !== OPERATOR;
+  const to = held ? "researching" : TO[decision];
   const via: Via = decision;
   const ctx = { all, approval };
   const refusal = moveRefusal(task, to, via, who, ctx);
@@ -99,16 +113,33 @@ export async function decide(
         ...(options === undefined ? {} : { options }),
         ...(builds === undefined ? {} : { builds }),
         ...(drops === undefined ? {} : { drops }),
+        ...(principle?.trim() ? { principle: principle.trim() } : {}),
       },
       who
     );
     if (unasked) throw new Refused(unasked);
-    if (rule?.startsWith("the approval rules:") && !options?.length)
+    if (rule && isApprovalRule(rule) && !options?.length)
       throw new Refused(
         `this one is the operator's to approve (${rule.replace(/^the approval rules: /, "")}): put the choice to them as options, and say which approves it, so their answer does: --options "Build it as proposed | Not now" --builds a --drops b`
       );
     if (options?.length && !marked) throw new Refused(BUILDS_NEEDED);
   }
+  const ask: Ask | null =
+    decision === "escalate"
+      ? {
+          reason: text.trim(),
+          recommendation: recommendation.trim(),
+          ...(headline?.trim() ? { headline: headline.trim() } : {}),
+          ...(options?.length ? { options } : {}),
+          ...(builds ? { builds } : {}),
+          ...(drops ? { drops } : {}),
+          by: who,
+          at: nowIso(),
+          ...about,
+          ...why,
+          ...(principle?.trim() ? { principle: principle.trim().replace(/\s+/g, " ") } : {}),
+        }
+      : null;
   return update(
     store.tasks,
     task.id,
@@ -118,24 +149,9 @@ export async function decide(
         : move(t, to, via, who, ctx, {
             fields: {
               notes: [...t.notes, { at: nowIso(), by: who, text }],
-              ...(decision === "escalate"
-                ? {
-                    ask: {
-                      reason: text.trim(),
-                      recommendation: recommendation.trim(),
-                      ...(headline?.trim() ? { headline: headline.trim() } : {}),
-                      ...(options?.length ? { options } : {}),
-                      ...(builds ? { builds } : {}),
-                      ...(drops ? { drops } : {}),
-                      by: who,
-                      at: nowIso(),
-                      ...about,
-                      ...why,
-                    },
-                  }
-                : {}),
+              ...(ask ? (held ? { sentUp: ask } : { ask }) : {}),
             },
-            why: text,
+            why: held ? `sent up, for the council first: ${text}` : text,
           }),
     task
   );
