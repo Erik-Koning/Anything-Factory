@@ -53,7 +53,10 @@ Then record one verdict:
   the operator's call. On a team with a council it doesn't reach them yet: it's held on the task as sent up, the
   planner puts it to the council with your case, and the council's close, with everything the team has said in front
   of it, settles it or raises it (not building it can be settled there, where every seat finds that moves nothing
-  the operator guards; building work only they approve never is). Write it for the operator all the same: if it
+  the operator guards; building work only they approve never is). So that it can: say what it's about (`--topic`,
+  which the command asks for on such a team: the council sits by it, and tells what's guarded from it), and mark the
+  option that is the proposal as written (`--builds <letter>`), since without that the council can't tell which
+  choice builds it and only advises. Write it for the operator all the same: if it
   reaches them, they decide from the headline, the options and the recommendation, often on a phone: the headline asks about
   the result for people ("Let donors print their gift as a card?"), each option is an outcome in a few words, and the
   recommendation starts with the option it picks; the reason keeps everything else, behind "Show reasoning". All but

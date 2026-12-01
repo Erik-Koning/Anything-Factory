@@ -28,9 +28,12 @@ export interface Principle {
 export const principleId = (task: string): string => `p${task}`;
 export const isPrincipleId = (value: string): boolean => /^p\d+$/.test(value);
 
-// A decision a council settled with a seat resting its first choice on principle `id`.
-export const followed = (d: Pick<DecisionRecord, "council">, id: string): boolean =>
-  d.council?.outcome?.result === "settled" && d.council.opinions.some((o) => o.follows === id);
+// A decision that followed principle `id`: one a council settled with a seat resting its first choice on it, or one
+// the planner recorded naming it in what the decision follows from (as its rules say to).
+export const followed = (d: Pick<DecisionRecord, "council" | "because">, id: string): boolean =>
+  d.council
+    ? d.council.outcome?.result === "settled" && d.council.opinions.some((o) => o.follows === id)
+    : new RegExp(String.raw`(?<![\w-])${id}(?![\w-])`).test(d.because ?? "");
 
 // Every principle the operator confirmed, oldest first, each with why it ended when it has.
 export function principlesOf(tasks: Task[], decisions: DecisionRecord[] = [], controls: Control[] = []): Principle[] {

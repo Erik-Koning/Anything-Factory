@@ -7,7 +7,8 @@ import { describe, test } from "node:test";
 import type { RawTeam } from "../lib/config.ts";
 import type { DecisionRecord } from "../lib/tasks/decisions.ts";
 import { fileStore } from "../lib/tasks/files.ts";
-import { newTask, type Note, type Task } from "../lib/tasks/model.ts";
+import { answer } from "../lib/tasks/answer.ts";
+import { newTask, type Note, OPERATOR, type Task } from "../lib/tasks/model.ts";
 import { agreementContext } from "../lib/tasks/ops.ts";
 import { confirmedPrinciple, followed, principleLines, principlesInForce, principlesOf } from "../lib/tasks/principles.ts";
 
@@ -85,6 +86,16 @@ describe("a principle", () => {
       principlesInForce(tasks, [settledBy("d1", "p12", OVERTURNED)]).map((p) => p.id),
       ["p7"]
     );
+    // A decision the planner recorded by a principle names it in what it follows from: overturned, it ends it too.
+    const recorded = (because: string): DecisionRecord =>
+      ({ id: "d2", at: "2026-11-30T12:00:00.000Z", review: OVERTURNED, because }) as unknown as DecisionRecord;
+    assert.equal(followed(recorded("p12: what the pilot hasn't shown is counted first"), "p12"), true);
+    assert.equal(followed(recorded("the direction, and p123"), "p12"), false);
+    assert.equal(followed(recorded("step-p12 of the plan"), "p12"), false);
+    assert.equal(
+      principlesOf(tasks, [recorded("It's what p12 says.")]).find((p) => p.id === "p12")?.ended,
+      "the operator overturned d2, which followed it"
+    );
     // One the operator overturned before this principle was confirmed says nothing about it.
     const earlier = { ...settledBy("d0", "p12", OVERTURNED), at: "2026-11-01T00:00:00.000Z" } as DecisionRecord;
     assert.equal(principlesOf(tasks, [earlier]).find((p) => p.id === "p12")?.ended, undefined);
@@ -146,7 +157,7 @@ describe("a6g principle", () => {
 
   test("an answer confirms the principle a question carries, or the operator's own; they list them and withdraw one", async () => {
     // A team with no council: its planner asks the operator directly.
-    const { as, task } = setup(baseTeam({ board: "tasks", roles: { planner: {}, builder: {}, reviewer: {}, approver: {} } }));
+    const { as, task, store } = setup(baseTeam({ board: "tasks", roles: { planner: {}, builder: {}, reviewer: {}, approver: {} } }));
     assert.match((await a6g(["principle", "list"], as(null))).out, /^no principles yet: one is confirmed with an answer/);
     await a6g(["task", "add", "A person's page"], as("planner"));
     assert.match((await a6g(QUESTION("1", "--principle", "x".repeat(201)), as("planner"))).out, /the principle is 201 characters: keep it to 200/);
@@ -160,6 +171,15 @@ describe("a6g principle", () => {
     assert.match(
       (await a6g(["task", "answer", "1", "(b) any charity's staff", "--principle"], as(null))).out,
       /the team's principle goes with its recommendation: with an answer of your own, say the principle in your own words/
+    );
+    // The team's principle is confirmed as it was read: one changed since the page was drawn is refused, unread.
+    await assert.rejects(
+      answer(store(), "1", { who: OPERATOR, text: "", recommended: true, principle: true, principleSeen: "Anyone's page is read by any staff" }),
+      /the team changed the principle on #1 since you read it: read it again, then answer/
+    );
+    assert.equal(
+      (await task()).notes.some((n) => n.kind === "answer"),
+      false
     );
     const yes = await a6g(["task", "answer", "1", "--recommended", "--principle"], as(null));
     assert.equal(yes.code, 0, yes.out);

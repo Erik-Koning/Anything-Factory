@@ -322,9 +322,13 @@ export interface Council {
   // Opened on a question already with the operator: when that question was put (its ask's time). The council then only
   // advises, and only on that question as it was asked.
   asked?: string;
-  // Opened on what the approver sent up (Task.sentUp), by when it was sent: its options are the approver's, so what
-  // the approver said each does to the task goes with the question when the close raises it.
+  // Opened on what the approver sent up (Task.sentUp), by when it was sent.
   sent?: string;
+  // What an option does to the task, by its letter, as whoever asked marked it (Ask.builds, Ask.drops): kept only
+  // where the council weighs the asker's own options in their order, so a letter still names the option it named.
+  // They go with the question when the close raises it, so the operator's answer still moves the task itself.
+  builds?: string;
+  drops?: string;
   // The council this task had before, and what came of it: kept, so a second one never hides a first that split.
   earlier?: { id: string; result: Outcome["result"]; why: string };
   outcome?: Outcome;
@@ -400,6 +404,9 @@ export interface OpenInput {
   asked?: string | undefined;
   // Opened on what the approver sent up: when it was sent. Its options are the approver's, as many as a question offers.
   sent?: string | undefined;
+  // What the asker's options do to the task, where the council weighs those options as they were put.
+  builds?: string | undefined;
+  drops?: string | undefined;
 }
 
 // A council on a question, as the planner opens it. Throws a Refused saying what's wrong with it.
@@ -469,6 +476,8 @@ export function openCouncil(input: OpenInput, now = Date.now()): Council {
     openedAt: at,
     ...(input.asked ? { asked: input.asked } : {}),
     ...(input.sent ? { sent: input.sent } : {}),
+    ...(input.builds ? { builds: input.builds } : {}),
+    ...(input.drops ? { drops: input.drops } : {}),
     ...(before?.outcome ? { earlier: { id: before.id, result: before.outcome.result, why: before.outcome.moot ?? before.outcome.why } } : {}),
   };
 }
@@ -629,6 +638,11 @@ export interface OpinionInput {
 function claims(input: Pick<OpinionInput, "keeps" | "follows">, known: readonly string[] | null): Pick<Opinion, "keeps" | "follows"> {
   const keeps = oneLine(input.keeps);
   if (keeps.length > COUNCIL_LIMITS.line) throw new Refused(`keep --keeps to ${COUNCIL_LIMITS.line} characters (it's ${keeps.length}): one line`);
+  // A finding, not a tick: what stays as it is. "n/a", "none" or "unsure" would otherwise count as one.
+  if (keeps && keeps.split(" ").length < 3)
+    throw new Refused(
+      `--keeps says what stays as it is, in a line you checked ("the same staff read it as today, and nothing new is kept"); "${keeps}" doesn't. Where you can't say what, leave --keeps out: the question then goes to the operator, which is what guarded means`
+    );
   const follows = oneLine(input.follows).toLowerCase();
   if (follows && !/^p\d+$/.test(follows))
     throw new Refused(`--follows names a principle the operator confirmed, by its id (p and a number, as your brief lists them); "${follows}" isn't one`);
@@ -1001,6 +1015,11 @@ export function heldWhy(c: Council, counted: Pick<Tally, "winner" | "amended">, 
   const winner = counted.winner;
   if (!c.guarded || !winner) return null;
   if (c.theirBuild === winner) return `(${winner}) builds work only the operator approves`;
+  // On work only the operator approves, which options build it is the approver's word (theirBuild). An option a seat
+  // added carries no such word: it may be the same work in another shape.
+  const chosen = c.options.find((o) => o.key === winner);
+  if (c.theirBuild && chosen && chosen.by !== "planner")
+    return `(${winner}) was added by the ${chosen.by} seat, and on work only the operator approves the council settles only a choice the approver put that doesn't build it`;
   // The last round changed the option after the seats had said what it keeps: nobody weighed it as changed.
   if (counted.amended) return `the seats took (${winner}) only as changed in the last round, and none weighed the change against what the operator guards`;
   const without = c.opinions.filter((o) => !restsOn(o, winner, inForce)).map((o) => o.seat);

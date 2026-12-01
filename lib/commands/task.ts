@@ -10,7 +10,7 @@ import { machineName } from "../machine.ts";
 import { boardDir, readRegistry } from "../paths.ts";
 import { leakRefusal, leaksInWorktree } from "../secrets.ts";
 import { asOperator, teamSession } from "../session.ts";
-import { route, settingOf } from "../tasks/agreement.ts";
+import { route, settingOf, TOPICS } from "../tasks/agreement.ts";
 import { agreementOf, describeHold, holdOf } from "../tasks/controls.ts";
 import { cameOf, COUNCIL_LIMITS, phaseOf } from "../tasks/council.ts";
 import { judgedFrom } from "../tasks/decisions.ts";
@@ -718,6 +718,13 @@ const setStatus: Handler = async ({ home, team, store, who }, [id, to], options)
       : `only the planner (or the operator) sets a task's status; the ${who} uses its own task commands`
     : (statusRefusal(task, target, who, all) ?? (target === "done" && task.kind === "journey" && who !== OPERATOR ? journeyProof(task, all) : null));
   if (refusal) throw new Refused(refusal);
+  // What the approver sent up is weighed before it moves: the approver is the check on the planner's proposals, so
+  // the planner doesn't take back, reshape or drop alone what the approver thought the operator's. The council's close
+  // settles it (and the task is the planner's to move again) or raises it.
+  if (who === "planner" && task.sentUp)
+    throw new Refused(
+      `the approver sent #${task.id} up, and it's weighed before it moves: a6g council open ${task.id} --stakes … --confidence … (the rest is as the approver sent it). Its close settles it, and then you move the task as decided, or raises it to the operator`
+    );
   const reason = optionText(options["reason"]);
   const recommendation = optionText(options["recommend"]) ?? "";
   const headed = askHead(options);
@@ -905,6 +912,11 @@ const proposalVerdict =
           `council ${sat.id} is weighing #${id?.replace(/^#/, "")} now, and its close settles it or raises it to the operator: add what you'd send up as a note (a6g task note), and decide the proposal once the council has closed`
         );
       held = (sat?.n ?? 0) < COUNCIL_LIMITS.perTask;
+      // The council sits by the topic, and tells what's guarded from it: what's sent up says what it's about.
+      if (held && optionText(options["topic"]) === undefined)
+        throw new Refused(
+          `say what it's about: --topic ${TOPICS.filter((topic) => topic !== "direction").join("|")}. On this team what you send up goes to the council first, which sits by its topic (privacy and rules are guarded: settled there only where every seat finds the choice moves nothing the operator guards)`
+        );
     }
     try {
       const task = await decide(store, id ?? "", decision, {

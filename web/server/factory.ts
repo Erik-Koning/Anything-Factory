@@ -193,7 +193,8 @@ export async function decideAsOperator(team: string, id: string, decision: Decis
 // `seen`: that recommendation as the page showed it, which the factory holds the answer to. `read`: the task as the
 // action read it just now, so it isn't read again.
 // `principle`: the answer also confirms the principle the question carries, as the page showed it (only with the
-// recommendation, which it goes with): the team then settles the next question it covers itself (lib/tasks/principles.ts).
+// recommendation, which it goes with): the team then settles the next question it covers itself
+// (lib/tasks/principles.ts). The factory holds the answer to that text, as it does to the recommendation's.
 export const answerAsOperator = (
   team: string,
   id: string,
@@ -201,7 +202,7 @@ export const answerAsOperator = (
   recommended = false,
   seen?: string,
   read?: Task,
-  principle = false
+  principle?: string | null
 ): Promise<Task> =>
   answer(storeFor(team), id, {
     who: OPERATOR,
@@ -209,7 +210,7 @@ export const answerAsOperator = (
     recommended,
     seen: recommended ? seen : undefined,
     read,
-    ...(principle && recommended ? { principle: true as const } : {}),
+    ...(principle && recommended ? { principle: true as const, principleSeen: principle } : {}),
   });
 
 // A principle the operator confirmed with an answer, withdrawn by an admin as the operator (lib/tasks/principles.ts):
