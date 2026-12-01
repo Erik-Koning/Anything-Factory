@@ -144,6 +144,12 @@ export function CouncilDialog({ id, council, you = true }: { id: string; council
           </ul>
         ) : null}
         {!council.settles && council.advises ? <p className="hint">It advised: {council.advises}.</p> : null}
+        {council.settles && council.guarded ? (
+          <p className="hint">
+            Guarded: {council.guarded}. Its agreement settles such a question only where every seat also found its choice moves none of that, or follows a
+            principle {you ? "you" : "the operator"} confirmed.{outcome?.held ? ` Here: ${outcome.held}.` : ""}
+          </p>
+        ) : null}
         {earlier ? <p className="hint">{earlier}</p> : null}
         {outcome?.recommendation ? (
           <dl className="raised">
@@ -278,6 +284,16 @@ export function CouncilDialog({ id, council, you = true }: { id: string; council
                   {s.opinion.unknown ? (
                     <p className="small debate">
                       <b>Couldn&apos;t check:</b> {s.opinion.unknown}
+                    </p>
+                  ) : null}
+                  {s.opinion.keeps ? (
+                    <p className="small debate">
+                      <b>Its choice moves nothing {you ? "you guard" : "the operator guards"}:</b> {s.opinion.keeps}
+                    </p>
+                  ) : null}
+                  {s.opinion.follows ? (
+                    <p className="small debate">
+                      <b>Its choice follows {you ? "your" : "the operator's"} principle</b> {s.opinion.follows}
                     </p>
                   ) : null}
                   {s.opinion.reply?.wants ? (

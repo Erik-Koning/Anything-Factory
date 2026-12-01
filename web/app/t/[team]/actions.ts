@@ -51,6 +51,7 @@ import {
   subscriptionsFromWeb,
   tasksFor,
   teamDoc,
+  withdrawPrincipleAsOperator,
 } from "../../../server/factory.ts";
 import { answerText, asRecommended, shownAs, waitingOf } from "../../../server/inbox.ts";
 import { memberships, takeRequestAllowance } from "../../../server/people.ts";
@@ -255,6 +256,8 @@ export async function answerAction(_previous: AnswerFormState, form: FormData): 
   let viewer = null;
   // A team no Mac runs gets it once one does (server/views.ts quietSince).
   let waits = false;
+  // The principle this answer confirmed, by its id, when it did.
+  let confirmed: string | null = null;
   try {
     viewer = await allowed("proposals:decide", team);
     if (!TASK_ID.test(id)) return again("That isn't a task.");
@@ -285,13 +288,16 @@ export async function answerAction(_previous: AnswerFormState, form: FormData): 
     // words; the recommendation, or the option it names, with nothing added) is answered as that: the factory writes
     // its words and marks the answer so. Anything else is the operator's own answer, in the form's words.
     const recommended = waiting.recommendationFrom === "asked" && asRecommended(pick, extra, waiting);
-    const answered = await answerAsOperator(team, id, recommended ? "" : said.text, recommended, waiting.recommendation ?? undefined, task);
+    // The tick beside the recommendation: the principle the question carries, confirmed with this answer.
+    const principle = recommended && Boolean(waiting.principle) && text(form, "principle") === "1";
+    const answered = await answerAsOperator(team, id, recommended ? "" : said.text, recommended, waiting.recommendation ?? undefined, task, principle);
+    confirmed = answered.notes.at(-1)?.principle ? `p${id}` : null;
     logged(viewer, {
       action: "task.answered",
       outcome: "ok",
       team,
       target: `#${id} ${task.title}`,
-      detail: clip(answered.notes.at(-1)?.text ?? said.text, 300),
+      detail: `${clip(answered.notes.at(-1)?.text ?? said.text, 300)}${confirmed ? ` (confirmed the principle ${confirmed})` : ""}`,
     });
   } catch (error) {
     const reason = reasonOf(error);
@@ -310,9 +316,11 @@ export async function answerAction(_previous: AnswerFormState, form: FormData): 
     error: null,
     pick: "",
     extra: "",
-    ok: waits
-      ? `Answer sent on #${id}. No Mac runs the team now: the planner gets it once one does.`
-      : `Answer sent on #${id}. The planner gets it within a minute and moves #${id} on.`,
+    ok: `${
+      waits
+        ? `Answer sent on #${id}. No Mac runs the team now: the planner gets it once one does.`
+        : `Answer sent on #${id}. The planner gets it within a minute and moves #${id} on.`
+    }${confirmed ? ` The team decides the next question like it by ${confirmed}, and flags it for you.` : ""}`,
   };
 }
 
@@ -575,6 +583,35 @@ export async function reviewAction(form: FormData): Promise<ActionResult> {
     });
   }
   // What's left to review changed: the tab's count with it.
+  revalidatePath("/", "layout");
+  refresh();
+  return result;
+}
+
+// A principle the operator confirmed with an answer, withdrawn: the team stops deciding by it from now on.
+export async function withdrawPrincipleAction(form: FormData): Promise<ActionResult> {
+  const team = text(form, "team");
+  const id = text(form, "id");
+  if (!TEAM_PARAM.test(team)) return { error: "No such team." };
+  let result: ActionResult;
+  let viewer = null;
+  try {
+    viewer = await allowed("proposals:decide", team);
+    if (!/^p\d{1,9}$/.test(id)) throw new Refused("That isn't a principle.");
+    if (!(await teamDoc(team))) throw new Refused("No such team.");
+    const ended = await withdrawPrincipleAsOperator(team, id);
+    result = { ok: `Withdrawn. The team no longer decides by ${id}; what it settled stays under Decided for you.` };
+    logged(viewer, { action: "principle.withdrawn", outcome: "ok", team, target: id, detail: clip(ended.text, 300) });
+  } catch (error) {
+    result = { error: reasonOf(error) };
+    logged(viewer ?? (await getViewer()), {
+      action: "principle.withdrawn",
+      outcome: "refused",
+      team,
+      target: /^p\d{1,9}$/.test(id) ? id : null,
+      detail: result.error,
+    });
+  }
   revalidatePath("/", "layout");
   refresh();
   return result;

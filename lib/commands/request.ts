@@ -164,7 +164,7 @@ export async function request(argv: string[]): Promise<number> {
         withEvent({ ...x, screen: { verdict: chosen, by: who, at: nowIso(), note } }, who, `screened ${chosen}: ${note}`)
       );
       console.info(
-        `request ${r.id}: screened ${chosen}${chosen === "risky" ? "; tasks made of it are the operator's to approve, whatever the approver may" : ""}`
+        `request ${r.id}: screened ${chosen}${chosen === "risky" ? "; each task you make of it says what it alone would need (a6g task add … --request " + r.id + " --screen clear|risky --screen-note \"…\"): a risky part is the operator's to approve, a clear one the approver's" : ""}`
       );
       return 0;
     }

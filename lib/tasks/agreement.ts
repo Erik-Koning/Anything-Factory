@@ -48,8 +48,11 @@ export const TOPIC_MEANS: Record<Topic, string> = {
   rules: "the team's own rules and its brief: unlocking a policy, promoting to production, checking less, a brief that contradicts itself or can't be met",
   direction: "where the product goes: a direction proposal, a bigger scope or a new direction, put to the operator as one decision (a6g direction)",
 };
-// Always the operator's, whatever the agreement says (Article 3): asked, and not for an agreement to set. The direction
-// is theirs (.a6g/direction.md): a council on a direction proposal advises, and they decide.
+// The operator's, whatever the agreement says (Article 3): asked, and not for an agreement to set. The direction is
+// theirs (.a6g/direction.md): a council on a direction proposal advises, and they decide. Privacy and the team's rules
+// are theirs wherever a choice moves what they guard: on a team with a council such a question is settled only where
+// every seat finds, on its own, that its choice moves none of it (council.ts GUARDED_TOPICS); on a team with none,
+// and under a hands-on agreement, it's always asked.
 export const RESERVED: readonly Topic[] = ["privacy", "rules", "direction"];
 export const isReserved = (topic: Topic): boolean => RESERVED.includes(topic);
 
@@ -334,7 +337,9 @@ export function agreementLines(agreement: Agreement, operator: { technical: bool
       asked.length ? `Always asked: ${asked.join(", ")}.` : null,
       left.length ? `Left to the council, which settles it when every seat agrees (asked when it doesn't): ${left.join(", ")}.` : null,
       never.length ? `Never asked (decided, and flagged when it matters): ${never.join(", ")}.` : null,
-      `Always the operator's: ${RESERVED.join(", ")}.`,
+      operator.council && agreement.level !== "hands-on"
+        ? `The operator's: direction always; privacy and rules wherever a choice moves what they guard (the council settles one only when every seat finds its choice moves none of it, or follows a principle they confirmed).`
+        : `Always the operator's: ${RESERVED.join(", ")}.`,
     ]
       .filter(Boolean)
       .join(" "),

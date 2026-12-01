@@ -18,6 +18,8 @@ import {
   CONTEND_WITHIN,
   COUNCIL_LIMITS,
   COUNCIL_SIZE,
+  GUARDED_TOPICS,
+  GUARDS,
   quorumOf,
   SCORE,
   SEAT_FIRST,
@@ -347,7 +349,11 @@ function agreementText(team: Team): string {
         ? "`a6g council open <id>`, with the three: on this team it goes to the council first"
         : "`a6g task status <id> question`, with the three") +
       "), **decided and flagged** for the operator to review, or **decided** (both recorded with `a6g decision record`, with the three). `a6g decision route --topic … --stakes … --confidence …` says which before you act, and each command refuses what belongs to the other. It routes judgments only: what only the operator knows or holds (a fact about their business, an account, a key) is raised as a block, whatever the agreement.",
-    `${RESERVED.map(code).slice(0, -1).join(", ")} and ${code(RESERVED.at(-1) ?? "")} are always asked, whatever the agreement says (Article 3), and ${code("scope")} ${
+    `${
+      team.roles["councillor"]
+        ? `${code("direction")} is always the operator's. ${GUARDED_TOPICS.map(code).join(" and ")} are theirs wherever a choice moves what they guard, whatever the agreement says (Article 3): each goes to the council, which settles one only when every seat agrees and each finds, on its own, that its choice moves none of it (${GUARDS}), or follows a principle the operator confirmed; otherwise it reaches them. Under a hands-on agreement the council only advises on them`
+        : `${RESERVED.map(code).slice(0, -1).join(", ")} and ${code(RESERVED.at(-1) ?? "")} are always asked, whatever the agreement says (Article 3)`
+    }, and ${code("scope")} ${
       team.roles["councillor"]
         ? "always goes to the council until the operator's agreement says otherwise: it's never yours alone, the council settles it only when every seat agrees, and the operator is asked when it doesn't"
         : "is asked until the operator's agreement says otherwise"
@@ -396,7 +402,8 @@ function councilRules(role: string): string {
       .map(([grade, factor]) => `${grade} ×${factor}`)
       .join(", ")}). Nobody sets it by hand.`,
     `**Settled** when every seat that sat ranked the same option first (or took it, changed as the seats that differed asked, in the last question), none of them at low confidence, no seat saying the question is the operator's to decide, and enough sat (all ${quorumOf(3)} of a small council, ${quorumOf(5)} of a full one). Whatever a wrong call would cost: the operator has the council decide for them where its seats agree, each having reasoned from first principles on its own ground. Then it's recorded in the decision log as decided and flagged, with every seat's reasoning, for the operator to review and overturn, and drawn in the task graph as a team decision, dated, before the task it was decided on.`,
-    `**With the operator** in every other case, with each option's score and each seat's reasoning: options some seat ranked first, or within ${CONTEND_WITHIN} points of the first, are the contenders. Also whatever the seats found, when the question is one Article 3 keeps theirs (${RESERVED.join(", ")}), a topic their agreement always asks about and doesn't leave to the council (read again when the council closes; by default it leaves a change of scope to the council), one already with them (the approver's, or an older one), one an earlier council on the task didn't settle, or a topic on which the operator has overturned a council's decision since they last set the agreement: there the council only advises.`,
+    `**Guarded** questions need one thing more. ${GUARDED_TOPICS.map(code).join(" and ")} (Article 3), and what the approver sent up because only the operator approves it (work screened risky, a stakeholder's words, a size over the team's limit), are the operator's wherever the choice moves what they guard. A council that agrees settles one only when every seat that sat also said, on its own, what its first choice rests on: ${code("--keeps")}, that it moves nothing they guard (${GUARDS}), or ${code("--follows")}, that it's what a principle the operator confirmed says (${code("a6g principle list")}). One seat without either, a choice the seats took only as changed in the last question, or the option that builds work only the operator approves: it goes to them, with what the seats found. So what's asked is decided by what the chosen option does, and last, at the close, with everything the team has said in front of it.`,
+    `**With the operator** in every other case, with each option's score and each seat's reasoning: options some seat ranked first, or within ${CONTEND_WITHIN} points of the first, are the contenders. Also whatever the seats found, when the question is a direction proposal, a guarded one under a hands-on agreement, a topic their agreement always asks about and doesn't leave to the council (read again when the council closes; by default it leaves a change of scope to the council), one already with them (an older one, or one they raised), one an earlier council on the task didn't settle, or a topic on which the operator has overturned a council's decision since they last set the agreement: there the council only advises.`,
     "**Nothing at all** when the operator got there first: they answered, approved or rejected while it sat, or someone else put the task to them. The council stands down, and their word stands.",
   ].join("\n\n");
   if (role === "councillor")

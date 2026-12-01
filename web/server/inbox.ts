@@ -54,6 +54,9 @@ export interface Waiting {
   short: boolean;
   // A council sitting on it now (opened on a question that already waits, to advise): its ranking isn't in yet.
   sitting: Council | null;
+  // The principle the team reads as settling this question and others like it (the ask's own), which the operator's
+  // answer may confirm: the team then settles the next one it covers itself. Null when it gave none.
+  principle: string | null;
 }
 
 export interface Settled {
@@ -155,7 +158,7 @@ function questionOf(task: Task): Waiting["question"] & { choices: Choice[]; reco
 // A council's ranking is part of what's offered: one that arrived while the page was open (an advising council closed,
 // or the question went to a second) is a form the operator hasn't read.
 export const shownAs = (
-  w: Pick<Waiting, "since" | "why" | "headline" | "question" | "choices" | "recommendation"> & { council?: Council | null }
+  w: Pick<Waiting, "since" | "why" | "headline" | "question" | "choices" | "recommendation"> & { council?: Council | null; principle?: string | null }
 ): string =>
   createHash("sha256")
     .update(
@@ -168,6 +171,8 @@ export const shownAs = (
         [...w.choices].sort((a, b) => a.key.localeCompare(b.key)).map((c) => [c.key, c.text]),
         w.recommendation,
         ...(w.council ? [[w.council.id, [...w.choices].sort((a, b) => a.key.localeCompare(b.key)).map((c) => c.score ?? null)]] : []),
+        // A principle is confirmed as it was read: one the team changed since is a form the operator hasn't seen.
+        ...(w.principle ? [w.principle] : []),
       ])
     )
     .digest("hex")
@@ -230,6 +235,7 @@ export function waitingOf(task: Task, all: Task[]): Waiting {
     weighedBy: counted?.voters.length ?? 0,
     short: counted !== null && counted.voters.length < counted.quorum,
     sitting: held && !held.outcome ? held : null,
+    principle: asked?.principle?.trim() || null,
   };
 }
 

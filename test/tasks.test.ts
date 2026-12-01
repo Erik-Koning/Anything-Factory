@@ -1425,7 +1425,7 @@ describe("the audit's findings stay fixed", () => {
     await a6g(["task", "add", "Thing"], as("planner"));
     assert.match(
       (await a6g(["task", "status", "1", "rejected", "--sev", "minor"], as("planner"))).out,
-      /takes --reason, --recommend, --headline, --options, --builds, --drops, --waits-on, --then, --topic, --stakes, --confidence, not --sev/
+      /takes --reason, --recommend, --headline, --options, --builds, --drops, --waits-on, --then, --topic, --stakes, --confidence, --principle, not --sev/
     );
     assert.match((await a6g(["task", "graph", "--out", join(home, ".a6g/team.json")], as("reviewer"))).out, /run folder or \/tmp/);
     assert.equal((await a6g(["task", "graph", "--out", join(tmp(), "g.json")], as("reviewer"))).code, 0);
