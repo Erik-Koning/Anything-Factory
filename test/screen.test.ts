@@ -227,6 +227,44 @@ describe("a stakeholder's words", () => {
     const refused = await a6g(["task", "approve", "2"], as("approver"));
     assert.equal(refused.code, 2);
     assert.match(refused.out, /task 2 was screened risky \(it goes round the counter's check\): the operator decides it/);
+    // The approver is the check on that screen. A part it sends up all the same, on its own call, goes to the council
+    // as work only the operator approves: the team may settle on not building it, never on building it.
+    const council = setup(
+      team({ approval: { stakeholders: "screened" }, roles: { planner: {}, builder: { limit: 1 }, approver: { limit: 1 }, councillor: {} } })
+    );
+    await a6g(
+      ["request", "add", "The desk carries on when the app is down", "--body", "Words on the page, and a handover recorded later."],
+      council.as(null)
+    );
+    await a6g(["request", "screen", "r1", "risky", "--note", "recording a handover later goes round the counter's check"], council.as("planner"));
+    const clear = ["task", "add", "A handover is noted for later", "--request", "r1", "--screen", "clear", "--screen-note", "a note only"];
+    assert.equal((await a6g(clear, council.as("planner"))).code, 0);
+    await a6g(["task", "score", "1", ...SCORED], council.as("planner"));
+    const up = ["task", "escalate", "1", "--headline", "Let the desk note a handover for later?", "--options", "Build it as proposed | Not now"];
+    const sent = await a6g(
+      [
+        ...up,
+        "--builds",
+        "a",
+        "--drops",
+        "b",
+        "--recommend",
+        "(b) it goes round the counter's check",
+        "--reason",
+        "It isn't a note only.",
+        "--topic",
+        "security",
+      ],
+      council.as("approver")
+    );
+    assert.equal(sent.code, 0, sent.out);
+    const weigh = await a6g(["council", "open", "1", "--stakes", "medium", "--confidence", "low"], council.as("planner"));
+    assert.equal(weigh.code, 0, weigh.out);
+    assert.match(
+      weigh.out,
+      /It's guarded \(the approver sent up work made of a stakeholder's words, which is then the operator's to approve, so only a choice that doesn't build it can be settled here\)/
+    );
+    assert.equal((await council.store().tasks.get("1"))?.council?.theirBuild, "a");
     // A clear request still passes its screen on, and a task of it may be screened for itself all the same.
     await a6g(["request", "add", "A CSV export", "--body", "Of my own orders."], as(null));
     await a6g(["request", "screen", "r2", "clear", "--note", "asks only for a file of the customer's own orders"], as("planner"));

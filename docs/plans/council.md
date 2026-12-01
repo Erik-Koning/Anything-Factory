@@ -345,7 +345,9 @@ Under a hands-on agreement, after an overturn on the topic, and on the direction
 On work only the operator approves, "which choice builds it" is the approver's word (`--builds <letter>`), and the
 council can only go by it. So it settles only a choice the approver put that isn't that one: an option a seat added
 may be the same work in another shape, and reaches the operator; and where the approver marked none (`--builds
-none`), the council only advises.
+none`), the council only advises. Work made of a stakeholder's words that the approver sends up on its own call is
+held the same way: every such task carries the planner's own screen now, the approver sending one up is the check on
+that screen, and the team doesn't then settle on building it.
 
 **The approver's send-up waits for the council.** On a team with a council `a6g task escalate` no longer makes a
 question. The task waits as `researching` with what was sent up on it (`Task.sentUp`: the headline, the options and

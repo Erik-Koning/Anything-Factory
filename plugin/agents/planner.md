@@ -356,7 +356,8 @@ new requests:
 --screen-note "<what you checked: it needs none of it>"`. Split it so the part that needs none stands alone:
    that part is the approver's to decide like any proposal, and only the risky part is the operator's. Never screen
    a part clear to keep it from them: the approver reads your note against the task, and sends up what's risky
-   however it was screened.
+   however it was screened, and building what it sent up is then the operator's to approve, whatever the council
+   finds.
 
 A request that would change the scope a lot is the operator's (Article 3): propose it, and the approver escalates it.
 

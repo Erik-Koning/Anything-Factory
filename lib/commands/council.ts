@@ -34,7 +34,7 @@ import {
 import { isApprovalRule, OWN_CALL } from "../tasks/decide.ts";
 import { councilOverturned, DECISION_LIMITS, judgedFrom, recordDecision } from "../tasks/decisions.ts";
 import { directionOptions, isDirection, proposalText } from "../tasks/direction.ts";
-import { type Ask, askOptions, askRefusal, move, nowIso, OPERATOR, statusRefusal, type Task, withEvent } from "../tasks/model.ts";
+import { type Ask, askOptions, askRefusal, fromStakeholder, move, nowIso, OPERATOR, statusRefusal, type Task, withEvent } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { type Principle, principlesInForce } from "../tasks/principles.ts";
 import { Refused, type Store, update } from "../tasks/store.ts";
@@ -172,11 +172,16 @@ const open: Handler = async ({ team, store, who }, [id], options) => {
   // yet asked, goes by the agreement: only one it asks has a council, and a clear result may settle it, unless an
   // earlier council on the task didn't.
   let standing: { settles: boolean; advises?: string | undefined; guarded?: string | undefined; theirBuild?: string | undefined; rule: string };
-  if (sent && isApprovalRule(sent.rule)) {
+  if (sent && (isApprovalRule(sent.rule) || fromStakeholder(task))) {
     // Work only the operator approves. The council may settle on not building it, where every seat finds that choice
     // moves nothing they guard; building it stays theirs, whatever the seats find. Under a hands-on agreement, or
     // once they've overturned a settlement on the topic, it advises, as on any topic.
-    const rule = sent.rule ?? OWN_CALL;
+    // Work made of a stakeholder's words that the approver sent up on its own call is held the same way: each such
+    // task carries the planner's own screen, and the approver sending one up is the check on that screen, so the
+    // team doesn't then settle on building it.
+    const rule = isApprovalRule(sent.rule)
+      ? (sent.rule ?? OWN_CALL)
+      : "the approver sent up work made of a stakeholder's words, which is then the operator's to approve";
     const controls = await store.controls.all();
     // What the agreement says of the topic holds here too: one it always asks about, or on which the operator
     // overturned a settlement, is theirs whatever the seats find.
