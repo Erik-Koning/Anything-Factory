@@ -1,6 +1,7 @@
 // The working agreement: how readily a team brings a question to its operator, which the operator sets and changes at
-// any time (a6g agreement, or the web app). Three parts: a level, topics that are always or never asked, and the
-// operator's standing instructions in their own words. Each change is a control in the team's store (controls.ts), so
+// any time (a6g agreement, or the web app). Three parts: a level (five of them, from asking first to deciding on its
+// own: the web app's slider), topics that are always or never asked, and the operator's standing instructions in their
+// own words. Each change is a control in the team's store (controls.ts), so
 // the newest is in force and the rest are its history.
 //
 // The planner judges a question three ways (its topic, what a wrong call costs, how sure it is), and route() turns
@@ -8,13 +9,65 @@
 // ask (a6g task status … question) and record (a6g decision record) both go through it, so a prompt can't loosen it.
 // Pure: the web app shows and edits the same agreement with this code.
 
-export const LEVELS = ["hands-on", "balanced", "hands-off"] as const;
+// From the most asked to the least: each level asks about less than the one before it, and nothing more.
+export const LEVELS = ["hands-on", "balanced", "hands-off", "yours-only", "on-its-own"] as const;
 export type Level = (typeof LEVELS)[number];
 export const LEVEL_MEANS: Record<Level, string> = {
   "hands-on": "asks whenever it's unsure and the call matters, and flags more of what it decides",
   balanced: "asks only when two options still fit and a wrong call would be costly",
   "hands-off": "decides everything that isn't always yours, and flags the calls that matter most",
+  "yours-only": "decides even where its council didn't agree, and asks only about what's always yours",
+  "on-its-own": "decides everything as best it can, what's always yours too, and flags it for your review",
 };
+// A level as a person reads it on the slider, and where it sits there (1 to 5).
+export const LEVEL_NAMES: Record<Level, string> = {
+  "hands-on": "Ask first",
+  balanced: "Balanced",
+  "hands-off": "When unclear",
+  "yours-only": "Only what's yours",
+  "on-its-own": "On its own",
+};
+export const stepOf = (level: Level): number => LEVELS.indexOf(level) + 1;
+// The levels a factory version from before the two past hands-off reads: it takes any other for its default.
+export const LEVELS_BEFORE = 3;
+export const levelAt = (step: unknown): Level | null => {
+  const n = typeof step === "number" ? step : typeof step === "string" && /^[1-9]$/.test(step.trim()) ? Number(step) : Number.NaN;
+  return Number.isInteger(n) ? (LEVELS[n - 1] ?? null) : null;
+};
+// What reaches the operator at a level, by the kind of question, for the slider and the agreement's page: it comes to
+// them ("asks"), or the team decides it, on the record and flagged where it matters ("decides"). Each level asks
+// about one kind fewer than the one before it. As the levels work on a team with a council: with none, nothing can be
+// told to be agreed, so a question a council would have weighed is asked.
+export const REACHES = ["asks", "decides"] as const;
+export type Reach = (typeof REACHES)[number];
+export const KINDS = ["likely", "unsure", "split", "guarded", "direction"] as const;
+export type Kind = (typeof KINDS)[number];
+export const KIND_MEANS: Record<Kind, string> = {
+  likely: "A call that matters, when the team is fairly sure what you'd choose",
+  unsure: "A costly call, when two options still fit",
+  split: "A question its council didn't agree on",
+  guarded: "Privacy, the team's rules or work only you approve, where the choice would move what you guard",
+  direction: "A question about where the product goes",
+};
+export const REACH: Record<Level, Record<Kind, Reach>> = {
+  "hands-on": { likely: "asks", unsure: "asks", split: "asks", guarded: "asks", direction: "asks" },
+  balanced: { likely: "decides", unsure: "asks", split: "asks", guarded: "asks", direction: "asks" },
+  "hands-off": { likely: "decides", unsure: "decides", split: "asks", guarded: "asks", direction: "asks" },
+  "yours-only": { likely: "decides", unsure: "decides", split: "decides", guarded: "asks", direction: "asks" },
+  "on-its-own": { likely: "decides", unsure: "decides", split: "decides", guarded: "decides", direction: "decides" },
+};
+// What reaches the operator at every level, whatever the slider says.
+export const ALWAYS_REACHES = [
+  "What only you hold or unlock: a key, an account, money to spend, a fact about your business, a policy only you unlock",
+  "A direction proposal, when the team makes one, and ending a journey with finished work",
+  "A topic you set to always ask",
+  "Building work only you approve, where the council didn't agree on it or the team has none",
+] as const;
+// Where the council didn't agree, the lead planner decides on its ranking from this level up (council.ts closeCouncil):
+// below it, a council that didn't agree is the operator's question.
+export const leadDecides = (level: Level): boolean => level === "yours-only" || level === "on-its-own";
+// What Article 3 keeps the operator's (RESERVED) is the team's to decide only at the last level, which they choose.
+export const releases = (level: Level): boolean => level === "on-its-own";
 
 // How much, for the two things the planner grades: what a wrong call costs, and how sure it is of the operator's choice.
 export const GRADES = ["low", "medium", "high"] as const;
@@ -52,7 +105,9 @@ export const TOPIC_MEANS: Record<Topic, string> = {
 // theirs (.a6g/direction.md): a council on a direction proposal advises, and they decide. Privacy and the team's rules
 // are theirs wherever a choice moves what they guard: on a team with a council such a question is settled only where
 // every seat finds, on its own, that its choice moves none of it (council.ts GUARDED_TOPICS); on a team with none,
-// and under a hands-on agreement, it's always asked.
+// and under a hands-on agreement, it's always asked. The one exception is the operator's own to make: at the last
+// level (on-its-own, `releases`) the team decides these too, with its council where it has one, and flags each one. A
+// direction proposal (a6g direction) is theirs to answer at every level.
 export const RESERVED: readonly Topic[] = ["privacy", "rules", "direction"];
 export const isReserved = (topic: Topic): boolean => RESERVED.includes(topic);
 
@@ -157,6 +212,18 @@ const TABLES: Record<Level, Record<Grade, Record<Grade, Route>>> = {
     medium: { high: "decide", medium: "decide", low: "decide" },
     high: { high: "decide", medium: "tell", low: "tell" },
   },
+  // The two levels past hands-off grade a question as it does: what they change is what a council may settle, and
+  // what's always the operator's (leadDecides, releases).
+  "yours-only": {
+    low: { high: "decide", medium: "decide", low: "decide" },
+    medium: { high: "decide", medium: "decide", low: "decide" },
+    high: { high: "decide", medium: "tell", low: "tell" },
+  },
+  "on-its-own": {
+    low: { high: "decide", medium: "decide", low: "decide" },
+    medium: { high: "decide", medium: "decide", low: "decide" },
+    high: { high: "decide", medium: "tell", low: "tell" },
+  },
 };
 // A level's table, for showing it: rows by stakes, columns by confidence.
 export const tableOf = (level: Level): Record<Grade, Record<Grade, Route>> => TABLES[level];
@@ -174,9 +241,28 @@ export interface Routed {
 }
 
 // What the agreement does with a question. `operator.technical` false (team.json) means the platform and the stack are
-// never asked, as that team's rules already say.
-export function route(agreement: Agreement, { topic, stakes, confidence }: Judged, operator: { technical: boolean } = { technical: true }): Routed {
-  if (isReserved(topic)) return { route: "ask", rule: `${topic} is always the operator's (Article 3), whatever the agreement says` };
+// never asked, as that team's rules already say. `operator.council`: the team has a council, which weighs what would
+// be asked; at the last level it settles what's the operator's by Article 3 too, so such a question still goes to it
+// ("ask"), and on a team with none the planner decides it and flags it. `overturned`: a decision on this topic the
+// operator has overturned since they last set the agreement (decisions.ts overturnedOn): what the last level left to
+// the team is theirs again until they set it anew, as it is for a council.
+export function route(
+  agreement: Agreement,
+  { topic, stakes, confidence }: Judged,
+  operator: { technical: boolean; council?: boolean } = { technical: true },
+  overturned: string | null = null
+): Routed {
+  if (isReserved(topic)) {
+    if (!releases(agreement.level)) return { route: "ask", rule: `${topic} is always the operator's (Article 3), whatever the agreement says` };
+    if (overturned)
+      return {
+        route: "ask",
+        rule: `${topic} is the operator's (Article 3), and they overturned ${overturned}, decided for them on it: it's theirs again until they set the agreement anew`,
+      };
+    return operator.council
+      ? { route: "ask", rule: `${topic} is the operator's (Article 3), and their agreement is ${agreement.level}: the council decides it for them` }
+      : { route: "tell", rule: `${topic} is the operator's (Article 3), and their agreement is ${agreement.level}: decided for them, and flagged` };
+  }
   const table = TABLES[agreement.level][stakes][confidence];
   const graded = `${stakes} stakes with ${confidence} confidence`;
   // Never asked: what the table would have asked is decided and flagged instead.
@@ -337,9 +423,14 @@ export function agreementLines(agreement: Agreement, operator: { technical: bool
       asked.length ? `Always asked: ${asked.join(", ")}.` : null,
       left.length ? `Left to the council, which settles it when every seat agrees (asked when it doesn't): ${left.join(", ")}.` : null,
       never.length ? `Never asked (decided, and flagged when it matters): ${never.join(", ")}.` : null,
-      operator.council && agreement.level !== "hands-on"
-        ? `The operator's: direction always; privacy and rules wherever a choice moves what they guard (the council settles one only when every seat finds its choice moves none of it, or follows a principle they confirmed).`
-        : `Always the operator's: ${RESERVED.join(", ")}.`,
+      releases(agreement.level)
+        ? `Nothing is asked for being the operator's by Article 3 (${RESERVED.join(", ")}): ${operator.council ? "the council decides those too, each one flagged for their review" : "the team decides those too, each one flagged for their review"}. A direction proposal is still theirs to answer.`
+        : operator.council && agreement.level !== "hands-on"
+          ? `The operator's: direction always; privacy and rules wherever a choice moves what they guard (the council settles one only when every seat finds its choice moves none of it, or follows a principle they confirmed).`
+          : `Always the operator's: ${RESERVED.join(", ")}.`,
+      operator.council && leadDecides(agreement.level)
+        ? `Where the council doesn't agree, the lead planner decides on its ranking and flags it${releases(agreement.level) ? ": never to build work only the operator approves, which the seats agree on or the operator decides" : ": never what the operator guards (that's settled by seats that agree, or by them), nor where a seat says the question is theirs or fewer than half the seats weighed it"}.`
+        : null,
     ]
       .filter(Boolean)
       .join(" "),

@@ -417,6 +417,10 @@ export interface MoveContext {
   // Why a journey isn't proven done yet (its specs, lib/commands/e2e.ts journeyProofFor), or null when it is. Asked of
   // every move of a journey to done but the operator's; a mover that can't ask (the watchdog) doesn't settle journeys.
   journeyProof?: (journey: Task, all: Task[]) => string | null;
+  // Whether a council's settlement on building this task stands in for the operator's approval now (decide.ts
+  // decide, which checks it against the agreement and the decision log as they are). A mover that can't ask gets no
+  // such approval through.
+  settledBuild?: (task: Task) => boolean;
   now?: number;
 }
 type Check = (task: Task, to: Status, actor: Actor, ctx: MoveContext) => string | null;
@@ -444,9 +448,23 @@ const approverActs: Check = (_t, _to, _actor, { approval }) =>
   approval?.mode === "operator"
     ? "this team's proposals are decided by the operator (team.json approval.mode); there's nothing for the approver to do"
     : null;
-const withinThresholds: Check = (t, _to, _actor, { approval }) => {
+// Work only the operator approves that the approver sent up, and that a council settled on building under the last
+// level of their agreement (council.ts Council.releasedBuild): decided for them there, and flagged, so the approver
+// may approve it. Read off the council's own record, and only one where the seats agreed: the lead planner deciding
+// alone (a split, a tie, an empty council) never stands in for the operator's yes to the planner's own proposal. And
+// it's a yes to the task the council read: screened, scored or edited since, it's another task.
+export const settledToBuild = (t: Pick<Task, "council" | "screen" | "history">): boolean => {
+  const c = t.council;
+  const outcome = c?.outcome;
+  if (!c?.sent || !c.releasedBuild || !outcome) return false;
+  if (outcome.result !== "settled" || outcome.verdict !== "clear" || outcome.led || outcome.recommended !== c.releasedBuild) return false;
+  if (t.screen && t.screen.at > outcome.at) return false;
+  return !t.history.some((e) => e.at > outcome.at && /^(scored:|edited )/.test(e.what));
+};
+const withinThresholds: Check = (t, _to, _actor, { approval, settledBuild }) => {
   if (approval?.mode !== "thresholds") return null;
   if (t.score === null || SIZES[t.score.size] <= SIZES[approval.maxSize]) return null;
+  if (settledBuild?.(t)) return null;
   return `size ${t.score.size}, over this team's ${approval.maxSize}, is the operator's to approve (team.json approval): a6g task escalate ${t.id} --reason "…"`;
 };
 // A finding the planner rewrote (its title, body or kind) is the planner's proposal now, not the member's finding.
@@ -473,9 +491,10 @@ const screened: Check = (t, to) =>
     ? `task ${t.id} is from a stakeholder's words: screen them first (a6g task screen ${t.id} clear|risky --note "…")`
     : null;
 // The approver approves work from a stakeholder's words only where the team lets it, and never what was screened risky.
-const stakeholdersOperator: Check = (t, _to, _actor, { approval }) => {
+const stakeholdersOperator: Check = (t, _to, _actor, { approval, settledBuild }) => {
   if (!fromStakeholder(t)) return null;
   if (!t.screen) return `task ${t.id} is from a stakeholder's words and hasn't been screened; send it back (a6g task research ${t.id} --note "screen it")`;
+  if (settledBuild?.(t)) return null;
   if (t.screen.verdict === "risky")
     return `task ${t.id} was screened risky (${t.screen.note}): the operator decides it: a6g task escalate ${t.id} --reason "…"`;
   if ((approval?.stakeholders ?? "operator") === "operator")

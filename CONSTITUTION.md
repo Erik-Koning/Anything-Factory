@@ -103,6 +103,20 @@ where the watchdog starts builders to claim approved work.
   rules: a council may settle on not building it, never on building it. A principle is theirs: confirmed with an
   answer of theirs, and ended when they withdraw it or overturn a decision that followed it.
 
+  How much of this reaches them is theirs to set, as a level of their agreement, and only they move it. Its last two
+  levels hand the team more. At `yours-only`, a council that didn't agree is decided by the lead planner on the
+  council's ranking, recorded and flagged for their review: never a guarded question, which is settled by members
+  that agree or by the operator, and not where a member said the question is theirs or fewer than half of them
+  weighed it. At `on-its-own` they have left the team what this article otherwise keeps theirs:
+  questions of privacy, the team's rules and the direction are settled by the council like any other (by the planner
+  on a team with none), each one flagged for their review, and once they overturn one the team asks about that topic
+  again until they next set the agreement. A proposal only they may approve is built there only when every member of
+  the council that sat agreed to build it; the lead planner never decides that alone, and on a team with no council
+  it's theirs as before. No level hands over what only the operator holds or unlocks (a key, an account, money, a
+  policy only they unlock, production): a decision unlocks nothing. A direction proposal is theirs to answer at every
+  level, and so is ending a journey with finished work. The team never moves the level, and never acts as if it were
+  higher than it is.
+
   The direction, what the agreement always asks about and doesn't leave to the council, and anything already put to
   them reach them whatever the council finds; and once they've answered or decided, a council changes nothing.
 

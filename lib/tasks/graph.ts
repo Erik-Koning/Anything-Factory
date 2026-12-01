@@ -185,7 +185,12 @@ export const dayWords = (iso: string): string => {
 // and not yet written onto the record counts, for a caller that has the operator's controls).
 export type Reviewed = (decision: Decided) => "agreed" | "overturned" | null;
 const written: Reviewed = (d) => d.review?.verdict ?? null;
-export const decidedBy = (d: Decided): string => (d.council ? `council of ${d.council.opinions.length}` : "the planner");
+export const decidedBy = (d: Decided): string =>
+  d.council
+    ? d.council.outcome?.led
+      ? `the planner, on a council of ${d.council.opinions.length}`
+      : `council of ${d.council.opinions.length}`
+    : "the planner";
 export function decisionWords(d: Decided, reviewed: Reviewed = written): string {
   return [decidedBy(d), d.topic, reviewed(d) ?? (d.route === "tell" ? "to review" : null)].filter(Boolean).join(" · ");
 }

@@ -74,7 +74,11 @@ Then record one verdict:
   rules say a change of scope goes to the team's council first, don't escalate one: send it back with `a6g task
 research <id> --note "scope: <the decision, and the outcomes you see>"`, and the planner puts it to the council (the
   escalation is refused, and says so). A proposal whose change of scope a decision has settled (`a6g task show <id>`
-  names the decision, or the council that settled it) isn't sent up for scope again: judge the rest of it. Add
+  names the decision, or the council that settled it) isn't sent up for scope again: judge the rest of it. And where
+  the operator's agreement is at its last level (`on-its-own`), work the approval rules keep from you still goes up
+  the same way, the council decides it in their place, and when every seat agreed on building it the proposal comes
+  back to you: `a6g task approve` takes it then, while that decision stands and the task is as the council read it,
+  and you judge everything else about it as you would any proposal. Add
   `--topic scope|product|design|technical|cost|security|privacy|rules` to say what it's about: the operator's inbox
   shows which approval rule sent it up, and their answers are counted by topic. Give the options whenever there are
   two outcomes to choose between: on a team with a council, the planner puts what you send up to it, and it weighs

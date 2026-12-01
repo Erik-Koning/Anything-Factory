@@ -10,10 +10,10 @@ import { machineName } from "../machine.ts";
 import { boardDir, readRegistry } from "../paths.ts";
 import { leakRefusal, leaksInWorktree } from "../secrets.ts";
 import { asOperator, teamSession } from "../session.ts";
-import { route, settingOf, TOPICS } from "../tasks/agreement.ts";
+import { isReserved, releases, route, settingOf, TOPICS } from "../tasks/agreement.ts";
 import { agreementOf, describeHold, holdOf } from "../tasks/controls.ts";
 import { cameOf, COUNCIL_LIMITS, phaseOf } from "../tasks/council.ts";
-import { judgedFrom } from "../tasks/decisions.ts";
+import { judgedFrom, overturnedOn } from "../tasks/decisions.ts";
 import { betterDiagram } from "../tasks/graph.ts";
 import {
   ASK_LIMITS,
@@ -694,8 +694,26 @@ async function judgedAsk(
   const call = judgedFrom(given);
   if ("problem" in call)
     throw new Refused(`${call.problem} (with --topic, --stakes and --confidence, the working agreement says whether it's asked: a6g decision route)`);
-  const { agreement, control } = agreementOf(await store.controls.all());
-  const routed = route(agreement, call, team.operator);
+  const controls = await store.controls.all();
+  const { agreement, control } = agreementOf(controls);
+  const routed = route(
+    agreement,
+    call,
+    { ...team.operator, council: Boolean(team.roles["councillor"]) },
+    isReserved(call.topic) && releases(agreement.level) ? overturnedOn(await store.decisions.all(), controls, call.topic) : null
+  );
+  // What only the operator can act on is put to them at every level, the last one too, where the agreement leaves
+  // its topic to the team: a direction proposal is theirs to answer, and a journey with finished work is theirs to
+  // end (model.ts says to raise that one as a matter of the rules).
+  if (routed.route !== "ask" && ((task.kind === "direction" && call.topic === "direction") || (task.kind === "journey" && call.topic === "rules")))
+    return {
+      ...call,
+      rule:
+        task.kind === "direction"
+          ? "a direction proposal is the operator's to answer at every level (Article 3)"
+          : "ending a journey is the operator's call at every level",
+      agreement: control?.id ?? null,
+    };
   if (routed.route !== "ask")
     throw new Refused(
       `under the working agreement this one is yours to decide (${routed.rule}): decide it, and record it: a6g decision record "<the question>" --decided "…" --because "…" --topic ${call.topic} --stakes ${call.stakes} --confidence ${call.confidence} --task ${task.id}. (What only the operator knows or holds, a fact about their business, an account, a key, isn't a judgment to route: raise that as a block, a6g task status ${task.id} blocked --headline "…" --recommend "…" --reason "…".)`

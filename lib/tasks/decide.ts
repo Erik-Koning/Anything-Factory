@@ -5,7 +5,9 @@
 // On a team with a council the approver's escalation doesn't reach the operator by itself: it's held on the task
 // (Task.sentUp) for the planner, whose council weighs it, and the council's close, the last step, settles it or raises
 // it. So what's asked of the operator is decided once, with everything the team has said in front of it.
-import { isTopic, type Topic } from "./agreement.ts";
+import { isTopic, releases, type Topic } from "./agreement.ts";
+import { agreementOf } from "./controls.ts";
+import { reviewOf } from "./decisions.ts";
 import {
   type ApprovalRules,
   type Actor,
@@ -18,6 +20,7 @@ import {
   nowIso,
   OPERATOR,
   Refused,
+  settledToBuild,
   SIZES,
   type Status,
   type Task,
@@ -92,7 +95,17 @@ export async function decide(
   const held = decision === "escalate" && council && who !== OPERATOR;
   const to = held ? "researching" : TO[decision];
   const via: Via = decision;
-  const ctx = { all, approval };
+  // A council's settlement on building work only the operator approves lets the approver approve it only while it
+  // still stands: the agreement is still at the level that left such work to the team, and the operator hasn't
+  // overturned the decision it was recorded as.
+  let settledBuild: ((t: Task) => boolean) | undefined;
+  if (decision === "approve" && who !== OPERATOR && settledToBuild(task)) {
+    const controls = await store.controls.all();
+    const made = (await store.decisions.all()).find((d) => d.id === task.council?.outcome?.decision);
+    const stands = releases(agreementOf(controls).agreement.level) && made !== undefined && reviewOf(made, controls)?.verdict !== "overturned";
+    settledBuild = (t) => stands && t.id === task.id && settledToBuild(t);
+  }
+  const ctx = { all, approval, ...(settledBuild ? { settledBuild } : {}) };
   const refusal = moveRefusal(task, to, via, who, ctx);
   if (refusal) throw new Refused(refusal);
   if (decision !== "approve" && !text.trim()) throw new Refused("say why");

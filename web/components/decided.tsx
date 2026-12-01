@@ -68,6 +68,8 @@ export function DecidedItem({
   const overturned = d.review?.verdict === "overturned";
   // Settled by a council: its ranking of what was weighed, and its dialog on this page.
   const council = r.council ?? null;
+  // Where its seats didn't agree and the operator's agreement left it to the lead planner, on their ranking.
+  const byLead = Boolean(council?.outcome?.led);
   const ranked = council ? tally(council) : null;
   const dialog = `council-${team}-${r.id}`;
   // What its seats couldn't check: the planner finds it out, or asks; said here so the review has it.
@@ -118,12 +120,12 @@ export function DecidedItem({
       </div>
       <div className="about">
         <p className="small muted">
-          {council ? "Settled by the council" : `Decided by the ${r.by}`} on <LocalDay at={r.at} /> (<Ago at={r.at} />) · {r.stakes} stakes, {r.confidence}{" "}
-          confidence
+          {council ? (byLead ? "Decided by the lead planner, on its council's ranking," : "Settled by the council") : `Decided by the ${r.by}`} on{" "}
+          <LocalDay at={r.at} /> (<Ago at={r.at} />) · {r.stakes} stakes, {r.confidence} confidence
         </p>
         <dl className="raised ruling">
           <div className="chose">
-            <dt>{council ? "The council settled on" : "The team decided"}</dt>
+            <dt>{council ? (byLead ? "The seats didn't agree, and the lead planner decided on" : "The council settled on") : "The team decided"}</dt>
             <dd>{r.decision}</dd>
           </div>
           <div className="because">

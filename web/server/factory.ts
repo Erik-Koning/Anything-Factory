@@ -7,7 +7,7 @@
 // Never files.ts, ops.ts, machines.ts, migrate.ts or mongoUri.ts, and never openStore (the Keychain, the run folder and
 // child processes are the CLI's).
 import { addTask, type TaskInput } from "../../lib/tasks/add.ts";
-import { agreementChanges, agreementFrom, directionSetting, sameAgreement } from "../../lib/tasks/agreement.ts";
+import { type Agreement, agreementChanges, agreementFrom, directionSetting, type Level, LEVEL_NAMES, sameAgreement } from "../../lib/tasks/agreement.ts";
 import { answer } from "../../lib/tasks/answer.ts";
 import {
   actionControl,
@@ -338,13 +338,18 @@ export const reviewFromWeb = (team: string, ask: { id: string; verdict: string; 
 // minute. Resolves to the control and what changed, in words; one that changes nothing is refused.
 export async function agreementFromWeb(
   team: string,
-  ask: { level: unknown; topics: unknown; notes: unknown; contact?: unknown; direction?: unknown; from: string }
+  ask: { level?: unknown; topics: unknown; notes: unknown; contact?: unknown; direction?: unknown; from: string }
 ): Promise<{ control: Control; changes: string[] }> {
   const store = storeFor(team);
   const controls = await store.controls.all();
   const { agreement: current } = agreementOf(controls);
-  // A form that doesn't say how often the team proposes where the product goes keeps what's in force.
-  const made = agreementFrom({ ...ask, direction: ask.direction === undefined ? current.direction : ask.direction });
+  // A form that doesn't say how often the team proposes where the product goes keeps what's in force; and so does
+  // one that doesn't say the level, which the page's slider sets on its own (levelFromWeb).
+  const made = agreementFrom({
+    ...ask,
+    level: ask.level === undefined ? current.level : ask.level,
+    direction: ask.direction === undefined ? current.direction : ask.direction,
+  });
   if ("problem" in made) throw new Refused(made.problem);
   // A topic its council only advises on since the operator overturned one of its decisions there, left to the council
   // again: recorded though nothing in the agreement differs, since the agreement set anew is where it starts afresh.
@@ -356,6 +361,16 @@ export async function agreementFromWeb(
     control: await store.controls.create(agreementControl(team, `web:${ask.from}`, made)),
     changes: [...agreementChanges(current, made), ...again.map((topic) => `the council settles ${topic} again`)],
   };
+}
+
+// The agreement's level alone, from the web's slider, by an admin's stakeholder id: the rest of the agreement stays as
+// it's in force. Resolves to the control and what changed, in words; the level it's already at is refused.
+export async function levelFromWeb(team: string, ask: { level: Level; from: string }): Promise<{ control: Control; changes: string[] }> {
+  const store = storeFor(team);
+  const { agreement: current } = agreementOf(await store.controls.all());
+  if (current.level === ask.level) throw new Refused(`Nothing changed: the team is at "${LEVEL_NAMES[ask.level]}" already.`);
+  const made: Agreement = { ...current, level: ask.level };
+  return { control: await store.controls.create(agreementControl(team, `web:${ask.from}`, made)), changes: agreementChanges(current, made) };
 }
 
 // The team's subscriptions from the web, by an admin's stakeholder id: every role's list, or one role's own, in order

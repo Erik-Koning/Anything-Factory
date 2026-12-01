@@ -70,13 +70,15 @@ describe("what the working agreement does with a question", () => {
           }
   });
 
-  test("privacy and the team's rules are always asked, whatever the level or the topics say", () => {
+  test("privacy and the team's rules are always asked, whatever the topics say, at every level but the last", () => {
     for (const topic of RESERVED)
-      for (const level of LEVELS) {
+      for (const level of LEVELS.filter((l) => l !== "on-its-own")) {
         const routed = route({ level, topics: {}, notes: "" }, { topic, stakes: "low", confidence: "high" });
         assert.equal(routed.route, "ask");
         assert.match(routed.rule, /always the operator's \(Article 3\)/);
       }
+    // The last level is the operator's own word that the team decides these too (test/asking-level.test.ts).
+    assert.equal(route({ level: "on-its-own", topics: {}, notes: "" }, { topic: "privacy", stakes: "low", confidence: "high" }).route, "tell");
     // A stored agreement that names one (written by hand) doesn't loosen it.
     assert.equal(
       route({ level: "hands-off", topics: { privacy: "decide" }, notes: "" }, { topic: "privacy", stakes: "low", confidence: "high" }).route,
