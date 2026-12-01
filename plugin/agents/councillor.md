@@ -108,7 +108,9 @@ follows>"`.
        operator has decided, it collects, shows, moves or keeps no more about anyone; gives nobody access; loosens
        no check; promises nothing to anyone outside the team; spends no money; and does nothing that can't be
        undone. Check it against the code and the recorded decisions, as you check anything: "nothing is built, so
-       nothing changes" and "the same people read it as today" are findings; "it seems safe" isn't one.
+       nothing changes" and "the same people read it as today" are findings; "it seems safe" isn't one. It's a
+       finding you'd stand behind when the operator reads it beside your scores, in words: a bare "yes" or "n/a"
+       is refused.
      - `--follows <id>`: it is plainly what a principle the operator confirmed says. Your brief lists those in
        force; one that only sounds related isn't followed.
 

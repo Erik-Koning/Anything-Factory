@@ -77,10 +77,13 @@ export async function answer(
     approval,
     held,
     principle,
+    principleSeen,
   }: {
     who: Actor;
     text: string;
     principle?: string | true | undefined;
+    // The team's principle as the operator read it (the web app's page): one the team changed since isn't confirmed unread.
+    principleSeen?: string | undefined;
     recommended?: boolean;
     seen?: string | undefined;
     read?: Task | undefined;
@@ -120,6 +123,8 @@ export async function answer(
         said = `Go with your recommendation: ${recommendation}`;
       }
       const at = nowIso();
+      if (principle === true && principleSeen !== undefined && principleSeen.trim() !== (t.ask?.principle ?? "").trim())
+        throw new Refused(`the team changed the principle on #${t.id} since you read it: read it again, then answer`);
       const confirmed = confirmedPrinciple(principle, t.ask?.principle, recommended);
       const note: Note = {
         at,

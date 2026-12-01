@@ -203,6 +203,22 @@ describe("a guarded question", () => {
     const sentUp = guarded({ topic: "product", guarded: "work screened risky is the operator's to approve", theirBuild: "a" });
     const built = close(voted(sentUp, [{ keeps: KEEPS }, { keeps: KEEPS }, { keeps: KEEPS }]));
     assert.deepEqual([built.outcome?.result, built.outcome?.held], ["asked", "(a) builds work only the operator approves"]);
+    // An option a seat added carries no word of the approver's on whether it builds the work: it's the operator's.
+    let added = propose(arrive(sentUp, "user", min(1)), "user", { option: "Only for customers who ask", why: "a smaller version of the same" }, min(1));
+    for (const seat of ["operator", "skeptic"]) added = propose(arrive(added, seat, min(1)), seat, null, min(1), noneWhy(seat));
+    for (const s of sentUp.seats) added = giveOpinion(added, s.seat, { ...scores("2,3,9"), keeps: KEEPS }, min(2));
+    const variant = close(added);
+    assert.deepEqual(
+      [variant.outcome?.verdict, variant.outcome?.result, variant.outcome?.held],
+      [
+        "clear",
+        "asked",
+        "(c) was added by the user seat, and on work only the operator approves the council settles only a choice the approver put that doesn't build it",
+      ]
+    );
+    // What a choice keeps is a finding in words: a tick, a shrug or a "not applicable" isn't one.
+    for (const said of ["n/a", "no", "unsure", "nothing changes"])
+      assert.throws(() => voted(guarded(), [{ keeps: said }]), /--keeps says what stays as it is, in a line you checked/, said);
     // Not building it is the team's to settle, where every seat finds that choice moves nothing.
     let against = sentUp.seats.reduce((sat, s) => propose(arrive(sat, s.seat, min(1)), s.seat, null, min(1), noneWhy(s.seat)), sentUp);
     for (const s of sentUp.seats) against = giveOpinion(against, s.seat, { ...scores("2,9"), keeps: "nothing is built, so nothing changes" }, min(2));
@@ -1327,7 +1343,9 @@ describe("a6g council", () => {
         "--options",
         "Yes, points per order | Not until checkout is done",
         "--builds",
-        "none",
+        "a",
+        "--drops",
+        "b",
         "--recommend",
         "(b) checkout comes first",
         "--reason",
@@ -1345,7 +1363,7 @@ describe("a6g council", () => {
     assert.match(held.sentUp?.rule ?? "", /^the approval rules: size L is over this team's M /);
     assert.match(
       (await a6g(["task", "show", "2"], as("planner"))).out,
-      /sent up by the approver, for the council first \(it isn't with the operator\): Reward customers who come back\?\n {2}\(a\) Yes, points per order\n {2}\(b\) Not until checkout is done\n {2}why: Size L is over what I approve\.\n {2}the approver recommends: \(b\) checkout comes first\n {2}sent up because: the approval rules: size L/
+      /sent up by the approver, for the council first \(it isn't with the operator\): Reward customers who come back\?\n {2}\(a\) Yes, points per order.*\n {2}\(b\) Not until checkout is done.*\n {2}why: Size L is over what I approve\.\n {2}the approver recommends: \(b\) checkout comes first\n {2}sent up because: the approval rules: size L/
     );
     assert.match(
       summary([held], { approval: "thresholds", now: Date.parse(held.sentUp?.at ?? "") + 42 * 60_000 }),
@@ -1369,6 +1387,13 @@ describe("a6g council", () => {
       [true, "product", held.sentUp?.at, "Reward customers who come back?", ["Yes, points per order", "Not until checkout is done"]]
     );
     assert.equal(sat?.reason, "Size L is over what I approve.\nThe approver recommends: (b) checkout comes first");
+    // Which choice builds it is the approver's word, and what each option does to the task goes with the council.
+    assert.deepEqual([sat?.theirBuild, sat?.builds, sat?.drops], ["a", "a", "b"]);
+    // The task doesn't move until the council has closed.
+    assert.match(
+      (await a6g(["task", "status", "2", "proposed", "--reason", "taking it back"], as("planner"))).out,
+      /the approver sent #2 up, and it's weighed before it moves: a6g council open 2/
+    );
     // While it sits the approver can't send it up again, and the operator's inbox has nothing of it.
     assert.match((await a6g(ESCALATE("2"), as("approver"))).out, /council c1 is weighing #2 now, and its close settles it or raises it to the operator/);
     assert.equal(unweighed([await task("2")]).length, 0);
@@ -1387,10 +1412,12 @@ describe("a6g council", () => {
     assert.match(settled.out, /^Settled by the council: \(b\) Not until checkout is done\./);
     assert.match(
       settled.out,
-      /The approver sent #2 up\. Act on it as decided: reshape it and bring it back for the approver \(a6g task status 2 proposed\)/
+      /The approver sent #2 up, and \(b\) means it isn't built: reject it, naming the decision \(a6g task status 2 rejected --reason "d1: …"\)\./
     );
     const after = await task("2");
     assert.deepEqual([after.status, after.sentUp ?? null, after.ask ?? null, after.council?.outcome?.result], ["researching", null, null, "settled"]);
+    // Settled, the task is the planner's to move again, as decided.
+    assert.equal((await a6g(["task", "status", "2", "rejected", "--reason", "d1: checkout comes first"], as("planner"))).code, 0);
     const [made] = await store().decisions.all();
     assert.deepEqual([made?.id, made?.route, made?.tasks], ["d1", "tell", ["2"]]);
     assert.match(
@@ -1767,6 +1794,17 @@ describe("a change of scope the approver would send up", () => {
     assert.equal((await a6g(ESCALATE("1"), as("approver"))).code, 0);
     assert.deepEqual([(await task()).status, (await task()).ask ?? null], ["researching", null], "held for the council, not with the operator");
     assert.match((await task()).sentUp?.rule ?? "", /^the approval rules: size L is over this team's M /);
+    // Which choice builds it is the approver's word. It marked none, so the council can't tell, and only advises.
+    assert.match(
+      (await a6g(["council", "open", "1", "--stakes", "medium", "--confidence", "low"], as("planner"))).out,
+      /It advises \(the approval rules: size L is over this team's M \(team\.json approval\), and the approver named no option as the proposal as written, so the council can't tell which choice builds it: the council advises, and they decide\)/
+    );
+    await seatsVote(as, "1", ["operator", "business", "skeptic"], "2", "9");
+    assert.match(
+      (await a6g(["council", "close", "1", "--recommend", "checkout comes first"], as("planner"))).out,
+      /^Raised to the operator: .*\nThe council agreed, and it's theirs all the same: every seat/
+    );
+    assert.deepEqual([(await task()).status, (await task()).ask?.by, (await task()).ask?.builds], ["question", "approver", undefined]);
     // Another topic, on the approver's own call: privacy is guarded, so the council may settle what moves nothing.
     await small(as, "2", "Gift cards");
     const privacy = [...ESCALATE("2").slice(0, -1), "privacy"];
@@ -1790,15 +1828,33 @@ describe("a change of scope the approver would send up", () => {
       /^Raised to the operator: .*\nThe council agreed, and it's theirs all the same \(the operator seat didn't find that \(b\) keeps what the operator guards as it is, or follows a principle of theirs\)/
     );
     assert.deepEqual([(await task("2")).status, (await task("2")).ask?.by, (await task("2")).sentUp ?? null], ["question", "approver", null]);
-    // A topic the agreement leaves to the planner needs no council: it decides, records it and brings the task back.
+    // A topic the agreement would leave to the planner, had the question been its own: what the approver sent up is
+    // weighed all the same, under the approver's topic, and the planner can't take it back before it is.
     await small(as, "3", "A gift message");
-    assert.equal((await a6g([...ESCALATE("3").slice(0, -1), "product"], as("approver"))).code, 0);
     assert.match(
-      (await a6g(["council", "open", "3", "--stakes", "medium", "--confidence", "low"], as("planner"))).out,
-      /under the working agreement this one is yours to decide \(.*\), so it needs no council: decide it, and record it: .* --task 3\. Then bring #3 back for the approver as you decided it \(a6g task status 3 proposed\), or reject it/
+      (await a6g(ESCALATE("3").slice(0, -2), as("approver"))).out,
+      /say what it's about: --topic product\|scope\|design\|technical\|cost\|security\|privacy\|rules\. On this team what you send up goes to the council first/
     );
-    assert.equal((await a6g(["task", "status", "3", "proposed", "--reason", "decided: a line on the receipt is enough"], as("planner"))).code, 0);
-    assert.equal((await task("3")).sentUp ?? null, null, "what was sent up goes when the task moves on");
+    assert.equal((await a6g([...ESCALATE("3").slice(0, -1), "product"], as("approver"))).code, 0);
+    for (const to of ["proposed", "rejected"])
+      assert.match(
+        (await a6g(["task", "status", "3", to, "--reason", "a line on the receipt is enough"], as("planner"))).out,
+        /the approver sent #3 up, and it's weighed before it moves/
+      );
+    assert.match(
+      (await a6g(["council", "open", "3", "--topic", "design", "--stakes", "medium", "--confidence", "low"], as("planner"))).out,
+      /the approver sent #3 up as a product question, and the council sits on it as that: leave --topic out/
+    );
+    const weighed3 = await a6g(["council", "open", "3", "--stakes", "medium", "--confidence", "low"], as("planner"));
+    assert.equal(weighed3.code, 0, weighed3.out);
+    assert.match(weighed3.out, /If every seat ranks the same option first, none unsure, it's settled and recorded for the operator to review/);
+    assert.deepEqual([(await task("3")).council?.guarded, (await task("3")).council?.rule], [undefined, OWN]);
+    await seatsVote(as, "3", ["user", "operator", "skeptic"], "2", "9");
+    const settled3 = await a6g(["council", "close", "3", "--recommend", "checkout comes first", "--undo", "bring it back"], as("planner"));
+    assert.match(settled3.out, /^Settled by the council: \(b\) Not until checkout is done\./);
+    assert.match(settled3.out, /The approver sent #3 up\. Act on it as decided: reshape it and bring it back for the approver/);
+    assert.equal((await task("3")).sentUp ?? null, null);
+    assert.equal((await a6g(["task", "status", "3", "proposed", "--reason", "d1: after checkout, as a smaller step"], as("planner"))).code, 0);
     // The operator keeps changes of scope theirs: sent up on the approver's call, and the council only advises.
     await store().controls.create(agreementControl("fixture", OPERATOR, SCOPE_THEIRS));
     await small(as, "4", "A referral code");
@@ -1872,6 +1928,70 @@ describe("a council never acts over the operator", () => {
     assert.equal(unweighed([await task()]).length, 0);
   });
 
+  test("what a question's options do to the task goes with it only while the council weighs those options", async () => {
+    const { as, task } = setup();
+    const marked = (id: string): string[] => {
+      const up = ESCALATE(id);
+      return [...up.slice(0, up.indexOf("--builds")), "--builds", "a", "--drops", "b", ...up.slice(up.indexOf("--recommend"))];
+    };
+    // The operator raised it, saying which option builds it. The planner puts the same choice in another order: a
+    // letter would now name the other option, so the marks don't go with the council's question.
+    await propose2(as, "1", "A loyalty scheme");
+    assert.equal((await a6g(marked("1"), as(null))).code, 0);
+    assert.deepEqual([(await task()).ask?.builds, (await task()).ask?.drops], ["a", "b"]);
+    const other = ["council", "open", "1", "--topic", "product", "--stakes", "medium", "--confidence", "low"];
+    assert.equal((await a6g([...other, "--options", "Not until checkout is done | Yes, points per order"], as("planner"))).code, 0);
+    assert.deepEqual([(await task()).council?.builds, (await task()).council?.drops], [undefined, undefined]);
+    await seatsVote(as, "1", ["user", "operator", "skeptic"]);
+    assert.equal((await a6g(["council", "close", "1", "--recommend", "checkout comes first"], as("planner"))).code, 0);
+    const reordered = (await task()).ask;
+    assert.deepEqual([reordered?.options?.[0], reordered?.builds, reordered?.drops], ["Not until checkout is done", undefined, undefined]);
+    // Their answer takes (a), which is "not yet" now: it approves nothing by itself.
+    assert.match((await a6g(["task", "answer", "1", "--recommended"], as(null))).out, /The planner hears within a minute and moves it on\./);
+    assert.equal((await task()).status, "question");
+    // Weighed as it was asked, an option keeps its letter, and their yes still approves the work there and then.
+    await propose2(as, "2", "Gift cards");
+    assert.equal((await a6g(marked("2"), as(null))).code, 0);
+    assert.equal((await a6g(["council", "open", "2", "--topic", "product", "--stakes", "medium", "--confidence", "low"], as("planner"))).code, 0);
+    assert.deepEqual([(await task("2")).council?.builds, (await task("2")).council?.drops], ["a", "b"]);
+    await seatsVote(as, "2", ["user", "operator", "skeptic"]);
+    assert.equal((await a6g(["council", "close", "2", "--recommend", "repeat buyers are the brief's first aim"], as("planner"))).code, 0);
+    assert.deepEqual([(await task("2")).ask?.builds, (await task("2")).ask?.drops], ["a", "b"]);
+    assert.match(
+      (await a6g(["task", "answer", "2", "--recommended"], as(null))).out,
+      /Approved, as your answer takes the option that builds it as written/
+    );
+  });
+
+  test("what the approver sends up as an open question gets its options from the planner, and still goes to the council first", async () => {
+    const { as, task } = setup();
+    await a6g(["task", "add", "A loyalty scheme", "--kind", "feature"], as("planner"));
+    const score = [...SCORE.slice(0, -1), "S", "--why", "repeat buyers", "--asked", "the operator", "--simplify", "a code", "--simplest", "points"];
+    await a6g(["task", "score", "1", ...score, "--headline", "Reward customers who come back?"], as("planner"));
+    const open = [
+      "task",
+      "escalate",
+      "1",
+      "--headline",
+      "What should a returning customer get?",
+      "--recommend",
+      "points per order",
+      "--reason",
+      "It's a choice of theirs.",
+      "--topic",
+      "product",
+    ];
+    assert.equal((await a6g(open, as("approver"))).code, 0);
+    assert.deepEqual([(await task()).status, (await task()).sentUp?.options ?? null], ["researching", null]);
+    const bare = ["council", "open", "1", "--stakes", "high", "--confidence", "low"];
+    assert.match((await a6g(bare, as("planner"))).out, /a council weighs options: give the 2 to 5 you see/);
+    const weighed = await a6g([...bare, "--options", "Points per order | A discount on the next order"], as("planner"));
+    assert.equal(weighed.code, 0, weighed.out);
+    const sat = (await task()).council;
+    assert.deepEqual([sat?.sent, sat?.builds ?? null, sat?.options.length], [(await task()).sentUp?.at, null, 2]);
+    assert.equal(sat?.headline, "What should a returning customer get?");
+  });
+
   test("the operator answers, approves or rejects while it sits: the council stands down, and nothing is decided or asked again", async () => {
     const { as, store, task } = setup();
     // An answer the planner has already acted on: the task has left their inbox by the time the seats agree.
@@ -1894,6 +2014,8 @@ describe("a council never acts over the operator", () => {
     await a6g(ESCALATE("2"), as("approver"));
     await a6g(["council", "open", "2", "--stakes", "medium", "--confidence", "low"], as("planner"));
     assert.equal((await a6g(["task", "approve", "2", "--note", "go ahead"], as(null))).code, 0);
+    // What they note on it afterwards doesn't hide that they decided it.
+    assert.equal((await a6g(["task", "note", "2", "Start with the smallest version."], as(null))).code, 0);
     const approved = await a6g(["council", "close", "2", "--recommend", "x"], as("planner"));
     assert.match(
       approved.out,

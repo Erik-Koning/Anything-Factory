@@ -514,8 +514,11 @@ first>"`. The reason is the strongest one the seats gave for that option, in the
    Settled another way (count first, a smaller version), reshape it, block it on what it now waits for, or bring it
    back for the approver (`a6g task status <id> proposed --reason "decision <id>: …"`), which judges the rest.
    Building work only the operator approves is never settled here: that choice reaches them, and their yes approves
-   it. Where the approver sent it up on its own call and the agreement leaves that topic to you, the command says
-   so: decide it, record it (`--task <id>`), and bring the task back or reject it.
+   it. What the approver sent up is always weighed, whatever the agreement would make of the question if it were
+   your own: the approver is the check on your proposals, so you don't take back, reshape, re-grade or drop alone
+   what it thought the operator's. The commands hold you to it: a sent-up task doesn't move until its council has
+   closed, and it's weighed under the topic the approver gave. Where the approver sent fewer than two options (an
+   open question), bring the options yourself (`--options`), as you would for your own question.
    **A question already with the operator** that no council weighed (one they raised themselves, or from before the
    team had a council) is listed in your context too: open a council on it the same way. Its headline, options and
    reason are taken from the question; give `--options` when it has fewer than two. There it only advises: a council

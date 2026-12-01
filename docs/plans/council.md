@@ -342,11 +342,20 @@ as changed in the last question, or the option that builds work only the operato
 question is theirs, with the reason on it ("the risk seat didn't find that (b) keeps what the operator guards").
 Under a hands-on agreement, after an overturn on the topic, and on the direction, the council only advises, as before.
 
+On work only the operator approves, "which choice builds it" is the approver's word (`--builds <letter>`), and the
+council can only go by it. So it settles only a choice the approver put that isn't that one: an option a seat added
+may be the same work in another shape, and reaches the operator; and where the approver marked none (`--builds
+none`), the council only advises.
+
 **The approver's send-up waits for the council.** On a team with a council `a6g task escalate` no longer makes a
 question. The task waits as `researching` with what was sent up on it (`Task.sentUp`: the headline, the options and
 what each does to the task, the recommendation, the rule), the planner's context lists it, and `a6g council open`
-takes all of it as sent. The close settles it or raises it, carrying `--builds` and `--drops` through, so the
-operator's yes still approves the work there and then. Nothing reaches the operator before that close: it's the one
+takes all of it as sent: the approver's options (the planner brings its own only where the approver gave fewer than
+two) and the approver's topic, which the command asks for, since what's guarded is told from it. The planner can't
+move a sent-up task before its council has closed, and can't decide it alone whatever the agreement would make of the
+question as its own: the approver is the check on the planner's proposals. The close settles it or raises it,
+carrying `--builds` and `--drops` through wherever the council weighed the asker's own options (with other options a
+letter would name another one, so they're dropped), so the operator's yes still approves the work there and then. Nothing reaches the operator before that close: it's the one
 place where what's asked of them is decided, with the approver's case, the business lead's read and every seat's
 reasoning in front of it. (An advising council used to drop `--builds` and `--drops` from the question it rewrote;
 that's fixed with it.)

@@ -288,8 +288,9 @@ export async function answerAction(_previous: AnswerFormState, form: FormData): 
     // words; the recommendation, or the option it names, with nothing added) is answered as that: the factory writes
     // its words and marks the answer so. Anything else is the operator's own answer, in the form's words.
     const recommended = waiting.recommendationFrom === "asked" && asRecommended(pick, extra, waiting);
-    // The tick beside the recommendation: the principle the question carries, confirmed with this answer.
-    const principle = recommended && Boolean(waiting.principle) && text(form, "principle") === "1";
+    // The tick beside the recommendation: the principle the question carries, as this page showed it (the form's
+    // token covers it), confirmed with this answer.
+    const principle = recommended && text(form, "principle") === "1" ? waiting.principle : null;
     const answered = await answerAsOperator(team, id, recommended ? "" : said.text, recommended, waiting.recommendation ?? undefined, task, principle);
     confirmed = answered.notes.at(-1)?.principle ? `p${id}` : null;
     logged(viewer, {
