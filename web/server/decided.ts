@@ -10,8 +10,13 @@ import {
   DEFAULT_AGREEMENT,
   isLevel,
   isReserved,
+  type Level,
+  LEVEL_NAMES,
+  LEVELS,
+  LEVELS_BEFORE,
   normalised,
   settingOf,
+  stepOf,
   type Topic,
   TOPIC_MEANS,
   type TopicSetting,
@@ -78,6 +83,16 @@ export const underAgreement = (agreement: string | null | undefined): string => 
 // A team whose settings say who it works for was published by a factory version that reads the agreement and keeps the
 // log (a6g register publishes `operator` with them); one without neither reads nor writes either yet.
 export const readsAgreement = (team: Pick<TeamSettings, "operator">): boolean => team.operator !== undefined;
+// How many of the agreement's levels the team's factory version reads, the least asked last (the slider's stops it can
+// be set to): what it published, or the three there were before it published any. A version that doesn't know a
+// level reads it as its default, which asks more: so a level past these is refused, not stored.
+export const levelsRead = (team: Pick<TeamSettings, "levels">): number =>
+  Math.max(LEVELS_BEFORE, Math.min(LEVELS.length, Math.trunc(Number.isFinite(team.levels) ? (team.levels as number) : LEVELS_BEFORE)));
+// Why `level` can't be set for this team from here, or null when it can.
+export const levelRefusal = (team: Pick<TeamSettings, "name" | "factory" | "levels">, level: Level): string | null =>
+  stepOf(level) > levelsRead(team)
+    ? `This team's factory version (${team.factory}) doesn't read "${LEVEL_NAMES[level]}" yet, and would take it for its default level, which asks you more: upgrade the team first (a6g upgrade ${team.name}), then set it here.`
+    : null;
 
 // A topic as the agreement has it: follows the level, always asked, left to the council (which settles it when it
 // agrees) or never asked; and where that isn't the agreement's to set, why (always the operator's, or never asked of
@@ -130,7 +145,7 @@ export const topicName = (topic: Topic): string => `${topic.charAt(0).toUpperCas
 // What a hint suggests (lib/tasks/decisions.ts calibrationHints), in the words of the form that would make the change:
 // a topic always asked, never asked or given back to the level, or the level moved.
 export function hintSays(hint: Pick<Hint, "topic" | "set">): string {
-  if (hint.topic === null) return isLevel(hint.set) ? `Move the level to ${hint.set}` : "Change the level";
+  if (hint.topic === null) return isLevel(hint.set) ? `Move the slider to ${LEVEL_NAMES[hint.set]} (${hint.set})` : "Change the level";
   const name = topicName(hint.topic);
   if (hint.set === "ask") return `Set ${name} to Always ask me`;
   if (hint.set === "decide") return `Never ask about ${name}`;
