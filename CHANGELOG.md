@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.8.32: How much a team asks you is a slider, with two stops past hands-off
+
+An operator who had taken their team's recommendation on most of what it asked wanted to be asked less, and to set
+that for each team in one place. The agreement's level is now a slider of five stops on the team's Agreement page.
+Each stop asks you about one kind of question fewer than the one before it; the first three are the levels there
+were, and the two new ones hand the team more.
+
+- **The slider.** First on the Agreement page, with its own button: a dotted track with five stops, from "Ask
+  first" to "On its own", that the keyboard, a drag or a tap on a stop's name moves. Under it, what the chosen stop
+  asks you and what it leaves to the team, kind by kind, before you set it. Setting it changes the level alone, at
+  once; topics, messages and standing instructions keep their own form below. The page shows the level in force as
+  five dots, and all five levels beside each other in one table. It posts without scripts too.
+- **Only where it will be read.** A factory version from before the two new stops reads an agreement set to one of
+  them as its default level, which asks more, not less. So a team says how many levels its version reads
+  (`a6g register` publishes it), and the slider shows the last two locked, with the upgrade command, until it does.
+- **Only what's yours** (`yours-only`). Where the council didn't agree, the lead planner decides at the close on the
+  option the council's ranking puts first. It's recorded and flagged like any settlement, with every seat's
+  reasoning. Never a guarded question: privacy, the team's rules and work only you approve are still settled by
+  seats that agree, or by you. And it still reaches you where a seat said the question is yours, or fewer than half
+  the seats weighed it.
+- **On its own** (`on-its-own`). The team also decides what is otherwise always yours: questions of privacy, its
+  rules and the direction. Each still goes to the council where there is one (the planner decides on a team with
+  none), and each is flagged under Decided for you. Overturn one and the team asks you about that topic again, until
+  you next change the agreement. Article 3 says so: this level is yours to choose, and the team never acts as if it
+  were set.
+- **Work only you approve, at that stop.** Screened risky, a stakeholder's words, or over the team's size: the
+  council may settle on building it, and then the approver approves it, but only when every seat that sat agreed to
+  build it. The lead planner never decides that alone: a split, a tie or a council nobody came to still reaches you,
+  and your yes approves it there and then. The approval holds only while the decision stands (not overturned, the
+  slider not moved back) and the task is as the council read it (not screened, scored or edited since). On a team
+  with no council such work is yours as before.
+- **What no stop moves.** What only you hold or unlock (a key, an account, money, a policy only you unlock,
+  production) still comes to you: a decision unlocks nothing. A direction proposal is yours to answer at every stop,
+  and so is ending a journey with finished work. A topic you set to always ask stays asked.
+- **The Agreement page suggests the next stop along** when you keep taking the team's recommendation as it stands:
+  three answers in four, over five or more, with nothing overturned, at any level (before: only from hands-on, and
+  only when every answer had). It never suggests the last stop, and nothing moves until you move it.
+- `a6g agreement <team> --level yours-only|on-its-own` sets the same from the terminal. Teams keep the level they
+  have: nothing changes until you move the slider.
+
 ## 0.8.31: What you're asked depends on what the team's choice would do, and it's decided last
 
 Three questions reached an operator in one evening that their team had already worked out: every seat of its council
