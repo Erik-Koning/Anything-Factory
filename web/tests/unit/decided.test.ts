@@ -13,6 +13,8 @@ import {
   decided,
   decidedLog,
   hintSays,
+  levelRefusal,
+  levelsRead,
   messagesFields,
   readsAgreement,
   topicRows,
@@ -207,8 +209,9 @@ test("a hint says what it suggests in the words of the form that would make the 
   assert.equal(hintSays({ topic: "design", set: "ask" }), "Set Design to Always ask me");
   assert.equal(hintSays({ topic: "scope", set: "follow" }), "Give Scope back to the level");
   assert.equal(hintSays({ topic: "cost", set: "decide" }), "Never ask about Cost");
-  assert.equal(hintSays({ topic: null, set: "hands-on" }), "Move the level to hands-on");
-  assert.equal(hintSays({ topic: null, set: "balanced" }), "Move the level to balanced");
+  assert.equal(hintSays({ topic: null, set: "hands-on" }), "Move the slider to Ask first (hands-on)");
+  assert.equal(hintSays({ topic: null, set: "balanced" }), "Move the slider to Balanced (balanced)");
+  assert.equal(hintSays({ topic: null, set: "yours-only" }), "Move the slider to Only what's yours (yours-only)");
 });
 
 test("how often a message may reach the operator: the form's fields to the agreement's contact, and back", () => {
@@ -234,4 +237,23 @@ test("how often a message may reach the operator: the form's fields to the agree
     assert.match("problem" in result ? result.problem : "", /from 0\.25 \(a quarter of an hour\) to 168 \(a week\)/, every);
   }
   assert.deepEqual(contactOfForm("hourly", "1"), { problem: "Choose how often a message may reach you." });
+});
+
+test("the slider's last two stops are offered only to a team whose factory version reads them", () => {
+  // A version from before them publishes no count, and would read either as its default level, which asks more.
+  const older: { name: string; factory: string; levels?: number } = { name: "shop", factory: "0.8.29" };
+  assert.equal(levelsRead(older), 3);
+  assert.equal(levelsRead({ levels: 5 }), 5);
+  // Whatever was published, between the three there were and the five there are.
+  assert.deepEqual(
+    [0, 2, 4, 9, 4.7, Number.NaN].map((levels) => levelsRead({ levels })),
+    [3, 3, 4, 5, 4, 3]
+  );
+  for (const level of ["hands-on", "balanced", "hands-off"] as const) assert.equal(levelRefusal(older, level), null);
+  assert.equal(
+    levelRefusal(older, "yours-only"),
+    `This team's factory version (0.8.29) doesn't read "Only what's yours" yet, and would take it for its default level, which asks you more: upgrade the team first (a6g upgrade shop), then set it here.`
+  );
+  assert.match(levelRefusal(older, "on-its-own") ?? "", /doesn't read "On its own" yet/);
+  assert.equal(levelRefusal({ ...older, factory: "0.8.32", levels: 5 }, "on-its-own"), null);
 });

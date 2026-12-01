@@ -4136,9 +4136,366 @@ table.matrix td[data-route="decide"] {
     grid-column: 1 / -1;
   }
 }
-@media (min-width: 721px) {
-  fieldset.levels {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+/* --- How much the team asks: a slider of five stops ------------------------------------------------------------
+   A dotted channel sunk into the panel, a stop at each level, and one raised key that travels it. The stops and dots
+   the key has passed are lit in the solid: how far the team has been trusted. The channel is inset by half the key,
+   so a stop sits exactly under the key's centre at every value. */
+.level-slider {
+  gap: 10px;
+}
+.level-slider .slider {
+  --key-w: 28px;
+  --lane: 6px;
+  position: relative;
+  /* The key's row, then the labels' and the ends'. */
+  padding: 6px 0 0;
+}
+.slider-track {
+  position: absolute;
+  top: calc(6px + (var(--key-w) - var(--lane)) / 2);
+  left: calc(var(--key-w) / 2);
+  right: calc(var(--key-w) / 2);
+  height: var(--lane);
+  /* A row of small holes, one every 10px, centred on the lane. */
+  background: radial-gradient(circle at center, var(--edge) 0 1.1px, transparent 1.6px) 0 50% / 10px var(--lane) repeat-x;
+  border-radius: 3px;
+}
+.slider-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc((var(--step) - 1) / (var(--steps) - 1) * 100%);
+  background: radial-gradient(circle at center, var(--solid) 0 1.4px, transparent 1.9px) 0 50% / 10px var(--lane) repeat-x;
+  border-radius: 3px;
+  transition: width var(--release) var(--ease);
+}
+.slider-stop {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--at) / (var(--steps) - 1) * 100%);
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  background: var(--well);
+  border: 1.5px solid var(--edge);
+  border-radius: 50%;
+  box-shadow: var(--sink);
+  transition:
+    background-color var(--release) var(--ease),
+    border-color var(--release) var(--ease);
+}
+.slider-stop[data-on] {
+  background: var(--solid);
+  border-color: var(--solid);
+  box-shadow: none;
+}
+/* A stop this team's factory version can't be set to yet: there, and not to be reached. */
+.slider-stop[data-locked] {
+  background: transparent;
+  border-style: dashed;
+  box-shadow: none;
+  opacity: 0.6;
+}
+.level-slider input[type="range"] {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: var(--key-w);
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: grab;
+  touch-action: pan-y;
+}
+.level-slider input[type="range"]:active {
+  cursor: grabbing;
+}
+.level-slider input[type="range"]:focus {
+  outline: none;
+}
+.level-slider input[type="range"]::-webkit-slider-runnable-track {
+  height: var(--key-w);
+  background: transparent;
+}
+.level-slider input[type="range"]::-moz-range-track {
+  height: var(--key-w);
+  background: transparent;
+}
+/* The key: raised, lit from above, a solid pip at its centre. */
+.level-slider input[type="range"]::-webkit-slider-thumb {
+  width: var(--key-w);
+  height: var(--key-w);
+  background: radial-gradient(circle at center, var(--solid) 0 4.5px, transparent 5px), var(--key);
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  box-shadow: var(--rim), var(--raise-s);
+  appearance: none;
+  -webkit-appearance: none;
+  transition:
+    box-shadow var(--release) var(--ease),
+    transform var(--release) var(--ease);
+}
+.level-slider input[type="range"]::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--key-w);
+  height: var(--key-w);
+  background: radial-gradient(circle at center, var(--solid) 0 4.5px, transparent 5px), var(--key);
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  box-shadow: var(--rim), var(--raise-s);
+  transition:
+    box-shadow var(--release) var(--ease),
+    transform var(--release) var(--ease);
+}
+.level-slider input[type="range"]:hover::-webkit-slider-thumb {
+  border-color: var(--solid);
+}
+.level-slider input[type="range"]:hover::-moz-range-thumb {
+  border-color: var(--solid);
+}
+/* Pressed: it sits down into the lane. */
+.level-slider input[type="range"]:active::-webkit-slider-thumb {
+  box-shadow:
+    var(--rim),
+    0 1px 1px rgb(84 76 60 / 20%);
+  transform: translateY(1px);
+  transition-duration: var(--press);
+}
+.level-slider input[type="range"]:active::-moz-range-thumb {
+  box-shadow:
+    var(--rim),
+    0 1px 1px rgb(84 76 60 / 20%);
+  transform: translateY(1px);
+  transition-duration: var(--press);
+}
+.level-slider input[type="range"]:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.level-slider input[type="range"]:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+/* Each stop's name under it: the ends flush with the lane's ends, the rest centred on their stop. */
+.slider-labels {
+  position: relative;
+  height: 2.9em;
+  margin: 8px calc(var(--key-w) / 2) 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.slider-labels li {
+  position: absolute;
+  top: 0;
+  left: calc(var(--at) / (var(--steps) - 1) * 100%);
+  max-width: 22%;
+  text-align: center;
+  transform: translateX(-50%);
+}
+.slider-labels li:first-child {
+  text-align: left;
+  transform: translateX(calc(var(--key-w) / -2));
+}
+.slider-labels li:last-child {
+  left: auto;
+  right: 0;
+  text-align: right;
+  transform: translateX(calc(var(--key-w) / 2));
+}
+.slider-labels button {
+  min-height: 0;
+  padding: 2px 0;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  box-shadow: none;
+  color: var(--ink-3);
+  font: inherit;
+  text-align: inherit;
+  text-wrap: balance;
+  white-space: inherit;
+  cursor: pointer;
+}
+.slider-labels button:hover {
+  color: var(--ink);
+}
+.slider-labels li[data-now] button {
+  color: var(--ink);
+  font-weight: 600;
+}
+.slider-labels button:disabled {
+  color: var(--ink-3);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.slider-ends {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  color: var(--ink-3);
+  font-family: var(--font-code);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+/* On a phone five names don't fit across: the chosen stop's alone, where the key is. */
+@media (max-width: 620px) {
+  .slider-labels {
+    height: 1.6em;
+  }
+  .slider-labels li {
+    max-width: none;
+    white-space: nowrap;
+  }
+  .slider-labels li:not([data-now]) {
+    display: none;
+  }
+}
+/* What the chosen stop asks and leaves: a readout. */
+.level-now {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--sink);
+}
+.level-now > p {
+  max-width: none;
+  margin: 0;
+}
+.level-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.level-name b {
+  font-size: 16px;
+}
+.level-name .id {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.reach {
+  display: grid;
+  gap: 0;
+  margin: 2px 0;
+}
+.reach li {
+  display: grid;
+  grid-template-columns: 5.4em minmax(0, 1fr);
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.reach li:last-child {
+  border-bottom: 1px solid var(--line);
+}
+/* What happens, by its word first; the hue only says it again (as the tables below). */
+.reach .does {
+  font-weight: 600;
+}
+.reach li[data-reach="asks"] .does {
+  color: var(--warn);
+}
+.reach li[data-reach="decides"] .does {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.reach li[data-reach="decides"] {
+  color: var(--ink-2);
+}
+.level-now .notice {
+  margin: 0;
+}
+/* The level in force, as the slider's five stops. */
+.level-dots {
+  display: inline-flex;
+  gap: 4px;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.level-dots > span {
+  width: 8px;
+  height: 8px;
+  background: var(--well);
+  border: 1.5px solid var(--edge);
+  border-radius: 50%;
+}
+.level-dots > span[data-on] {
+  background: var(--solid);
+  border-color: var(--solid);
+}
+/* Every level beside the others: what reaches the operator at each. */
+.reaches-box {
+  margin: 10px 0 12px;
+  overflow-x: auto;
+  border-radius: 10px;
+}
+.reaches-box:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+table.reaches {
+  width: 100%;
+  min-width: 640px;
+  margin: 0;
+}
+/* A row's kind of question is a sentence: read as one, not as a part label. */
+table.reaches th[scope="row"] {
+  min-width: 15em;
+  color: var(--ink);
+  font-family: var(--font-text);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.45;
+  text-align: left;
+  text-transform: none;
+}
+@media (max-width: 620px) {
+  table.reaches {
+    min-width: 560px;
+  }
+  table.reaches th[scope="row"] {
+    min-width: 11em;
+  }
+}
+table.reaches thead th:not(:first-child),
+table.reaches td {
+  width: 13%;
+  text-align: left;
+  white-space: nowrap;
+}
+table.reaches td[data-route="ask"] {
+  color: var(--warn);
+  font-weight: 600;
+}
+table.reaches td[data-route="decide"] {
+  color: var(--ink-3);
+}
+table.reaches [data-now] {
+  background: color-mix(in srgb, var(--solid) 7%, transparent);
+}
+table.reaches thead th[data-now] {
+  color: var(--ink);
+  box-shadow: inset 0 2px 0 var(--solid);
+}
+@media (prefers-reduced-motion: reduce) {
+  .slider-fill,
+  .slider-stop,
+  .level-slider input[type="range"]::-webkit-slider-thumb,
+  .level-slider input[type="range"]::-moz-range-thumb {
+    transition: none;
   }
 }
 /* An example of what to write reads as one, not as words already there. */
