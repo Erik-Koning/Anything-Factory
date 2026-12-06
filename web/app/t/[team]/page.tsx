@@ -10,7 +10,7 @@ import { Ago, Chip, Notice, type SearchParams } from "../../../components/ui.tsx
 import { WeekPace } from "../../../components/week-pace.tsx";
 import { can } from "../../../server/access.ts";
 import { originsFor } from "../../../server/origin.ts";
-import { activityOf } from "../../../server/activity.ts";
+import { activityOf, workingNow } from "../../../server/activity.ts";
 import { limitsOf, storeFor, usageOf } from "../../../server/factory.ts";
 import { waitingCount } from "../../../server/inbox.ts";
 import { journeys, merges, progress } from "../../../server/views.ts";
@@ -207,6 +207,7 @@ export default async function OverviewPage({ params, searchParams }: { params: P
             <h2 id="graph">Graph</h2>
             <TaskGraph
               tasks={tasks}
+              working={workingNow(tasks, team)}
               decisions={decisions}
               origin={originFor(can(viewer, "proposals:decide", team.name), (await originsFor(team.name, viewer)).of)}
               you={can(viewer, "proposals:decide", team.name)}

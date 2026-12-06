@@ -68,3 +68,19 @@ export const FRAMES: Record<PixelKind, string[][]> = {
 
 // The frame each picture stands still on when the reader asks for less motion: the one that reads best alone.
 export const REST: Record<PixelKind, number> = { spark: 4, build: 7, scan: 3, check: 7, orbit: 0 };
+
+// A picture's frames side by side as one SVG, for where a component can't go (a card the graph's editor draws): a CSS
+// mask steps through it (globals.css, --spark and --at-work), so the lamps take the colour the page gives them. Lit
+// cells are opaque, half-lit ones half, unlit ones faint.
+export function spriteOf(kind: PixelKind): string {
+  const cells = FRAMES[kind].flatMap((rows, frame) =>
+    rows.flatMap((line, row) =>
+      [...line].map((mark, col) => {
+        const alpha = mark === "#" ? 1 : mark === "+" ? 0.5 : 0.13;
+        return `<rect x="${frame * PIXEL_SIZE + col + 0.1}" y="${row + 0.1}" width=".8" height=".8" rx=".24" fill-opacity="${alpha}"/>`;
+      })
+    )
+  );
+  const w = PIXEL_SIZE * PIXEL_FRAMES;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${PIXEL_SIZE}" width="${w}" height="${PIXEL_SIZE}">${cells.join("")}</svg>`;
+}

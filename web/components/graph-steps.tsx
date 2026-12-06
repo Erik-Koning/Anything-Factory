@@ -6,10 +6,13 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import {
+  atWorkNow,
   blockedWhy,
   cardKind,
   type Decided,
   decidedBy,
+  doneAt,
+  heldWords,
   layout,
   LEVEL_KINDS,
   NO_JOURNEY,
@@ -17,9 +20,12 @@ import {
   type QueuedView,
   standingOf,
   tasksIn,
+  underWay,
 } from "../../lib/tasks/graph.ts";
 import { journeyDue, type Task } from "../../lib/tasks/model.ts";
 import { LocalDay } from "./local-moment.tsx";
+import { PixelLoader } from "./pixel-loader.tsx";
+import { Ago } from "./ui.tsx";
 
 // A card's kind (graph.ts) as the key's class (components/graph-key.tsx).
 export function keyClass(task: Task, byId: Map<string, Task>): string {
@@ -146,6 +152,7 @@ export function GraphSteps({
   only,
   all,
   queued,
+  working,
 }: {
   tasks: Task[];
   decisions?: Decided[];
@@ -158,9 +165,14 @@ export function GraphSteps({
   all?: string;
   // Only the queue (graph.ts queuedView): what comes before a task and isn't listed is said on it, and the next marked.
   queued?: QueuedView | undefined;
+  // The tasks someone is on now (server/activity.ts workingNow), wearing Claude's asterisk; else those built under a
+  // live lease.
+  working?: ReadonlySet<string> | undefined;
 }) {
   const { bands, placed, decided } = layout(tasks, { decisions, only: queued?.ids });
+  const onNow = (t: Task): boolean => (working ? working.has(t.id) : atWorkNow(t));
   const byId = new Map(tasks.map((t) => [t.id, t]));
+  const inQueue = new Set(queued?.queued.map((t) => t.id));
   const title = (href: string | undefined, id: string, text: string) => {
     const words = (
       <>
@@ -247,12 +259,23 @@ export function GraphSteps({
         }
         for (const p of placed.filter((p) => p.band === band.id).sort((a, b) => a.col - b.col || a.row - b.row)) {
           const t = p.task;
+          // With the queue, the task done last before a run of it: faded, with the work it leads into.
+          const lead = queued?.led.has(t.id) ?? false;
+          const into = lead ? tasks.filter((k) => k.after.includes(t.id) && queued?.ids.has(k.id) && k.kind !== "journey").map((k) => k.id) : [];
           const item = (
-            <li key={t.id} className={`step-item ${keyClass(t, byId)}`}>
+            <li key={t.id} className={`step-item ${keyClass(t, byId)}${lead ? " led" : ""}`}>
               {title(taskHref?.(t), `#${t.id}`, t.title)}
               <span className="step-meta">
                 {queued?.next === t.id ? <span className="next-tag">Next</span> : null}
+                {onNow(t) ? <PixelLoader kind="spark" size="s" /> : null}
                 <b>{standing(t, byId, you)}</b>
+                {lead ? (
+                  <>
+                    {" "}
+                    <Ago at={doneAt(t)} />
+                    {into.length ? <> · leads into {refs(into)}</> : null}
+                  </>
+                ) : null}
                 {originOf(t) === "operator" ? (
                   <>
                     {" · "}
@@ -260,7 +283,7 @@ export function GraphSteps({
                   </>
                 ) : null}
                 {originOf(t) === "operator" ? "" : ` · ${origin(t)}`}
-                {t.claim ? ` · the ${t.claim.role} is on it` : ""}
+                {t.claim ? ` · ${heldWords(t.claim, onNow(t))}` : ""}
                 {(about.get(t.id) ?? []).map((words, i) => (
                   <span key={i}> · {words}</span>
                 ))}
@@ -292,10 +315,11 @@ export function GraphSteps({
               {[
                 j ? (journeyDue(j, tasks) ? "due its verification" : j.status) : null,
                 queued
-                  ? `${inBand.length} of ${tasksIn(tasks, j?.id ?? NO_JOURNEY)} tasks queued`
+                  ? `${inBand.filter((t) => inQueue.has(t.id)).length} of ${tasksIn(tasks, j?.id ?? NO_JOURNEY)} tasks queued`
                   : inBand.length
                     ? `${done} of ${inBand.length} done`
                     : "no tasks yet",
+                queued && inBand.some(underWay) ? `${inBand.filter(underWay).length} in progress` : null,
                 inBand.filter((t) => t.status === "blocked").length ? `${inBand.filter((t) => t.status === "blocked").length} blocked` : null,
                 inBand.filter((t) => ["triage", "proposed", "researching"].includes(t.status)).length
                   ? `${inBand.filter((t) => ["triage", "proposed", "researching"].includes(t.status)).length} not approved yet`

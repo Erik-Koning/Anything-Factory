@@ -1,8 +1,9 @@
 // The key to both drawings of the task graph (components/task-graph.tsx, components/level-graph.tsx), in one
 // vocabulary: what each kind of card means, what the lines mean, and the tag on the operator's own work. It lists only
 // what the drawing has.
-import { cardKind, type Decided, LEVEL_KINDS, lineage, originOf } from "../../lib/tasks/graph.ts";
+import { atWorkNow, cardKind, type Decided, LEVEL_KINDS, lineage, originOf } from "../../lib/tasks/graph.ts";
 import type { Task } from "../../lib/tasks/model.ts";
+import { PixelLoader } from "./pixel-loader.tsx";
 
 // Who a task came from, for the person looking: "from you" to the operator ("from the operator" to anyone else); for
 // work someone asked for, who asked, and for the team's own, which member added it, as the board says them
@@ -25,8 +26,16 @@ export interface Drawn {
   first: boolean;
   waits: boolean;
   operators: boolean;
+  // Work someone is on now, wearing Claude's asterisk.
+  working: boolean;
 }
-export function drawnIn(tasks: Task[], decisions: Decided[] = []): Drawn {
+// `led`: done work drawn faded, where a run of the queue picks up from (graph.ts queuedView). `working`: the tasks
+// someone is on now (server/activity.ts workingNow); else those built under a live lease.
+export function drawnIn(
+  tasks: Task[],
+  decisions: Decided[] = [],
+  { led, working }: { led?: ReadonlySet<string> | undefined; working?: ReadonlySet<string> | undefined } = {}
+): Drawn {
   const shown = tasks.filter((t) => t.status !== "rejected" && t.kind !== "direction");
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const ids = new Set(shown.map((t) => t.id));
@@ -34,7 +43,9 @@ export function drawnIn(tasks: Task[], decisions: Decided[] = []): Drawn {
   const cards = new Set(
     work.map((t) =>
       t.status === "done"
-        ? "done"
+        ? led?.has(t.id)
+          ? "led"
+          : "done"
         : t.status === "building" || t.status === "review"
           ? "building"
           : ({
@@ -52,6 +63,7 @@ export function drawnIn(tasks: Task[], decisions: Decided[] = []): Drawn {
     first: work.some((t) => t.after.some((id) => ids.has(id) && byId.get(id)?.kind !== "journey")),
     waits: work.some((t) => t.status === "blocked" && (t.wait?.on ?? []).some((id) => ids.has(id))),
     operators: shown.some((t) => originOf(t) === "operator"),
+    working: work.some((t) => (working ? working.has(t.id) : atWorkNow(t))),
   };
 }
 
@@ -68,7 +80,14 @@ export function GraphKey({ drawn, you, hint }: { drawn: Drawn; you: boolean; hin
       <ul aria-label="What the cards mean">
         {card("ready", "k-ready", "Ready to build")}
         {card("building", "k-task under-way", "In progress")}
+        {drawn.working ? (
+          <li>
+            <PixelLoader kind="spark" size="s" />
+            at work now
+          </li>
+        ) : null}
         {card("done", "k-done", "Done")}
+        {card("led", "k-done led", "Done last before it")}
         {card("waiting", "k-waiting", "Waiting on other work")}
         {card("unapproved", "k-unapproved", "Not approved yet")}
         {card("question", "k-question", `A question for ${you ? "you" : "the operator"}`)}

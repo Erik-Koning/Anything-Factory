@@ -1,6 +1,6 @@
 // The app end to end, against a local MongoDB seeded with the factory's own functions (seed.ts): one story, in order.
 import { readFileSync } from "node:fs";
-import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
 import { answersMessage, answersSince } from "../../../lib/tasks/answer.ts";
 import { actedControl, type Control, holdOf, holdReport, pauseControl, resumeControl, startingControl } from "../../../lib/tasks/controls.ts";
 import { standDown } from "../../../lib/tasks/council.ts";
@@ -202,6 +202,10 @@ test("a member sees the board, the graph and every request, senders by role only
   await expect(page.locator(".graph .dep.from-decision")).toHaveCount(1);
   // Each box says where the work stands and who it came from; the key under it says what the colours mean.
   await expect(page.locator(".graph .node").filter({ hasText: "Save the card for next time" })).toContainText("in progress · added by the planner");
+  // Work someone is on now (its builder's lease is live) is at work: Claude's asterisk before where it stands, and in the key.
+  await expect(page.locator(".graph .node").filter({ hasText: "Save the card for next time" }).locator(".px-spark")).toHaveCount(1);
+  await expect(page.locator(".graph .node").filter({ hasText: "Pay by card" }).locator(".px-spark")).toHaveCount(0);
+  await expect(page.locator(".graph-key li").filter({ hasText: "at work now" }).locator(".px-spark")).toHaveCount(1);
   await expect(page.locator(".graph-key").getByText("Team decision", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Recent merges" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Recent merges" }).getByText("Pay by card")).toBeVisible();
@@ -235,6 +239,13 @@ test("a member sees the board, the graph and every request, senders by role only
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
 });
 
+// Whether a card of the task graph is at work: Claude's asterisk drawn before its title (globals.css, --at-work).
+const sparkOn = (card: Locator): Promise<boolean> =>
+  card
+    .locator(".as-node__title")
+    .first()
+    .evaluate((title) => getComputedStyle(title, "::before").content !== "none" && getComputedStyle(title, "::before").width === "18px");
+
 test("a member opens the graph by level: the journeys first, a journey's tasks inside it, and back out", async () => {
   const { page } = member;
   await page.goto("/t/shop");
@@ -266,7 +277,11 @@ test("a member opens the graph by level: the journeys first, a journey's tasks i
   const saving = graph.locator(".react-flow__node").filter({ hasText: "Save the card for next time" });
   await expect(saving).toBeVisible();
   await expect(saving.getByText("In progress", { exact: true })).toBeVisible();
-  await expect(saving.getByText("the builder is on it · added by the planner")).toBeVisible();
+  // Who is on it, and for how long: since its builder claimed it.
+  await expect(saving.getByText(/the builder has been on it \d\d min · added by the planner/)).toBeVisible();
+  // At work, with Claude's asterisk before its title; what's done isn't.
+  await expect.poll(() => sparkOn(saving)).toBe(true);
+  await expect.poll(() => sparkOn(graph.locator(".react-flow__node").filter({ hasText: "Pay by card" }))).toBe(false);
   // What the team decided in the operator's place and flagged is a card on the level of the task it was decided on,
   // with who decided and where its review stands.
   const decision = graph.locator(".react-flow__node").filter({ hasText: "Do guests check out without an account?" });
@@ -3174,6 +3189,23 @@ test("the graph draws only the queue when asked, each journey saying how many of
     [...text.matchAll(/(\d+) of \d+ tasks queued/g)].map((m) => Number(m[1]))
   );
   expect(said.reduce((sum, n) => sum + n, 0)).toBe(count);
+  // The work under way is drawn with it, at work: its journey's card wears Claude's asterisk, as the key's "at work now"
+  // does. Inside, the task under way, and the task done last before it, faded, with when and what it leads into.
+  await expect(page.locator(".queue-note")).toContainText(/^\d+ in progress, and \d+ features? queued to be built/);
+  await expect(page.locator(".graph-key li").filter({ hasText: "at work now" }).locator(".px-spark")).toHaveCount(1);
+  await expect(page.locator(".graph-key")).toContainText("Done last before it");
+  const checkout = drawing.locator(".react-flow__node").filter({ hasText: "#1 Checkout" });
+  await expect.poll(() => sparkOn(checkout)).toBe(true);
+  await expect(checkout).toContainText(/\d+ of \d+ tasks queued · 1 in progress/);
+  await checkout.dblclick();
+  const saving = drawing.locator(".react-flow__node").filter({ hasText: "Save the card for next time" });
+  await expect.poll(() => sparkOn(saving)).toBe(true);
+  const paid = drawing.locator(".react-flow__node").filter({ hasText: "Pay by card" });
+  await expect(paid).toContainText(/done (just now|\d+ (min|h|d) ago) · leads into #\d+/);
+  // Hovered, it's clearer: read it away from the pointer.
+  await page.mouse.move(0, 0);
+  await expect(paid.locator(".as-node")).toHaveCSS("opacity", "0.5");
+  await expect(saving.locator(".as-node")).toHaveCSS("opacity", "1");
   await shows.getByRole("link", { name: "All work" }).click();
   await expect(page).toHaveURL(/\/t\/shop\/graph$/);
   await expect(drawing.getByText(/tasks queued/)).toHaveCount(0);
