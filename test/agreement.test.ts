@@ -70,13 +70,15 @@ describe("what the working agreement does with a question", () => {
           }
   });
 
-  test("privacy and the team's rules are always asked, whatever the level or the topics say", () => {
+  test("privacy and the team's rules are always asked, whatever the topics say, at every level but the last", () => {
     for (const topic of RESERVED)
-      for (const level of LEVELS) {
+      for (const level of LEVELS.filter((l) => l !== "on-its-own")) {
         const routed = route({ level, topics: {}, notes: "" }, { topic, stakes: "low", confidence: "high" });
         assert.equal(routed.route, "ask");
         assert.match(routed.rule, /always the operator's \(Article 3\)/);
       }
+    // The last level is the operator's own word that the team decides these too (test/asking-level.test.ts).
+    assert.equal(route({ level: "on-its-own", topics: {}, notes: "" }, { topic: "privacy", stakes: "low", confidence: "high" }).route, "tell");
     // A stored agreement that names one (written by hand) doesn't loosen it.
     assert.equal(
       route({ level: "hands-off", topics: { privacy: "decide" }, notes: "" }, { topic: "privacy", stakes: "low", confidence: "high" }).route,
@@ -132,7 +134,7 @@ describe("the default", () => {
     assert.equal(route(DEFAULT_AGREEMENT, { topic: "scope", stakes: "low", confidence: "high" }).route, "ask");
     assert.equal(
       agreementLines(DEFAULT_AGREEMENT, { technical: true, council: true })[1],
-      "Left to the council, which settles it when every seat agrees (asked when it doesn't): scope. Always the operator's: privacy, rules, direction."
+      "Left to the council, which settles it when every seat agrees (asked when it doesn't): scope. The operator's: direction always; privacy and rules wherever a choice moves what they guard (the council settles one only when every seat finds its choice moves none of it, or follows a principle they confirmed)."
     );
     // The operator keeps it theirs, or leaves another topic to the council, by name.
     const kept = made({ level: "balanced", topics: { scope: "ask", cost: "council" } });
@@ -140,7 +142,7 @@ describe("the default", () => {
     assert.deepEqual(kept, { level: "balanced", topics: { scope: "ask", cost: "ask" }, council: ["cost"], notes: "" });
     assert.equal(
       agreementLines(kept, { technical: true, council: true })[1],
-      "Always asked: scope. Left to the council, which settles it when every seat agrees (asked when it doesn't): cost. Always the operator's: privacy, rules, direction."
+      "Always asked: scope. Left to the council, which settles it when every seat agrees (asked when it doesn't): cost. The operator's: direction always; privacy and rules wherever a choice moves what they guard (the council settles one only when every seat finds its choice moves none of it, or follows a principle they confirmed)."
     );
     assert.equal(agreementLines(kept)[1], "Always asked: scope, cost. Always the operator's: privacy, rules, direction.");
     assert.deepEqual(agreementChanges(DEFAULT_AGREEMENT, kept), [

@@ -390,4 +390,52 @@ describe("a6g direction", () => {
       directionOptions(draftFrom(DRAFT, "innovator") as never)
     );
   });
+
+  test("a direction proposal is the operator's to answer at every level: at on-its-own its council still only advises", async () => {
+    const raw = baseTeam({
+      board: "tasks",
+      mode: "cycles",
+      roles: { planner: {}, builder: {}, reviewer: {}, approver: {}, innovator: {}, councillor: {} },
+    });
+    const { as, get, store, draftFile } = setup(raw);
+    await store().controls.create(agreementControl("fixture", OPERATOR, { level: "on-its-own", topics: {}, notes: "" }));
+    await a6g(["direction", "ask"], as(null));
+    await a6g(["direction", "draft", "1", "--file", draftFile], as("innovator"));
+    const opened = await a6g(["council", "open", "1"], as("planner"));
+    assert.equal(opened.code, 0, opened.out);
+    assert.match(opened.out, /It advises \(a direction proposal is the operator's to answer at every level \(Article 3\)/);
+    const c = (await get("1")).council;
+    assert.deepEqual([c?.settles, c?.released], [false, undefined]);
+  });
+
+  test("with no council either, a direction proposal isn't decided for the operator: the planner's record is refused, and raising it reaches them", async () => {
+    const { as, get, store, draftFile } = setup();
+    await store().controls.create(agreementControl("fixture", OPERATOR, { level: "on-its-own", topics: {}, notes: "" }));
+    await a6g(["direction", "ask"], as(null));
+    await a6g(["direction", "draft", "1", "--file", draftFile], as("innovator"));
+    const RECORD = [
+      "decision",
+      "record",
+      "Take the bigger scope?",
+      "--decided",
+      "Yes",
+      "--because",
+      "Groups asked",
+      "--stakes",
+      "high",
+      "--confidence",
+      "medium",
+    ];
+    const refused = await a6g([...RECORD, "--topic", "direction", "--undo", "go back", "--task", "1"], as("planner"));
+    assert.equal(refused.code, 2);
+    assert.match(refused.out, /#1 is a direction proposal, which the operator answers at every level: put it to them \(a6g direction raise 1/);
+    assert.equal((await store().decisions.all()).length, 0);
+    // A question about the direction that isn't a proposal is the team's at this level, flagged.
+    assert.equal((await a6g([...RECORD, "--topic", "direction", "--undo", "go back"], as("planner"))).code, 0);
+    assert.equal((await store().decisions.all())[0]?.route, "tell");
+    // And the proposal still reaches them the way it always did.
+    const raised = await a6g(["direction", "raise", "1", "--recommend", "(a) groups"], as("planner"));
+    assert.equal(raised.code, 0, raised.out);
+    assert.equal((await get("1")).status, "question");
+  });
 });

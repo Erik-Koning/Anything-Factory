@@ -7,7 +7,7 @@
 // Never files.ts, ops.ts, machines.ts, migrate.ts or mongoUri.ts, and never openStore (the Keychain, the run folder and
 // child processes are the CLI's).
 import { addTask, type TaskInput } from "../../lib/tasks/add.ts";
-import { agreementChanges, agreementFrom, directionSetting, sameAgreement } from "../../lib/tasks/agreement.ts";
+import { type Agreement, agreementChanges, agreementFrom, directionSetting, type Level, LEVEL_NAMES, sameAgreement } from "../../lib/tasks/agreement.ts";
 import { answer } from "../../lib/tasks/answer.ts";
 import {
   actionControl,
@@ -36,6 +36,7 @@ import { type Decision, decide } from "../../lib/tasks/decide.ts";
 import { answerDirection, askDirection, type DirectionVerdict } from "../../lib/tasks/direction.ts";
 import { type FeatureRequest, OPERATOR, Refused, type Stakeholder, type Task } from "../../lib/tasks/model.ts";
 import { type MongoClientLike, storeOver } from "../../lib/tasks/mongo.ts";
+import { type Principle, withdrawPrinciple } from "../../lib/tasks/principles.ts";
 import { addRequest, stakeholderFor } from "../../lib/tasks/requests.ts";
 import { type Store, update } from "../../lib/tasks/store.ts";
 import type { TeamDoc } from "../../lib/tasks/teams.ts";
@@ -191,8 +192,30 @@ export async function decideAsOperator(team: string, id: string, decision: Decis
 // the factory writes the recommendation's and marks the note so (the hints on the working agreement count those).
 // `seen`: that recommendation as the page showed it, which the factory holds the answer to. `read`: the task as the
 // action read it just now, so it isn't read again.
-export const answerAsOperator = (team: string, id: string, text: string, recommended = false, seen?: string, read?: Task): Promise<Task> =>
-  answer(storeFor(team), id, { who: OPERATOR, text, recommended, seen: recommended ? seen : undefined, read });
+// `principle`: the answer also confirms the principle the question carries, as the page showed it (only with the
+// recommendation, which it goes with): the team then settles the next question it covers itself
+// (lib/tasks/principles.ts). The factory holds the answer to that text, as it does to the recommendation's.
+export const answerAsOperator = (
+  team: string,
+  id: string,
+  text: string,
+  recommended = false,
+  seen?: string,
+  read?: Task,
+  principle?: string | null
+): Promise<Task> =>
+  answer(storeFor(team), id, {
+    who: OPERATOR,
+    text,
+    recommended,
+    seen: recommended ? seen : undefined,
+    read,
+    ...(principle && recommended ? { principle: true as const, principleSeen: principle } : {}),
+  });
+
+// A principle the operator confirmed with an answer, withdrawn by an admin as the operator (lib/tasks/principles.ts):
+// the team stops deciding by it; what it settled stands, for them to review.
+export const withdrawPrincipleAsOperator = (team: string, id: string): Promise<Principle> => withdrawPrinciple(storeFor(team), id, OPERATOR);
 
 // A direction proposal answered as the operator (lib/tasks/direction.ts): accepted (as written, or in their wording),
 // its smaller step, not now (until when) or no, on the draft they read (`seen`, when it was handed in). Being signed
@@ -315,13 +338,18 @@ export const reviewFromWeb = (team: string, ask: { id: string; verdict: string; 
 // minute. Resolves to the control and what changed, in words; one that changes nothing is refused.
 export async function agreementFromWeb(
   team: string,
-  ask: { level: unknown; topics: unknown; notes: unknown; contact?: unknown; direction?: unknown; from: string }
+  ask: { level?: unknown; topics: unknown; notes: unknown; contact?: unknown; direction?: unknown; from: string }
 ): Promise<{ control: Control; changes: string[] }> {
   const store = storeFor(team);
   const controls = await store.controls.all();
   const { agreement: current } = agreementOf(controls);
-  // A form that doesn't say how often the team proposes where the product goes keeps what's in force.
-  const made = agreementFrom({ ...ask, direction: ask.direction === undefined ? current.direction : ask.direction });
+  // A form that doesn't say how often the team proposes where the product goes keeps what's in force; and so does
+  // one that doesn't say the level, which the page's slider sets on its own (levelFromWeb).
+  const made = agreementFrom({
+    ...ask,
+    level: ask.level === undefined ? current.level : ask.level,
+    direction: ask.direction === undefined ? current.direction : ask.direction,
+  });
   if ("problem" in made) throw new Refused(made.problem);
   // A topic its council only advises on since the operator overturned one of its decisions there, left to the council
   // again: recorded though nothing in the agreement differs, since the agreement set anew is where it starts afresh.
@@ -333,6 +361,16 @@ export async function agreementFromWeb(
     control: await store.controls.create(agreementControl(team, `web:${ask.from}`, made)),
     changes: [...agreementChanges(current, made), ...again.map((topic) => `the council settles ${topic} again`)],
   };
+}
+
+// The agreement's level alone, from the web's slider, by an admin's stakeholder id: the rest of the agreement stays as
+// it's in force. Resolves to the control and what changed, in words; the level it's already at is refused.
+export async function levelFromWeb(team: string, ask: { level: Level; from: string }): Promise<{ control: Control; changes: string[] }> {
+  const store = storeFor(team);
+  const { agreement: current } = agreementOf(await store.controls.all());
+  if (current.level === ask.level) throw new Refused(`Nothing changed: the team is at "${LEVEL_NAMES[ask.level]}" already.`);
+  const made: Agreement = { ...current, level: ask.level };
+  return { control: await store.controls.create(agreementControl(team, `web:${ask.from}`, made)), changes: agreementChanges(current, made) };
 }
 
 // The team's subscriptions from the web, by an admin's stakeholder id: every role's list, or one role's own, in order

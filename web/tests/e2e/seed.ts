@@ -62,7 +62,8 @@ function settings(
     roles: ["planner", "builder", "reviewer"],
     branch: "main",
     factory: "0.4.0",
-    ...(operator ? { operator } : {}),
+    // With who it works for, a factory version of today publishes how many of the agreement's levels it reads.
+    ...(operator ? { operator, levels: 5 } : {}),
     ...(repo ? { repo } : {}),
     publishedAt: nowIso(),
   };

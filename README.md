@@ -179,9 +179,28 @@ the same option first (or takes it so changed), none unsure, and no seat saying 
 ranking, the question is decided and flagged for you to review under Decided for you,
 whatever a wrong call would cost. Overturn one, and the council only advises on that topic until you leave it to the
 council again. Otherwise it reaches Waiting on you with each option's score, and an icon beside each
-that opens what every seat scored it and why. What is always yours (privacy, the team's rules, a topic your agreement
-always asks about, anything the approver sends up) reaches you whatever the council finds. A change of scope is left
-to the council unless you keep it yours: never the planner's alone, settled only when every seat agrees. The limits
+that opens what every seat scored it and why. The direction, and a topic your agreement always asks about, reach
+you whatever the council finds. A change of scope is left
+to the council unless you keep it yours: never the planner's alone, settled only when every seat agrees.
+
+Privacy, the team's own rules, and work only you may approve (screened risky, a stakeholder's words, over the team's
+size) are guarded: yours wherever the choice moves what you guard. A council that agrees settles such a question,
+flagged for your review, only when every seat also found, on its own, that its choice moves none of it (no more about
+a person collected, shown, moved or kept; nobody given access; no check loosened; nothing promised outside the team;
+no money; nothing that can't be undone), or is what a principle you confirmed says. One seat that didn't, and it's
+yours, with what the seats found; so is the option that builds work only you approve, always. So what you're asked
+depends on what the team's choice would do, not on what the question is about: "not yet, count first" is the team's
+to settle, and "open it up" is yours. Nothing reaches you before the council's close: what the approver would send
+up waits on its task for the planner, the council weighs it with the approver's case, and the close, the last step,
+with everything the team has said in front of it, settles it or raises it. Under a hands-on agreement the council only
+advises on all of these, and on a team with no council they're asked as before.
+
+A question can carry the principle that would settle it and others like it, in a line, as the team reads it out of
+what you've already said. Tick "Decide ones like this yourselves from now on" beside your answer (or `a6g task answer
+<id> --recommended --principle`, or `--principle "<in your words>"`) and it's in force: seats rest their choice on
+it, and the next question it covers is settled and flagged instead of asked. Your principles are on the Agreement
+page and in `a6g principle list`; withdraw one there, or overturn a decision that followed it, and the team stops
+deciding by it. The limits
 are fixed: five options at most, a few hundred characters a seat, about half an hour, one debate round, two councils
 a task ([the plan](docs/plans/council.md)).
 
@@ -231,7 +250,7 @@ team runs:
 
 ```bash
 a6g agreement my-app                                   # the one in force, how it has gone, and every earlier version
-a6g agreement my-app --level hands-on                  # or balanced (the default), or hands-off
+a6g agreement my-app --level hands-on                  # or balanced (the default), hands-off, yours-only, on-its-own
 a6g agreement my-app --ask cost --never design         # topics always asked, and never asked
 a6g agreement my-app --council scope                   # left to the team's council (the default for scope)
 a6g agreement my-app --notes "I'm away until Monday: batch everything. Never add a dependency without asking."
@@ -248,6 +267,28 @@ what you'd choose. The agreement turns those into what happens:
 | medium      | decide | decide  | tell   |     | medium     | decide | tell    | ask    |     | medium      | decide | decide  | decide |
 | high stakes | tell   | tell    | ask    |     | high       | tell   | ask     | ask    |     | high        | decide | tell    | tell   |
 
+The level is a slider of five stops on the team's Agreement page, and each stop asks you about one kind of question
+fewer than the one before it. The two past `hands-off` grade a question as it does (the third table):
+
+| What reaches you                                                    | `hands-on` | `balanced` | `hands-off` | `yours-only` | `on-its-own` |
+| ------------------------------------------------------------------- | ---------- | ---------- | ----------- | ------------ | ------------ |
+| A call that matters, when the team is fairly sure what you'd choose | asks       | decides    | decides     | decides      | decides      |
+| A costly call, when two options still fit                           | asks       | asks       | decides     | decides      | decides      |
+| A question its council didn't agree on                              | asks       | asks       | asks        | decides      | decides      |
+| Privacy, its rules or work only you approve, moving what you guard  | asks       | asks       | asks        | asks         | decides      |
+| A question about where the product goes                             | asks       | asks       | asks        | asks         | decides      |
+
+At `yours-only` the lead planner decides where the council didn't agree, on the council's ranking, and flags it: never
+a guarded question, and not where a seat said the question is yours or fewer than half the seats weighed it. At `on-its-own` the team decides what is otherwise always yours too: questions of privacy, its rules and the
+direction, each one flagged under Decided for you; overturn one and the team asks you about that topic again, until
+you next change the agreement. Work only you approve is built there only when every seat of the council agreed to
+build it (the approver then approves it); a split on building it, and any such work on a team with no council, still
+comes to you. At every stop these still reach you: what only you hold or unlock (a key, an account, money, a fact
+about your business, a policy only you unlock: a decision unlocks nothing), a direction proposal, ending a journey
+with finished work, and any topic you set to always ask. When you keep taking the team's recommendation as it
+stands (three answers in four, over five or more), the Agreement page suggests the next stop along; it never suggests
+the last, and nothing moves until you move it.
+
 - **ask:** it's a question on your Waiting on you page, which says which rule asked.
 - **tell:** the team decides, builds on it, and flags the decision for you to review.
 - **decide:** the team decides and records it.
@@ -257,8 +298,8 @@ asked; `--follow` gives it back to the level. One you set to `--council` is neve
 to the team's council, which settles it when every seat agrees and asks you when they don't (on a team with no
 council it's always asked). A change of scope starts out that way: `--ask scope` keeps it yours whatever the council
 finds, `--follow scope` gives it to the level, `--never scope` to the team. The topics are `product`, `scope`, `design`, `technical`, `cost` and
-`security`. Two more, `privacy` and `rules` (unlocking a policy, promoting to production, checking less), are always
-asked and can't be set. A team whose operator isn't technical (`operator.technical`) is never asked `technical`
+`security`. Two more, `privacy` and `rules` (unlocking a policy, promoting to production, checking less), can't be
+set: they're always asked on a team with no council, and guarded on a team with one (above). A team whose operator isn't technical (`operator.technical`) is never asked `technical`
 questions, whatever the agreement says. Your standing instructions go to the planner in your own words, up to 2,000
 characters; they're direction on how to work with you, and change no lane, policy or article.
 
@@ -308,6 +349,7 @@ a6g connect whatsapp       # or as well: from your WhatsApp Business number, thr
 
 With email connected, planners write to you through the watchdog, under `[A6G-Planner] [<team title>]` like
 everything else they send. It also emails you when a planner is waiting for your answer, looks stuck or can't start,
+a member has waited half an hour for an answer in T3 Code (the planner is told after five minutes, and restarts it),
 or T3 Code is down (each at most every 6 hours). With a full-access key and your Resend receiving address, a reply
 goes to that team's planner; the watchdog passes on only mail from your address that its domain signed or that
 passes DMARC. The key stays in the macOS Keychain. The guard refuses agents the commands that read or change it, but
@@ -579,7 +621,10 @@ journey, columns by dependency) to open with `npx @mosphere/better-diagrams`.
   risky when it asks for, or the work would need, weaker security checks, secrets, calls to outside services or data
   sent out, personal data, new dependencies or build and deploy changes, looser tests or review, or anything about the
   team itself (the list is `SCREEN_RISKS` in `lib/tasks/model.ts`). A request isn't promoted, and a suggestion isn't
-  proposed, until it's screened; the screen goes with the work, and the approver approves none that's risky.
+  proposed, until it's screened; the screen goes with the work, and the approver approves none that's risky. A risky
+  request doesn't make all its work risky: each task made of it says what that task alone would need (`a6g task add …
+--request r3 --screen clear|risky --screen-note "…"`), so a part that needs none of it is decided like any proposal
+  and only the risky part is yours.
 - **Cycles.** With `"mode": "cycles"` a team has no finish line: it builds, verifies journeys, sweeps for regressions
   and closes each cycle with a report (`a6g cycle close`), and rests when nothing is left until new work arrives.
 

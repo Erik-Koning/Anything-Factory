@@ -70,6 +70,10 @@ export interface SeatView {
     // Its word that the question is the operator's whatever the ranking, and the one thing it couldn't check.
     theirs: string | null;
     unknown: string | null;
+    // What its first choice rests on, on a guarded question: that it moves nothing the operator guards, or the
+    // principle of theirs it follows.
+    keeps: string | null;
+    follows: string | null;
     first: string;
     scores: { key: string; score: number; note: string }[];
     reply: {
@@ -97,6 +101,8 @@ export function seatViews(council: Council): SeatView[] {
             why: o.why,
             theirs: o.theirs ?? null,
             unknown: o.unknown ?? null,
+            keeps: o.keeps ?? null,
+            follows: o.follows ?? null,
             first: firstOf(o),
             scores: council.options.map((option) => ({ key: option.key, score: o.scores[option.key] ?? 0, note: o.notes[option.key] ?? "" })),
             reply: o.reply
@@ -158,7 +164,10 @@ export function outcomeWords(council: Council, you: boolean): string {
   if (!outcome) return "The council is still weighing it.";
   if (outcome.result === "moot")
     return `Nothing came of the council: ${(outcome.moot ?? "the question was no longer its to answer").replace(/[.\s]+$/, "")}.`;
-  if (outcome.result === "settled") return `The council settled it, and flagged it for ${you ? "you" : "the operator"} to review.`;
+  if (outcome.result === "settled")
+    return outcome.led
+      ? `The council didn't agree, and under ${you ? "your" : "the operator's"} agreement the lead planner decided on its ranking: flagged for ${you ? "you" : "the operator"} to review.`
+      : `The council settled it, and flagged it for ${you ? "you" : "the operator"} to review.`;
   if (outcome.verdict === "clear") return `The council agreed, and it's ${you ? "yours" : "the operator's"} to decide all the same.`;
   if (outcome.verdict === "no-quorum") return `Too few seats gave an opinion to make a council, so it's ${you ? "yours" : "the operator's"} to decide.`;
   return `The council didn't agree, so it's ${you ? "yours" : "the operator's"} to decide.`;

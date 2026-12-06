@@ -1,6 +1,7 @@
 // A team as the web app sees it, in the shared MongoDB beside its task graph: its settings, which the lead publishes
 // when it registers (the app has no team.json), and its state, which the lead's watchdog refreshes every run.
 import { DEFAULT_MIN_QUEUE, type Team } from "../config.ts";
+import { LEVELS } from "./agreement.ts";
 import type { HoldState } from "./controls.ts";
 import type { Spend } from "./spend.ts";
 import type { ApprovalRules } from "./model.ts";
@@ -23,6 +24,10 @@ export interface TeamSettings {
   // The ideas the planner keeps queued (team.json roles.innovator.minQueue), on a team with an innovator; null without
   // one. A team published by a factory version from before this has none, and the graph shows its count alone.
   minQueue?: number | null;
+  // How many of the agreement's levels its factory version reads (agreement.ts LEVELS): a version from before the two
+  // past hands-off publishes none, and reads an agreement set to one of them as its default level, which asks more,
+  // not less. So the web app offers those two only where this says they'll be read.
+  levels?: number;
   publishedAt: string;
 }
 // A repository as the web app shows it: owner/name on GitHub, or a remote's host and path elsewhere; and its page, when
@@ -83,6 +88,7 @@ export const settingsOf = (team: Team, factory: string, remote: string | null = 
   operator: team.operator,
   repo: repoOfRemote(remote),
   minQueue: team.roles["innovator"] ? (team.roles["innovator"].minQueue ?? DEFAULT_MIN_QUEUE) : null,
+  levels: LEVELS.length,
   publishedAt: new Date().toISOString(),
 });
 

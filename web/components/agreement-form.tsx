@@ -1,25 +1,14 @@
 "use client";
 import { useActionState, useEffect, useRef, useState } from "react";
-import {
-  CONTACT_EVERY,
-  DIRECTION_EVERY,
-  isReserved,
-  LEVEL_MEANS,
-  LEVELS,
-  type Level,
-  NOTES_MAX,
-  type Topic,
-  TOPIC_MEANS,
-  TOPICS,
-} from "../../lib/tasks/agreement.ts";
+import { CONTACT_EVERY, DIRECTION_EVERY, isReserved, NOTES_MAX, type Topic, TOPIC_MEANS, TOPICS } from "../../lib/tasks/agreement.ts";
 import { type AgreementFormState, agreementAction } from "../app/t/[team]/actions.ts";
 import { toast } from "./toaster.tsx";
 
-const LEVEL_NAME: Record<Level, string> = { "hands-on": "Hands-on", balanced: "Balanced", "hands-off": "Hands-off" };
 const named = (topic: Topic): string => `${topic.charAt(0).toUpperCase()}${topic.slice(1)}`;
 
-// The working agreement, to change: the level, each topic the agreement may set, how often a message may reach the
-// operator, and their standing instructions; a change is said in a toast. `never` are topics this team never
+// The working agreement, to change, all but its level (the slider above it, components/level-form.tsx): each topic the
+// agreement may set, how often a message may reach the operator, and their standing instructions; a change is said in
+// a toast. `never` are topics this team never
 // asks its operator about whatever the agreement says (the platform and the stack, of one who isn't technical): said,
 // not offered. `council`: the team has one, so a topic left to it is settled there when its seats agree; on a team
 // with none the choice is kept for when it has, and such a topic is always asked meanwhile. `mode`: the team's, which
@@ -57,18 +46,6 @@ export function AgreementForm({
         </p>
       ) : null}
       <input type="hidden" name="team" value={team} />
-      <fieldset className="choices levels">
-        <legend>How readily the team asks you</legend>
-        {LEVELS.map((level) => (
-          <label key={level} className="check choice">
-            <input type="radio" name="level" value={level} required defaultChecked={state.level === level} />
-            <span>
-              <b>{LEVEL_NAME[level]}</b>
-              <span className="hint">The team {LEVEL_MEANS[level]}.</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
       <fieldset className="choices topics">
         <legend>By topic</legend>
         <p className="hint">
@@ -92,8 +69,8 @@ export function AgreementForm({
           </div>
         ))}
         <p className="hint">
-          Always yours, whatever this says: privacy and personal data, the team&apos;s own rules (unlocking a policy, promoting to production, checking
-          less), and where the product goes (a direction proposal is yours to answer).
+          Not set by topic: privacy and personal data, the team&apos;s own rules (unlocking a policy, promoting to production, checking less), and where
+          the product goes. They&apos;re yours at every stop of the slider but the last, and a direction proposal is yours to answer at all of them.
           {never.includes("technical") ? " Never asked of you: the platform and the stack, since this team's operator isn't technical (team.json)." : ""}
         </p>
       </fieldset>

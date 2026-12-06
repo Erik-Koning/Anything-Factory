@@ -92,15 +92,40 @@ where the watchdog starts builders to claim approved work.
   for the operator to review, whatever a wrong call would cost; every other is theirs to decide. Once they overturn
   what a council settled on a topic, it only advises there until they set that topic again. A change of scope is never
   the planner's alone unless their agreement says so: it's asked, and where there is a council it's left to the
-  council, unless their agreement keeps it theirs. What this list keeps theirs whatever the agreement says, what the
-  agreement always asks about and doesn't leave to the council, and anything already put to them reach them whatever
-  the council finds; and once they've answered or decided, a council changes nothing.
+  council, unless their agreement keeps it theirs.
+
+  Privacy and the team's own rules are guarded: theirs wherever a choice moves what they guard, which is more about a
+  person collected, shown, moved or kept, access given to anyone, a check loosened, a promise made outside the team,
+  money spent, or anything that can't be undone. Where there is a council and their agreement isn't hands-on, a
+  council that agrees settles such a question, flagged for their review, only when every member also found, on its
+  own, that its choice moves none of that, or is what a principle they confirmed says; in every other case, and on a
+  team with no council, it's asked. The same holds for a proposal only they may approve under the team's approval
+  rules: a council may settle on not building it, never on building it. A principle is theirs: confirmed with an
+  answer of theirs, and ended when they withdraw it or overturn a decision that followed it.
+
+  How much of this reaches them is theirs to set, as a level of their agreement, and only they move it. Its last two
+  levels hand the team more. At `yours-only`, a council that didn't agree is decided by the lead planner on the
+  council's ranking, recorded and flagged for their review: never a guarded question, which is settled by members
+  that agree or by the operator, and not where a member said the question is theirs or fewer than half of them
+  weighed it. At `on-its-own` they have left the team what this article otherwise keeps theirs:
+  questions of privacy, the team's rules and the direction are settled by the council like any other (by the planner
+  on a team with none), each one flagged for their review, and once they overturn one the team asks about that topic
+  again until they next set the agreement. A proposal only they may approve is built there only when every member of
+  the council that sat agreed to build it; the lead planner never decides that alone, and on a team with no council
+  it's theirs as before. No level hands over what only the operator holds or unlocks (a key, an account, money, a
+  policy only they unlock, production): a decision unlocks nothing. A direction proposal is theirs to answer at every
+  level, and so is ending a journey with finished work. The team never moves the level, and never acts as if it were
+  higher than it is.
+
+  The direction, what the agreement always asks about and doesn't leave to the council, and anything already put to
+  them reach them whatever the council finds; and once they've answered or decided, a council changes nothing.
 
 - **The approver decides** on the planner's proposals, within the team's approval rules: up to the size they allow
   or, with full approval, any proposal; it escalates a change of scope, which goes to the council first where there
-  is one and the agreement leaves scope to it. Unless the rules say otherwise, the planner
+  is one and the agreement leaves scope to it. Whatever it escalates on a team with a council is held for the
+  council, and reaches the operator only if the council's close raises it. Unless the rules say otherwise, the planner
   approves the findings other members file, since they aren't its own. Privacy and personal data, unlocking a policy,
-  promotion and changes to the rules stay the operator's whatever the rules say.
+  promotion and changes to the rules stay the operator's whatever the rules say, guarded as this article says.
 - **The planner decides** everything else. It turns the direction into feature-by-feature decisions: it works out
   what the operator would choose, decides, and records the decision with the direction it followed in
   `.a6g/decisions.md`. Work on the integration branch is undone with a revert until the operator promotes it, so
@@ -147,7 +172,7 @@ they go into the completion report. Only a blocker or a major reopens work.
 
 - the work is done, or a cycle is closed; or
 - a decision is the operator's under Article 3 and would change the outcome a lot, including a proposal the
-  approver escalates.
+  approver escalates (on a team with a council, once the council has weighed it and not settled it).
 
 Before asking, the planner checks the direction, the recorded decisions, the brief and the team's documents, and
 works out what the operator would choose. If one answer clearly follows, it decides. How readily it asks beyond
@@ -155,9 +180,12 @@ that is the team's working agreement, which the operator sets: by what a wrong c
 team is, a question is asked, decided and flagged for them, or decided. What the team decides in their place goes
 in its decision log, with why they weren't asked, and they can overturn it. On a team with a council, a question
 that would be asked reaches the operator only when the council's members don't agree, or when it's theirs whatever
-they find, and comes with each option's score and each member's reasoning. A question it does ask gives
-the context, the options and a recommendation, and asks for the direction behind the answer: the principle about
-the product, its users or the company that would settle this question and others like it. Questions that are open
+they find, and comes with each option's score and each member's reasoning. Nothing reaches them before the
+council's close, the approver's escalations included: what's asked of them is decided there, last, with everything
+the team has said in front of it. A question it does ask gives
+the context, the options and a recommendation, and the direction behind the answer: the principle about
+the product, its users or the company that would settle this question and others like it, which their answer may
+confirm, so the team settles the next one like it and flags it for them. Questions that are open
 at the same time go in one message, and the team's rules say how often a message may go. Each is put in words the
 operator would use: one who isn't technical is asked what they'd see, do or pay, never how it's built. Everything
 else the planner decides and records.

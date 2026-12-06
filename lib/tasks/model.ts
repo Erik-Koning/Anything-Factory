@@ -70,6 +70,10 @@ export interface Note {
   // when the task moves on): what the hints on the working agreement count (decisions.ts).
   took?: "recommendation";
   topic?: Topic;
+  // On an answer: the principle the operator confirmed with it (Ask.principle as they read it, or their own words), so
+  // the team settles the next question like it without asking (principles.ts); and when they withdrew it since.
+  principle?: string;
+  withdrawn?: string;
 }
 // An event in a document's history: what happened, in words, and for a move the statuses it went between and the
 // commit it was at, which the commands read rather than the words.
@@ -110,6 +114,10 @@ export interface Ask {
   // The council that weighed it before it was raised (council.ts), by its id on this task: its options, their scores
   // and each seat's reasoning are shown with the question.
   council?: string;
+  // The principle about the product, its users or the company that would settle this question and others like it, in
+  // a line, as the team reads it out of what the operator has said. Their answer may confirm it (Note.principle): the
+  // next question it covers is then settled by the team, and flagged, instead of asked (principles.ts).
+  principle?: string;
 }
 // A blocked task waiting on other tasks: once they're all done it closes ("close": it was folded into them) or goes
 // back to work ("resume"); if one is rejected or gone, it goes back to the planner. The merge queue and the watchdog
@@ -182,6 +190,10 @@ export interface Task extends Doc {
   // Raised to the operator, and waiting on other tasks (above); cleared when it moves on.
   ask?: Ask | null;
   wait?: Wait | null;
+  // On a team with a council: what the approver would put to the operator (a6g task escalate), held while the task
+  // waits for the planner (researching). The planner's council weighs it (a6g council open), and its close, the last
+  // step, settles it or raises it to them: nothing reaches the operator before the whole team has weighed in.
+  sentUp?: Ask | null;
   // The council on a question about this task (council.ts): sitting, or closed with what came of it. The latest only.
   council?: Council | null;
   // The team decision this work follows from (decisions.ts), by its id: work that exists, or was changed, because of
@@ -405,6 +417,10 @@ export interface MoveContext {
   // Why a journey isn't proven done yet (its specs, lib/commands/e2e.ts journeyProofFor), or null when it is. Asked of
   // every move of a journey to done but the operator's; a mover that can't ask (the watchdog) doesn't settle journeys.
   journeyProof?: (journey: Task, all: Task[]) => string | null;
+  // Whether a council's settlement on building this task stands in for the operator's approval now (decide.ts
+  // decide, which checks it against the agreement and the decision log as they are). A mover that can't ask gets no
+  // such approval through.
+  settledBuild?: (task: Task) => boolean;
   now?: number;
 }
 type Check = (task: Task, to: Status, actor: Actor, ctx: MoveContext) => string | null;
@@ -432,9 +448,23 @@ const approverActs: Check = (_t, _to, _actor, { approval }) =>
   approval?.mode === "operator"
     ? "this team's proposals are decided by the operator (team.json approval.mode); there's nothing for the approver to do"
     : null;
-const withinThresholds: Check = (t, _to, _actor, { approval }) => {
+// Work only the operator approves that the approver sent up, and that a council settled on building under the last
+// level of their agreement (council.ts Council.releasedBuild): decided for them there, and flagged, so the approver
+// may approve it. Read off the council's own record, and only one where the seats agreed: the lead planner deciding
+// alone (a split, a tie, an empty council) never stands in for the operator's yes to the planner's own proposal. And
+// it's a yes to the task the council read: screened, scored or edited since, it's another task.
+export const settledToBuild = (t: Pick<Task, "council" | "screen" | "history">): boolean => {
+  const c = t.council;
+  const outcome = c?.outcome;
+  if (!c?.sent || !c.releasedBuild || !outcome) return false;
+  if (outcome.result !== "settled" || outcome.verdict !== "clear" || outcome.led || outcome.recommended !== c.releasedBuild) return false;
+  if (t.screen && t.screen.at > outcome.at) return false;
+  return !t.history.some((e) => e.at > outcome.at && /^(scored:|edited )/.test(e.what));
+};
+const withinThresholds: Check = (t, _to, _actor, { approval, settledBuild }) => {
   if (approval?.mode !== "thresholds") return null;
   if (t.score === null || SIZES[t.score.size] <= SIZES[approval.maxSize]) return null;
+  if (settledBuild?.(t)) return null;
   return `size ${t.score.size}, over this team's ${approval.maxSize}, is the operator's to approve (team.json approval): a6g task escalate ${t.id} --reason "…"`;
 };
 // A finding the planner rewrote (its title, body or kind) is the planner's proposal now, not the member's finding.
@@ -461,9 +491,10 @@ const screened: Check = (t, to) =>
     ? `task ${t.id} is from a stakeholder's words: screen them first (a6g task screen ${t.id} clear|risky --note "…")`
     : null;
 // The approver approves work from a stakeholder's words only where the team lets it, and never what was screened risky.
-const stakeholdersOperator: Check = (t, _to, _actor, { approval }) => {
+const stakeholdersOperator: Check = (t, _to, _actor, { approval, settledBuild }) => {
   if (!fromStakeholder(t)) return null;
   if (!t.screen) return `task ${t.id} is from a stakeholder's words and hasn't been screened; send it back (a6g task research ${t.id} --note "screen it")`;
+  if (settledBuild?.(t)) return null;
   if (t.screen.verdict === "risky")
     return `task ${t.id} was screened risky (${t.screen.note}): the operator decides it: a6g task escalate ${t.id} --reason "…"`;
   if ((approval?.stakeholders ?? "operator") === "operator")
@@ -605,7 +636,9 @@ const RULES: Rule[] = [
   { via: "reject", by: [OPERATOR], from: OPERATOR_FROM, to: ["rejected"] },
   { via: "research", by: ["approver"], from: ["proposed"], to: ["researching"], check: first(notJourney, approverActs) },
   { via: "research", by: [OPERATOR], from: OPERATOR_FROM, to: ["researching"] },
-  { via: "escalate", by: ["approver"], from: ["proposed"], to: ["question"], check: first(notJourney, approverActs) },
+  // To the operator, or on a team with a council to the planner first (decide.ts: it waits as researching, with what
+  // was sent up, for the council).
+  { via: "escalate", by: ["approver"], from: ["proposed"], to: ["question", "researching"], check: first(notJourney, approverActs) },
   { via: "escalate", by: [OPERATOR], from: OPERATOR_FROM, to: ["question"] },
 
   { via: "claim", by: CLAIMANTS, from: ["approved"], to: ["building"], check: (t, _to, actor, { all }) => claimRefusal(t, actor, all) },
@@ -735,6 +768,7 @@ export function move(
     ...(UNAPPROVED.includes(to) ? { approval: null } : {}),
     ...(to === "building" ? {} : { claim: null }),
     ...(to === "question" || to === "blocked" ? {} : { ask: null, wait: null }),
+    ...(task.sentUp && to !== "researching" ? { sentUp: null } : {}),
     ...fields,
     status: to,
   };
@@ -744,7 +778,7 @@ export function move(
 }
 
 // How long the parts of an ask the operator reads first may be: a decision they take in at a glance, not a brief.
-export const ASK_LIMITS = { headline: 120, option: 80, options: 5, recommendation: 240 } as const;
+export const ASK_LIMITS = { headline: 120, option: 80, options: 5, recommendation: 240, principle: 200 } as const;
 
 // The options of --options "Ship it now | Wait for the review": split at "|", each without the "(a)" an agent may have
 // put before it (the keys are the order).
@@ -779,10 +813,15 @@ export function headlineRefusal(headline: string, rest: string): string | null {
 // What a question must carry: why it's the operator's and the team's recommendation. The operator raising one to
 // themselves gives the reason only. One the team raises leads with the decision in a line, its options as outcomes and
 // a recommendation as short, so the operator decides from those and opens the reasoning only when they want it.
-export function askRefusal(ask: Pick<Ask, "reason" | "recommendation" | "headline" | "options" | "builds" | "drops"> | null, actor: Actor): string | null {
+export function askRefusal(
+  ask: Pick<Ask, "reason" | "recommendation" | "headline" | "options" | "builds" | "drops" | "principle"> | null,
+  actor: Actor
+): string | null {
   if (!ask?.reason.trim()) return "say why it's the operator's to decide: --reason \"…\"";
   const marked = marksRefusal(ask);
   if (marked) return marked;
+  if ((ask.principle?.length ?? 0) > ASK_LIMITS.principle)
+    return `the principle is ${ask.principle?.length} characters: keep it to ${ASK_LIMITS.principle}, one line that would settle this question and others like it`;
   if (actor === OPERATOR) return null;
   const recommendation = ask.recommendation.trim();
   if (!recommendation) return 'give the team\'s recommendation: --recommend "…" (what you would do, and why; name the option when there are some)';

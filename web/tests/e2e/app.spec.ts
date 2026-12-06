@@ -36,6 +36,34 @@ let memberSession: Awaited<ReturnType<BrowserContext["storageState"]>>;
 // A lane of the board, by its name.
 const lane = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
+// The server actions a page posts to itself, held back a second and a half ("slow") or dropped as a lost connection
+// would drop them ("drop"), until the function it returns lets them through again: an item that leaves on a decision
+// (components/leaving.tsx) is gone before the server answers, and back if it never does.
+async function holdActions(page: Page, path: string, how: "slow" | "drop"): Promise<() => Promise<void>> {
+  const posts = (url: URL) => url.pathname === path;
+  await page.route(posts, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    if (how === "drop") return route.abort("connectionfailed");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    return route.continue();
+  });
+  return () => page.unroute(posts);
+}
+
+// Whether the item came back into sight after it left on a decision, before the page let it go: it never should.
+async function watchLeaving(page: Page, selector: string): Promise<() => Promise<boolean>> {
+  await page.evaluate((selector) => {
+    const item = document.querySelector(selector);
+    const seen = window as unknown as { cameBack?: boolean };
+    seen.cameBack = false;
+    if (!item) throw new Error(`No ${selector} on the page.`);
+    new MutationObserver(() => {
+      if (item.isConnected && !item.hasAttribute("data-leaving")) seen.cameBack = true;
+    }).observe(item, { attributes: true, attributeFilter: ["data-leaving"] });
+  }, selector);
+  return () => page.evaluate(() => (window as unknown as { cameBack?: boolean }).cameBack === true);
+}
+
 test.afterAll(async () => {
   await closeDatabases();
 });
@@ -729,12 +757,28 @@ test("the admin approves one proposal with a note and rejects another with a rea
     .getByLabel("Note (optional)")
     .and(page.locator(`#approve-${approve}`))
     .fill("Ship it before the holidays");
+  // It leaves the page the moment it's sent, while the server works on behind it, and never comes back into sight.
+  const slow = await holdActions(page, "/t/shop/proposals", "slow");
+  const cameBack = await watchLeaving(page, `#task-${approve}`);
   await page.getByRole("button", { name: `Approve #${approve}` }).click();
+  await expect(card).toBeHidden({ timeout: 500 });
+  // The keyboard goes with the page: to the heading of a proposal still in sight, not back to the top.
+  await expect(page.locator("li.to-decide:not([hidden]) h3:focus")).toHaveCount(1);
   await expect(page.getByRole("status")).toContainText(`#${approve} approved.`);
+  await expect(card).toHaveCount(0);
+  expect(await cameBack()).toBe(false);
+  await slow();
 
   // Rejecting takes a reason, so its field opens once it's chosen.
   await page.locator(`#task-${reject}`).getByText("Reject…", { exact: true }).click();
   await page.locator(`#reject-${reject}`).fill("Not this quarter");
+  // A send that never reaches the server brings it back as it was, with the key in focus to try again.
+  const drop = await holdActions(page, "/t/shop/proposals", "drop");
+  await page.getByRole("button", { name: `Reject #${reject}` }).click();
+  await expect(page.locator(".toast.error")).toContainText(`#${reject}: That didn't reach the server.`);
+  await expect(page.getByRole("button", { name: `Reject #${reject}` })).toBeFocused();
+  await expect(page.locator(`#reject-${reject}`)).toHaveValue("Not this quarter");
+  await drop();
   await page.getByRole("button", { name: `Reject #${reject}` }).click();
   await expect(page.getByRole("status")).toContainText(`#${reject} rejected.`);
 
@@ -834,8 +878,28 @@ test("the admin sees what waits on them and answers a question with one of its o
   await expect(item.getByLabel("Anything to add (optional)")).toHaveCount(0);
   await item.getByRole("button", { name: "Add a note" }).click();
   await item.getByLabel("Anything to add (optional)").fill("Show the totals too.");
+  // A send that never reaches the server brings it back, the answer as it was chosen and the key in focus.
+  const asking = page.locator(`li.waiting#task-${question}`);
+  const drop = await holdActions(page, "/t/shop/inbox", "drop");
   await item.getByRole("button", { name: `Send the answer on #${question}` }).click();
+  await expect(page.locator(".toast.error")).toContainText(`#${question}: That didn't reach the server.`);
+  await expect(asking).toBeVisible();
+  await expect(item.getByRole("button", { name: `Send the answer on #${question}` })).toBeFocused();
+  await expect(item.getByRole("radio", { name: /^\(b\) open them to signed-in customers/ })).toBeChecked();
+  await expect(item.getByLabel("Anything to add (optional)")).toHaveValue("Show the totals too.");
+  await drop();
+  // The question leaves the moment it's sent, and comes back only as answered, below.
+  const slow = await holdActions(page, "/t/shop/inbox", "slow");
+  const cameBack = await watchLeaving(page, `li.waiting#task-${question}`);
+  await item.getByRole("button", { name: `Send the answer on #${question}` }).click();
+  await expect(asking).toBeHidden({ timeout: 500 });
+  // It was the only question: the section's heading and count go with it, and the keyboard to the next heading down.
+  await expect(page.getByRole("heading", { name: /^Questions for you/ })).toBeHidden();
+  await expect(page.getByRole("heading", { name: /^Blocked/ })).toBeFocused();
   await expect(page.getByRole("status")).toContainText(`Answer sent on #${question}.`);
+  await expect(asking).toHaveCount(0);
+  expect(await cameBack()).toBe(false);
+  await slow();
 
   // It waits on the planner now, not on the admin.
   const answered = page.getByRole("region", { name: /^Answered, with the planner/ });
@@ -1612,8 +1676,12 @@ test("the admin reviews what the team decided for them: agrees with one call, an
   // What was never flagged keeps its review behind a line to open.
   await expect(standing.locator(`#${decisions.plain}`).getByRole("button", { name: `Agree with ${decisions.plain}` })).toBeHidden();
 
+  // It leaves To review the moment it's sent, and is on the record once the server has it.
+  const slowReview = await holdActions(page, "/t/shop/decided", "slow");
   await first.getByRole("button", { name: `Agree with ${decisions.agree}` }).click();
+  await expect(first).toBeHidden({ timeout: 500 });
   await expect(page.getByRole("status")).toContainText(`Agreed with ${decisions.agree}.`);
+  await slowReview();
   // A control, as a pause is, by the admin's stakeholder id; the app writes nothing onto the record itself.
   expect(await shopControls("review")).toMatchObject([
     { kind: "review", by: expect.stringMatching(/^web:s\d+$/), review: { decision: decisions.agree, verdict: "agreed", note: "" } },
@@ -1692,19 +1760,76 @@ test("the admin changes the working agreement at once: the level, a topic and st
   await expect(inForce.getByText("Nobody has changed it: this is the default, which asks about a change of scope.")).toBeVisible();
   await expect(inForce.getByText("scope", { exact: true })).toBeVisible();
   await expect(inForce.getByText("Left to the council")).toHaveCount(0);
-  // Each level's table, the one in force marked: balanced asks in one case of nine, hands-off in none.
+  // The five levels beside each other, by the kind of question: each asks about one kind fewer, the last about none.
+  // (No council here, so there's no row for one that didn't agree: 4 kinds, asked at 4, 3, 2, 2 and 0 levels.)
   const levels = page.getByRole("region", { name: "What each level does with a question" });
-  await expect(levels.getByRole("table")).toHaveCount(3);
-  await expect(levels.getByRole("table", { name: /balanced/ }).getByText("in force")).toBeVisible();
-  await expect(levels.getByRole("table", { name: /balanced/ }).getByRole("cell", { name: "asks", exact: true })).toHaveCount(1);
-  await expect(levels.getByRole("table", { name: /hands-off/ }).getByRole("cell", { name: "asks", exact: true })).toHaveCount(0);
+  const reaches = levels.getByRole("table", { name: "What reaches you at each level" });
+  await expect(reaches.getByRole("columnheader")).toHaveText([
+    "Kind of question",
+    "Ask first",
+    "Balanced",
+    "When unclear",
+    "Only what's yours",
+    "On its own",
+  ]);
+  await expect(reaches.getByRole("cell", { name: "asks", exact: true })).toHaveCount(11);
+  // Then how a question is graded, the table in force marked: balanced asks in one case of nine, hands-off in none.
+  await expect(levels.getByRole("table")).toHaveCount(4);
+  await expect(levels.getByRole("table", { name: /^Balanced/ }).getByText("in force")).toBeVisible();
+  await expect(levels.getByRole("table", { name: /^Balanced/ }).getByRole("cell", { name: "asks", exact: true })).toHaveCount(1);
+  await expect(levels.getByRole("table", { name: /^When unclear/ }).getByRole("cell", { name: "asks", exact: true })).toHaveCount(0);
   // How the check-ins went: what the last test reviewed.
   const went = page.getByRole("region", { name: "The last 30 days" });
   await expect(went.getByRole("listitem").filter({ hasText: "Decided for you" })).toContainText("4");
   await expect(went.getByRole("listitem").filter({ hasText: "Overturned" })).toContainText("1");
 
-  const form = page.getByRole("region", { name: "Change it" });
-  await form.getByRole("radio", { name: /^Hands-on/ }).check();
+  // How much the team asks is a slider of five stops, first on the page, at the one in force; under it, what that
+  // stop asks.
+  const asks = page.getByRole("region", { name: "How much the team asks you" });
+  const slider = asks.getByRole("slider", { name: "How much the team asks you" });
+  await expect(slider).toHaveValue("2");
+  await expect(slider).toHaveAttribute("aria-valuetext", /^Balanced, 2 of 5: the team asks only when two options still fit/);
+  const now = asks.locator(".level-now");
+  await expect(now.getByRole("listitem").filter({ hasText: "Asks you" })).toHaveCount(3);
+  // The keyboard moves it. At the last stop the team decides what's otherwise always the operator's, and says so.
+  await slider.focus();
+  await page.keyboard.press("End");
+  await expect(slider).toHaveValue("5");
+  await expect(now.getByText("On its own", { exact: true })).toBeVisible();
+  await expect(now.getByRole("listitem").filter({ hasText: "Asks you" })).toHaveCount(0);
+  await expect(
+    now.getByText(/At this stop the team also decides what is otherwise always yours: questions of privacy and of its own rules\. Each one is flagged/)
+  ).toBeVisible();
+  await expect(now.getByText(/This team has no council, so work only you approve still comes to you\./)).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(now.getByText("Only what's yours", { exact: true })).toBeVisible();
+  await expect(now.getByText("This team has no council, so this stop asks what the one before it does.")).toBeVisible();
+  // A stop's name is a pointer's shortcut to it.
+  await asks.getByRole("button", { name: "Ask first" }).click();
+  await expect(slider).toHaveValue("1");
+  await expect(now.getByRole("listitem").filter({ hasText: "Asks you" })).toHaveCount(4);
+  // It's set on its own, at once: nothing else about the agreement changes.
+  await asks.getByRole("button", { name: "Set it" }).click();
+  const moved = "level balanced → hands-on";
+  await expect(page.getByRole("status")).toContainText(`The agreement changed: ${moved}.`);
+  const [level] = await shopControls("agreement");
+  expect(level).toMatchObject({
+    kind: "agreement",
+    by: expect.stringMatching(/^web:s\d+$/),
+    agreement: { level: "hands-on", topics: { scope: "ask" }, notes: "" },
+  });
+  await expect(inForce.getByText("hands-on", { exact: true })).toBeVisible();
+  await expect(inForce.getByRole("img", { name: "Stop 1 of 5" })).toBeVisible();
+  await expect(levels.getByRole("table", { name: /^Ask first/ }).getByText("in force")).toBeVisible();
+  // The slider starts from where it now is, and the same again is refused.
+  await expect(slider).toHaveValue("1");
+  await asks.getByRole("button", { name: "Set it" }).click();
+  await expect(asks.getByRole("alert")).toContainText('Nothing changed: the team is at "Ask first" already.');
+  await expect(slider).toHaveValue("1");
+
+  // The rest of the agreement has its own form, which leaves the level as the slider set it.
+  const form = page.getByRole("region", { name: "Change the rest" });
+  await expect(form.getByRole("slider")).toHaveCount(0);
   // A change of scope is never the planner's alone until the operator says otherwise: the form starts with it left
   // to the council, which on a team with none means always asked, as the form says.
   await expect(form.getByLabel(/^Scope/)).toHaveValue("council");
@@ -1722,9 +1847,9 @@ test("the admin changes the working agreement at once: the level, a topic and st
   // It takes no code: the change is made at once.
   await expect(form.getByLabel("Code from your authenticator")).toHaveCount(0);
   await form.getByRole("button", { name: "Change the agreement" }).click();
-  const changes = "level balanced → hands-on; design: never asked; standing instructions added";
+  const changes = "design: never asked; standing instructions added";
   await expect(page.getByRole("status")).toContainText(`The agreement changed: ${changes}.`);
-  const [made] = await shopControls("agreement");
+  const made = (await shopControls("agreement")).at(-1);
   expect(made).toMatchObject({
     kind: "agreement",
     by: expect.stringMatching(/^web:s\d+$/),
@@ -1736,12 +1861,11 @@ test("the admin changes the working agreement at once: the level, a topic and st
   await expect(inForce.getByText("design", { exact: true })).toBeVisible();
   await expect(inForce.getByText("Away until Monday: batch what can wait.")).toBeVisible();
   await expect(inForce.getByText("waiting for the team's Mac")).toBeVisible();
-  await expect(levels.getByRole("table", { name: /hands-on/ }).getByText("in force")).toBeVisible();
   const versions = page.getByRole("region", { name: /^Every version/ });
   await expect(versions.getByText(changes)).toBeVisible();
-  await expect(versions.getByText("an admin, here")).toBeVisible();
+  await expect(versions.getByText(moved)).toBeVisible();
+  await expect(versions.getByText("an admin, here")).toHaveCount(2);
   // The form starts from the agreement as it now is, and the same again is refused, what was chosen kept.
-  await expect(form.getByRole("radio", { name: /^Hands-on/ })).toBeChecked();
   await expect(form.getByLabel(/^Scope/)).toHaveValue("council");
   await form.getByRole("button", { name: "Change the agreement" }).click();
   await expect(form.getByRole("alert")).toContainText("Nothing changed");
@@ -1755,7 +1879,16 @@ test("the admin changes the working agreement at once: the level, a topic and st
     multipart: { ...Object.fromEntries(hidden), team: "shop", level: "hands-off", notes: "Ask nothing.", code: "123456" },
     headers: { origin: state().baseURL },
   });
-  expect(await shopControls("agreement")).toHaveLength(1);
+  expect(await shopControls("agreement")).toHaveLength(2);
+  // Nor does the slider's form, posted the same way, for someone who may not change the agreement.
+  const sliderFields = await asks
+    .locator("form input[type=hidden]")
+    .evaluateAll((inputs) => inputs.map((input) => [(input as HTMLInputElement).name, (input as HTMLInputElement).value]));
+  await contributor.page.request.post("/t/shop/agreement", {
+    multipart: { ...Object.fromEntries(sliderFields), team: "shop", step: "5" },
+    headers: { origin: state().baseURL },
+  });
+  expect(await shopControls("agreement")).toHaveLength(2);
   // Each written once its response has gone (after()).
   const audit = async () =>
     (await accounts.collection("audit").find({ team: "shop", action: "team.agreement" }).sort({ at: 1 }).toArray()).map((e) => [
@@ -1764,8 +1897,11 @@ test("the admin changes the working agreement at once: the level, a topic and st
       e.detail,
     ]);
   await expect.poll(audit).toEqual([
+    ["ok", level?.id, moved],
+    ["refused", null, 'Nothing changed: the team is at "Ask first" already.'],
     ["ok", made?.id, changes],
     ["refused", null, "Nothing changed: the agreement says that already."],
+    ["refused", null, "You can't do that here."],
     ["refused", null, "You can't do that here."],
   ]);
 });
@@ -2087,7 +2223,7 @@ test("the admin sets how often a message may reach them; answers that take the r
   await expect(hints).toHaveCount(0);
 
   // A digest, at most once every two hours, in place of the team's own setting.
-  const form = page.getByRole("region", { name: "Change it" });
+  const form = page.getByRole("region", { name: "Change the rest" });
   await expect(form.getByRole("radio", { name: /^As the team's own settings say/ })).toBeChecked();
   await form.getByRole("radio", { name: /^A digest/ }).check();
   const every = form.getByLabel("A digest's window, in hours");
@@ -2184,12 +2320,87 @@ test("the admin sets how often a message may reach them; answers that take the r
     await expect(hints.getByText("a6g agreement shop --never cost")).toBeVisible();
     await expect(hints.getByRole("link", { name: "below" })).toHaveAttribute("href", "#change");
     await expect(form.getByLabel(/^Cost/)).toHaveValue("follow");
-    expect(await shopControls("agreement")).toHaveLength(2);
+    expect(await shopControls("agreement")).toHaveLength(3);
   } finally {
     await graph.collection("tasks").deleteMany({ _id: { $in: ["shop:901", "shop:902", "shop:903", "shop:904"] as never[] } });
   }
   await page.goto("/t/shop/agreement");
   await expect(hints).toHaveCount(0);
+});
+
+test("the admin confirms the principle a question carries with their answer, reads it on the agreement's page, and withdraws it", async () => {
+  const { page } = admin;
+  const { graph, accounts } = await databases();
+  const tasks = graph.collection("tasks");
+  const at = new Date().toISOString();
+  const PRINCIPLE = "What the first customers haven't shown is counted before it's built";
+  await tasks.insertOne({
+    _id: "shop:931" as never,
+    ...newTask({
+      team: "shop",
+      title: "Q: a gift receipt?",
+      kind: "research",
+      status: "question",
+      by: "planner",
+      body: "Some customers buy for someone else.",
+      ask: {
+        reason: "nobody knows how many buy for someone else",
+        recommendation: "(b) it costs a line on the order page, and shows whether it's wanted",
+        headline: "Offer a gift receipt at checkout?",
+        options: ["Yes, build it now", "Count how many ask first"],
+        by: "planner",
+        at,
+        topic: "product",
+        stakes: "high",
+        confidence: "low",
+        rule: "hands-on: high stakes with low confidence is asked",
+        agreement: null,
+        principle: PRINCIPLE,
+      },
+    }),
+    id: "931",
+    version: 1,
+  });
+  try {
+    await page.goto("/t/shop/inbox");
+    const item = page.locator("#task-931");
+    // The tick goes with the team's recommendation as it stands: not before an answer is chosen, nor with another.
+    const tick = item.getByRole("checkbox", { name: /^Decide ones like this yourselves from now on/ });
+    await expect(tick).toHaveCount(0);
+    await item.getByRole("radio", { name: /^\(a\) Yes, build it now/ }).check();
+    await expect(tick).toHaveCount(0);
+    await item.getByRole("radio", { name: /^\(b\) Count how many ask first/ }).check();
+    await expect(tick).toBeVisible();
+    await expect(tick).not.toBeChecked();
+    await expect(item.getByText(PRINCIPLE)).toBeVisible();
+    await tick.check();
+    await item.getByRole("button", { name: "Send the answer on #931" }).click();
+    await expect(page.getByRole("status")).toContainText("The team decides the next question like it by p931, and flags it for you.");
+    const answered = (await tasks.findOne({ _id: "shop:931" as never })) as unknown as Task;
+    expect(answered.notes.at(-1)).toMatchObject({ by: "operator", kind: "answer", took: "recommendation", topic: "product", principle: PRINCIPLE });
+    expect(answered.history.at(-1)?.what).toMatch(/; confirmed the principle p931$/);
+
+    // On the agreement's page, with the answer it came from. Withdrawn there, the team no longer decides by it.
+    await page.goto("/t/shop/agreement");
+    const principles = page.getByRole("region", { name: /^Principles you confirmed/ });
+    await expect(principles.getByText(PRINCIPLE)).toBeVisible();
+    await expect(principles.getByRole("link", { name: "#931" })).toHaveAttribute("href", "/t/shop/tasks/931");
+    await principles.getByRole("button", { name: "Withdraw p931" }).click();
+    await expect(page.getByRole("status")).toContainText("Withdrawn. The team no longer decides by p931");
+    await expect(principles.getByText("None in force.")).toBeVisible();
+    await principles.getByText("Ended (1)").click();
+    await expect(principles.getByText(/the operator withdrew it on \d{4}-\d\d-\d\d\./)).toBeVisible();
+    const kept = (await tasks.findOne({ _id: "shop:931" as never })) as unknown as Task;
+    expect(kept.notes.at(-1)?.withdrawn).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(kept.history.at(-1)).toMatchObject({ by: "operator", what: "withdrew principle p931" });
+    await expect
+      .poll(() => accounts.collection("audit").findOne({ action: "principle.withdrawn", outcome: "ok" }))
+      .toMatchObject({ team: "shop", target: "p931", detail: PRINCIPLE });
+  } finally {
+    await tasks.deleteOne({ _id: "shop:931" as never });
+  }
+  await page.goto("/t/shop/agreement");
+  await expect(page.getByRole("region", { name: /^Principles you confirmed/ })).toHaveCount(0);
 });
 
 test("an answer or a decision on a task the team changed after the page was loaded comes back with the task as it stands", async () => {
@@ -2232,9 +2443,10 @@ test("an answer or a decision on a task the team changed after the page was load
     // (a) on this page is the post; on the task it's the courier now. The answer isn't recorded against either.
     await post.check();
     await item.getByRole("button", { name: "Send the answer on #911" }).click();
-    await expect(item.getByRole("alert")).toContainText(
-      "The team changed #911 after this page was loaded. It's shown as it stands now: read it again, then answer."
-    );
+    // Refused: it comes back, said in a toast and kept beside the question.
+    const changedWords = "The team changed #911 after this page was loaded. It's shown as it stands now: read it again, then answer.";
+    await expect(page.locator(".toast.error")).toContainText(changedWords);
+    await expect(item.locator(".notice.error")).toHaveText(changedWords);
     expect((await stored("911")).notes.filter((n) => n.by === "operator")).toHaveLength(0);
     const courier = item.getByRole("radio", { name: /^\(a\) a courier, at twice the price/ });
     await expect(courier).toBeVisible();

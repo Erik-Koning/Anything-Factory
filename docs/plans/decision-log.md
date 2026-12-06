@@ -176,8 +176,10 @@ Set from the terminal with `a6g agreement <team> [--level …] [--ask scope,cost
      more overturned decisions, a third of those made, is one to be asked about (or, where it's never asked, to give
      back to the level); a topic whose three or more questions were all answered with the team's recommendation as it
      stood is one the team could decide (or, where it's always asked, to give back to the level). Across topics,
-     three or more overturns suggest a closer level, and five or more answers that all took the recommendation suggest
-     `balanced` to a team on `hands-on`. `a6g agreement <team>` prints each with its command, the web app's Agreement
+     three or more overturns suggest a closer level, and five or more answers of which three in four took the
+     recommendation as it stood suggest the next level along, at any level (from 0.8.32: before, only `balanced` to a
+     team on `hands-on`, when all had). The last level, `on-its-own`, is never suggested: it hands over what Article 3
+     keeps the operator's, which is theirs to choose unprompted. `a6g agreement <team>` prints each with its command, the web app's Agreement
      page with the change in the form's words; nothing applies by itself. An answer says it took the recommendation
      (`a6g task answer <id> --recommended`, the web app's recommended choice) and keeps the question's topic, since
      the ask goes when the task moves on.

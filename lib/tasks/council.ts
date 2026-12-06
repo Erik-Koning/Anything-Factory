@@ -8,13 +8,25 @@
 // What comes of it is computed, never claimed (Principle 5): where every seat that sat ranked the same option first,
 // none of them unsure, the council settles it, and it's recorded in the decision log, flagged for the operator to
 // review. Otherwise the question reaches the operator with every option's score and each seat's reasoning. What is
-// always the operator's (Article 3, or a topic their agreement always asks about) reaches them whatever the council
-// finds: there it only advises. A topic the agreement leaves to the council (a change of scope, by default) is always
-// put to one, and settled when it's clear.
+// always the operator's (the direction, a topic their agreement always asks about, anything at all under a hands-on
+// agreement) reaches them whatever the council finds: there it only advises. A topic the agreement leaves to the
+// council (a change of scope, by default) is always put to one, and settled when it's clear.
+//
+// Guarded questions lie between: privacy and the team's rules (Article 3), and work only the operator approves, are
+// theirs wherever the choice moves what they guard. A council that agrees settles one only when every seat that sat
+// also found, on its own, that its first choice moves none of it (Opinion.keeps) or is what a principle the operator
+// confirmed says (Opinion.follows, principles.ts), and never on the option that builds work only they approve. So the
+// gate reads what the chosen option does, not what the question is about, and it's read last, at the close, with all
+// the team has said in front of it.
+//
+// The operator's level moves two of these lines (agreement.ts leadDecides, releases). From yours-only up, a council
+// that didn't agree is decided by the lead planner on its ranking, and flagged (Outcome.led): never a guarded
+// question, which is settled by seats that agree or by the operator. At on-its-own nothing is guarded (Council.released
+// says what was the operator's and is the team's by their agreement); a direction proposal stays theirs to answer.
 //
 // A council lives on its task (Task.council), so the web app reads it with the tasks it already reads. Pure: the
 // commands (lib/commands/council.ts) write what these functions return, and the web app draws from the same tally.
-import { type Agreement, type Grade, GRADES, isGrade, isReserved, settingOf, type Topic } from "./agreement.ts";
+import { type Agreement, type Grade, GRADES, isGrade, isReserved, releases, settingOf, type Topic } from "./agreement.ts";
 import { ASK_LIMITS, headlineRefusal, Refused } from "./model.ts";
 
 export const SEATS = ["user", "operator", "business", "engineering", "risk", "experience", "skeptic"] as const;
@@ -181,7 +193,7 @@ export const COUNCIL_LIMITS = {
   note: 160,
   why: 600,
   // What a seat reasons from (its first principles), and a line of its own: why there's no option to add, why the
-  // question is the operator's whatever the ranking, what it couldn't check.
+  // question is the operator's whatever the ranking, what it couldn't check, what its first choice keeps as it is.
   ground: 400,
   line: 160,
   reply: 400,
@@ -230,6 +242,12 @@ export interface Opinion {
   theirs?: string;
   // The one thing it couldn't check. It doesn't stop a council settling: it's passed on, to be found out.
   unknown?: string;
+  // What its first choice rests on, where the question is guarded (Council.guarded). `keeps`: it moves nothing the
+  // operator guards, and what stays as it is, in a line. `follows`: it's what a principle the operator confirmed says
+  // (principles.ts), by its id. Claims about the option this seat ranks first as it scored it: a seat that changes its
+  // scores in the debate makes them again, or they're gone.
+  keeps?: string;
+  follows?: string;
   // The debate: what it said once it had read the others; whether it held; what it scored before, when it changed;
   // and the one change that would make another option its first choice, when it named one (`wants`).
   reply?: {
@@ -269,6 +287,11 @@ export interface Outcome {
   amended?: Amendment & { accepted: Seat[]; declined: Seat[] };
   // The decision record, when the council settled it.
   decision?: string;
+  // On a guarded question the seats agreed on and didn't settle: what kept it the operator's.
+  held?: string;
+  // Settled though the seats didn't agree: the lead planner decided on their ranking, and why it could (the level of
+  // the operator's agreement).
+  led?: string;
   by: string;
   at: string;
 }
@@ -284,6 +307,21 @@ export interface Council {
   // Whether a clear result settles the question; when not, why it's the operator's whatever the council finds.
   settles: boolean;
   advises?: string;
+  // Guarded: the question is the operator's wherever the choice moves what they guard, said here in words. A clear
+  // result settles it only where every seat that sat rests its first choice on `keeps` or `follows` (heldWhy), and
+  // never on `theirBuild`: the option that builds work only the operator approves, by its letter.
+  guarded?: string;
+  theirBuild?: string;
+  // Released: the question would be the operator's (Article 3, or work only they approve), and under their agreement's
+  // last level it's the team's to decide, said here in words. Nothing about it is guarded.
+  released?: string;
+  // On released work only the operator approves: the option that builds it, by its letter, as the approver marked it.
+  // The seats may settle on it, where they agree; the lead never decides it alone (closeCouncil), and only an agreed
+  // settlement on it lets the approver approve the task (model.ts settledToBuild).
+  releasedBuild?: string;
+  // The principle the team reads as settling this question and others like it (Ask.principle): it goes to the operator
+  // with the question, for them to confirm.
+  principle?: string;
   // The rule that made the question the operator's, and the agreement in force (as an Ask carries them).
   rule: string;
   agreement: string | null;
@@ -299,6 +337,13 @@ export interface Council {
   // Opened on a question already with the operator: when that question was put (its ask's time). The council then only
   // advises, and only on that question as it was asked.
   asked?: string;
+  // Opened on what the approver sent up (Task.sentUp), by when it was sent.
+  sent?: string;
+  // What an option does to the task, by its letter, as whoever asked marked it (Ask.builds, Ask.drops): kept only
+  // where the council weighs the asker's own options in their order, so a letter still names the option it named.
+  // They go with the question when the close raises it, so the operator's answer still moves the task itself.
+  builds?: string;
+  drops?: string;
   // The council this task had before, and what came of it: kept, so a second one never hides a first that split.
   earlier?: { id: string; result: Outcome["result"]; why: string };
   outcome?: Outcome;
@@ -322,13 +367,38 @@ const same = (a: string, b: string): boolean => plain(a) === plain(b);
 // `overturned`: a decision a council settled on this topic that the operator has overturned since they last set the
 // agreement (decisions.ts councilOverturned). The council then advises on the topic until they set it again: their
 // review is the one measure of whether a settlement was right.
-export function settlesUnder(agreement: Agreement, topic: Topic, overturned: string | null = null): { settles: boolean; advises?: string } {
-  if (isReserved(topic)) return { settles: false, advises: `${topic} is always the operator's (Article 3): the council advises, and they decide` };
+// What Article 3 keeps the operator's is guarded where the choice can be told from what it moves (GUARDED_TOPICS):
+// a clear result settles it only where the seats found it moves nothing they guard (closeCouncil). Under a hands-on
+// agreement, and for the direction, the council only advises. At the agreement's last level (on-its-own) the operator
+// has released all three: the council settles them like any question, and says so (`released`).
+export const GUARDED_TOPICS: readonly Topic[] = ["privacy", "rules"];
+export const GUARDS =
+  "compared with how the product works today and with what the operator has decided: no more about a person is collected, shown, moved or kept; nobody gains access; no check is loosened; nothing is promised to anyone outside the team; no money is spent; and nothing is done that can't be undone";
+export function settlesUnder(
+  agreement: Agreement,
+  topic: Topic,
+  overturned: string | null = null
+): { settles: boolean; advises?: string; guarded?: string; released?: string } {
+  const guarded = isReserved(topic) && GUARDED_TOPICS.includes(topic);
+  const own = releases(agreement.level);
+  if (isReserved(topic) && !guarded && !own)
+    return { settles: false, advises: `${topic} is always the operator's (Article 3): the council advises, and they decide` };
+  if (guarded && agreement.level === "hands-on")
+    return {
+      settles: false,
+      advises: `${topic} is the operator's (Article 3), and their agreement is hands-on: the council advises, and they decide`,
+    };
   if (overturned)
     return {
       settles: false,
       advises: `the operator overturned ${overturned}, which a council had settled on ${topic}: the council advises on ${topic}, and they decide, until they set it again in their agreement`,
     };
+  if (isReserved(topic) && own)
+    return {
+      settles: true,
+      released: `${topic} is the operator's (Article 3), and their agreement is ${agreement.level}: the council decides it for them`,
+    };
+  if (guarded) return { settles: true, guarded: `${topic} is the operator's wherever a choice moves what they guard (Article 3)` };
   if (settingOf(agreement, topic) === "ask")
     return { settles: false, advises: `the agreement always asks about ${topic}: the council advises, and they decide` };
   return { settles: true };
@@ -345,12 +415,22 @@ export interface OpenInput {
   agreement: string | null;
   settles: boolean;
   advises?: string | undefined;
+  guarded?: string | undefined;
+  theirBuild?: string | undefined;
+  released?: string | undefined;
+  releasedBuild?: string | undefined;
+  principle?: string | undefined;
   by: string;
   // The council this task had before, if any.
   before?: Council | null | undefined;
   // Opened on a question already with the operator: when it was put to them. Its options are then the question's own,
   // as many as a question may offer.
   asked?: string | undefined;
+  // Opened on what the approver sent up: when it was sent. Its options are the approver's, as many as a question offers.
+  sent?: string | undefined;
+  // What the asker's options do to the task, where the council weighs those options as they were put.
+  builds?: string | undefined;
+  drops?: string | undefined;
 }
 
 // A council on a question, as the planner opens it. Throws a Refused saying what's wrong with it.
@@ -367,7 +447,7 @@ export function openCouncil(input: OpenInput, now = Date.now()): Council {
   const options = input.options.map(oneLine).filter(Boolean);
   const { min } = COUNCIL_LIMITS.fromPlanner;
   // A question already asked brings its own options, up to what a question offers; a new one leaves the council room.
-  const max = input.asked ? COUNCIL_LIMITS.options : COUNCIL_LIMITS.fromPlanner.max;
+  const max = input.asked || input.sent ? COUNCIL_LIMITS.options : COUNCIL_LIMITS.fromPlanner.max;
   if (options.length < min)
     throw new Refused(
       `a council weighs options: give the ${min} to ${max} you see, as outcomes in a few words: --options "<one outcome> | <another>" (it may add one it finds missing)`
@@ -392,6 +472,11 @@ export function openCouncil(input: OpenInput, now = Date.now()): Council {
     );
   const seats = seatsFor(input.topic, input.stakes);
   const at = new Date(now).toISOString();
+  const principle = oneLine(input.principle);
+  if (principle.length > ASK_LIMITS.principle)
+    throw new Refused(
+      `the principle is ${principle.length} characters: keep it to ${ASK_LIMITS.principle}, one line that would settle this question and others like it`
+    );
   return {
     id: `c${n}`,
     n,
@@ -402,6 +487,11 @@ export function openCouncil(input: OpenInput, now = Date.now()): Council {
     confidence: input.confidence,
     settles: input.settles,
     ...(input.advises ? { advises: input.advises } : {}),
+    ...(input.settles && input.guarded ? { guarded: input.guarded } : {}),
+    ...(input.settles && input.guarded && input.theirBuild ? { theirBuild: input.theirBuild } : {}),
+    ...(input.settles && !input.guarded && input.released ? { released: input.released } : {}),
+    ...(input.settles && !input.guarded && input.released && input.releasedBuild ? { releasedBuild: input.releasedBuild } : {}),
+    ...(principle ? { principle } : {}),
     rule: input.rule,
     agreement: input.agreement,
     seats,
@@ -411,6 +501,9 @@ export function openCouncil(input: OpenInput, now = Date.now()): Council {
     openedBy: input.by,
     openedAt: at,
     ...(input.asked ? { asked: input.asked } : {}),
+    ...(input.sent ? { sent: input.sent } : {}),
+    ...(input.builds ? { builds: input.builds } : {}),
+    ...(input.drops ? { drops: input.drops } : {}),
     ...(before?.outcome ? { earlier: { id: before.id, result: before.outcome.result, why: before.outcome.moot ?? before.outcome.why } } : {}),
   };
 }
@@ -562,6 +655,28 @@ export interface OpinionInput {
   from?: string | undefined;
   theirs?: string | undefined;
   unknown?: string | undefined;
+  // What its first choice rests on, on a guarded question: that it moves nothing the operator guards (what stays as it
+  // is, in a line), or the principle of theirs it follows, by its id.
+  keeps?: string | undefined;
+  follows?: string | undefined;
+}
+// What a seat's first choice rests on, read. `known`: the principles in force, by id, when the caller has them.
+function claims(input: Pick<OpinionInput, "keeps" | "follows">, known: readonly string[] | null): Pick<Opinion, "keeps" | "follows"> {
+  const keeps = oneLine(input.keeps);
+  if (keeps.length > COUNCIL_LIMITS.line) throw new Refused(`keep --keeps to ${COUNCIL_LIMITS.line} characters (it's ${keeps.length}): one line`);
+  // A finding, not a tick: what stays as it is. "n/a", "none" or "unsure" would otherwise count as one.
+  if (keeps && keeps.split(" ").length < 3)
+    throw new Refused(
+      `--keeps says what stays as it is, in a line you checked ("the same staff read it as today, and nothing new is kept"); "${keeps}" doesn't. Where you can't say what, leave --keeps out: the question then goes to the operator, which is what guarded means`
+    );
+  const follows = oneLine(input.follows).toLowerCase();
+  if (follows && !/^p\d+$/.test(follows))
+    throw new Refused(`--follows names a principle the operator confirmed, by its id (p and a number, as your brief lists them); "${follows}" isn't one`);
+  if (follows && known && !known.includes(follows))
+    throw new Refused(
+      `${follows} isn't a principle in force${known.length ? ` (in force: ${known.join(", ")})` : ": the operator has confirmed none"}. Rest your choice on one only where it plainly says so; otherwise leave --follows out`
+    );
+  return { ...(keeps ? { keeps } : {}), ...(follows ? { follows } : {}) };
 }
 // A seat's ground and its two lines, read. An opinion says what it reasons from; an answer in the debate keeps what
 // the opinion said.
@@ -622,12 +737,19 @@ function scored(c: Council, { given, confidence, why }: OpinionInput, command: s
 }
 
 // A seat's opinion: its score for every option, on its own. One each; the debate is where it may change.
-export function giveOpinion(c: Council, seat: string, input: OpinionInput, now = Date.now()): Council {
+// `known`: the principles in force, by id, so a seat can't rest its choice on one that isn't (null: not checked here).
+export function giveOpinion(c: Council, seat: string, input: OpinionInput, now = Date.now(), known: readonly string[] | null = null): Council {
   const { seat: mine } = seated(c, seat);
   if (phaseOf(c, now).phase !== "weighing") throw new Refused(notNow(c, "weighing", now));
   if (c.opinions.some((o) => o.seat === mine))
     throw new Refused(`the ${mine} seat has given its opinion: it changes only in the debate, if there is one (a6g council wait)`);
-  return { ...c, opinions: [...c.opinions, { seat: mine, at: new Date(now).toISOString(), ...scored(c, input, "opinion"), ...beside(input, "opinion") }] };
+  return {
+    ...c,
+    opinions: [
+      ...c.opinions,
+      { seat: mine, at: new Date(now).toISOString(), ...scored(c, input, "opinion"), ...beside(input, "opinion"), ...claims(input, known) },
+    ],
+  };
 }
 
 // In the debate a seat that gave an opinion answers the others once: new scores (`input`), or it holds (null), and why.
@@ -639,7 +761,11 @@ export function reply(
   input: OpinionInput | null,
   text: string,
   now = Date.now(),
-  { wants = null, theirs = "" }: { wants?: { key: string; change: string } | null; theirs?: string | undefined } = {}
+  {
+    wants = null,
+    theirs = "",
+    known = null,
+  }: { wants?: { key: string; change: string } | null; theirs?: string | undefined; known?: readonly string[] | null } = {}
 ): Council {
   const { seat: mine } = seated(c, seat);
   if (phaseOf(c, now).phase !== "debating") throw new Refused(notNow(c, "debating", now));
@@ -683,13 +809,22 @@ export function reply(
   const sent = beside({ theirs: theirs || input?.theirs }, "revise").theirs ?? own.theirs;
   const up = sent ? { theirs: sent } : {};
   if (!next) return { ...c, opinions: c.opinions.map((o) => (o.seat === mine ? { ...o, ...up, reply: { ...answer, held: true } } : o)) };
+  // What the first choice rests on was said of the scores it had: with new ones it's said again, or it's gone.
+  const rests = claims(input ?? {}, known);
+  const bare = (o: Opinion): Opinion => {
+    const without = { ...o };
+    delete without.keeps;
+    delete without.follows;
+    return without;
+  };
   return {
     ...c,
     opinions: c.opinions.map((o) =>
       o.seat === mine
         ? {
-            ...o,
+            ...bare(o),
             ...up,
+            ...rests,
             scores: next.scores,
             notes: next.notes,
             confidence: next.confidence,
@@ -769,7 +904,7 @@ export interface Tally {
 
 // How many seats make a council: all of a small one, and all but one of a full one.
 export const quorumOf = (seats: number): number => (seats <= 3 ? seats : seats - 1);
-const firstOf = (o: Opinion): string => Object.entries(o.scores).reduce((best, entry) => (entry[1] > best[1] ? entry : best))[0];
+export const firstOf = (o: Opinion): string => Object.entries(o.scores).reduce((best, entry) => (entry[1] > best[1] ? entry : best))[0];
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function tallyOf(c: Council, opinions: Opinion[]): Tally {
@@ -895,12 +1030,47 @@ const waitingFor = (c: Council, phase: Phase): Seat[] =>
 
 // --- Closing ----------------------------------------------------------------------------------------------------------
 
+// A seat's first choice rests on something that lets a guarded question be settled: it keeps what the operator guards
+// as it is, or follows a principle of theirs that's in force.
+const restsOn = (o: Opinion, winner: string, inForce: readonly string[]): boolean =>
+  firstOf(o) === winner && (Boolean(o.keeps) || (o.follows !== undefined && inForce.includes(o.follows)));
+
+// Why a guarded question stays the operator's though its council agreed, or null when that agreement settles it (and
+// for a question that isn't guarded). `inForce`: the principles in force as the council closes, by id.
+export function heldWhy(c: Council, counted: Pick<Tally, "winner" | "amended">, inForce: readonly string[] = []): string | null {
+  const winner = counted.winner;
+  if (!c.guarded || !winner) return null;
+  if (c.theirBuild === winner) return `(${winner}) builds work only the operator approves`;
+  // On work only the operator approves, which options build it is the approver's word (theirBuild). An option a seat
+  // added carries no such word: it may be the same work in another shape.
+  const chosen = c.options.find((o) => o.key === winner);
+  if (c.theirBuild && chosen && chosen.by !== "planner")
+    return `(${winner}) was added by the ${chosen.by} seat, and on work only the operator approves the council settles only a choice the approver put that doesn't build it`;
+  // The last round changed the option after the seats had said what it keeps: nobody weighed it as changed.
+  if (counted.amended) return `the seats took (${winner}) only as changed in the last round, and none weighed the change against what the operator guards`;
+  const without = c.opinions.filter((o) => !restsOn(o, winner, inForce)).map((o) => o.seat);
+  if (!without.length) return null;
+  const named = without.length > 2 ? `${without.slice(0, -1).join(", ")} and ${without.at(-1)}` : without.join(" and ");
+  return `the ${named} seat${without.length === 1 ? "" : "s"} didn't find that (${winner}) keeps what the operator guards as it is, or follows a principle of theirs`;
+}
+
 // The lead planner closes a council that has finished: the result is worked out from the seats' scores, and the planner
 // gives the one reason for the option the ranking puts first (and may add a line of its own, shown as its own). Throws
 // a Refused while seats are still at work, or when the reason is for another option.
+// `inForce`: the principles in force now, by id, which a guarded question's seats may rest on.
+// `unclear`: where the seats didn't agree, why the lead may decide on their ranking all the same (the level of the
+// operator's agreement, in words); null, and such a question is the operator's. `whatever`: at the agreement's last
+// level, also where a seat said the question is the operator's, or fewer than half the seats weighed it at all.
 export function closeCouncil(
   c: Council,
-  { recommendation, lead = "", by }: { recommendation: string; lead?: string; by: string },
+  {
+    recommendation,
+    lead = "",
+    by,
+    inForce = [],
+    unclear = null,
+    whatever = false,
+  }: { recommendation: string; lead?: string; by: string; inForce?: readonly string[]; unclear?: string | null; whatever?: boolean },
   now = Date.now()
 ): Council {
   if (c.outcome) throw new Refused(`council ${c.id} is closed already (${c.outcome.result}: ${c.outcome.why})`);
@@ -920,7 +1090,16 @@ export function closeCouncil(
     throw new Refused(
       `no seat gave an opinion, so there's no ranking to follow: start the recommendation with the option you'd choose, (a) to (${c.options.at(-1)?.key}): --recommend "(a) <the one reason>"`
     );
-  const winner = counted.winner ?? picked ?? "a";
+  // A tie has no first: where the lead decides whatever the seats found (the agreement's last level), it names which of
+  // the options tied at the top it decides on; everywhere else a tie is the operator's, and is raised on the ranking.
+  const top = counted.options.find((o) => o.key === counted.winner);
+  const tied = counted.tie && top ? counted.options.filter((o) => o.score === top.score && o.firsts.length === top.firsts.length).map((o) => o.key) : [];
+  const breaks = tied.length > 1 && whatever && Boolean(unclear) && c.settles && !c.guarded;
+  if (breaks && (!picked || !tied.includes(picked)))
+    throw new Refused(
+      `the council's ranking is a tie between ${tied.map((key) => `(${key})`).join(" and ")}, and under the operator's agreement it's yours to decide: start the recommendation with the one you decide on: --recommend "(${tied[0]}) <the one reason>"`
+    );
+  const winner = breaks && picked ? picked : (counted.winner ?? picked ?? "a");
   if (picked && picked !== winner)
     throw new Refused(
       `the council's ranking puts (${winner}) first${counted.tie ? ", in a tie" : ""}: --recommend gives the one reason for it. Where you'd choose otherwise, say so in --lead "…", which the operator reads as yours`
@@ -936,13 +1115,31 @@ export function closeCouncil(
   const own = lead.trim();
   if (own.length > COUNCIL_LIMITS.lead) throw new Refused(`keep --lead to ${COUNCIL_LIMITS.lead} characters`);
   // Whatever a wrong call would cost: a council that agrees, each seat from its own first principles, decides. Unless
-  // a seat said the question is the operator's.
-  const settled = counted.verdict === "clear" && c.settles && !counted.theirs.length;
+  // a seat said the question is the operator's, or it's guarded and the seats didn't all find the choice moves nothing.
+  const agreed = counted.verdict === "clear" && c.settles && !counted.theirs.length;
+  const held = agreed ? heldWhy(c, counted, inForce) : null;
+  // Where the seats didn't agree, the lead decides on their ranking only where the operator's agreement says so, and
+  // never a guarded question: what they guard is settled by seats that agree, or by them. A ranking is one at least
+  // half the seats made; and a seat that says the question is the operator's is heard. Both until the last level,
+  // where the operator has said nothing is to come back to them (`whatever`).
+  // A tie isn't a ranking either.
+  const weighed = counted.voters.length >= Math.ceil(c.seats.length / 2) && !counted.theirs.length && !counted.tie;
+  const leads = !agreed && c.settles && !c.guarded && unclear && (weighed || whatever) ? unclear : null;
+  // Building work only the operator approves is never the lead's to decide, at any level: the planner made the
+  // proposal, and the seats agreeing on it is the one thing that stands in for the operator's yes.
+  const unbuilt =
+    leads && c.releasedBuild === winner
+      ? `the seats didn't agree on (${winner}), which builds work only the operator approves, and that isn't the lead planner's to decide`
+      : null;
+  const led = unbuilt ? null : leads;
+  const settled = (agreed && !held) || Boolean(led);
   return {
     ...c,
     outcome: {
       verdict: counted.verdict,
       result: settled ? "settled" : "asked",
+      ...(held || unbuilt ? { held: held ?? unbuilt ?? "" } : {}),
+      ...(led ? { led } : {}),
       why: counted.why,
       recommended: winner,
       recommendation: line,
@@ -993,7 +1190,20 @@ export function askedBecause(c: Council): string {
   const outcome = c.outcome;
   if (!outcome) return c.rule;
   const found = outcome.verdict === "clear" ? `the council agreed (${outcome.why})` : `the council didn't agree (${outcome.why})`;
+  if (c.settles && c.guarded) return `${c.guarded}; ${found}${outcome.held ? `, but ${outcome.held}` : ""}`;
+  if (c.settles && c.released && outcome.held) return `${c.released}; ${found}, and ${outcome.held}`;
   return c.settles ? `${c.rule}, and ${found}` : `${c.advises ?? c.rule}; ${found}`;
+}
+
+// Why a settled council's decision wasn't asked, in a line: the record's rule.
+export function settledBecause(c: Council): string {
+  const why = c.outcome?.why ?? "";
+  const asks = c.released ?? "the agreement asks";
+  if (c.outcome?.led) return `${asks}; the council didn't agree, and ${c.outcome.led}: ${why}`;
+  if (c.released) return `${c.released}, and it settled it: ${why}`;
+  if (!c.guarded) return `the agreement asks, and the council settled it: ${why}`;
+  const followed = [...new Set(c.opinions.flatMap((o) => (o.follows ? [o.follows] : [])))];
+  return `${c.guarded}, and every seat found the choice moves none of it${followed.length ? `, or follows ${followed.join(", ")}` : ""}: ${why}`;
 }
 
 // --- In words ------------------------------------------------------------------------------------------------------
@@ -1006,8 +1216,31 @@ const words = (characters: number): string => `about ${Math.floor(characters / 3
 const ROOM = `Each reason is one line (${words(COUNCIL_LIMITS.note)}), and --why a few sentences (${words(COUNCIL_LIMITS.why)}).`;
 // How a seat's turn ends: one line. The record holds its scores and reasoning; its last message only wakes the planner.
 const ENDS = "End your turn with one line and no more: your seat, your first choice, your confidence. The record has the rest.";
+// A principle as a seat reads it: its id, and what it says.
+export interface Resting {
+  id: string;
+  text: string;
+  topic?: string | null;
+}
+// What a seat is told about resting its first choice: on a guarded question, what settles it; and the operator's
+// principles, wherever there are some.
+function restingLines(c: Council, principles: readonly Resting[]): string[] {
+  const listed = principles.map((p) => `        ${p.id}${p.topic ? ` (${p.topic})` : ""}: ${p.text}`);
+  if (!c.guarded)
+    return principles.length
+      ? [`      [--follows <id>]   only where your first choice is plainly what a principle the operator confirmed says:`, ...listed]
+      : [];
+  return [
+    `      [--keeps "<what stays as it is, in a line>"] [--follows <id>]`,
+    `This question is guarded: ${c.guarded}. Agreeing isn't enough to settle it. It's settled, and flagged for the operator to review, only if every seat also finds, on its own, that its first choice moves nothing they guard: ${GUARDS}. Where that's plainly true of yours, say so with --keeps and what stays as it is. Where it isn't, or you can't tell, leave it out: the question then goes to the operator with your reasoning, which is what guarded means.${c.theirBuild ? ` Whatever the seats find, (${c.theirBuild}) builds work only the operator approves, and is never settled here.` : ""}`,
+    ...(principles.length
+      ? [`Or rest it on a principle the operator confirmed, only where your first choice is plainly what it says (--follows <id>):`, ...listed]
+      : []),
+  ];
+}
 // What a seat does next, with the commands: the end of its brief, and what a wait prints.
-export function nextFor(c: Council, seat: Seat, task: string, now = Date.now()): string {
+// `principles`: those the operator confirmed that are in force, which a seat may rest its first choice on.
+export function nextFor(c: Council, seat: Seat, task: string, now = Date.now(), principles: readonly Resting[] = []): string {
   const { phase, until } = phaseOf(c, now);
   const by = until ? ` The window closes at ${clock(until)}; after it the council goes on without whoever is missing.` : "";
   const keys = c.options.map((o) => `--${o.key} "<score> <why, in a line>"`).join(" ");
@@ -1037,6 +1270,7 @@ export function nextFor(c: Council, seat: Seat, task: string, now = Date.now()):
       `  a6g council opinion ${task} --seat ${seat} --from "<what is true on your seat's ground, before any option: what you checked, what the operator wrote, what binds>" ${keys} --confidence low|medium|high --why "<how your first choice follows from that>"`,
       `      [--theirs "<why reasoning can't settle this one for the operator: they've already decided this very question otherwise, or it turns on something only they can supply and that would change your choice>"]`,
       `      [--unknown "<the one thing you couldn't check>"]`,
+      ...restingLines(c, principles),
       `One option gets your highest score. --from is what you know, not what is usual or what another product does (${words(COUNCIL_LIMITS.ground)}). ${ROOM} --theirs and --unknown are a line each, and only when true. --theirs is rare: with it from any seat the council doesn't settle. It isn't for a question that adds to the brief or departs from it (that's what a change of scope is, and the operator has the council settle those where it agrees), nor for one that would be costly to get wrong (they've asked the council to decide whatever the stakes). Then: a6g council wait ${task} --seat ${seat}`,
     ].join("\n");
   }
@@ -1047,8 +1281,13 @@ export function nextFor(c: Council, seat: Seat, task: string, now = Date.now()):
       return `You've answered the others. Wait for theirs: ${waitOn} (give Bash a 10-minute timeout). It returns once every seat has answered: with one last question, when the seats said how their gap could be closed, or with nothing more for you.`;
     return [
       `The seats didn't agree. Read the others' reasoning above, once, then answer.${by}`,
-      `  a6g council revise ${task} --seat ${seat} ${keys} --confidence low|medium|high --why "<whose point changed your scores, and what it showed you>"`,
+      `  a6g council revise ${task} --seat ${seat} ${keys} --confidence low|medium|high --why "<whose point changed your scores, and what it showed you>"${c.guarded ? ' [--keeps "…"] [--follows pN]' : ""}`,
       `  a6g council hold ${task} --seat ${seat} --why "<what their reasoning leaves standing>"`,
+      ...(c.guarded
+        ? [
+            "What your first choice rests on (--keeps, --follows) was said of your scores as they were: with new scores, say it again where it still holds.",
+          ]
+        : []),
       `Change your scores only for a reason you'd not weighed, never to agree. Your answer (--why) is a few sentences (${words(COUNCIL_LIMITS.reply)}). If what you've read shows reasoning can't settle it for the operator (they've decided this very question otherwise, or it turns on something only they can supply), add --theirs "<why, in a line>" to either.`,
       `If another option would be your first choice with one change to it (the same outcome, completed: not another option), say so on either command: --if-<its letter> "<the change, as it would read after 'with': ${words(COUNCIL_LIMITS.change)}>". Only where it truly would be. Where every seat that differs names such a change for the option that leads, each seat is asked once whether it takes that option so changed, and a council that all would has agreed.`,
       `Then: ${waitOn}`,
@@ -1073,8 +1312,20 @@ export function nextFor(c: Council, seat: Seat, task: string, now = Date.now()):
   return phase === "closed" ? `The council is closed. ${ENDS}` : `The council has finished: the planner closes it. ${ENDS}`;
 }
 
+// What a seat's first choice rests on, as the others and the operator read it.
+const restLines = (o: Opinion): string[] => [
+  ...(o.keeps ? [`    its first choice keeps what the operator guards as it is: ${o.keeps}`] : []),
+  ...(o.follows ? [`    its first choice follows the operator's principle ${o.follows}`] : []),
+];
+
 // The council as a seat reads it: the question, the options, its lens, and (once its own opinion is in) the others'.
-export function briefFor(c: Council, seat: Seat, task: { id: string; title: string; body: string }, now = Date.now()): string {
+export function briefFor(
+  c: Council,
+  seat: Seat,
+  task: { id: string; title: string; body: string },
+  now = Date.now(),
+  principles: readonly Resting[] = []
+): string {
   const mine = c.opinions.find((o) => o.seat === seat);
   const phase = phaseOf(c, now).phase;
   // A seat reads the others only once its own scores are in, or it can no longer give any.
@@ -1096,9 +1347,13 @@ export function briefFor(c: Council, seat: Seat, task: { id: string; title: stri
     `Sitting with you: ${c.seats
       .filter((s) => s.seat !== seat)
       .map((s) => s.seat)
-      .join(
-        ", "
-      )}. ${c.settles ? "If every seat ranks the same option first, none unsure, the council settles it and the operator reviews it after; otherwise they decide, with your reasoning in front of them." : `${c.advises ?? "The operator decides this one"}: they read your reasoning beside each option.`}`,
+      .join(", ")}. ${
+      c.settles && c.guarded
+        ? "If every seat ranks the same option first, none unsure, and each finds its choice moves nothing the operator guards, the council settles it and the operator reviews it after; otherwise they decide, with your reasoning in front of them."
+        : c.settles
+          ? `${c.released ? `${c.released}: weigh it as they would. ` : ""}If every seat ranks the same option first, none unsure, the council settles it and the operator reviews it after; otherwise the operator decides, or the lead planner on your ranking where their agreement says so, with your reasoning in front of them.`
+          : `${c.advises ?? "The operator decides this one"}: they read your reasoning beside each option.`
+    }`,
     ...(open && others.length
       ? [
           "",
@@ -1108,13 +1363,14 @@ export function briefFor(c: Council, seat: Seat, task: { id: string; title: stri
             ...c.options.map((option) => `    (${option.key}) ${o.notes[option.key] ?? ""}`),
             ...(o.theirs ? [`    says it's the operator's to decide: ${o.theirs}`] : []),
             ...(o.unknown ? [`    couldn't check: ${o.unknown}`] : []),
+            ...restLines(o),
             ...(o.reply ? [`    ${o.reply.held ? "held" : "changed its scores"}: ${o.reply.text}`] : []),
             ...(o.reply?.wants ? [`    would rank (${o.reply.wants.key}) first with: ${o.reply.wants.change}`] : []),
           ]),
         ]
       : []),
     "",
-    nextFor(c, seat, task.id, now),
+    nextFor(c, seat, task.id, now, principles),
   ].join("\n");
 }
 
@@ -1122,7 +1378,7 @@ export function briefFor(c: Council, seat: Seat, task: { id: string; title: stri
 export const cameOf = (outcome: Outcome): string =>
   outcome.result === "moot"
     ? `nothing came of it: ${outcome.moot ?? ""}`
-    : `${outcome.result === "settled" ? `settled by the council${outcome.decision ? ` (${outcome.decision})` : ""}` : "with the operator"}: ${outcome.why}`;
+    : `${outcome.result === "settled" ? `${outcome.led ? "decided by the lead planner on the council's ranking" : "settled by the council"}${outcome.decision ? ` (${outcome.decision})` : ""}` : "with the operator"}: ${outcome.why}`;
 
 // The whole council, for the planner and the operator: where it stands, the ranking, and each seat's reasoning.
 export function councilText(c: Council, task: { id: string; title: string }, now = Date.now()): string {
@@ -1138,7 +1394,14 @@ export function councilText(c: Council, task: { id: string; title: string }, now
   return [
     `Council ${c.id} on #${task.id} "${task.title}" (${c.topic}, ${c.stakes} stakes): ${stands}`,
     `The decision: ${c.headline}`,
-    c.settles ? "A clear result settles it." : `It advises: ${c.advises ?? "the operator decides"}.`,
+    c.settles && c.guarded
+      ? `Guarded (${c.guarded}): a clear result settles it only where every seat finds its first choice moves none of it, or follows a principle of theirs${c.theirBuild ? `, and never on (${c.theirBuild}), which builds work only they approve` : ""}.`
+      : c.settles
+        ? `${c.released ? `Released (${c.released}). ` : ""}A clear result settles it.`
+        : `It advises: ${c.advises ?? "the operator decides"}.`,
+    ...(c.outcome?.led ? [`The seats didn't agree, and it's settled all the same: ${c.outcome.led}.`] : []),
+    ...(c.principle ? [`The principle that would settle it and others like it, as the team reads it: ${c.principle}`] : []),
+    ...(c.outcome?.held ? [`${c.outcome.verdict === "clear" ? "Agreed, and still the operator's" : "Still the operator's"}: ${c.outcome.held}.`] : []),
     ...(c.earlier
       ? [
           `An earlier council on this task (${c.earlier.id}): ${c.earlier.result === "settled" ? "settled" : c.earlier.result === "moot" ? "nothing came of it" : "with the operator"}: ${c.earlier.why}.`,
@@ -1159,6 +1422,7 @@ export function councilText(c: Council, task: { id: string; title: string }, now
       ...c.options.map((option) => `    (${option.key}) ${o.scores[option.key]}: ${o.notes[option.key] ?? ""}`),
       ...(o.theirs ? [`    says it's the operator's to decide: ${o.theirs}`] : []),
       ...(o.unknown ? [`    couldn't check: ${o.unknown}`] : []),
+      ...restLines(o),
       ...(o.reply ? [`    ${o.reply.held ? "held" : "changed its scores"}: ${o.reply.text}`] : []),
       ...(o.reply?.wants ? [`    would rank (${o.reply.wants.key}) first with: ${o.reply.wants.change}`] : []),
       ...(o.confirm
