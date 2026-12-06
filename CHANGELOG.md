@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: The graph's queue shows the work under way, and where the queue picks up from
+## 0.8.33: The graph shows the work under way and where the queue picks up, and the innovator weighs its bets in one unit
 
 - **Work someone is on now, at work.** A task wears Claude's asterisk in the clay orange a team at work shows while
   someone is on it: built under a lease its builder's heartbeat keeps renewing (on any Mac), or in review while the
@@ -19,6 +19,14 @@
   and how many are in progress, and the note over the drawing counts both.
 - **Where the queue picks up from.** Where a run of queued or under-way work comes after work that's done, the task
   done last before it is drawn too, faded, saying how long ago it was done and what it leads into.
+- **The innovator weighs its bets in one unit.** Every idea's upside is given in the outcome the product exists for, a
+  month, at month twelve, so "in order of upside" ranks something; one that can't be put in that unit says so. The
+  income bet asks a named payer what they'd pay the product, not what they spend today. While organisations joining
+  is the constraint, one bet brings the next organisation: through whom, how many and by when. Getting a ruling's
+  effect another way reopens it as surely as undoing it. A change of under a day with nothing to test is a chore, not
+  a bet, and a test already on the board is added to, not filed again.
+- **Upgrading.** The graph is the web app's alone: it needs a deploy. `a6g upgrade <team>` for the innovator's
+  rules, which its next pass reads. Nothing stored changes shape.
 
 ## 0.8.32: How much a team asks you is a slider, with two stops past hands-off
 
