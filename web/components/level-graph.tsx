@@ -6,8 +6,21 @@
 import "@mosphere/better-diagrams/styles.css";
 import type { RegistryExtensions, StudioHandle } from "@mosphere/better-diagrams";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LEVEL_KINDS, NO_JOURNEY } from "../../lib/tasks/graph.ts";
+import { spriteOf } from "./pixel-frames.ts";
+
+// Claude's asterisk, as a team at work shows it (components/pixel-loader.tsx), for the cards at work: the editor draws
+// those, so the stylesheet puts it before their titles from this (globals.css, --spark).
+const SPARK = `url("data:image/svg+xml,${encodeURIComponent(spriteOf("spark"))}")`;
+// The cards at work (status "active", lib/tasks/graph.ts), marked by their ids for the stylesheet (--at-work): the
+// editor takes "active" for its default and drops it, so its card says nothing of it.
+function atWorkRule(nodes: unknown): string {
+  const ids = Array.isArray(nodes)
+    ? nodes.flatMap((n: { id?: unknown; status?: unknown }) => (n.status === "active" && typeof n.id === "string" && /^[\w:-]+$/.test(n.id) ? [n.id] : []))
+    : [];
+  return ids.length ? `${ids.map((id) => `.level-graph .react-flow__node[data-id="${id}"]`).join(",\n")} { --at-work: ""; }` : "";
+}
 
 // One colour per kind of card, the key's (components/graph-key.tsx, globals.css) and the overview's: work a member may
 // take, is taking or has done in the app's blue (BetterDiagrams' own task); work that waits on other work in slate;
@@ -21,6 +34,8 @@ const REGISTRY: RegistryExtensions = {
     [LEVEL_KINDS.ready]: { label: "Ready to build", fill: "#082f49", accent: "#7dd3fc", text: "#e0f2fe", icon: "none" },
     [LEVEL_KINDS.progress]: { label: "In progress", fill: "#172554", accent: "#93b2ff", text: "#dbeafe", icon: "none" },
     [LEVEL_KINDS.done]: { label: "Done", fill: "#052e16", accent: "#70d49c", text: "#bbf7d0", icon: "none" },
+    // Done, where a run of the queue picks up from: faded by globals.css.
+    [LEVEL_KINDS.lead]: { label: "Done", fill: "#052e16", accent: "#70d49c", text: "#bbf7d0", icon: "none" },
     [LEVEL_KINDS.journey]: { label: "Journey", fill: "#1e293b", accent: "#cbd5e1", text: "#f1f5f9", icon: "layers" },
     [LEVEL_KINDS.none]: { label: "Tasks", fill: "#0f172a", accent: "#94a3b8", text: "#e2e8f0", icon: "folder" },
     [LEVEL_KINDS.unapproved]: { label: "Not approved yet", fill: "#1c1917", accent: "#a8a29e", text: "#e7e5e4", icon: "none" },
@@ -39,6 +54,7 @@ const LIGHT_ACCENTS: Record<string, string> = {
   [LEVEL_KINDS.ready]: "#0369a1",
   [LEVEL_KINDS.progress]: "#1f4bc6",
   [LEVEL_KINDS.done]: "#17663f",
+  [LEVEL_KINDS.lead]: "#17663f",
   [LEVEL_KINDS.journey]: "#334155",
   [LEVEL_KINDS.none]: "#475569",
   [LEVEL_KINDS.unapproved]: "#78716c",
@@ -338,13 +354,14 @@ export function LevelGraph({ diagram, filename, moments }: { diagram: Record<str
     },
     [level]
   );
+  const atWork = useMemo(() => atWorkRule(diagram["nodes"]), [diagram]);
   // On a phone the graph is a list (components/graph-steps.tsx): a drawing that wide would be too small to read.
   if (narrow) return null;
   return (
     <div
       ref={box}
       className="level-graph"
-      style={sheet ? { height: sheet } : undefined}
+      style={{ ...(sheet ? { height: sheet } : {}), "--spark": SPARK } as CSSProperties}
       data-shown={shown ? "" : undefined}
       data-partial={partial ? "" : undefined}
       // The editor's Fit keys fit at up to the same size: settled the same way, but the whole level, as asked.
@@ -356,6 +373,7 @@ export function LevelGraph({ diagram, filename, moments }: { diagram: Record<str
         }
       }}
     >
+      {atWork ? <style>{atWork}</style> : null}
       <Studio diagram={local} dark={dark} narrow={narrow} filename={filename} onLevel={moved} handle={handle} partial={partial} />
     </div>
   );

@@ -1550,7 +1550,7 @@ describe("the task graph by level", () => {
         parent: "1",
         status: "building",
         after: ["2", "1"],
-        claim: { role: "builder", machine: "studio", worktree: "/w", at: "", until: "" },
+        claim: { role: "builder", machine: "studio", worktree: "/w", at: "", until: new Date(Date.now() + 600_000).toISOString() },
       }),
       task({ id: "4", status: "proposed", after: ["3"] }),
       task({ id: "5", status: "question" }),
@@ -1604,10 +1604,10 @@ describe("the task graph by level", () => {
     );
     // A kind for each state, named as the key names it.
     assert.deepEqual([node("t2")["kind"], node("t2")["parentId"]], ["done", "t1"]);
-    // Who holds it, in words: no tab hanging under the card.
+    // Who holds it, in words: no tab hanging under the card. Its lease is live, so it's at work.
     assert.deepEqual(
-      [node("t3")["kind"], node("t3")["assignees"], node("t3")["description"]],
-      ["in-progress", undefined, "the builder is on it · added by the planner"]
+      [node("t3")["kind"], node("t3")["assignees"], node("t3")["description"], node("t3")["status"]],
+      ["in-progress", undefined, "the builder is on it · added by the planner", "active"]
     );
     assert.deepEqual(
       ["t4", "t5", "t6"].map((id) => [node(id)["kind"], node(id)["parentId"]]),

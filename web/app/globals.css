@@ -2497,6 +2497,14 @@ code.path {
 .graph-key .swatch.under-way {
   border-width: 2.5px;
 }
+.graph-key .swatch.led {
+  opacity: 0.5;
+}
+.graph-key .px {
+  width: 15px;
+  height: 15px;
+  margin-left: -2px;
+}
 .graph-key .swatch.k-decision {
   border-radius: 6px;
 }
@@ -2700,6 +2708,17 @@ code.path {
   border-radius: 6px;
   background: color-mix(in srgb, var(--k) 6%, var(--surface));
   font-size: 13.5px;
+}
+/* Under way: Claude's asterisk before where it stands, as on the drawings' cards. */
+.step-meta .px {
+  width: 15px;
+  height: 15px;
+  margin-right: 5px;
+  vertical-align: -3px;
+}
+/* With the queue, the task done last before a run of it: faded behind the work to come. */
+.step-item.led {
+  opacity: 0.6;
 }
 .step-item.k-unapproved {
   border-style: dashed;
@@ -2929,6 +2948,43 @@ a.step-title .id {
 .level-graph .as-root .as-node[style*="as-node-in-progress"] {
   border-width: 2px;
   border-color: var(--as-node-accent);
+}
+/* Work someone is on now, and a journey with such work in it (lib/tasks/graph.ts atWorkNow, server/activity.ts
+   workingNow): Claude's asterisk before its title, in the clay orange a team at work shows (components/pixel-loader.tsx). The editor draws the card and keeps no
+   word of it being at work (its "active" is its default status, dropped), so components/level-graph.tsx marks those
+   cards by their ids (--at-work), and the picture is the same frames as one (--spark), stepped through behind a mask. */
+.level-graph .as-root .as-node__title::before {
+  content: var(--at-work, none);
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin: 0 6px 0 -1px;
+  vertical-align: -3px;
+  background: var(--work);
+  -webkit-mask: var(--spark) 0 0 / 144px 18px no-repeat;
+  mask: var(--spark) 0 0 / 144px 18px no-repeat;
+  animation: spark-steps 1.6s steps(8) infinite;
+}
+@keyframes spark-steps {
+  to {
+    -webkit-mask-position: -144px 0;
+    mask-position: -144px 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .level-graph .as-root .as-node__title::before {
+    animation: none;
+    -webkit-mask-position: -72px 0;
+    mask-position: -72px 0;
+  }
+}
+/* With the queue, the task done last before a run of it: where it picks up from, faded behind the work to come. */
+.level-graph .as-root .as-node[style*="as-node-lead-in"] {
+  opacity: 0.5;
+  transition: opacity 120ms ease;
+}
+.level-graph .as-root .as-node[style*="as-node-lead-in"]:hover {
+  opacity: 0.85;
 }
 /* The word over a level's ideas. */
 .level-graph .as-root .as-node--text .as-node__title {
