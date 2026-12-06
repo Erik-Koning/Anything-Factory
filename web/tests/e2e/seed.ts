@@ -98,7 +98,14 @@ export async function seed(): Promise<World> {
     status: "building",
     parent: journey.id,
     after: [merged.id],
-    claim: { role: "builder", machine: "studio", worktree: "/w/b3", at: nowIso(), until: new Date(Date.now() + 3_600_000).toISOString() },
+    // Claimed a while ago, under a lease still running: its builder has been on it some minutes.
+    claim: {
+      role: "builder",
+      machine: "studio",
+      worktree: "/w/b3",
+      at: new Date(Date.now() - 12 * 60_000).toISOString(),
+      until: new Date(Date.now() + 3_600_000).toISOString(),
+    },
   });
   const toApprove = await add({
     title: "Export orders as CSV",

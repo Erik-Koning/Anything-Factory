@@ -7,11 +7,12 @@
 // approved yet that nothing waits on go in a row of their own under their band's steps, so they don't widen it. On a
 // phone it's a list in order (graph-steps.tsx).
 import type { ReactNode } from "react";
-import { type Decided, decidedBy, layout, originOf } from "../../lib/tasks/graph.ts";
+import { atWorkNow, type Decided, decidedBy, layout, originOf, underWay } from "../../lib/tasks/graph.ts";
 import { journeyDue, type Task } from "../../lib/tasks/model.ts";
 import { drawnIn, GraphKey } from "./graph-key.tsx";
 import { GraphSteps, keyClass, NeedsYouIn, standing } from "./graph-steps.tsx";
 import { LocalDay } from "./local-moment.tsx";
+import { PixelLoader } from "./pixel-loader.tsx";
 import { clip } from "./ui.tsx";
 
 // Wide enough for a title of about 30 characters a line, two lines, and a line such as "being built · from you".
@@ -82,6 +83,7 @@ export function TaskGraph({
   you,
   taskHref,
   decisionHref,
+  working,
 }: {
   tasks: Task[];
   decisions?: Decided[];
@@ -89,8 +91,11 @@ export function TaskGraph({
   you: boolean;
   taskHref?: (task: Task) => string;
   decisionHref?: (decision: Decided) => string;
+  // The tasks someone is on now (server/activity.ts workingNow); else those built under a live lease.
+  working?: ReadonlySet<string>;
 }) {
   const { bands, placed, decided } = layout(tasks, { decisions });
+  const onNow = (t: Task): boolean => (working ? working.has(t.id) : atWorkNow(t));
   if (!placed.length && !bands.some((b) => b.journey)) return <p className="empty">No tasks yet: the planner adds work as it plans.</p>;
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const where = new Map<string, { x: number; y: number }>();
@@ -370,8 +375,11 @@ export function TaskGraph({
                 const from = mine ? null : origin(t);
                 const [first, second] = twoLines(`#${t.id} ${t.title}`, mine ? LINE - 5 : LINE);
                 const idLength = t.id.length + 1;
+                // Someone on it now: Claude's asterisk at work before where it stands, as the task graph's cards have it.
+                const going = onNow(t);
+                const subY = at.y + (second ? 54 : 44);
                 return (
-                  <g key={t.id} className={`node ${keyClass(t, byId)}${t.status === "building" || t.status === "review" ? " under-way" : ""}`}>
+                  <g key={t.id} className={`node ${keyClass(t, byId)}${underWay(t) ? " under-way" : ""}`}>
                     {linked(
                       taskHref?.(t),
                       `#${t.id} ${t.title}`,
@@ -388,9 +396,10 @@ export function TaskGraph({
                             {second}
                           </text>
                         ) : null}
-                        <text className="sub" x={at.x + 14} y={at.y + (second ? 54 : 44)}>
+                        {going ? <PixelLoader kind="spark" at={{ x: at.x + 12, y: subY - 11, size: 14 }} /> : null}
+                        <text className="sub" x={at.x + (going ? 31 : 14)} y={subY}>
                           <tspan className="state">{t.status === "done" ? `✓ ${state}` : clip(state, 42)}</tspan>
-                          {from && state.length < 26 ? ` · ${clip(from, 40 - state.length)}` : ""}
+                          {from && state.length < 26 ? ` · ${clip(from, (going ? 37 : 40) - state.length)}` : ""}
                         </text>
                         {mine ? (
                           <g className="you">
@@ -407,9 +416,9 @@ export function TaskGraph({
               })}
           </svg>
         </div>
-        <GraphKey drawn={drawnIn(tasks, decisions)} you={you} hint={taskHref ? "Click a box to open it." : undefined} />
+        <GraphKey drawn={drawnIn(tasks, decisions, { working })} you={you} hint={taskHref ? "Click a box to open it." : undefined} />
       </div>
-      <GraphSteps tasks={tasks} decisions={decisions} origin={origin} you={you} taskHref={taskHref} decisionHref={decisionHref} />
+      <GraphSteps tasks={tasks} decisions={decisions} origin={origin} you={you} taskHref={taskHref} decisionHref={decisionHref} working={working} />
     </>
   );
 }

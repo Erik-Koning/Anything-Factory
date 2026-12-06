@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased: The graph's queue shows the work under way, and where the queue picks up from
+
+- **Work someone is on now, at work.** A task wears Claude's asterisk in the clay orange a team at work shows while
+  someone is on it: built under a lease its builder's heartbeat keeps renewing (on any Mac), or in review while the
+  team reports a reviewer at work. It plays before its title in the Graph tab and before where it stands in the
+  Overview's drawing and the phone's list, and so does a journey with such work in it; the key says "at work now".
+  Work under way that nobody is on (a team stopped, a lease run out, a review not yet taken up) is still in progress,
+  without it, and its card says the builder holds it rather than that they're on it. With less motion asked for, the
+  asterisk stands still.
+- **How long they've been on it.** A task being built says how long its builder has been on it, since they claimed
+  it ("the builder has been on it 12 min"), in the Graph tab and the phone's list: work a member has sat on for hours
+  shows.
+- **A page follows the work it marks.** A team's pages read themselves again each minute while a task is someone's,
+  not only while its lead's Mac reports the team at work: a build on a worker Mac is followed too, and the asterisk
+  goes within a minute of its lease running out.
+- **The Queued view draws the work under way beside the queue.** Each journey says how many of its tasks are queued
+  and how many are in progress, and the note over the drawing counts both.
+- **Where the queue picks up from.** Where a run of queued or under-way work comes after work that's done, the task
+  done last before it is drawn too, faded, saying how long ago it was done and what it leads into.
+
 ## 0.8.32: How much a team asks you is a slider, with two stops past hands-off
 
 An operator who had taken their team's recommendation on most of what it asked wanted to be asked less, and to set

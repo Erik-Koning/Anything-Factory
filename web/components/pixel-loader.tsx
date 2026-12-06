@@ -32,10 +32,17 @@ function Frame({ rows, index, rest }: { rows: string[]; index: number; rest: boo
   );
 }
 
-export function PixelLoader({ kind, size = "m" }: { kind: PixelKind; size?: "s" | "m" | "l" }) {
+// `at`: placed inside a drawing of its own (an SVG, as components/task-graph.tsx draws), at x, y and `size` across.
+export function PixelLoader({ kind, size = "m", at }: { kind: PixelKind; size?: "s" | "m" | "l"; at?: { x: number; y: number; size: number } }) {
   const frames = FRAMES[kind];
   return (
-    <svg className={`px px-${size} px-${kind}`} viewBox={`0 0 ${PIXEL_SIZE} ${PIXEL_SIZE}`} aria-hidden="true" focusable="false">
+    <svg
+      className={`px px-${size} px-${kind}`}
+      viewBox={`0 0 ${PIXEL_SIZE} ${PIXEL_SIZE}`}
+      aria-hidden="true"
+      focusable="false"
+      {...(at ? { x: at.x, y: at.y, width: at.size, height: at.size, style: { width: at.size, height: at.size } } : {})}
+    >
       <g className="off">
         {GRID.map(([row, col]) => (
           <Cell key={`${row}-${col}`} row={row} col={col} />

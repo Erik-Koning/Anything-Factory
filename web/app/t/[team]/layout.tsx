@@ -12,7 +12,7 @@ import { Ago, Chip, QuietMark } from "../../../components/ui.tsx";
 import { can, roleIn, TEAM_PARAM, type Viewer } from "../../../server/access.ts";
 import { allTeams, retiredOf } from "../../../server/factory.ts";
 import { waitingCount } from "../../../server/inbox.ts";
-import { activityOf, WORK_REFRESH_MIN, WORK_REFRESH_S } from "../../../server/activity.ts";
+import { activityOf, WORK_REFRESH_MIN, WORK_REFRESH_S, workingNow } from "../../../server/activity.ts";
 import { offSite, quietSince } from "../../../server/views.ts";
 import { toReview } from "../../../../lib/tasks/decisions.ts";
 import { proposalWaiting } from "../../../../lib/tasks/direction.ts";
@@ -57,6 +57,9 @@ export default async function TeamLayout({ children, params }: { children: React
   const retired = offSite(team, retiredOf(controls));
   const quiet = retired ? null : quietSince(team);
   const activity = retired ? null : activityOf(team);
+  // A task someone is on now, which the graph marks (a builder on a worker Mac, which the lead's report leaves out; a
+  // lease still running when the lead went quiet): the page follows that too, so the mark goes once the lease runs out.
+  const onTasks = workingNow(tasks, team).size > 0;
   const switchTo: SwitchTo[] = teams
     .filter((t) => roleIn(viewer, t.name) !== null)
     .map((t) => ({ name: t.name, title: t.title, state: t.status?.state ?? "no status yet", sections: sectionsFor(viewer, t.name) }));
@@ -130,8 +133,9 @@ export default async function TeamLayout({ children, params }: { children: React
       />
       {children}
       {/* At work: every page of the team reads itself again each minute while it's in view, so a tab left open
-          follows the team, and stops showing it at work once its Mac says it stopped (server/activity.ts). */}
-      {activity ? <Refresh every={WORK_REFRESH_S} forMinutes={WORK_REFRESH_MIN} /> : null}
+          follows the team, and stops showing it at work once its Mac says it stopped, and a task as someone's once
+          its lease has run out (server/activity.ts). */}
+      {activity || onTasks ? <Refresh every={WORK_REFRESH_S} forMinutes={WORK_REFRESH_MIN} /> : null}
     </>
   );
 }

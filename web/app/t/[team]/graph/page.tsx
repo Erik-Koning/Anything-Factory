@@ -9,6 +9,7 @@ import { reviewOf } from "../../../../../lib/tasks/decisions.ts";
 import { proposalAccepted, proposalWaiting } from "../../../../../lib/tasks/direction.ts";
 import { levelDiagram, lineage, queuedView } from "../../../../../lib/tasks/graph.ts";
 import { can } from "../../../../server/access.ts";
+import { workingNow } from "../../../../server/activity.ts";
 import { originsFor } from "../../../../server/origin.ts";
 import { controlsFor, decisionsFor, readAhead, tasksOf, teamFor } from "../team.ts";
 
@@ -57,8 +58,9 @@ export default async function GraphPage({
   const home = asked ?? byId.get([...(decidedOn?.on ?? []), ...(decidedOn?.led ?? [])][0] ?? "") ?? null;
   const journey = home?.kind === "journey" ? home : home?.parent ? byId.get(home.parent) : undefined;
   const only = at === "none" ? "none" : journey?.kind === "journey" ? `j${journey.id}` : home ? "none" : null;
-  // The queue: always counted, for the toggle; drawn alone when asked for.
+  // The queue: always counted, for the toggle; drawn alone when asked for. The work someone is on now is at work.
   const queue = queuedView(tasks);
+  const working = workingNow(tasks, team);
   const queued = show === "queued" ? queue : undefined;
   const min = team.minQueue ?? null;
   const shownTasks = queued ? tasks.filter((t) => queued.ids.has(t.id)) : tasks;
@@ -90,14 +92,16 @@ export default async function GraphPage({
           ) : null}
         </nav>
         <p className={`small queue-note${min !== null && queue.queued.length < min ? " under" : ""}`}>
+          {queue.active.length ? `${queue.active.length} in progress, and ` : ""}
           {queue.queued.length === 1 ? "1 feature" : `${queue.queued.length} features`} queued to be built
           {min !== null ? `; the team keeps at least ${min}` : ""}
           {min !== null && queue.queued.length < min ? ", so the innovator is due" : ""}.
+          {queued && queue.led.size ? " Faded: the task done last before each run of it." : ""}
         </p>
       </div>
-      {queued && !queue.queued.length ? (
+      {queued && !queue.queued.length && !queue.active.length ? (
         <p className="empty">
-          Nothing is queued: every feature is begun or done.{" "}
+          Nothing is queued or in progress.{" "}
           <Link className="way" href={link(false)}>
             All work
           </Link>
@@ -113,6 +117,7 @@ export default async function GraphPage({
           <GraphSteps
             tasks={tasks}
             queued={queued}
+            working={working}
             decisions={decisions}
             origin={origin}
             you={you}
@@ -124,7 +129,7 @@ export default async function GraphPage({
           <div className="graph-drawing">
             {proposal ? <DirectionCard team={team.name} task={proposal} you={you} corner /> : null}
             <NeedsYouIn tasks={tasks} decisions={decisions} you={you} taskHref={taskHref} decisionHref={decisionHref} fold />
-            <GraphKey drawn={drawnIn(shownTasks, decisions)} you={you} />
+            <GraphKey drawn={drawnIn(shownTasks, decisions, { led: queued?.led, working })} you={you} />
             <LevelGraph
               diagram={levelDiagram(tasks, {
                 title: team.title || team.name,
@@ -139,6 +144,7 @@ export default async function GraphPage({
                 origin,
                 you,
                 queued,
+                working,
                 proposed: drafts?.proposal?.draft ? { id: drafts.id, first: drafts.proposal.draft.first, href: directionHref(team.name, drafts) } : null,
               })}
               filename={`${team.name}-task-graph${queued ? "-queued" : ""}`}

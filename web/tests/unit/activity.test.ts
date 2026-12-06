@@ -2,9 +2,10 @@
 // (components/pixel-frames.ts). How they're drawn on a page is the end-to-end tests' (tests/e2e/app.spec.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { newTask, type Task } from "../../../lib/tasks/model.ts";
 import type { TeamState } from "../../../lib/tasks/teams.ts";
-import { activityOf, kindOf } from "../../server/activity.ts";
-import { FRAMES, PIXEL_FRAMES, PIXEL_KINDS, PIXEL_SIZE, REST } from "../../components/pixel-frames.ts";
+import { activityOf, kindOf, workingNow } from "../../server/activity.ts";
+import { FRAMES, PIXEL_FRAMES, PIXEL_KINDS, PIXEL_SIZE, REST, spriteOf } from "../../components/pixel-frames.ts";
 
 const NOW = Date.parse("2026-11-28T22:00:00.000Z");
 const minutesAgo = (n: number): string => new Date(NOW - n * 60_000).toISOString();
@@ -64,4 +65,37 @@ test("every picture is a 7 by 7 bitmap of eight frames, made of lit, half-lit an
     for (let i = 0; i < frames.length; i++) assert.notDeepEqual(frames[i], frames[(i + 1) % frames.length], `${kind} frames ${i} and ${i + 1}`);
     assert.ok(REST[kind] >= 0 && REST[kind] < PIXEL_FRAMES);
   }
+});
+
+test("the graph's work at work: built under a live lease on any Mac, or in review while a reviewer is at work", () => {
+  const task = (id: string, fields: Partial<Task>): Task =>
+    ({ ...newTask({ team: "shop", title: `Task ${id}`, kind: "feature", status: "approved", by: "planner" }), id, ...fields }) as Task;
+  const lease = (minutes: number) => ({ role: "builder", machine: "worker", worktree: `/w/${minutes}`, at: minutesAgo(30), until: minutesAgo(-minutes) });
+  const tasks = [
+    task("1", { status: "building", claim: lease(8) }),
+    task("2", { status: "building", claim: lease(-1) }),
+    task("3", { status: "review" }),
+    task("4", { status: "approved" }),
+    task("5", { kind: "journey", status: "building" }),
+  ];
+  // A worker Mac's builder isn't in the lead's report: its lease says it's at work, whatever the report.
+  assert.deepEqual([...workingNow(tasks, team(null), NOW)], ["1"], "a lease run out isn't; review needs a reviewer reported");
+  assert.deepEqual([...workingNow(tasks, team({ members: { reviewer: 1 } }), NOW)].sort(), ["1", "3"]);
+  assert.deepEqual([...workingNow(tasks, team({ members: { "security-reviewer": 1 } }), NOW)].sort(), ["1", "3"]);
+  assert.deepEqual([...workingNow(tasks, team({ members: { tester: 1 } }), NOW)], ["1"], "not a reviewer");
+  // Stopped, or a pause settled: nobody is at work, whatever lease is left. Pausing, members finish what they began.
+  assert.deepEqual([...workingNow(tasks, team({ state: "paused", members: { reviewer: 1 } }), NOW)], [], "paused");
+  assert.deepEqual([...workingNow(tasks, team({ state: "pausing", members: { reviewer: 1 } }), NOW)].sort(), ["1", "3"], "pausing");
+});
+
+test("the asterisk for a card the graph's editor draws: the spark's eight frames side by side, lit, half-lit and faint", () => {
+  const svg = spriteOf("spark");
+  assert.match(svg, new RegExp(`viewBox="0 0 ${PIXEL_SIZE * PIXEL_FRAMES} ${PIXEL_SIZE}"`));
+  assert.equal(svg.match(/<rect /g)?.length, PIXEL_SIZE * PIXEL_SIZE * PIXEL_FRAMES);
+  const lit = FRAMES.spark
+    .flat()
+    .join("")
+    .split("")
+    .filter((c) => c === "#").length;
+  assert.equal(svg.match(/fill-opacity="1"/g)?.length, lit);
 });
