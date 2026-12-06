@@ -226,7 +226,7 @@ describe("hints from the operator's own reviews and answers", () => {
       );
       return answer(store, task.id, { who: OPERATOR, text: recommended ? "" : "Something else.", recommended });
     };
-    const hints = async (agreement: Agreement = DEFAULT_AGREEMENT, operator = { technical: true }) =>
+    const hints = async (agreement: Agreement = DEFAULT_AGREEMENT, operator: { technical: boolean; council?: boolean } = { technical: true }) =>
       calibrationHints(await store.decisions.all(), await store.tasks.all(), await store.controls.all(), agreement, SINCE, operator);
     return { store, decision, overturn, question, hints };
   }
@@ -287,7 +287,7 @@ describe("hints from the operator's own reviews and answers", () => {
     );
   });
 
-  test("across topics, a level closer; from hands-on, one wider; never what isn't the agreement's to set", async () => {
+  test("across topics, a level closer; where no topic explains it, one wider; never what isn't the agreement's to set", async () => {
     const { decision, overturn, question, hints } = await graph();
     const calls = [await decision("design"), await decision("product"), await decision("cost"), await decision("design"), await decision("product")];
     for (const d of calls.slice(0, 3)) await overturn(d.id);
@@ -310,7 +310,27 @@ describe("hints from the operator's own reviews and answers", () => {
     assert.deepEqual(await other.hints(made({ level: "hands-on" })), [
       { topic: null, set: "balanced", why: "You took the team's recommendation, as it stood, on all 5 questions it asked.", flag: "--level balanced" },
     ]);
-    assert.deepEqual(await other.hints(), [], "from balanced, only a topic is suggested");
+    // No one topic explains it, so the next level along is suggested, whatever the level: never the last, which
+    // hands over what's always the operator's and is theirs to choose unprompted.
+    assert.deepEqual(await other.hints(), [
+      { topic: null, set: "hands-off", why: "You took the team's recommendation, as it stood, on all 5 questions it asked.", flag: "--level hands-off" },
+    ]);
+    // Past hands-off the next stop changes something only where there's a council to disagree.
+    assert.deepEqual(
+      (await other.hints(made({ level: "hands-off" }), { technical: true, council: true })).map((h) => h.flag),
+      ["--level yours-only"]
+    );
+    assert.deepEqual(await other.hints(made({ level: "hands-off" })), [], "no council: yours-only asks what hands-off does");
+    assert.deepEqual(await other.hints(made({ level: "yours-only" })), [], "the last level is never suggested");
+    assert.deepEqual(await other.hints(made({ level: "on-its-own" })), []);
+    // Three in four is enough, and says how many: one answer in the operator's own words among five doesn't hide the rest.
+    await other.question("product", false);
+    await other.question("design", true);
+    await other.question("cost", true);
+    assert.deepEqual(
+      (await other.hints(made({ level: "balanced", topics: { design: "decide", cost: "decide", product: "decide" } }))).map((h) => [h.flag, h.why]),
+      [["--level hands-off", "You took the team's recommendation, as it stood, on 7 of the 8 questions it asked."]]
+    );
   });
 });
 

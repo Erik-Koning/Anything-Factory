@@ -614,7 +614,10 @@ export function StartForm({ machines, taken, initial }: { machines: StartMachine
                   </label>
                 ))}
               </div>
-              <p className="hint">{LEVELS.find(([value]) => value === level)?.[2]} You can change it from the team&apos;s Agreement page.</p>
+              <p className="hint">
+                {LEVELS.find(([value]) => value === level)?.[2]} You can change it from the team&apos;s Agreement page, where a slider has two more stops
+                for asking less.
+              </p>
             </fieldset>
             {source === "new" ? (
               <input type="hidden" name="push" value="none" />

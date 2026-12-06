@@ -37,7 +37,8 @@ Set up and run a team (the operator)
                                       what the team (or one role) runs on here, in order: the next when one closes
   a6g subscriptions limit <sub|all> [--weekly <n>%] [--session <n>%]
                                       how much of a subscription the teams may use (all: their weeks added up)
-  a6g agreement <team> [--level hands-on|balanced|hands-off] [--ask <topics>] [--never <topics>] [--follow <topics>]
+  a6g agreement <team> [--level hands-on|balanced|hands-off|yours-only|on-its-own] [--ask <topics>] [--never <topics>]
+                                      [--follow <topics>]
                                       [--notes "…" | --notes-file <f> | --clear-notes] [--reset]
                                       [--messages digest --every <2h|30m|1d> | --messages priority | --messages team]
                                       the working agreement: how readily the team asks you, what's always or never
@@ -91,6 +92,9 @@ The task graph (a6g task help lists every form)
   a6g council open|close|show|list      the council that weighs a question before it reaches you: a few members, each from
                                       one seat, score its options; one they all rank the same way is decided and
                                       flagged for you, the rest reach you with each option's score (a6g council help)
+  a6g principle list|withdraw           the principles you confirmed with your answers: the team decides what they cover
+                                      itself, and flags it for you (a6g task answer <id> --recommended --principle
+                                      confirms the one a question carries; a6g principle help)
   a6g direction ask|show|list|answer    where the product goes next: when the team has capacity it proposes a bigger
                                       scope or a new direction, as one decision for you to accept, hold off or turn
                                       down (a6g direction help)
@@ -159,6 +163,7 @@ function handOver(): void {
     ditto: { file: "lib/commands/ditto.ts", lacks: "doesn't connect a team to Ditto" },
     council: { file: "lib/commands/council.ts", lacks: "has no council" },
     direction: { file: "lib/commands/direction.ts", lacks: "has no direction proposals" },
+    principle: { file: "lib/commands/principle.ts", lacks: "keeps no principles" },
   };
   const newer = since[command];
   if (newer && !existsSync(resolve(versionDir(pin), newer.file))) {
@@ -217,6 +222,7 @@ const COMMANDS: Record<string, () => Promise<number | void>> = {
   task: () => import("../lib/commands/task.ts").then((m) => m.task(args)),
   decision: () => import("../lib/commands/decision.ts").then((m) => m.decision(args)),
   council: () => import("../lib/commands/council.ts").then((m) => m.council(args)),
+  principle: () => import("../lib/commands/principle.ts").then((m) => m.principle(args)),
   direction: () => import("../lib/commands/direction.ts").then((m) => m.direction(args)),
   request: () => import("../lib/commands/request.ts").then((m) => m.request(args)),
   cycle: () => import("../lib/commands/cycle.ts").then((m) => m.cycle(args)),
@@ -231,7 +237,7 @@ if (["help", "--help", "-h"].includes(command)) {
 // --help (or -h) on a command shows what the help says of it, and runs nothing: `a6g init --help` made a checkout,
 // and `a6g e2e try --help` started a run. Words after "--" are a command's own (a6g lock … -- <command> -h).
 // The commands with a usage of their own say it themselves.
-const OWN_USAGE = ["task", "decision", "council", "direction", "request", "agreement", "ditto"];
+const OWN_USAGE = ["task", "decision", "council", "principle", "direction", "request", "agreement", "ditto"];
 const own = args.indexOf("--");
 if (!OWN_USAGE.includes(command) && (own === -1 ? args : args.slice(0, own)).some((arg) => arg === "--help" || arg === "-h")) {
   const lines = HELP.split("\n");

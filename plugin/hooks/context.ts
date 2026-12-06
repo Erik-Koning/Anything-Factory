@@ -104,10 +104,14 @@ async function graph(): Promise<string | null> {
       });
       const direction = directionContext(all, directionState, { council: Boolean(team.roles["councillor"]) });
       // How readily to ask the operator, as it stands now (the working agreement), and what they overturned.
-      const checkIns = agreementContext(await store.controls.all(), await store.decisions.all(), {
-        technical: team.operator.technical,
-        council: Boolean(team.roles["councillor"]),
-      });
+      const [controls, decisions] = [await store.controls.all(), await store.decisions.all()];
+      const { principlesInForce } = await import("../../lib/tasks/principles.ts");
+      const checkIns = agreementContext(
+        controls,
+        decisions,
+        { technical: team.operator.technical, council: Boolean(team.roles["councillor"]) },
+        { principles: principlesInForce(all, decisions, controls) }
+      );
       return [
         clip(summary(all, { approval: team.approval.mode, requests: await store.requests.all(), ideas, business, council }), 2500),
         direction ? clip(direction, 1200) : null,

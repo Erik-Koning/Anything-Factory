@@ -20,6 +20,129 @@
 - **Where the queue picks up from.** Where a run of queued or under-way work comes after work that's done, the task
   done last before it is drawn too, faded, saying how long ago it was done and what it leads into.
 
+## 0.8.32: How much a team asks you is a slider, with two stops past hands-off
+
+An operator who had taken their team's recommendation on most of what it asked wanted to be asked less, and to set
+that for each team in one place. The agreement's level is now a slider of five stops on the team's Agreement page.
+Each stop asks you about one kind of question fewer than the one before it; the first three are the levels there
+were, and the two new ones hand the team more.
+
+- **The slider.** First on the Agreement page, with its own button: a dotted track with five stops, from "Ask
+  first" to "On its own", that the keyboard, a drag or a tap on a stop's name moves. Under it, what the chosen stop
+  asks you and what it leaves to the team, kind by kind, before you set it. Setting it changes the level alone, at
+  once; topics, messages and standing instructions keep their own form below. The page shows the level in force as
+  five dots, and all five levels beside each other in one table. It posts without scripts too.
+- **Only where it will be read.** A factory version from before the two new stops reads an agreement set to one of
+  them as its default level, which asks more, not less. So a team says how many levels its version reads
+  (`a6g register` publishes it), and the slider shows the last two locked, with the upgrade command, until it does.
+- **Only what's yours** (`yours-only`). Where the council didn't agree, the lead planner decides at the close on the
+  option the council's ranking puts first. It's recorded and flagged like any settlement, with every seat's
+  reasoning. Never a guarded question: privacy, the team's rules and work only you approve are still settled by
+  seats that agree, or by you. And it still reaches you where a seat said the question is yours, or fewer than half
+  the seats weighed it.
+- **On its own** (`on-its-own`). The team also decides what is otherwise always yours: questions of privacy, its
+  rules and the direction. Each still goes to the council where there is one (the planner decides on a team with
+  none), and each is flagged under Decided for you. Overturn one and the team asks you about that topic again, until
+  you next change the agreement. Article 3 says so: this level is yours to choose, and the team never acts as if it
+  were set.
+- **Work only you approve, at that stop.** Screened risky, a stakeholder's words, or over the team's size: the
+  council may settle on building it, and then the approver approves it, but only when every seat that sat agreed to
+  build it. The lead planner never decides that alone: a split, a tie or a council nobody came to still reaches you,
+  and your yes approves it there and then. The approval holds only while the decision stands (not overturned, the
+  slider not moved back) and the task is as the council read it (not screened, scored or edited since). On a team
+  with no council such work is yours as before.
+- **What no stop moves.** What only you hold or unlock (a key, an account, money, a policy only you unlock,
+  production) still comes to you: a decision unlocks nothing. A direction proposal is yours to answer at every stop,
+  and so is ending a journey with finished work. A topic you set to always ask stays asked.
+- **The Agreement page suggests the next stop along** when you keep taking the team's recommendation as it stands:
+  three answers in four, over five or more, with nothing overturned, at any level (before: only from hands-on, and
+  only when every answer had). It never suggests the last stop, and nothing moves until you move it.
+- `a6g agreement <team> --level yours-only|on-its-own` sets the same from the terminal. Teams keep the level they
+  have: nothing changes until you move the slider.
+
+## 0.8.31: What you're asked depends on what the team's choice would do, and it's decided last
+
+Three questions reached an operator in one evening that their team had already worked out: every seat of its council
+agreed each time, and the operator took the recommendation. Each was asked because a gate read a label ("risky",
+"privacy") before anything the team had found. Now the gates read what the chosen option does, and they're read at
+the planner's last step, with everything the team has said in front of it.
+
+- **A screen for each task.** A request screened risky used to make every task made of it yours to approve, the part
+  the screen itself called harmless included. Each task now says what it alone would need (`a6g task add …
+--request r3 --screen clear|risky --screen-note "…"`): a part that needs none of it is the approver's to decide
+  like any proposal, and only the risky part is yours. A clear request still passes its screen on.
+- **Privacy and the team's rules are guarded, not always asked.** On a team with a council, such a question is yours
+  wherever the choice moves what you guard: more about a person collected, shown, moved or kept, access given, a
+  check loosened, a promise made outside the team, money spent, or anything that can't be undone. A council that
+  agrees settles one, flagged for your review, only when every seat also found, on its own, that its choice moves
+  none of that (`--keeps`), or is what a principle you confirmed says (`--follows`). One seat that didn't, and it
+  reaches you with the reason on it. The direction stays yours always; under a hands-on agreement, and on a team
+  with no council, privacy and rules are asked as before. Article 3 says so.
+- **The same for work only you may approve.** What the approver sends up because it's screened risky, a
+  stakeholder's words, or over the team's size can be settled by the council only on a choice the approver put that
+  doesn't build it ("not yet", "count first"). The option that builds it always reaches you, and your yes approves
+  it there and then; so does an option a seat added, which may be the same work in another shape. Where the approver
+  marked no option as the proposal as written, the council only advises. A stakeholder's work the approver sends up
+  on its own call, though the planner screened it clear, is held the same way.
+- **Nothing reaches you before the council's close.** On a team with a council the approver's escalation used to
+  land in Waiting on you at once, and the council weighed it after. Now it waits on its task for the planner
+  (`a6g task show` says "sent up by the approver, for the council first"), the council weighs it with the approver's
+  case, under the approver's topic and options, and the close settles it or raises it. That close is the one place
+  where what's asked of you is decided. The planner can't move a sent-up task before it, nor decide it alone: the
+  approver is the check on the planner's proposals. `a6g task escalate` asks for `--topic` on such a team.
+- **Principles: you correct the rule once, not each case.** A question can carry the principle that would settle it
+  and others like it, in a line. Tick "Decide ones like this yourselves from now on" beside your answer (or `a6g
+task answer <id> --recommended --principle`, or `--principle "<in your words>"`), and it's in force: the planner
+  and every seat read it, and the next question it covers is settled and flagged instead of asked. They're on the
+  Agreement page and in `a6g principle list`. Withdraw one (`a6g principle withdraw p41`, or the page), or overturn
+  a decision that followed it, and the team stops deciding by it.
+- **Every one of these is flagged, with each seat's words, under Decided for you.** Overturn one and the council
+  stops settling that topic until you set the agreement again, as before.
+- **Fixed with it:** a council that advised on a question already with you dropped which option builds the task and
+  which drops it, so your answer no longer approved it by itself; they're kept now wherever the council weighed the
+  question's own options. A council opened on a task doesn't settle or ask over an approval, a rejection or a
+  send-back you made while it sat.
+- **Upgrading.** `a6g upgrade <team>`: the planner, approver and councillor rules change, so the planner restarts.
+  Nothing stored changes shape. Questions already with you stay as they are.
+
+## 0.8.30: A decision leaves the page the moment you send it, and a member that waits on a person is cleared
+
+- **No waiting on the server.** Approving, rejecting, researching or escalating a proposal on Decisions, answering or
+  deciding a question or blocked work in Waiting on you, and agreeing with or overturning a decision on Decided for
+  you each take the item off the page as you press the key, while the server does the work behind it: the next one
+  is there to read at once, and a toast says when it's done. Before, the item stayed on the page, its key turning,
+  until the team's graph had been written, which on a hosted database took seconds.
+- **A refusal brings it back.** If the server refuses (the team changed the item since the page was loaded, or the
+  move table says no) or the send never reaches it, the item comes back as you left it, what you chose and typed
+  still there and the key you pressed in focus, with the reason in a toast. One that's still on the page after it's
+  done, such as a proposal sent for research, comes back showing where it is now.
+- **You keep your place.** The keyboard goes to the heading of the next item still in sight (the one before, when it
+  was the last), never back to the top of the page; a refusal puts it back on the key you pressed, unless you've gone
+  on to something else since. When the last item of a list leaves, its section goes with it, heading and count too,
+  and the keyboard to the next heading down the page.
+- **Which one failed.** Several can be on their way at once, so a refusal's toast names the item ("#12: That didn't
+  reach the server.") where its words don't already.
+- **Elsewhere as before.** Adding to an answer you've sent, and a direction proposal's own page, keep their turning key.
+- **A member that waits on a person.** A member's Claude Code can stop to ask a person before running a command, and
+  nobody answers a member's request in T3 Code, so its turn never ended and it held its role's place: two did, for
+  seven hours and four. The watchdog now names such a member in its log and `a6g status` with how long it has waited
+  ("members waiting on a person: b12 (7 min)") instead of calling it quiet, tells the planner after five minutes and
+  every thirty while it lasts, and alerts you at thirty. The planner interrupts it and starts its task again, saying
+  what to do differently (its rules say so). You can still answer the request in T3 Code yourself.
+- **The command that made it ask is refused first.** Both were commands with two dollar signs straight before a
+  bracket in their text (`$${`, also `$$(` and `$$[`), quoted or in a heredoc: a script carried in the command whose
+  template string printed a dollar amount. Claude Code 2.1.326 asks a person about those whatever the permission mode
+  ("can't be sure it read this command the way the shell will"). The guard now refuses one before Claude Code gets to
+  ask, and tells the member to put that text in a file and run the file, so its turn goes on at once. Not in setup,
+  where you're at the keyboard to answer.
+- **A limit that's reset early gives the model back.** When Claude turns a request away at Fable's own limit, its roles
+  run on Opus until the date the refusal gave. If the limit was reset or raised before that date, they stayed on Opus
+  until it. Now a usage reading that names the limit with more than ten points of room, taken at least fifteen
+  minutes after the last refusal, ends the move, and the watchdog's next run says "runs on Fable again". A reading
+  that doesn't name the limit, or one near it, still changes nothing.
+- **Upgrading.** `a6g upgrade <team> 0.8.30` for the guard, the watchdog's note and the planner's rule; the web app
+  needs a deploy for the Decisions pages.
+
 ## 0.8.29: The team proposes where the product goes next, and the graph shows its queue
 
 - **Direction proposals.** When a team has capacity, it proposes where the product goes next, as one decision for you:

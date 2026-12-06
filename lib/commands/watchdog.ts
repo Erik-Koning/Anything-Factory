@@ -886,13 +886,15 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
     if (entry.tasks?.store === "mongo") await reportState(entry, run, (text) => oncePer("state-unreported", 60) && log(text));
     return;
   }
-  const quietMembers = t3.quietChildren(planner, w.stuckAfterMin ?? 45);
+  // A member waiting on a person is named for that, with how long, and not as quiet (lib/t3.ts waitingChildren).
+  const waitingMembers = t3.waitingChildren(planner, MEMBER_WAITS_MIN);
+  const quietMembers = t3.quietChildren(planner, w.stuckAfterMin ?? 45).filter((title) => !waitingMembers.some((member) => member.title === title));
   // One T3 Code left queued with nothing running (lib/t3.ts stalled) is ticked like an idle one: a message starts its
   // next turn, and nothing else will.
   const stalledQueue = t3.stalled(thread);
   const standing = stalledQueue ? "queued with nothing running" : status;
   log(
-    `planner ${standing} (quiet ${quiet} min); members ${members.map((r) => `${r.instance}:${r.n}`).join(" ") || "none"}${quietMembers.length ? `; quiet members: ${quietMembers.join("; ")}` : ""}`
+    `planner ${standing} (quiet ${quiet} min); members ${members.map((r) => `${r.instance}:${r.n}`).join(" ") || "none"}${quietMembers.length ? `; quiet members: ${quietMembers.join("; ")}` : ""}${waitingMembers.length ? `; members waiting on a person: ${waitingMembers.map((member) => `${member.title} (${member.min} min)`).join("; ")}` : ""}`
   );
 
   // A foundation that waits for the operator's word on its design leaves the team nothing to build, and their answer
@@ -954,6 +956,19 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
     log(t3.threadSend(planner, tickText()) ? `tick (planner was ${standing})` : "couldn't send a tick");
   }
   if (quietMembers.length && oncePer("stuck-members", 60)) notify(title, `Members quiet for ${w.stuckAfterMin ?? 45}+ min: ${quietMembers.join("; ")}`);
+  // A member's request for a person is the planner's to clear: it's told once the request has waited MEMBER_WAITS_MIN,
+  // and again every MEMBER_WAITS_AGAIN_MIN while it lasts. The operator hears of one that outlasts that.
+  for (const member of waitingMembers) {
+    if (!oncePer(`member-waits-${hash(member.thread).slice(0, 12)}`, MEMBER_WAITS_AGAIN_MIN)) continue;
+    const told = tellPlanner(run, planner, memberWaits(member));
+    log(`${told ? "told the planner" : "couldn't tell the planner"} that ${member.title} waits on a person (${member.min} min)`);
+  }
+  const waitingLong = waitingMembers.filter((member) => member.min >= MEMBER_WAITS_ALERT_MIN);
+  if (waitingLong.length && oncePer("members-waiting", 60))
+    await alert(
+      "members-waiting",
+      `Members waiting ${MEMBER_WAITS_ALERT_MIN}+ min for a person in T3 Code: ${waitingLong.map((member) => member.title).join("; ")}. The planner was told to interrupt and restart them; you can answer the request in T3 Code yourself.`
+    );
 
   pruneWorktrees(entry);
 
@@ -970,6 +985,17 @@ const RETIRED_WOKEN_MIN = 15;
 // What a retired planner found at work is told. `now` is the team's planner, "" while a fresh one is still to start.
 const standDown = (now: string): string =>
   `This planner thread was retired when the team's planner was restarted${now ? `: ${now} is its planner now` : ""}. A late message woke this one. Stand down: start no members, queue no merges, change no tasks or documents, write nothing to the log, and message nobody. The members you started report into the task graph, where the team's planner picks their work up; when one's report reaches you, end your turn without acting on it.`;
+
+// A member's request for a person (lib/t3.ts waitingChildren): how long it waits before the planner is told, how often
+// the planner is told again while it lasts, and how long before the operator hears too.
+const MEMBER_WAITS_MIN = 5;
+const MEMBER_WAITS_AGAIN_MIN = 30;
+const MEMBER_WAITS_ALERT_MIN = 30;
+// What the planner is told of one (plugin/agents/planner.md, "member waits").
+export const memberWaits = ({ title, thread, kind, min }: t3.WaitingMember): string =>
+  kind === "user_input"
+    ? `member waits: "${title}" (thread ${thread}) asked a question in T3 Code ${min} min ago, where nobody answers a member, so it never ends by itself and holds its place. Read what it asked (t3_pending_request_read), interrupt it (t3_thread_interrupt), and start its task again with the answer in the brief; if the answer is the operator's, ask them on the task instead.`
+    : `member waits: "${title}" (thread ${thread}) has waited ${min} min for a person to approve a command in T3 Code. Claude Code stopped to ask before running it, and nobody answers a member's request, so it never ends by itself and holds its place. Interrupt it (t3_thread_interrupt), read what it stopped at (t3_thread_read), and start its task again, telling the new member what to do differently: a script carried inside the command is the usual cause, so it saves the script to a file and runs the file, and changes code with the edit tool.`;
 
 // A message for the planner: sent, or kept for it while it waits for a subscription (lib/steer.ts), since a turn it
 // can't run would lose it; the watchdog passes kept ones on once it can work. Resolves to whether it was taken.
