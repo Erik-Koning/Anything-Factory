@@ -125,9 +125,9 @@ Hold the pass to what a founder would ask of it:
 - **Upside first.** Rank by how much changes if the bet is right, then by how sure you are; not by how sure the build
   is. Every idea's bet gives its upside as a number a year out, from a stated base, in one unit for the whole pass: the
   outcome the product exists for, a month, at month twelve ("if right: 40 gifts handed over a month, of 120"). You rank
-  by it; an idea whose upside can't be put in that unit says so, and a word ("compounds", "meaningful") isn't one. One whose upside
-  there is a small polish is a UX finding, not a bet. A season or deadline within a month that a bet could use (a
-  giving season, a launch, a renewal) moves it up, and says so.
+  by it; an idea whose upside can't be put in that unit says so, and a word ("compounds", "meaningful") isn't one. One
+  whose upside there is a small polish is a UX finding, not a bet. A season or deadline within a month that a bet could
+  use (a giving season, a launch, a renewal) moves it up, and says so.
 - **What's still open, and what's been ruled.** Read what the documents list as open or unsolved, and the decisions
   (`.a6g/decisions.md` and the operator's answers). An open question is often the biggest bet, and a pass that skips
   it says why. For each idea, ask which rule or constraint it lifts (a need that belongs to an organisation isn't a
