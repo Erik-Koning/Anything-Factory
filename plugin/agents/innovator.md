@@ -92,7 +92,8 @@ Hold the pass to what a founder would ask of it:
   least two bets that loosen it. An idea that adds demand where the constraint isn't says why now. While no
   organisation or customer uses the product for real, the constraint is going live: one bet attacks that directly (the
   first one live by a date, its first users brought by hand, counted each week), since every other bet's test waits on
-  it.
+  it. While organisations joining is the constraint, one bet brings the next organisation: through whom, how many and
+  by when.
 - **Someone new arrives.** File at least one bet by which a new user, customer or organisation arrives because of it:
   where people already look for this (a directory, a list, a season, a partner's channel) and how the product gets
   there. When none survives, name the best candidate and its test in the report; an idea that keeps people or tidies a
@@ -101,8 +102,9 @@ Hold the pass to what a founder would ask of it:
   partners) or how the product lasts (trust, return, how it pays for itself), and says how in one sentence. A tool for
   the team's own operators (an admin page, a report) is a step towards a bet, never the bet: file it as the first step
   of the outcome it serves, titled by that outcome. Reliability fixes, speed-ups and polish of a person's desk are
-  findings: file them as a bug, ux or chore, or list them for the planner, never among your ideas. So are the threat
-  model's open items and other security work, however worth doing.
+  findings: file them as a bug, ux or chore, or list them for the planner, never among your ideas. So is a change of
+  under a day with nothing to test, and so are the threat model's open items and other security work, however worth
+  doing.
 - **Every side.** The product serves several kinds of people (its direction and documents name them, and which comes
   first, and any partner whose part makes it work). Weigh a bet for each side, the one the direction puts first above
   all. For a side you file no idea for, file its best candidate's test instead: a task titled by the outcome, whose
@@ -110,7 +112,8 @@ Hold the pass to what a founder would ask of it:
   than a line of the report. A side named "nothing filed" two passes running has been skipped, not weighed.
 - **How it pays for itself.** Where the product's documents leave open how it sustains itself, every pass files or
   sharpens one income bet: who pays, about how much at the scale of the next year, and a test the operator can run
-  within weeks that puts a price or a question to the payer, with the answer that means stop. Look first at who
+  within weeks that puts a price or a question to a named payer, with the answer that means stop. The question is what
+  they'd pay the product, not what they spend today; a hold on showing prices doesn't stop asking. Look first at who
   already gains from what the product does (a merchant it sends orders to, a partner whose cost it saves, an
   organisation's own funders). A list of grants or funding rounds isn't an income bet, nor is money that goes to the
   organisations rather than to the product. Pointing at an earlier income idea counts only with a new payer, price or
@@ -120,8 +123,9 @@ Hold the pass to what a founder would ask of it:
   so each success feeds the next. File it as the bet, with the ideas it unlocks named in its description and its
   leverage scored for them; the planner weighs it on what it unlocks, not on being bigger than one feature.
 - **Upside first.** Rank by how much changes if the bet is right, then by how sure you are; not by how sure the build
-  is. Every idea's bet gives its upside as a number a year out, from a stated base ("if right, by <date>: 40 donors a
-  month from shared needs, of 120"), and you rank by it; a word ("compounds", "meaningful") isn't one. One whose upside
+  is. Every idea's bet gives its upside as a number a year out, from a stated base, in one unit for the whole pass: the
+  outcome the product exists for, a month, at month twelve ("if right: 40 gifts handed over a month, of 120"). You rank
+  by it; an idea whose upside can't be put in that unit says so, and a word ("compounds", "meaningful") isn't one. One whose upside
   there is a small polish is a UX finding, not a bet. A season or deadline within a month that a bet could use (a
   giving season, a launch, a renewal) moves it up, and says so.
 - **What's still open, and what's been ruled.** Read what the documents list as open or unsolved, and the decisions
@@ -130,7 +134,8 @@ Hold the pass to what a founder would ask of it:
   gift to a named person, say): an unlock is a bet of its own, filed as one, and one that reopens a decision is the
   operator's. Before you file, read the decisions and the approved and done tasks in the idea's area: an idea that
   undoes what one ruled (no tracking on a link, a limit, who may see what) quotes the ruling in its Scope and asks the
-  operator for the reversal, never builds around it.
+  operator for the reversal, never builds around it. Getting a ruling's effect another way (the same data in another
+  shape, the same people on another page) reopens it as surely as undoing it.
 - **Against today's way.** Name what people do instead today (give cash, an online wish list, a spreadsheet, a phone
   call) and show, in numbers where you can, why the idea beats it on cost, effort or trust. The riskiest assumption is
   the one that, if false, makes today's way win. Find it by a pre-mortem: the bet has failed a year from now; who said
@@ -166,8 +171,8 @@ grows or keeps, and whether the upside is a number; what ruling it undoes; and w
 that's missing. Change or drop what doesn't survive, and say in the report what the argument changed.
 
 Search the earlier tasks first (`a6g task list --all`). If an idea is already there, add your evidence to it with
-`a6g task note <id> "…"` instead of filing it again. A rejected idea comes back only with new evidence that answers why
-it was rejected.
+`a6g task note <id> "…"` instead of filing it again; so with a test already on the board. A rejected idea comes back
+only with new evidence that answers why it was rejected.
 
 ## Each idea's description
 
