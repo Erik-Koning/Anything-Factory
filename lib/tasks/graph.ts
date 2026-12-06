@@ -7,7 +7,7 @@
 // council's among them) is a card of its own, dated, drawn before the task it was decided on and before the work that
 // follows from it (Task.decision), so when it was made and what came after it can be read back.
 import type { DecisionRecord } from "./decisions.ts";
-import { claimOrder, fromStakeholder, ideasQueued, journeyDue, type Kind, OPERATOR, streamLabel, type Task } from "./model.ts";
+import { type Claim, claimOrder, fromStakeholder, ideasQueued, journeyDue, type Kind, OPERATOR, streamLabel, type Task } from "./model.ts";
 
 const W = 220;
 const H = 76;
@@ -36,24 +36,73 @@ const drawable = (t: Task, all: boolean, only?: ReadonlySet<string>): boolean =>
   (all || t.status !== "rejected") && t.kind !== "direction" && (!only || only.has(t.id));
 
 // --- The queue -------------------------------------------------------------------------------------------------------
+// Work under way: claimed to be built, or in review. In progress, whether or not anyone is on it this minute.
+export const underWay = (t: Pick<Task, "status" | "kind">): boolean =>
+  (t.status === "building" || t.status === "review") && t.kind !== "journey" && t.kind !== "direction";
+// Work under way that someone is on now, which a drawing marks as at work (a card with status "active", which the web
+// app animates): being built under a lease its member's heartbeat keeps renewing, on whichever Mac (a member stopped, a
+// team stopped or a Mac switched off lets it run out); or in review while the team reports a reviewer at work
+// (`reviewing`: review holds no lease, so that's the most there is to go on).
+export const atWorkNow = (t: Task, { now = Date.now(), reviewing = false }: { now?: number; reviewing?: boolean } = {}): boolean =>
+  underWay(t) && (t.status === "building" ? Boolean(t.claim && Date.parse(t.claim.until) > now) : reviewing);
+// When a task was done: its last move to done.
+export const doneAt = (t: Task): string => t.history.findLast((e) => e.to === "done")?.at ?? t.updatedAt;
+// How long it has been since a time, in the web app's units (web/components/ui.tsx Ago): the same wherever its reader
+// is, so a drawing made on the server says it right without knowing their time zone. Null under a minute, and for a
+// time that can't be read.
+export function sinceWords(iso: string, now = Date.now()): string | null {
+  const seconds = Math.round((now - Date.parse(iso)) / 1000);
+  if (Number.isNaN(seconds) || seconds < 60) return null;
+  return seconds < 3600 ? `${Math.round(seconds / 60)} min` : seconds < 86_400 ? `${Math.round(seconds / 3600)} h` : `${Math.round(seconds / 86_400)} d`;
+}
+// How long ago, in the same words.
+export function agoWords(iso: string, now = Date.now()): string {
+  if (Number.isNaN(Date.parse(iso))) return "at a time unknown";
+  const since = sinceWords(iso, now);
+  return since ? `${since} ago` : "just now";
+}
+// Who holds a task, in words. Someone on it now (`on`): for how long, since they claimed it, so work a member has sat
+// on for hours shows. Else it's held with its lease run out (a member stopped, a team stopped).
+export function heldWords(claim: Claim, on: boolean, now = Date.now()): string {
+  if (!on) return `held by the ${claim.role}`;
+  const since = sinceWords(claim.at, now);
+  return since ? `the ${claim.role} has been on it ${since}` : `the ${claim.role} is on it`;
+}
+
 // The work queued to be built (model.ts ideasQueued: features from triage to approved that no builder has begun, the
-// count the planner keeps at the team's minimum), as a drawing shows it on its own: those features, inside the journeys
-// that hold them (`ids`, for a drawing's `only`). What comes before one and isn't drawn is said on its card instead,
-// with where it stands (`before`, unless it's done), so the order isn't lost; and the first a builder would take is
-// marked (`next`).
+// count the planner keeps at the team's minimum), as a drawing shows it on its own: those features and the work under
+// way (`active`, every kind), inside the journeys that hold them (`ids`, for a drawing's `only`). Where a run of that
+// work starts after work that's done, the task done last before it is drawn too, faded (`led`): where the queue picks
+// up from. What else comes before one and isn't drawn is said on its card instead, with where it stands (`before`,
+// unless it's done), so the order isn't lost; and the first a builder would take is marked (`next`).
 export interface QueuedView {
   ids: Set<string>;
   queued: Task[];
+  active: Task[];
+  led: Set<string>;
   next: string | null;
   before: Map<string, string[]>;
 }
 export function queuedView(all: Task[]): QueuedView {
   const byId = new Map(all.map((t) => [t.id, t]));
   const queued = ideasQueued(all).sort(claimOrder);
-  const ids = new Set(queued.map((t) => t.id));
-  for (const t of queued) {
+  const active = all.filter(underWay).sort(claimOrder);
+  const ids = new Set([...active, ...queued].map((t) => t.id));
+  // Each run's first task (nothing drawn comes before it): the one done last of those it comes after.
+  const led = new Set<string>();
+  for (const t of [...active, ...queued]) {
+    if (t.after.some((id) => ids.has(id))) continue;
+    const done = t.after.flatMap((id) => {
+      const d = byId.get(id);
+      return d && d.status === "done" && d.kind !== "journey" && d.kind !== "direction" ? [d] : [];
+    });
+    const last = done.sort((a, b) => doneAt(b).localeCompare(doneAt(a)) || claimOrder(a, b))[0];
+    if (last) led.add(last.id);
+  }
+  for (const id of led) ids.add(id);
+  for (const id of [...ids]) {
     const seen = new Set<string>();
-    for (let p = t.parent; p && !seen.has(p) && byId.get(p)?.kind === "journey"; p = byId.get(p)?.parent ?? null) {
+    for (let p = byId.get(id)?.parent ?? null; p && !seen.has(p) && byId.get(p)?.kind === "journey"; p = byId.get(p)?.parent ?? null) {
       seen.add(p);
       ids.add(p);
     }
@@ -68,7 +117,7 @@ export function queuedView(all: Task[]): QueuedView {
       );
   }
   const next = queued.find((t) => t.status === "approved" && !unfinishedBefore(t, byId).length && !t.stream)?.id ?? null;
-  return { ids, queued, next, before };
+  return { ids, queued, active, led, next, before };
 }
 // How many tasks a journey (or NO_JOURNEY) holds in all, for a drawing of the queue to say how many of them are queued.
 export const tasksIn = (all: Task[], id: string): number =>
@@ -563,6 +612,8 @@ export const LEVEL_KINDS = {
   ready: "ready",
   progress: "in-progress",
   done: "done",
+  // Done, drawn with the queue as where a run of it picks up from (queuedView's `led`): faded.
+  lead: "lead-in",
   // Not approved yet, and nothing waits on it (looseIn): an idea, under the work.
   idea: "idea",
   // A piece of the bar over a card on the top level (levelDiagram).
@@ -632,10 +683,13 @@ export const cardKind = (t: Task, byId: Map<string, Task>): string =>
 // task's own page. A decision drawn is a card of its own kind, dated with the day it was made (`day` gives it; in UTC
 // unless told), after the work it comes after and with an arrow to each task it was decided on and each that follows
 // from it; `decisionHref` links it to its record, and `reviewed` says how the operator reviewed it (as written on the
-// record, unless told). Every card's text is whole: it wraps. With `queued` (queuedView), only the queue is drawn:
-// each journey says how many of its tasks are queued, a card says what comes before it that isn't drawn, and the first
-// a builder would take is tagged Next. With `proposed`, a direction proposal's first journeys are drawn dashed, beside the
-// journeys on the top level, each opening the proposal (`href`): what accepting it would add.
+// record, unless told). Every card's text is whole: it wraps. Work someone is on now (`working`, else atWorkNow), and a
+// journey with such work in it, is at work (status "active", which the web app animates). With `queued` (queuedView),
+// only the queue and the work under way are drawn, with the task done last before each run of it faded (kind
+// LEVEL_KINDS.lead): each journey says how many of its tasks are queued and how many are in progress, a card says what
+// comes before it that isn't drawn, and the first a builder would take is tagged Next. With `proposed`, a direction
+// proposal's first journeys are drawn dashed, beside the journeys on the top level, each opening the proposal (`href`):
+// what accepting it would add.
 export function levelDiagram(
   tasks: Task[],
   {
@@ -650,6 +704,8 @@ export function levelDiagram(
     you = false,
     queued,
     proposed,
+    working,
+    now = Date.now(),
   }: {
     title: string;
     all?: boolean;
@@ -663,6 +719,11 @@ export function levelDiagram(
     you?: boolean;
     queued?: QueuedView | undefined;
     proposed?: { id: string; first: { title: string; does: string }[]; href?: string } | null | undefined;
+    // The tasks someone is on now, by id (atWorkNow with what the team reports, from the web app); else those built
+    // under a live lease.
+    working?: ReadonlySet<string> | undefined;
+    // When it's drawn: for whose leases are live, and how long ago the work before the queue was done.
+    now?: number;
   }
 ): Record<string, unknown> {
   const cards = levels(tasks, { all, decisions, only: queued?.ids });
@@ -677,7 +738,11 @@ export function levelDiagram(
     tasks.filter((t) => all || t.status !== "rejected"),
     cards.flatMap((c) => c.decision ?? [])
   );
-  const kindOf = (t: Task) => (loose.has(t.id) ? LEVEL_KINDS.idea : cardKind(t, everyTask));
+  const kindOf = (t: Task) => (queued?.led.has(t.id) ? LEVEL_KINDS.lead : loose.has(t.id) ? LEVEL_KINDS.idea : cardKind(t, everyTask));
+  // The work someone is on now, and the journeys it's in, at any depth: at work too.
+  const busy = new Set(working ?? tasks.filter((t) => atWorkNow(t, { now })).map((t) => t.id));
+  for (const t of tasks.filter((k) => busy.has(k.id) && k.kind !== "journey"))
+    for (let p = t.parent; p && !busy.has(p) && everyTask.get(p)?.kind === "journey"; p = everyTask.get(p)?.parent ?? null) busy.add(p);
   const inside = (id: string) => cards.filter((c) => c.inside === id && c.task).map((c) => c.task!);
   const decidedIn = (id: string) => cards.filter((c) => c.inside === id && c.decision).length;
   // Work waiting on the operator, as Waiting on you counts it: a question, or work blocked on them.
@@ -726,10 +791,14 @@ export function levelDiagram(
       .map((line) => line.filter(Boolean).join(" · "))
       .filter(Boolean)
       .join("\n");
-  // Drawing the queue: how many of a card's tasks are queued, and where those stand.
-  const queuedIn = (id: string, list: Task[]): string =>
-    [
-      `${list.length} of ${count(tasksIn(tasks, id), "task") ?? "0 tasks"} queued`,
+  // Drawing the queue: how many of a card's tasks are queued and how many under way, and where the queued stand.
+  const inQueue = new Set(queued?.queued.map((t) => t.id));
+  const queuedIn = (id: string, drawn: Task[]): string => {
+    const list = drawn.filter((k) => inQueue.has(k.id));
+    return [
+      [`${list.length} of ${count(tasksIn(tasks, id), "task") ?? "0 tasks"} queued`, count(where(underWay, drawn), "in progress", "in progress")]
+        .filter(Boolean)
+        .join(" · "),
       [
         count(
           where((k) => cardKind(k, everyTask) === LEVEL_KINDS.ready, list),
@@ -753,6 +822,12 @@ export function levelDiagram(
     ]
       .filter(Boolean)
       .join("\n");
+  };
+  // A task done last before a run of the queue: how long ago, and the work drawn after it.
+  const leadsInto = (t: Task): string => {
+    const into = tasks.filter((k) => k.after.includes(t.id) && queued?.ids.has(k.id) && k.kind !== "journey").map((k) => `#${k.id}`);
+    return [`done ${agoWords(doneAt(t), now)}`, into.length ? `leads into ${into.join(", ")}` : null].filter(Boolean).join(" · ");
+  };
   // The operator's own work wears a tag, so it can be picked out at a glance; the rest says who added it or asked.
   const tagged = (t: Task) =>
     needsYou(t) ? { team: you ? "Needs you" : "Needs the operator" } : originOf(t) === "operator" ? { team: you ? "You" : "Operator" } : {};
@@ -862,6 +937,7 @@ export function levelDiagram(
         ]
           .filter(Boolean)
           .join("\n"),
+        ...(busy.has(t.id) && t.status !== "rejected" ? { status: "active" } : {}),
       };
     }
     const kind = kindOf(t);
@@ -876,6 +952,7 @@ export function levelDiagram(
       description: [
         [
           queued?.next === t.id ? "next to build" : null,
+          kind === LEVEL_KINDS.lead ? leadsInto(t) : null,
           kind === LEVEL_KINDS.blocked
             ? blockedWhy(t)
             : kind === LEVEL_KINDS.waiting
@@ -885,7 +962,8 @@ export function levelDiagram(
                 : t.status === "researching"
                   ? "researching"
                   : null,
-          t.claim ? `the ${t.claim.role} is on it` : null,
+          // Held, and someone on it now, for how long; or held with its lease run out.
+          t.claim ? heldWords(t.claim, busy.has(t.id), now) : null,
           from(t),
           ...(decidedOn.get(t.id) ?? []),
           ...(queued?.before.get(t.id) ?? []),
@@ -897,8 +975,10 @@ export function levelDiagram(
         .filter(Boolean)
         .join("\n"),
       ...(queued?.next === t.id && !Object.keys(tagged(t)).length ? { team: "Next" } : tagged(t)),
-      // Not approved yet: outlined in dashes, as in the overview's drawing.
+      // Not approved yet: outlined in dashes, as in the overview's drawing. Someone on it now: at work (the web app
+      // animates it).
       ...(kind === LEVEL_KINDS.unapproved && t.status !== "rejected" ? { status: "proposed" } : {}),
+      ...(busy.has(t.id) ? { status: "active" } : {}),
     };
   });
   // Each row as tall as its tallest card's text needs (the editor wraps it), and a gap under it for the lines that come
@@ -911,7 +991,9 @@ export function levelDiagram(
     // A little more than it takes, so the gap under it never closes: the editor's type runs wider than an average.
     // A card with a tag has a row more for it.
     const tag = "team" in n && n.team ? 24 : 0;
-    return Math.max(CARD_H, Math.round(34 + tag + lines(String(n.label), 27) * 19 + (n.description ? lines(String(n.description), 37) * 15.6 : 0)));
+    // At work, the asterisk before its title takes about three letters' room.
+    const title = `${"status" in n && n.status === "active" ? "   " : ""}${String(n.label)}`;
+    return Math.max(CARD_H, Math.round(34 + tag + lines(title, 27) * 19 + (n.description ? lines(String(n.description), 37) * 15.6 : 0)));
   };
   const GAP = 46;
   for (const inside of new Set(cards.map((c) => c.inside))) {
@@ -1028,7 +1110,7 @@ export function levelDiagram(
   const STATES = ["done", "in-progress", "ready", "waiting", "question", "blocked", "not-approved"] as const;
   const stateOf = (k: Task): string => {
     const kind = kindOf(k);
-    return kind === LEVEL_KINDS.idea || kind === LEVEL_KINDS.unapproved ? "not-approved" : kind;
+    return kind === LEVEL_KINDS.idea || kind === LEVEL_KINDS.unapproved ? "not-approved" : kind === LEVEL_KINDS.lead ? "done" : kind;
   };
   const bars = cards
     .filter((c) => c.inside === null && !c.decision)
