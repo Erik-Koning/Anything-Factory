@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.34: Waiting on you reads from the top down, and the console takes the Ano trim
 
 - **Waiting on you reads from the top down, clearer with each line.** Each item is a card that opens with its title
   (the question, where the team gave one), alone; then a grey line of facts, what makes it pressing first, as chips
@@ -72,9 +72,9 @@
     - Empty pages are flush and left-aligned.
     - The Direction key marks its own page.
     - The audit log marks only what didn't go through.
-- **Upgrading.** The page is the web app's: it needs a deploy, and nothing stored changes shape. The instructions
-  reach a team with this release on its Mac (`a6g self-install`, then the team's upgrade); what already waits keeps
-  its words, and the page reads them as they are.
+- **Upgrading.** The pages and the look are the web app's: they need a deploy, and nothing stored changes shape.
+  `a6g upgrade <team>` for the planner's and the approver's instructions, which their next session reads; what
+  already waits keeps its words, and the page reads them as they are.
 
 ## 0.8.33: The graph shows the work under way and where the queue picks up, and the innovator weighs its bets in one unit
 
