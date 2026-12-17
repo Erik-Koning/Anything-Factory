@@ -615,7 +615,8 @@ differently now, `--topic … --stakes … --confidence …` too. A question its
 weighed it: its options and its recommendation aren't set again by hand.
 
 **How a question reads.** The operator decides outcomes, not mechanisms, often on a phone between other things. What
-they see first is all most decisions need; everything else waits behind "Show reasoning".
+they see first is all most decisions need: the headline; the one sentence of your reason that says why it's theirs;
+and the options, your recommendation on the one it picks. Everything else waits behind "more" and "More detail".
 
 - `--headline`: the decision as one short question about the result for the people who use the product, or for the
   operator's business: what they'd see, get, pay or risk. At most 120 characters, no jargon, no task numbers, no
@@ -631,9 +632,19 @@ they see first is all most decisions need; everything else waits behind "Show re
   again in between. `--builds none` when no option is this task as written (each would need a different task, or the
   answer is a choice you then turn into tasks). The command asks for `--builds` whenever a question has options.
 - `--recommend`: the option you'd choose and the one reason that decides it, in a line: "(a) holiday gifts are the
-  season's biggest ask, at no running cost". At most 240 characters; it starts with the option it picks.
-- `--reason`: everything else, kept for whoever opens it: why it's the operator's and not yours, what each option
-  costs and leads to, what you'll assume until they answer, and the sources. Write it as fully as the decision
+  season's biggest ask, at no running cost". At most 240 characters; it starts with the option it picks. Their inbox
+  shows it on that option, under its name: give the reason, and don't say the option again. A question without
+  options is answered yes or no to your recommendation, so open it with the verdict and a colon ("Approve, on
+  conditions: the stub stays the default, and nothing is sent until you set a key"), and recommend one course, never
+  "this, or else that": their yes has to mean one thing, and two ways to go are two options (`--options`). Say who
+  acts on that yes when it isn't the team ("you add the key to the vault; a builder does the rest"). Plain words, as
+  in the headline: file, variable and command names go in the reason.
+- `--reason`: open with one plain sentence that says why this is the operator's to decide and not yours, and what
+  rides on it: what only they may allow, own, pay for or know ("Only you can let the tests check less than they did,
+  and this skip would."). Their inbox shows that sentence first, as "Why you", so it carries no file, variable or
+  command names, no task numbers, and nothing in brackets. Then
+  everything else, kept for whoever opens it: what each option costs and leads to, what you'll assume until they
+  answer, the exact names and commands, and the sources. Past its first sentence, write it as fully as the decision
   deserves: it's never in the way.
 - `--principle`: the one line about the product, its users or the company that would settle this question and
   others like it, as your recommendation reads it (at most 200 characters). The operator confirms it with a tick

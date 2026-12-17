@@ -832,7 +832,10 @@ test("the admin sees what waits on them and answers a question with one of its o
     const lede = page.locator("p.lede");
     await expect(lede).toContainText("Nothing is waiting on you.");
     await expect(lede).toContainText("2 more on teams you've paused or stopped");
-    await expect(page.locator("section.team-inbox").filter({ has: page.locator("#team-shop") })).toContainText("2 waiting, not counted while it's paused");
+    const paused = page.locator("section#team-shop.team-inbox > .head");
+    await expect(paused).toContainText("2 waiting");
+    await expect(paused).toContainText("paused");
+    await expect(paused).toContainText("not counted while it's paused");
     // The header's count is streamed in after the page: once it's all here, there's none.
     await page.waitForLoadState("networkidle");
     await expect(nav.getByRole("link", { name: "Waiting on you", exact: true })).toBeVisible();
@@ -852,26 +855,37 @@ test("the admin sees what waits on them and answers a question with one of its o
   await expect(page).toHaveURL(/\/t\/shop\/inbox$/);
   await expect(page.getByRole("navigation", { name: "Team" }).getByRole("link", { name: /Waiting on you/ })).toHaveAttribute("aria-current", "page");
 
-  // The question first and alone, then its options, the one the team recommends marked; who asked, why it's the
-  // operator's and the rest of what the team said are a tap away, behind Show more.
+  // Read from the top down: the title first; the facts in a grey line; why it's the operator's; the options, the
+  // team's recommendation on the one it picks, its reason under that option's name and nowhere else; and under it
+  // all More detail.
   const item = page.locator(`#task-${question}`);
+  await expect(item.locator("> *").first()).toHaveText("Q: who sees a customer's past orders?");
   await expect(item.getByRole("heading", { name: "Q: who sees a customer's past orders?" })).toBeVisible();
-  await expect(item.getByText("who sees an order is the operator's")).toBeHidden();
-  await expect(item.getByRole("definition").filter({ hasText: "(b), behind the same sign-in as checkout." })).toBeHidden();
+  await expect(item.locator(".why-you")).toHaveText("Why you: Who sees an order is the operator's");
   await expect(item.getByRole("radio")).toHaveCount(4);
-  await expect(item.locator("label", { hasText: "(b) open them to signed-in customers" }).getByText("recommended")).toBeVisible();
+  const recommended = item.locator(".option", { hasText: "(b) open them to signed-in customers" });
+  await expect(recommended.locator(".because")).toHaveText("Team recommends: Behind the same sign-in as checkout.");
+  await expect(item.locator(".recommended")).toHaveCount(1);
+  await expect(item.getByText("open them to signed-in customers")).toHaveCount(1);
+  await expect(item.getByText("Behind the same sign-in as checkout.")).toHaveCount(1);
+  await expect(item.locator(".ask-meta").first()).toContainText(`#${question} research`);
+  await expect(item.getByText("Customers can't see their past orders.")).toBeHidden();
   // No council weighed this one: its options carry no score and no council's mark.
   await expect(item.locator(".confidence")).toHaveCount(0);
   await expect(item.getByRole("button", { name: /^How the council weighed/ })).toHaveCount(0);
-  await item.getByText("Show more").click();
-  await expect(item.getByText("who sees an order is the operator's")).toBeVisible();
-  await expect(item.getByRole("definition").filter({ hasText: "(b), behind the same sign-in as checkout." })).toBeVisible();
+  // More detail says what it holds before it's opened, and opens in layers.
+  await expect(item.getByText("More detail")).toBeVisible();
+  await expect(item.locator("details.layer > summary .inside")).toHaveText("the task's brief");
+  await item.getByText("More detail").click();
+  await expect(item.getByText("Customers can't see their past orders.")).toBeVisible();
+  // The title above is the task's own, and it's in no journey: More detail doesn't name the task again, only who asked.
+  await expect(item.locator(".task-line")).toHaveText("Asked by the planner");
   // A research question has nothing to approve: answer it, or reject it.
-  await item.getByText(`Or decide #${question} yourself`).click();
+  await item.getByText(`Or skip the question: reject #${question}`).click();
   await expect(item.getByRole("button", { name: `Approve #${question}` })).toHaveCount(0);
   await expect(item.getByRole("button", { name: `Reject #${question}` })).toBeVisible();
-  // Something else needs words; an option doesn't.
-  await item.getByRole("radio", { name: /^Something else/ }).check();
+  // Something else needs words; an option doesn't. Beside lettered options it's only the way out: they say yes and no.
+  await item.getByRole("radio", { name: "Something else: I'll say what" }).check();
   await expect(item.getByLabel("Your answer", { exact: true })).toHaveAttribute("required", "");
   await item.getByRole("radio", { name: /^\(b\) open them to signed-in customers/ }).check();
   // Words beside an option are a line to open.
@@ -893,19 +907,21 @@ test("the admin sees what waits on them and answers a question with one of its o
   const cameBack = await watchLeaving(page, `li.waiting#task-${question}`);
   await item.getByRole("button", { name: `Send the answer on #${question}` }).click();
   await expect(asking).toBeHidden({ timeout: 500 });
-  // It was the only question: the section's heading and count go with it, and the keyboard to the next heading down.
-  await expect(page.getByRole("heading", { name: /^Questions for you/ })).toBeHidden();
-  await expect(page.getByRole("heading", { name: /^Blocked/ })).toBeFocused();
+  // The keyboard goes to the next item's title: the blocked work, below it.
+  await expect(page.locator(`#task-${state().asks.blocked} h3`)).toBeFocused();
   await expect(page.getByRole("status")).toContainText(`Answer sent on #${question}.`);
   await expect(asking).toHaveCount(0);
   expect(await cameBack()).toBe(false);
   await slow();
 
-  // It waits on the planner now, not on the admin.
-  const answered = page.getByRole("region", { name: /^Answered, with the planner/ });
+  // It waits on the planner now, not on the admin: folded under what still waits.
+  const answered = page.locator("details.answered-fold");
+  await expect(answered.getByRole("heading", { name: "Answered, with the planner" })).toBeVisible();
+  await expect(answered.getByText("Show the totals too.")).toBeHidden();
+  await answered.getByText("Answered, with the planner").click();
   await expect(answered.getByText("Show the totals too.")).toBeVisible();
   await expect(answered.getByText("sent", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: /^Questions for you/ })).toHaveCount(0);
+  await expect(page.locator(`li.waiting#task-${question}`)).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Team" }).getByRole("link", { name: /Waiting on you/ })).toContainText("1");
 
   // In the graph: the operator's note, marked as the answer, and the task where it was, for the planner to move on.
@@ -932,14 +948,20 @@ test("the admin approves blocked work again from the inbox, and comes back to it
   await expect(page.getByRole("heading", { name: "Waiting on you", level: 1 })).toBeVisible();
   await expect(page.getByText("1 waiting for your answer.")).toBeVisible();
   const item = page.locator(`#task-${blocked}`);
-  // The decision in a line, and what the team recommends as the answer to pick; why it's the operator's behind Show more.
-  await expect(item.getByRole("heading", { name: "Add the carrier's key so customers in Canada can order?" })).toBeVisible();
-  await expect(item.getByRole("radio", { name: /^Go with the recommendation: add the key to the vault, then approve it again/ })).toBeVisible();
-  await expect(item.getByText("needs the carrier's API key")).toBeHidden();
-  await item.getByText("Show more").click();
-  await expect(item.getByText("needs the carrier's API key")).toBeVisible();
-  await expect(item.getByRole("definition").filter({ hasText: "add the key to the vault, then approve it again" })).toBeVisible();
-  await item.getByText(`Or decide #${blocked} yourself`).click();
+  // The decision in a line, marked blocked under it; what the team recommends, and why it's the operator's; then yes or no.
+  await expect(item.getByRole("heading", { name: "Add the carrier's key so customers in Canada can order?", exact: true })).toBeVisible();
+  await expect(item.locator(".ask-meta > .chip.warn")).toHaveText("blocked");
+  await expect(item.locator(".why-you")).toHaveText("Why you: Needs the carrier's API key");
+  // The title asks, so the answer is a yes or a no; the recommendation is what the yes agrees to, said under it once.
+  const yes = item.locator("label.recommended-choice");
+  await expect(yes.locator(".says > b")).toHaveText("Yes");
+  await expect(yes.locator(".because")).toHaveText("Team recommends: Add the key to the vault, then approve it again");
+  await expect(item.getByText("Add the key to the vault, then approve it again")).toHaveCount(1);
+  await expect(item.getByRole("radio", { name: "No, or something else" })).toBeVisible();
+  // What makes it pressing leads the grey line, a chip; which task and how long it has waited follow.
+  await expect(item.locator(".ask-meta").first()).toContainText(`blocked#${blocked} feature`);
+  await item.getByText("More detail").click();
+  await item.getByText(`Or skip the question: approve or reject #${blocked}`).click();
   await item.locator(`#approve-${blocked}`).fill("The key is in the vault now");
   await item.getByRole("button", { name: `Approve again #${blocked}` }).click();
   // Decided in place: the page stays, refreshed, and says so in a toast.
@@ -1934,7 +1956,7 @@ test("a question says which rule of the agreement made it the operator's; a team
   try {
     await page.goto("/t/shop/inbox");
     const item = page.locator("#task-900");
-    await item.getByText("Show more").click();
+    await item.getByText("More detail").click();
     await expect(item.getByText("Asked because: the agreement always asks about scope (scope: medium stakes, low confidence).")).toBeVisible();
     await expect(item.getByRole("link", { name: "Change what the team asks you" })).toHaveAttribute("href", "/t/shop/agreement");
     // A question from before the agreement says nothing of the kind.
@@ -1963,24 +1985,40 @@ test("a question its council weighed shows each option's score and what every se
   try {
     await page.goto("/t/shop/inbox");
     const item = page.locator("#task-920");
-    // The question, alone, with the team's name for the task over it.
-    await expect(item.getByRole("heading", { name: "Offer free returns on every order?" })).toBeVisible();
-    await expect(item.getByRole("link", { name: "Returns policy" })).toHaveAttribute("href", "/t/shop/tasks/920");
-    // Its options in the council's order, the highest score first, each keeping its letter; the first is recommended.
+    // The question on top; the task it's on in More detail.
+    await expect(item.locator("> *").first()).toHaveText("Offer free returns on every order?");
+    // Its options in the order of their letters, each with the council's score, its confidence; the one it ranks first
+    // is recommended, said on that option, with the reason under its name.
     const options = item.locator(".option.by-council");
-    await expect(options.locator(".says > b")).toHaveText(["(b)", "(a)", "(d)", "(c)"]);
-    await expect(options.locator(".confidence > b")).toHaveText(["72", "60", "52", "35"]);
-    await expect(options.first().getByText("recommended")).toBeVisible();
+    await expect(options.locator(".says > b")).toHaveText(["(a)", "(b)", "(c)", "(d)"]);
+    await expect(options.locator(".confidence > b")).toHaveText(["60", "72", "35", "52"]);
+    await expect(options.nth(1).locator(".recommended")).toHaveText("Team recommends:");
+    await expect(options.nth(1).locator(".because")).toBeVisible();
+    await expect(item.locator(".recommended")).toHaveCount(1);
+    // Why it's the operator's: one sentence of the team's reason; "more" opens the whole of it in the line's place,
+    // the sentence already read marked in it.
+    const why = item.locator(".why-you");
+    await expect(why).toContainText("Why you: Returns cost the shop about six dollars a parcel");
+    await expect(why).not.toContainText("The brief says nothing about returns.");
+    await why.getByRole("button", { name: "more" }).click();
+    await expect(why).toContainText("The brief says nothing about returns.");
+    await expect(why.locator(".read")).toHaveText(
+      "Returns cost the shop about six dollars a parcel, and what checkout promises is hard to take back once customers have seen it."
+    );
+    await why.getByRole("button", { name: "less" }).click();
+    await expect(why).not.toContainText("The brief says nothing about returns.");
+    await expect(item.getByRole("button", { name: "How the council weighed (b)" })).toHaveAttribute("title", /confidence in \(b\), out of 100/);
     await expect(item.getByRole("radio")).toHaveCount(5);
-    // Everything else is behind Show more, under the question and over the options: who asked, why, what the council found.
+    // Everything else is behind More detail, under the answer: the task, the rule that asked, what the council found.
     await expect(item.getByText(/^Asked because/)).toBeHidden();
-    await item.getByText("Show more").click();
+    await item.getByText("More detail").click();
+    await expect(item.getByRole("link", { name: "#920 Returns policy" })).toHaveAttribute("href", "/t/shop/tasks/920");
     await expect(
       item.getByText(
         "Asked because: balanced: high stakes with low confidence is asked, and the council didn't agree (3 seats (operator, skeptic, business) ranked (b) first; 2 seats (user, experience) ranked (a) first) (product: high stakes, low confidence)."
       )
     ).toBeVisible();
-    await item.getByText("Show less").click();
+    await item.getByText("Less detail").click();
     await expect(item.getByText(/^Asked because/)).toBeHidden();
 
     // The council's mark beside an option opens what each seat made of it, under the option.
@@ -1990,7 +2028,7 @@ test("a question its council weighed shows each option's score and what every se
     await expect(mark).toHaveAttribute("aria-expanded", "true");
     const weighed = item.locator("#weighed-shop-920-d");
     await expect(weighed.getByText("Added by the skeptic seat: the doubt is at the first order; after it people know how the sizes run")).toBeVisible();
-    await expect(weighed.getByText("No seat's first choice, of the 5 that weighed it.")).toBeVisible();
+    await expect(weighed.getByText("None of the 5 seats that weighed it ranked it first.")).toBeVisible();
     await expect(weighed.getByRole("listitem")).toHaveCount(5);
     const skeptic = weighed.getByRole("listitem").filter({ hasText: "The skeptic" });
     await expect(skeptic.locator(".score")).toHaveText("6/10");
@@ -1999,7 +2037,7 @@ test("a question its council weighed shows each option's score and what every se
     await item.getByRole("button", { name: "How the council weighed (b)" }).click();
     await expect(weighed).toBeHidden();
     const first = item.locator("#weighed-shop-920-b");
-    await expect(first.getByText("First choice of 3 of the 5 seats that weighed it.")).toBeVisible();
+    await expect(first.getByText("3 of the 5 seats that weighed it ranked it first.")).toBeVisible();
     await expect(first.getByText("first choice", { exact: true })).toHaveCount(3);
 
     // From there, the whole council: what came of it, the ranking, the lead planner's line and each seat's reasoning.
@@ -2070,6 +2108,57 @@ test("a question its council weighed shows each option's score and what every se
   } finally {
     await graph.collection("tasks").deleteOne({ _id: "shop:920" as never });
     await graph.collection("decisions").deleteOne({ _id: "shop:d920" as never });
+  }
+});
+
+test("an item whose title only names the work says what the team proposes, over an agree or a disagree", async () => {
+  const { page } = admin;
+  const { graph } = await databases();
+  // As one raised before headlines were asked for: the task's own title, a reason, a recommendation, and no options.
+  await graph.collection("tasks").insertOne({
+    _id: "shop:921" as never,
+    ...newTask({
+      team: "shop",
+      by: "planner",
+      title: "Real card processor behind the test one",
+      kind: "feature",
+      status: "question",
+      body: "The shop takes test cards only.",
+      ask: {
+        reason:
+          "The processor's contract is in the shop's name (it took a week to sign). Only you can agree to its fees; until then orders stay on test cards.",
+        recommendation: "Approve, on conditions: test cards stay the default; no charge is made until you set the live key yourself",
+        by: "approver",
+        at: new Date().toISOString(),
+      },
+    }),
+    id: "921",
+    version: 1,
+  });
+  try {
+    await page.goto("/t/shop/inbox");
+    const item = page.locator("#task-921");
+    await expect(item.locator("> *").first()).toHaveText("Real card processor behind the test one");
+    // The proposal is the ask: whole, under the title, its verdict first, and said nowhere else; the answer is a word.
+    await expect(item.locator(".proposes")).toHaveText(
+      "The team proposes: Approve, on conditions: test cards stay the default; no charge is made until you set the live key yourself"
+    );
+    await expect(item.getByText("test cards stay the default")).toHaveCount(1);
+    await expect(item.getByRole("radio", { name: "Agree", exact: true })).toBeVisible();
+    await expect(item.getByRole("radio", { name: "Disagree, or something else" })).toBeVisible();
+    // Why it's the operator's: the part of the reason that says so, without its asides; the whole of it a "more" away.
+    const why = item.locator(".why-you");
+    await expect(why).toContainText("Why you: Only you can agree to its fees.");
+    await expect(why).not.toContainText("it took a week to sign");
+    await why.getByRole("button", { name: "more" }).click();
+    await expect(why).toContainText("(it took a week to sign)");
+    await expect(why.locator(".read")).toHaveText("Only you can agree to its fees; until then orders stay on test cards.");
+    // Who asked is in More detail, with the task's brief.
+    await item.getByText("More detail").click();
+    await expect(item.locator(".task-line")).toHaveText("Asked by the approver");
+    await expect(item.getByText("The shop takes test cards only.")).toBeVisible();
+  } finally {
+    await graph.collection("tasks").deleteOne({ _id: "shop:921" as never });
   }
 });
 
@@ -2177,11 +2266,11 @@ test("a council's seats say what they reason from; one that says it's the operat
   await graph.collection("tasks").insertOne({ _id: "shop:945" as never, ...newTask({ team: "shop", by: "planner", ...sent }), id: "945", version: 1 });
   await graph.collection("decisions").insertOne({ _id: "shop:d945" as never, ...councilDecision("d945"), version: 1 });
   try {
-    // Waiting on you: agreed, and yours all the same. Why is behind Show more, and in the council's own view.
+    // Waiting on you: agreed, and yours all the same. Why is behind More detail, and in the council's own view.
     await page.goto("/t/shop/inbox");
     const item = page.locator("#task-945");
     await expect(item.getByRole("heading", { name: "What does the order confirmation say first?" })).toBeVisible();
-    await item.getByText("Show more").click();
+    await item.getByText("More detail").click();
     await expect(
       item.getByText(
         /the council agreed \(every seat that sat \(3 of 3\) ranked \(a\) first, and none was unsure of it; the user seat asked that the operator decide/
@@ -2292,13 +2381,13 @@ test("the admin sets how often a message may reach them; answers that take the r
     await page.goto("/t/shop/inbox");
     // An escalation says the approval rule that sent it up: the team's own setting, so nothing here changes it.
     const escalated = page.locator("#task-904");
-    await escalated.getByText("Show more").click();
+    await escalated.getByText("More detail").click();
     await expect(escalated.getByText("Asked because: the approval rules: size L is over this team's M (team.json approval).")).toBeVisible();
     await expect(escalated.getByRole("link", { name: "Change what the team asks you" })).toHaveCount(0);
     // The third: the option the recommendation names, with nothing added, is the recommendation as it stood, and is
     // recorded in the recommendation's own words.
     const item = page.locator("#task-903");
-    await item.getByText("Show more").click();
+    await item.getByText("More detail").click();
     await expect(item.getByRole("link", { name: "Change what the team asks you" })).toBeVisible();
     await item.getByRole("radio", { name: /^\(a\) the smaller plan, 20 dollars a month/ }).check();
     await item.getByRole("button", { name: "Send the answer on #903" }).click();

@@ -1,15 +1,22 @@
-// What waits on the operator on one team, from server/inbox.ts: each question first and alone, then its options to
-// pick from (under a council, each with its score, and what every seat made of it behind the council's mark), then the
-// answer; everything else the team said about it is behind Show more. Each blocked task the same; and what the planner
-// has yet to act on or settled lately. The pages pass the team's inbox in; the forms write through the team's server
-// actions.
+// What waits on the operator on one team, from server/inbox.ts, each item read from the top down and clearer with each
+// line: its title (the question, where the team put one), alone; a grey line of facts, what makes it pressing first
+// (blocked, what it holds up), then which task and how long it has waited; under a title that only names the work,
+// what the team proposes, whole, since there that is the ask; why it's the operator's, in the one line that says so;
+// then the answer, its options each with the council's score where one weighed it, and on the one the team
+// recommends its reason: the recommendation is said once, where it's acted on. Last, More detail, which opens in
+// layers: how the task's brief opens, which task and who asked, the team's notes, the rest of the brief, and deciding
+// the task outright, each behind its own line (ask-text.ts reads the words). Blocked work and what holds other work up come first.
+// Answered items wait apart, folded, and what was settled lately too. The pages pass the team's inbox in; the forms
+// write through the team's server actions.
 import Link from "next/link";
 import { phaseOf } from "../../lib/tasks/council.ts";
 import { OPERATOR, type Task } from "../../lib/tasks/model.ts";
 import { type Inbox, type Settled, shownAs, type Waiting } from "../server/inbox.ts";
 import { AnswerForm } from "./answer-form.tsx";
+import { opening, pointsOf, sentencesOf, unlabelled, unlettered, whyLead, yesOf } from "./ask-text.ts";
 import { CouncilDialog, councilDialogId, CouncilIcon, OptionBreakdown } from "./council.tsx";
 import { DirectionCard } from "./direction-card.tsx";
+import { WhyYou } from "./gist.tsx";
 import { LeavingItem } from "./leaving.tsx";
 import { LinkedText } from "./linked-text.tsx";
 import { Ago, Chip, clip } from "./ui.tsx";
@@ -21,7 +28,8 @@ const approvable = (t: Task): boolean => t.kind !== "research" && Boolean(t.scor
 
 // `agreement`: the viewer may open the team's working agreement, so a question that says why it was asked links to it.
 // `waits`: no Mac runs the team now (server/views.ts quietSince), so an answer waits for one instead of reaching the
-// planner within a minute.
+// planner within a minute. `answered`: the answered items follow, folded (Waiting on you across teams gathers them at
+// the foot of the page instead).
 export function TeamInbox({
   team,
   box,
@@ -29,6 +37,7 @@ export function TeamInbox({
   titles,
   agreement = false,
   waits = false,
+  answered = true,
 }: {
   team: string;
   box: Inbox;
@@ -36,12 +45,32 @@ export function TeamInbox({
   titles: ReadonlyMap<string, string>;
   agreement?: boolean;
   waits?: boolean;
+  answered?: boolean;
 }) {
   const base = `/t/${team}`;
   const open = box.questions.length + box.blocked.length;
   // A direction proposal is answered on its own review page: its card leads, apart from the questions.
   const directions = box.questions.filter((w) => w.task.kind === "direction");
-  const questions = box.questions.filter((w) => w.task.kind !== "direction");
+  // One list: blocked work first, then what holds up the most work, then the longest waiting (server/inbox.ts's order).
+  const asks = [...box.questions.filter((w) => w.task.kind !== "direction"), ...box.blocked]
+    .map((w, i) => ({ w, i }))
+    .sort((a, b) => Number(b.w.task.status === "blocked") - Number(a.w.task.status === "blocked") || b.w.holds.length - a.w.holds.length || a.i - b.i)
+    .map(({ w }) => w);
+  // Items here that go together: one names the other in its words. Said on both, whichever named which; an item it
+  // names that isn't waiting here for an answer (answered already, or settled) isn't one to answer with it.
+  const here = new Map(asks.map((w) => [w.task.id, w.task]));
+  const pairs = new Map<string, Task[]>();
+  const pair = (a: Task, b: Task): void => {
+    const list = pairs.get(a.id) ?? [];
+    if (!list.some((other) => other.id === b.id)) pairs.set(a.id, [...list, b]);
+  };
+  for (const w of asks)
+    for (const r of w.related) {
+      const other = here.get(r.id);
+      if (!other) continue;
+      pair(w.task, other);
+      pair(other, w.task);
+    }
   return (
     <>
       {open === 0 && box.answered.length === 0 ? (
@@ -56,45 +85,33 @@ export function TeamInbox({
       {directions.map((w) => (
         <DirectionCard key={w.task.id} team={team} task={w.task} you />
       ))}
-      {questions.length ? (
-        <section className="panel" aria-labelledby={`${team}-questions`}>
-          <h2 id={`${team}-questions`}>
-            Questions for you <span className="muted">{questions.length}</span>
-          </h2>
-          <ul className="plain rows">
-            {questions.map((w) => (
-              <WaitingItem key={w.task.id} team={team} base={base} w={w} back={back} titles={titles} agreement={agreement} waits={waits} />
-            ))}
-          </ul>
-        </section>
+      {asks.length ? (
+        <ol className="plain asks">
+          {asks.map((w) => (
+            <WaitingItem
+              key={w.task.id}
+              team={team}
+              base={base}
+              w={w}
+              related={pairs.get(w.task.id) ?? []}
+              back={back}
+              titles={titles}
+              agreement={agreement}
+              waits={waits}
+            />
+          ))}
+        </ol>
       ) : null}
-      {box.blocked.length ? (
-        <section className="panel" aria-labelledby={`${team}-blocked`}>
-          <h2 id={`${team}-blocked`}>
-            Blocked <span className="muted">{box.blocked.length}</span>
-          </h2>
-          <p className="hint">Stopped until something changes: say what will, approve it again, or drop it.</p>
-          <ul className="plain rows">
-            {box.blocked.map((w) => (
-              <WaitingItem key={w.task.id} team={team} base={base} w={w} back={back} titles={titles} agreement={agreement} waits={waits} />
-            ))}
-          </ul>
-        </section>
-      ) : null}
-      {box.answered.length ? (
-        <section className="panel" aria-labelledby={`${team}-answered`}>
-          <h2 id={`${team}-answered`}>
-            Answered, with the planner <span className="muted">{box.answered.length}</span>
-          </h2>
-          <ul className="plain rows">
-            {box.answered.map((w) => (
-              <AnsweredItem key={w.task.id} team={team} base={base} w={w} back={back} titles={titles} waits={waits} />
-            ))}
-          </ul>
-        </section>
+      {answered && box.answered.length ? (
+        <details className="foot-fold answered-fold">
+          <summary>
+            <h2 className="inline-heading">Answered, with the planner</h2> <span className="muted">{box.answered.length}</span>
+          </summary>
+          <AnsweredItems team={team} list={box.answered} back={back} titles={titles} waits={waits} />
+        </details>
       ) : null}
       {box.settled.length ? (
-        <details className="panel settled">
+        <details className="foot-fold settled">
           <summary>
             <h2 className="inline-heading">Settled this week</h2> <span className="muted">{box.settled.length}</span>
           </summary>
@@ -109,6 +126,29 @@ export function TeamInbox({
   );
 }
 
+// What the operator answered and the planner hasn't acted on yet, on one team.
+export function AnsweredItems({
+  team,
+  list,
+  back,
+  titles,
+  waits,
+}: {
+  team: string;
+  list: Waiting[];
+  back: string;
+  titles: ReadonlyMap<string, string>;
+  waits: boolean;
+}) {
+  return (
+    <ul className="plain rows">
+      {list.map((w) => (
+        <AnsweredItem key={w.task.id} team={team} base={`/t/${team}`} w={w} back={back} titles={titles} waits={waits} />
+      ))}
+    </ul>
+  );
+}
+
 function Heading({ base, task, journey }: { base: string; task: Task; journey: Task | null }) {
   return (
     <div className="head">
@@ -116,34 +156,6 @@ function Heading({ base, task, journey }: { base: string; task: Task; journey: T
       <h3 className="title">
         <Link href={`${base}/tasks/${task.id}`}>{task.title}</Link>
       </h3>
-      <Chip tone="">{task.kind}</Chip>
-      {task.severity ? <Chip tone={task.severity === "blocker" ? "warn" : ""}>{task.severity}</Chip> : null}
-      {journey ? (
-        <Link className="chip link" href={`${base}/tasks/${journey.id}`}>
-          {journey.title}
-        </Link>
-      ) : null}
-    </div>
-  );
-}
-
-// What a waiting task is, in a line over its question: its number and the team's name for it (the number alone when the
-// title is itself the question below), what kind of work, and its journey.
-function Context({ base, task, journey, titled }: { base: string; task: Task; journey: Task | null; titled: boolean }) {
-  return (
-    <div className="head context">
-      {titled ? (
-        <>
-          <span className="id">#{task.id}</span>
-          <Link className="title" href={`${base}/tasks/${task.id}`}>
-            {task.title}
-          </Link>
-        </>
-      ) : (
-        <Link className="id" href={`${base}/tasks/${task.id}`} aria-label={`Task #${task.id}`}>
-          #{task.id}
-        </Link>
-      )}
       <Chip tone="">{task.kind}</Chip>
       {task.severity ? <Chip tone={task.severity === "blocker" ? "warn" : ""}>{task.severity}</Chip> : null}
       {journey ? (
@@ -170,6 +182,7 @@ function WaitingItem({
   team,
   base,
   w,
+  related,
   back,
   titles,
   agreement,
@@ -178,6 +191,8 @@ function WaitingItem({
   team: string;
   base: string;
   w: Waiting;
+  // The other items waiting here that go with this one (TeamInbox).
+  related: Task[];
   back: string;
   titles: ReadonlyMap<string, string>;
   agreement: boolean;
@@ -185,221 +200,360 @@ function WaitingItem({
 }) {
   const t = w.task;
   const fromNote = w.question.by !== null;
-  const others = t.notes.filter((n) => n.at !== w.question.at || n.by !== w.question.by);
+  const why = w.why ? unlabelled(w.why) : null;
+  // The notes but the one that asks, and any that only says again why it's the operator's (read already, above).
+  const flat = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+  const others = t.notes.filter(
+    (n) => (n.at !== w.question.at || n.by !== w.question.by) && !(why && why.length >= 40 && flat(n.text).includes(flat(why)))
+  );
   // When the reason is the very note that asks (raised before tasks carried their own), the task says the rest.
   const repeats = Boolean(w.why && fromNote && w.question.text.includes(w.why));
   const shown = repeats ? t.body : w.question.shown;
   const byOperator = t.ask?.by === OPERATOR;
+  const blocked = t.status === "blocked";
   // The council that weighed it: each option opens what the seats made of it, and from there the whole council. One
   // that was called and that nobody sat on scored nothing: the question reads as any other, and says so in a line.
   const council = w.council && w.weighedBy > 0 ? w.council : null;
   const dialog = council ? councilDialogId(team, t.id, council) : null;
+  // What the team recommends is said on the option it picks, and nowhere else: the option it names carries its
+  // reason (what its recommendation says past the letter) under its name; a recommendation that names none is the yes
+  // of a yes or no, its verdict beside the yes and the rest under it, without a letter for an option not offered here.
+  const named = w.choices.find((c) => c.recommended);
+  const because = named && w.recommendation ? unlettered(w.recommendation) : "";
+  const reason = because && because.toLowerCase() !== named?.text.toLowerCase() ? because : null;
   const choices = w.choices.map((c) => ({
     key: c.key,
     text: c.text,
     recommended: c.recommended,
     score: c.score,
+    reason: c.recommended && reason ? <LinkedText text={reason} base={base} titles={titles} /> : undefined,
     detail: council && dialog ? <OptionBreakdown council={council} optionKey={c.key} dialog={dialog} /> : undefined,
   }));
+  const yes = !named && w.recommendation ? yesOf(w.choices.length ? w.recommendation : unlettered(w.recommendation)) : null;
+  // The title as the item shows it: the question, where the team put one; and a related item's, wherever it's named.
+  const title = w.headline ?? t.title;
+  // What the recommendation says, its verdict in bold: under the yes, where the title asks and a yes answers it; or,
+  // under a title that only names the work, over the options as what the team proposes, since there it is the ask.
+  const asks = title.trim().endsWith("?");
+  const said = yes ? (
+    <>
+      {yes.verdict ? <b>{yes.verdict}: </b> : null}
+      <LinkedText text={yes.rest} base={base} titles={titles} />
+    </>
+  ) : null;
+  const proposes = said !== null && !asks && w.choices.length === 0;
+  const nameOf = (r: Task): string => r.ask?.headline?.trim() || r.title;
+  // Major work is said with weight in the line of facts, where the rest is grey.
+  const grave = t.severity === "major" || t.severity === "blocker";
+  // Why it's the operator's: the sentence of the team's reason that says so, and the whole of it a "more" away.
+  const lead = why ? whyLead(why) : null;
+  // What More detail holds, said on its line before it's opened (deciding the task outright is always there), in the
+  // order it reads: the question as the team put it, or the task's brief where that's all there is, then the team's
+  // notes.
+  const asked = fromNote && !repeats;
+  const inside = [
+    shown ? (asked ? "the question in full" : "the task's brief") : null,
+    others.length ? `${others.length} note${others.length === 1 ? "" : "s"}` : null,
+    asked && t.body ? "the task's brief" : null,
+  ].filter(Boolean);
+  // How the question or the brief opens, read first; the rest of it a line to open.
+  const start = shown ? opening(clip(shown, 2400)) : null;
+  // The team's notes, the newest first: the last three, and the earlier ones a line to open under them.
+  const newest = [...others].reverse();
+  const latest = newest.slice(0, 3);
+  const earlier = newest.slice(3);
   return (
-    <LeavingItem id={`task-${t.id}`} name={`#${t.id}`} className="waiting">
-      <Context base={base} task={t} journey={w.journey} titled={Boolean(w.headline)} />
-      {/* The decision as the operator takes it in: the question, alone; its options, each with the council's score where
-        one weighed it; and the answer. Who asked, why it's theirs, what the team recommends in its own words, the detail,
-        the notes and deciding the task outright are kept whole behind Show more, between the question and the options. */}
-      <div className="decide">
-        <h3 className="headline title">{w.headline ?? t.title}</h3>
-        <details className="more context">
-          <summary>
-            <span className="shut">Show more</span>
-            <span className="opened">Show less</span>
-          </summary>
-          <div className="reasoning-body">
-            <p className="small muted">
-              {t.status === "question" ? "Asked" : "Blocked"} by the {w.askedBy} <Ago at={w.since} />
-              {w.holds.length ? ` · holds up ${w.holds.length} task${w.holds.length === 1 ? "" : "s"}` : ""}
-            </p>
-            <dl className="raised">
-              <div className="why">
-                <dt>Why it&apos;s yours</dt>
-                <dd>
-                  {w.why ? (
-                    <LinkedText text={w.why} base={base} titles={titles} />
-                  ) : (
-                    <span className="missing">
-                      No reason was recorded. The team gives one now whenever it raises something to you; this one came before.
-                    </span>
-                  )}
-                </dd>
-              </div>
-              <div className="recommends">
-                <dt>The team recommends</dt>
-                <dd>
-                  {w.recommendation ? (
-                    <LinkedText text={w.recommendation} base={base} titles={titles} />
-                  ) : byOperator ? (
-                    <span className="missing">Nothing: you raised it yourself.</span>
-                  ) : (
-                    <span className="missing">
-                      No recommendation was recorded. The team gives one now whenever it raises something to you; the planner adds one to this (a6g task
-                      ask).
-                    </span>
-                  )}
-                  {w.recommendationFrom === "inferred" ? <span className="hint"> (from the task&apos;s own words)</span> : null}
-                </dd>
-              </div>
-            </dl>
-            {t.status === "question" && t.ask?.rule ? (
-              /* A question the planner raised says which rule of the working agreement made it the operator's, and how
-                it judged it (and what its council found, where one weighed it); one the approver escalated says the
-                approval rule, which is the team's own setting and not the agreement's to change. */
-              <p className="small muted asked-because">
-                Asked because: {t.ask.rule}
-                {t.ask.topic && t.ask.stakes && t.ask.confidence ? ` (${t.ask.topic}: ${t.ask.stakes} stakes, ${t.ask.confidence} confidence)` : ""}.{" "}
-                {agreement && t.ask.agreement !== undefined ? <Link href={`${base}/agreement`}>Change what the team asks you</Link> : null}
-              </p>
-            ) : null}
-            {shown ? (
-              <div className="ask">
-                {fromNote && !repeats ? (
-                  <p className="small muted">
+    <LeavingItem id={`task-${t.id}`} name={`#${t.id}`} className={`waiting${blocked ? " is-blocked" : ""}`}>
+      {/* Top down, each line clearer than the last: the title; the facts in a grey line; why it's the operator's; the
+        answer, the team's recommendation on the option it picks; and under it More detail, a layer at a time. */}
+      <h3 className="ask-title title">{title}</h3>
+      {/* The title alone on top; under it, in a grey line, what makes it pressing first, each a chip (blocked, what it
+        holds up), then which task, the other waiting item it goes with, and how long it has waited. */}
+      <p className="ask-meta">
+        {blocked ? <Chip tone="warn">blocked</Chip> : null}
+        {w.holds.length ? (
+          <Chip tone="caution">
+            holds up {w.holds.length} task{w.holds.length === 1 ? "" : "s"}
+          </Chip>
+        ) : null}
+        <span>
+          <Link className="id" href={`${base}/tasks/${t.id}`} title={t.title}>
+            #{t.id}
+          </Link>{" "}
+          {t.kind}
+          {t.severity ? (
+            <>
+              , <span className={grave ? "weighty" : undefined}>{t.severity}</span>
+            </>
+          ) : null}
+        </span>
+        {/* Other items waiting on the operator that this one names: worth answering together. */}
+        {related.length ? (
+          <span>
+            goes with{" "}
+            {related.map((r, i) => (
+              <span key={r.id}>
+                {i ? ", " : ""}
+                <a href={`#task-${r.id}`} title={nameOf(r)}>
+                  #{r.id}
+                </a>
+              </span>
+            ))}
+            , also waiting
+          </span>
+        ) : null}
+        <span>
+          <Ago at={w.since} />
+        </span>
+      </p>
+      {proposes ? (
+        <p className="proposes">
+          <b>The team proposes:</b> {said}
+        </p>
+      ) : null}
+      {lead ? (
+        <WhyYou
+          lead={<LinkedText text={lead.lead} base={base} titles={titles} />}
+          full={
+            lead.more ? (
+              <>
+                <LinkedText text={lead.around[0]} base={base} titles={titles} />
+                <span className="read">
+                  <LinkedText text={lead.around[1]} base={base} titles={titles} />
+                </span>
+                <LinkedText text={lead.around[2]} base={base} titles={titles} />
+              </>
+            ) : null
+          }
+        />
+      ) : (
+        <p className="why-you missing">
+          <b>Why you:</b> not recorded; this was raised before the team gave a reason with each.
+        </p>
+      )}
+      {w.council && w.weighedBy === 0 ? (
+        <p className="small council-sitting">
+          <Chip tone="caution">no council</Chip> A council was called on this, and no member weighed in in time: the options carry no scores.
+        </p>
+      ) : council && w.short ? (
+        <p className="small council-sitting">
+          <Chip tone="caution">few seats</Chip> {sentence(council.outcome?.why ?? "")}. The scores are those seats&apos; alone.
+        </p>
+      ) : null}
+      {w.sitting ? (
+        <p className="small council-sitting">
+          <Chip tone="caution">council sitting</Chip> A council is weighing this now ({SITTING[phaseOf(w.sitting).phase]}): each option&apos;s score shows
+          here once it has finished. You can answer before it does.
+        </p>
+      ) : null}
+      <AnswerForm
+        team={team}
+        id={t.id}
+        back={back}
+        choices={choices}
+        recommendation={w.recommendation}
+        shown={shownAs(w)}
+        waits={waits}
+        mark={<CouncilIcon />}
+        principle={w.recommendationFrom === "asked" ? w.principle : null}
+        asks={asks}
+        because={proposes ? undefined : (said ?? undefined)}
+      />
+      <details className="layer">
+        <summary>
+          <span className="shut">More detail</span>
+          <span className="opened">Less detail</span>
+          {inside.length ? <span className="inside">{inside.join(" · ")}</span> : null}
+        </summary>
+        <div className="layer-body">
+          {/* First, how the question or the brief opens, in the team's plain words: the most said in the fewest. */}
+          {start ? (
+            <div className="ask">
+              <p className="small muted">
+                {asked ? (
+                  <>
                     The {w.question.by} asks, <Ago at={w.question.at} />:
+                  </>
+                ) : (
+                  "The task's brief"
+                )}
+              </p>
+              <p className="text">
+                <LinkedText text={start.first} base={base} titles={titles} />
+              </p>
+            </div>
+          ) : null}
+          {/* Then which task it is, by its own name, where the title above is the question; its journey; and who asked. */}
+          <p className="ask-meta task-line">
+            {w.headline ? (
+              <span>
+                <span className="muted">The task:</span>{" "}
+                <Link href={`${base}/tasks/${t.id}`}>
+                  #{t.id} {t.title}
+                </Link>
+              </span>
+            ) : null}
+            {w.journey ? (
+              <span className="journey">
+                {w.headline ? "in" : "In the journey"} <Link href={`${base}/tasks/${w.journey.id}`}>{w.journey.title}</Link>
+              </span>
+            ) : null}
+            <span>
+              {w.headline || w.journey ? "asked" : "Asked"} by the {w.askedBy}
+            </span>
+          </p>
+          {/* What the team said since, a line to open that says how the newest opens: the newest first, the earlier ones a
+            line under them. */}
+          {others.length ? (
+            <details className="sub notes">
+              <summary>
+                {others.length} note{others.length === 1 ? "" : "s"} from the team
+                {/* How the newest opens, on the line: enough to tell whether it's worth opening. */}
+                {latest[0] ? (
+                  <span className="inside">
+                    the {latest[0].by}, <Ago at={latest[0].at} />: {clip(sentencesOf(latest[0].text)[0] ?? "", 96)}
+                  </span>
+                ) : null}
+              </summary>
+              <ul className="plain rows small">
+                {latest.map((n) => (
+                  <NoteItem key={`${n.by}-${n.at}`} n={n} base={base} titles={titles} />
+                ))}
+              </ul>
+              {earlier.length ? (
+                <details className="sub">
+                  <summary>
+                    {earlier.length} earlier note{earlier.length === 1 ? "" : "s"}
+                  </summary>
+                  <ul className="plain rows small">
+                    {earlier.map((n) => (
+                      <NoteItem key={`${n.by}-${n.at}`} n={n} base={base} titles={titles} />
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+            </details>
+          ) : null}
+          {/* Last of the team's words, the rest of the question or the brief, a line to open. */}
+          {start?.rest ? (
+            <details className="sub">
+              <summary>{asked ? "The rest of the question" : "The rest of the brief"}</summary>
+              {/* A paragraph, or a numbered or dashed point, each on its own: a list reads as one. */}
+              <div className="points">
+                {pointsOf(start.rest).map((point, i) => (
+                  <p key={i} className="text">
+                    <LinkedText text={point} base={base} titles={titles} />
                   </p>
-                ) : null}
-                <p className="text">
-                  <LinkedText text={clip(shown, 2400)} base={base} titles={titles} />
-                </p>
+                ))}
               </div>
-            ) : null}
-            {w.holds.length || w.related.length ? (
-              <dl className="facts small">
-                {w.holds.length ? (
-                  <>
-                    <dt>Holds up</dt>
-                    <dd>
-                      {w.holds.map((h, i) => (
-                        <span key={h.id}>
-                          {i ? ", " : ""}
-                          <Link href={`${base}/tasks/${h.id}`}>
-                            #{h.id} {h.title}
-                          </Link>
-                        </span>
-                      ))}
-                    </dd>
-                  </>
-                ) : null}
-                {w.related.length ? (
-                  <>
-                    <dt>Also waiting on you</dt>
-                    <dd>
-                      {w.related.map((r, i) => (
-                        <span key={r.id}>
-                          {i ? ", " : ""}
-                          <a href={`#task-${r.id}`}>
-                            #{r.id} {r.title}
-                          </a>
-                        </span>
-                      ))}
-                    </dd>
-                  </>
-                ) : null}
-              </dl>
-            ) : null}
-            {fromNote && t.body && !repeats ? (
-              <div className="ask">
-                <p className="small muted">The task</p>
-                <p className="text small">
-                  <LinkedText text={clip(t.body, 2400)} base={base} titles={titles} />
-                </p>
-              </div>
-            ) : null}
-            {others.length ? (
-              <div className="ask">
-                <p className="small muted">Notes ({others.length})</p>
-                <ul className="plain rows small">
-                  {others.map((n) => (
-                    <li key={`${n.by}-${n.at}`}>
-                      <p className="muted">
-                        {n.by}
-                        {n.kind === "answer" ? " (answer)" : ""} · <Ago at={n.at} />
-                      </p>
-                      <p className="text">
-                        <LinkedText text={n.text} base={base} titles={titles} />
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-            {/* The design check-in is answered, never approved or rejected (lib/tasks/model.ts). */}
-            {t.kind === "design" ? null : (
-              <details className="more">
-                <summary>{`Or decide #${t.id} yourself`}</summary>
-                <div className="verdicts">
-                  {approvable(t) ? (
-                    <Verdict
-                      team={team}
-                      id={t.id}
-                      decision="approve"
-                      label={t.status === "blocked" ? "Approve again" : "Approve"}
-                      field="Note (optional)"
-                      required={false}
-                      back={back}
-                      seen={t.version}
-                    />
-                  ) : null}
+            </details>
+          ) : null}
+          {!w.recommendation && !byOperator ? (
+            <p className="small missing">
+              No recommendation was recorded. The team gives one now whenever it raises something to you; the planner adds one to this (a6g task ask).
+            </p>
+          ) : w.recommendationFrom === "inferred" ? (
+            <p className="small muted">The recommendation is read from the task&apos;s own words.</p>
+          ) : null}
+          {t.status === "question" && t.ask?.rule ? (
+            /* A question the planner raised says which rule of the working agreement made it the operator's, and how
+              it judged it (and what its council found, where one weighed it); one the approver escalated says the
+              approval rule, which is the team's own setting and not the agreement's to change. */
+            <p className="small muted asked-because">
+              Asked because: {t.ask.rule}
+              {t.ask.topic && t.ask.stakes && t.ask.confidence ? ` (${t.ask.topic}: ${t.ask.stakes} stakes, ${t.ask.confidence} confidence)` : ""}.{" "}
+              {agreement && t.ask.agreement !== undefined ? <Link href={`${base}/agreement`}>Change what the team asks you</Link> : null}
+            </p>
+          ) : null}
+          {w.holds.length ? (
+            <dl className="facts small">
+              <dt>Holds up</dt>
+              <dd>
+                {w.holds.map((h, i) => (
+                  <span key={h.id}>
+                    {i ? ", " : ""}
+                    <Link href={`${base}/tasks/${h.id}`}>
+                      #{h.id} {h.title}
+                    </Link>
+                  </span>
+                ))}
+              </dd>
+            </dl>
+          ) : null}
+          {fromNote && t.body && !repeats ? (
+            <details className="sub">
+              <summary>The task&apos;s brief</summary>
+              <p className="text small">
+                <LinkedText text={clip(t.body, 2400)} base={base} titles={titles} />
+              </p>
+            </details>
+          ) : null}
+          {/* The design check-in is answered, never approved or rejected (lib/tasks/model.ts). Deciding the task is the
+            other way to settle it, apart from the answer: said so on its line. */}
+          {t.kind === "design" ? null : (
+            <details className="sub">
+              <summary>{approvable(t) ? `Or skip the question: approve or reject #${t.id}` : `Or skip the question: reject #${t.id}`}</summary>
+              <p className="hint">
+                This decides the task itself, there and then, in place of an answer:{" "}
+                {approvable(t)
+                  ? blocked
+                    ? "approve it again and the team carries on with it as written, or reject it and it's dropped."
+                    : "approve it and the team builds it as written, or reject it and it's dropped."
+                  : "reject it and it's dropped."}
+              </p>
+              <div className="verdicts">
+                {approvable(t) ? (
                   <Verdict
                     team={team}
                     id={t.id}
-                    decision="reject"
-                    label="Reject"
-                    field="Why it's rejected"
-                    required
-                    className="reject"
+                    decision="approve"
+                    label={blocked ? "Approve again" : "Approve"}
+                    field="Note (optional)"
+                    required={false}
                     back={back}
                     seen={t.version}
                   />
-                </div>
-                {approvable(t) ? null : (
-                  <p className="hint">
-                    {t.kind === "research"
-                      ? "A question has nothing to build: answer it, or reject it."
-                      : "It isn't scored yet, so it can't be approved: answer it instead."}
-                  </p>
-                )}
-              </details>
-            )}
-          </div>
-        </details>
-        {w.council && w.weighedBy === 0 ? (
-          <p className="small council-sitting">
-            <Chip tone="caution">no council</Chip> A council was called on this, and no member weighed in in time: the options carry no scores.
-          </p>
-        ) : council && w.short ? (
-          <p className="small council-sitting">
-            <Chip tone="caution">few seats</Chip> {sentence(council.outcome?.why ?? "")}. The scores are those seats&apos; alone.
-          </p>
-        ) : null}
-        {w.sitting ? (
-          <p className="small council-sitting">
-            <Chip tone="caution">council sitting</Chip> A council is weighing this now ({SITTING[phaseOf(w.sitting).phase]}): each option&apos;s score
-            shows here once it has finished. You can answer before it does.
-          </p>
-        ) : null}
-        <AnswerForm
-          team={team}
-          id={t.id}
-          back={back}
-          choices={choices}
-          recommendation={w.recommendation}
-          shown={shownAs(w)}
-          waits={waits}
-          mark={<CouncilIcon />}
-          principle={w.recommendationFrom === "asked" ? w.principle : null}
-        />
-        {council && dialog ? <CouncilDialog id={dialog} council={council} /> : null}
-      </div>
+                ) : null}
+                <Verdict
+                  team={team}
+                  id={t.id}
+                  decision="reject"
+                  label="Reject"
+                  field="Why it's rejected"
+                  required
+                  className="reject"
+                  back={back}
+                  seen={t.version}
+                />
+              </div>
+              {approvable(t) ? null : (
+                <p className="hint">
+                  {t.kind === "research"
+                    ? "A question has nothing to build: answer it, or reject it."
+                    : "It isn't scored yet, so it can't be approved: answer it instead."}
+                </p>
+              )}
+            </details>
+          )}
+        </div>
+      </details>
+      {council && dialog ? <CouncilDialog id={dialog} council={council} /> : null}
     </LeavingItem>
+  );
+}
+
+// One of the team's notes on a waiting task: who, when, and what it says.
+function NoteItem({ n, base, titles }: { n: Waiting["task"]["notes"][number]; base: string; titles: ReadonlyMap<string, string> }) {
+  return (
+    <li>
+      <p className="muted">
+        {n.by}
+        {n.kind === "answer" ? " (answer)" : ""} · <Ago at={n.at} />
+      </p>
+      <p className="text">
+        <LinkedText text={n.text} base={base} titles={titles} />
+      </p>
+    </li>
   );
 }
 
