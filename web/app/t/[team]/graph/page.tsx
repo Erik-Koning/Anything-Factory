@@ -83,7 +83,7 @@ export default async function GraphPage({
             All work
           </Link>
           <Link href={link(true)} aria-current={queued ? "page" : undefined}>
-            Queued <span className="count">{queue.queued.length}</span>
+            Queued
           </Link>
           {proposal?.proposal?.draft ? (
             <Link href={link("proposal")} aria-current={drafts ? "page" : undefined}>

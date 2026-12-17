@@ -7,10 +7,10 @@ import type { TeamState } from "../../lib/tasks/teams.ts";
 
 // How many tasks are where, in words a contributor reads (journeys aren't counted: they group tasks).
 export const PROGRESS: { label: string; statuses: Status[] }[] = [
-  { label: "In triage", statuses: ["triage"] },
-  { label: "Waiting for a decision", statuses: ["proposed", "researching", "question"] },
-  { label: "Approved, to build", statuses: ["approved"] },
-  { label: "Being built", statuses: ["building"] },
+  { label: "Triage", statuses: ["triage"] },
+  { label: "To decide", statuses: ["proposed", "researching", "question"] },
+  { label: "To build", statuses: ["approved"] },
+  { label: "Building", statuses: ["building"] },
   { label: "In review", statuses: ["review"] },
   { label: "Blocked", statuses: ["blocked"] },
   { label: "Done", statuses: ["done"] },

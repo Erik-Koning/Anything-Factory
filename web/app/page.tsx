@@ -35,9 +35,6 @@ import { decideAction } from "./t/[team]/actions.ts";
 
 export const metadata: Metadata = { title: "Teams" };
 
-// The overview's seven counts (server/views.ts PROGRESS), in a word each: a row has less room than a page.
-const LANES_SHORT = ["Triage", "To decide", "To build", "Building", "In review", "Blocked", "Done"];
-
 // Every team the person follows, each a row that folds (components/team-folds.tsx): shut, it says how the team is; open,
 // where its work stands and the ways in. Above them, for an admin: the projects their Macs are starting (app/new).
 // Why a team a linked Mac runs isn't on this page: what the site reads is a team's store in MongoDB.
@@ -167,7 +164,8 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
                     <summary>
                       <span className="team-name">
                         <span className="title">{title}</span>
-                        <Chip>{status?.state ?? "no status yet"}</Chip>
+                        {/* Its state only when it isn't the usual one: a team at work says nothing, one that's paused says so. */}
+                        {status?.state === "active" ? null : <Chip>{status?.state ?? "no status yet"}</Chip>}
                         {quiet ? <QuietMark last={quiet.last} /> : null}
                         {activity ? <Working activity={activity} size="s" /> : null}
                         {/* Which repository, under the name: named here, linked in the fold's Team facts. */}
@@ -181,8 +179,8 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
                             // The figure is a way to them too: a link in the fold's header goes where it says and leaves
                             // the fold be. Out of the tab order, so the header stays one key: the open row's foot has the
                             // same link for the keyboard.
-                            <Link className="chip caution" href={`/t/${team.name}/inbox`} tabIndex={-1}>
-                              {`${teamAsks} waiting on you`}
+                            <Link className="glance-waits" href={`/t/${team.name}/inbox`} tabIndex={-1}>
+                              <span className="badge">{teamAsks}</span> waiting on you
                             </Link>
                           ) : (
                             <span className="muted">nothing waiting on you</span>
@@ -190,15 +188,6 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
                         </span>
                         <span className="glance-item">
                           <b>{atWork.reduce((n, [, m]) => n + m, 0)}</b> at work
-                        </span>
-                        <span className="glance-item">
-                          {spend ? (
-                            <>
-                              <b>{dollars(spend.today)}</b> spent today
-                            </>
-                          ) : control ? (
-                            <span className="muted">spend not counted yet</span>
-                          ) : null}
                         </span>
                         <span className="glance-item muted">
                           {lastMerge ? (
@@ -208,6 +197,14 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
                           ) : (
                             "no merges yet"
                           )}
+                        </span>
+                        {/* Spend once it's counted; until then its place stays, empty, last (the team's Settings say how). */}
+                        <span className="glance-item">
+                          {spend ? (
+                            <>
+                              <b>{dollars(spend.today)}</b> spent today
+                            </>
+                          ) : null}
                         </span>
                       </span>
                     </summary>
@@ -242,10 +239,11 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
                           ) : null}
                         </div>
                         <ul className="counts mini">
-                          {progress(tasks).map(({ label, count }, index) => (
-                            <li key={label} className={count ? undefined : "none"} title={label}>
+                          {/* The overview's seven counts (server/views.ts PROGRESS), in the same words. */}
+                          {progress(tasks).map(({ label, count }) => (
+                            <li key={label} className={count ? undefined : "none"}>
                               <b>{count}</b>
-                              <span className="small muted">{LANES_SHORT[index] ?? label}</span>
+                              <span className="small muted">{label}</span>
                             </li>
                           ))}
                         </ul>
@@ -483,7 +481,9 @@ function WaitingRow({ team, w }: { team: string; w: Waiting }) {
     <li className="wait-row">
       <span className="wait-what">
         {/* The decision in a line when the team gave one, else the task's title. */}
-        <span className="id">#{t.id}</span> <Link href={`/t/${team}/tasks/${t.id}`}>{w.headline ?? t.title}</Link> <Chip>{t.status}</Chip>{" "}
+        <span className="id">#{t.id}</span> <Link href={`/t/${team}/tasks/${t.id}`}>{w.headline ?? t.title}</Link>{" "}
+        {/* A question is what this list is: only another state is said. */}
+        {t.status === "question" ? null : <Chip>{t.status}</Chip>}{" "}
         <span className="muted small nowrap">
           waiting <Ago at={w.since} />
         </span>

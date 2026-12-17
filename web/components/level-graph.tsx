@@ -69,30 +69,30 @@ const LIGHT_ACCENTS: Record<string, string> = {
 // legend and the cards the panels' surface. Written out rather than the app's variables, since a picture export takes
 // them out of the page; the type and the corners are the app's own.
 const PAPER = {
-  bg: "#f0eee8",
-  surface: "#fdfcf9",
-  surface2: "#e8e5dd",
-  border: "#d7d4cc",
-  text: "#17191b",
-  textDim: "#565a5c",
+  bg: "#eceef0",
+  surface: "#fbfbfc",
+  surface2: "#e2e5e8",
+  border: "#d5d8dc",
+  text: "#111315",
+  textDim: "#50575e",
   accent: "#1f4bc6",
   accentInk: "#ffffff",
-  gridDot: "#d3cfc5",
-  shadowInk: "rgb(84 76 60 / 18%)",
+  gridDot: "#d0d4d8",
+  shadowInk: "rgb(17 19 21 / 16%)",
 };
 const NIGHT = {
-  bg: "#131412",
-  surface: "#1c1d1a",
-  surface2: "#0b0c0a",
-  border: "#3a3b36",
-  text: "#ecebe6",
-  textDim: "#9e9d95",
+  bg: "#0c0d0f",
+  surface: "#15171a",
+  surface2: "#07080a",
+  border: "#2c2f33",
+  text: "#e8eaec",
+  textDim: "#959ca4",
   accent: "#93b2ff",
-  accentInk: "#131412",
-  gridDot: "#2c2d29",
+  accentInk: "#0c0d0f",
+  gridDot: "#23262a",
   shadowInk: "rgb(0 0 0 / 55%)",
 };
-const TYPE = { font: "var(--font-text)", mono: "var(--font-code)", radius: "8px" };
+const TYPE = { font: "var(--font-text)", mono: "var(--font-code)", radius: "4px" };
 
 interface Props {
   diagram: Record<string, unknown>;

@@ -1,5 +1,5 @@
 "use client";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { Fragment, useActionState, useEffect, useRef, useState } from "react";
 import { CONTACT_EVERY, DIRECTION_EVERY, isReserved, NOTES_MAX, type Topic, TOPIC_MEANS, TOPICS } from "../../lib/tasks/agreement.ts";
 import { type AgreementFormState, agreementAction } from "../app/t/[team]/actions.ts";
 import { toast } from "./toaster.tsx";
@@ -142,28 +142,33 @@ export function AgreementForm({
               ["off", "Never", "Not even when you ask."],
             ] as const
           ).map(([value, words, hint]) => (
-            <label key={value} className="check choice">
-              <input type="radio" name="direction" value={value} defaultChecked={state.direction === value} />
-              <span>
-                <b>{words}</b>
-                <span className="hint">{hint}</span>
-              </span>
-            </label>
+            <Fragment key={value}>
+              <label className="check choice">
+                <input type="radio" name="direction" value={value} defaultChecked={state.direction === value} />
+                <span>
+                  <b>{words}</b>
+                  <span className="hint">{hint}</span>
+                </span>
+              </label>
+              {/* How often it steps back goes with "When it has capacity" alone: set in under it. */}
+              {value === "on" ? (
+                <div className="every">
+                  <label htmlFor="agreement-direction-every">A step back every so many cycles</label>
+                  <input
+                    id="agreement-direction-every"
+                    name="direction-every"
+                    type="number"
+                    inputMode="numeric"
+                    min={DIRECTION_EVERY.min}
+                    max={DIRECTION_EVERY.max}
+                    step={1}
+                    defaultValue={state.directionEvery}
+                  />
+                  <span className="hint">After so many cycles, the latest with a journey done.</span>
+                </div>
+              ) : null}
+            </Fragment>
           ))}
-          <div className="every">
-            <label htmlFor="agreement-direction-every">A step back every so many cycles</label>
-            <input
-              id="agreement-direction-every"
-              name="direction-every"
-              type="number"
-              inputMode="numeric"
-              min={DIRECTION_EVERY.min}
-              max={DIRECTION_EVERY.max}
-              step={1}
-              defaultValue={state.directionEvery}
-            />
-            <span className="hint">With &ldquo;When it has capacity&rdquo;: after so many cycles, the latest with a journey done.</span>
-          </div>
         </fieldset>
         <label htmlFor="agreement-notes">
           Standing instructions (optional)

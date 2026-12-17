@@ -1,33 +1,35 @@
 /*
- * Anything Factory's look: the Fairing kit, at a clearer trim.
+ * Anything Factory's look: the Fairing kit's rules, in the "Ano" trim.
  *
- * Fairing's rules are kept. One key light, upper left: a raised part catches it on that rim and casts its shadow down
- * and to the right; a sunken one is shaded on that side. Raised means you can press it; sunken means it reads or
- * receives. The solid is the commit, and the only fill. Red and amber colour words and lights, with at most a faint
- * wash behind them. Ids and figures are mono; short part labels are mono capitals.
+ * Fairing's rules are kept where they serve: the solid is the commit and the only fill; red, amber and green colour
+ * words and lights, with at most a faint wash behind them; ids, figures and short part labels are mono.
  *
- * What changed is legibility: parts separate by value and a hairline as well as by shadow, text labels are sentence
- * case at reading size, and every field has an edge you can see (3:1).
+ * The Ano trim leans, a little, toward the Roadster unveiled in October 2026 and what it draws on (the SR-71's chines
+ * and stencils, Giugiaro's folded-paper Esprit that Bond drove under the sea): surfaces flush and flat, separated by a
+ * hairline and by value, with no lit face or rim, and only what floats casts a shadow; corners tight; one straight
+ * line of light along an edge says a part's state, ending square, never bent round a corner; the small marks (counts,
+ * chips, badges) cut at one corner like a data plate, their lights short bars; and what isn't needed to act waits
+ * behind a key or a "more", flush until it's called.
  *
- * The factory's own: stone paper ruled like a drawing sheet, a cobalt solid, machined corners. The theme follows the
- * system's. Every text colour meets WCAG AA on every surface it sits on, in both themes (ink 7:1, ink-2 and ink-3
- * 4.5:1, edge 3:1).
+ * Cool anodised white and titanium greys by day; graphite by night. The cobalt solid and the drawing sheet's rule stay
+ * the factory's own. The theme follows the system's. Every text colour meets WCAG AA on every surface it sits on, in
+ * both themes (ink 7:1, ink-2 and ink-3 4.5:1, edge 3:1).
  */
 
 /* --- Tokens: paper (light) -------------------------------------------------------------------------------------- */
 :root {
   color-scheme: light dark;
-  --ground: #f0eee8;
-  --surface: #fdfcf9;
-  --surface-lo: #f6f4ee;
-  --well: #e8e5dd;
-  --field: #f9f8f4;
-  --ink: #17191b;
-  --ink-2: #3f4347;
-  --ink-3: #565a5c;
-  --edge: #7c7f7e;
-  --line: rgb(23 25 27 / 12%);
-  --rule: rgb(23 25 27 / 3.5%);
+  --ground: #eceef0;
+  --surface: #fbfbfc;
+  --surface-lo: #f4f5f7;
+  --well: #e2e5e8;
+  --field: #f7f8f9;
+  --ink: #111315;
+  --ink-2: #3a3f44;
+  --ink-3: #50575e;
+  --edge: #767d84;
+  --line: rgb(17 19 21 / 11%);
+  --rule: rgb(17 19 21 / 3%);
   --solid: #1f4bc6;
   --solid-hover: #193fa8;
   --on-solid: #ffffff;
@@ -38,20 +40,34 @@
   --warn: #7d4e00;
   /* A chart's one series: checked against both surfaces (lightness band, contrast). */
   --chart: #1f4bc6;
-  /* Depth, from the one light: the rim it lands on, the shadow a raised part casts, the shade inside a sunken one. */
-  --rim: inset 1px 1px 0 rgb(255 255 255 / 90%);
-  --raise: 1px 2px 3px rgb(84 76 60 / 10%), 4px 8px 16px -8px rgb(84 76 60 / 30%);
-  --raise-s: 1px 1px 2px rgb(84 76 60 / 14%), 2px 3px 6px -3px rgb(84 76 60 / 24%);
-  --float: 6px 14px 32px -10px rgb(84 76 60 / 38%), 1px 2px 6px rgb(84 76 60 / 12%);
-  --sink: inset 1px 2px 3px rgb(84 76 60 / 16%);
-  --face: linear-gradient(135deg, var(--surface), var(--surface-lo));
-  /* A key's face is lit from above: a wide one lit across would read as shaded left to right. */
-  --key: linear-gradient(var(--surface), color-mix(in srgb, var(--surface) 40%, var(--ground)));
+  /* Depth, flush: no rim and no lit face. A part on the page lifts by a breath; only what floats over it (a dialog, a
+     menu) casts a shadow you'd notice; a sunken one is shaded faintly at its top. */
+  --rim: 0 0 #0000;
+  --raise: 0 0 #0000;
+  --raise-s: 0 0 #0000;
+  --float: 0 18px 40px -14px rgb(16 20 24 / 30%), 0 2px 6px rgb(16 20 24 / 8%);
+  --sink: inset 0 1px 2px rgb(16 20 24 / 7%);
+  --face: var(--surface);
+  --key: var(--surface);
   /* A select's chevron, in ink-2. */
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%233f4347' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --r-panel: 12px;
-  --r-ctl: 8px;
-  --r-chip: 6px;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%233a3f44' stroke-width='1.5' stroke-linecap='square' stroke-linejoin='miter'/%3E%3C/svg%3E");
+  /* Corners tight, folded rather than moulded; a small mark cut at one corner (`--cut`); a part's state, one straight
+     line of light along an edge (`--lit` wide). */
+  --r-panel: 4px;
+  --r-ctl: 3px;
+  --r-chip: 2px;
+  --cut: 5px;
+  --lit: 2px;
+  --sheet:
+    linear-gradient(var(--rule) 1px, transparent 1px) 0 0 / 56px 56px, linear-gradient(90deg, var(--rule) 1px, transparent 1px) 0 0 / 56px 56px,
+    var(--ground);
+  --plate: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
+  /* The signal as a light, where it's a line and not a word: by day the word's red; by night a lamp's, not salmon. */
+  --signal-line: #d0281c;
+  --warn-line: #b87a00;
+  /* A count's plate, and a team's rule: graphite, under the lights rather than over them. */
+  --plate-ink: var(--ink);
+  --team-rule: var(--ink-2);
   --h: 38px;
   --h-s: 32px;
   --gap: 16px;
@@ -62,34 +78,40 @@
   --release: 220ms;
   --ease: cubic-bezier(0.3, 0.7, 0.4, 1);
 }
-/* --- Tokens: night (dark), the same paper with the lamp turned down ------------------------------------------- */
+/* --- Tokens: night (dark), graphite ----------------------------------------------------------------------------- */
 @media (prefers-color-scheme: dark) {
   :root {
-    --ground: #131412;
-    --surface: #1c1d1a;
-    --surface-lo: #191a17;
-    --well: #0b0c0a;
-    --field: #161714;
-    --ink: #ecebe6;
-    --ink-2: #c4c3bb;
-    --ink-3: #9e9d95;
-    --edge: #6c6d65;
-    --line: rgb(236 235 230 / 12%);
-    --rule: rgb(236 235 230 / 3%);
+    --ground: #0c0d0f;
+    --surface: #15171a;
+    --surface-lo: #121417;
+    --well: #07080a;
+    --field: #101215;
+    --ink: #e8eaec;
+    --ink-2: #bcc2c8;
+    --ink-3: #959ca4;
+    --edge: #6f767e;
+    --line: rgb(232 234 236 / 11%);
+    --rule: rgb(232 234 236 / 2.5%);
     --solid: #3060e4;
     --solid-hover: #3a69ee;
     --brand: #93b2ff;
     --focus: #93b2ff;
     --ok: #70d49c;
-    --signal: #ff958a;
-    --warn: #efbf63;
+    --signal: #ff7466;
+    --signal-line: #ff5f52;
+    --warn-line: #c8902a;
+    /* Amber at night, under the red: a hold is never louder than a block. */
+    --warn: #d99e3a;
     --chart: #5f86f2;
-    --rim: inset 1px 1px 0 rgb(255 250 240 / 7%);
-    --raise: 1px 2px 3px rgb(0 0 0 / 45%), 4px 8px 16px -8px rgb(0 0 0 / 70%);
-    --raise-s: 1px 1px 2px rgb(0 0 0 / 50%), 2px 3px 6px -3px rgb(0 0 0 / 60%);
-    --float: 6px 14px 32px -10px rgb(0 0 0 / 80%), 1px 2px 6px rgb(0 0 0 / 45%);
-    --sink: inset 1px 2px 3px rgb(0 0 0 / 60%);
-    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23c4c3bb' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --rim: 0 0 #0000;
+    --raise: 0 0 #0000;
+    --raise-s: 0 0 #0000;
+    --float: 0 18px 40px -14px rgb(0 0 0 / 80%), 0 2px 6px rgb(0 0 0 / 40%);
+    --sink: inset 0 1px 2px rgb(0 0 0 / 50%);
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%23bcc2c8' stroke-width='1.5' stroke-linecap='square' stroke-linejoin='miter'/%3E%3C/svg%3E");
+    /* A team's rule at night: under the lamps, not brighter than them. */
+    --team-rule: color-mix(in srgb, var(--ink) 62%, var(--ground));
+    --plate-ink: var(--ink-2);
   }
 }
 @media (prefers-contrast: more) {
@@ -129,11 +151,9 @@ html {
 body {
   margin: 0;
   min-height: 100dvh;
-  /* The page: paper, ruled every 56px like a drawing sheet. */
-  background:
-    linear-gradient(var(--rule) 1px, transparent 1px) 0 0 / 56px 56px,
-    linear-gradient(90deg, var(--rule) 1px, transparent 1px) 0 0 / 56px 56px,
-    var(--ground);
+  /* The page: a sheet ruled every 56px like a drawing, fixed behind what scrolls. */
+  background: var(--sheet);
+  background-attachment: fixed;
   color: var(--ink);
   font: 15px/1.55 var(--font-text);
   -webkit-font-smoothing: antialiased;
@@ -213,7 +233,7 @@ table.figures th,
 .sign-in-fields label > span,
 .sign-in-readout > span,
 h3:where(:not(.title, .small, .level-graph *)) {
-  color: var(--ink-2);
+  color: var(--ink-3);
   font: 500 11px/1.45 var(--font-code);
   font-stretch: 100%;
   letter-spacing: 0.07em;
@@ -259,7 +279,7 @@ code:where(:not(.level-graph *)) {
   padding: 1px 6px;
   background: var(--well);
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--r-chip);
   display: inline-block;
   max-width: 100%;
   font-size: 12px;
@@ -370,8 +390,8 @@ section.team-inbox:has(ol.asks > li[data-leaving]):not(:has(ol.asks > li:not([da
   padding: 10px 8px 10px 14px;
   background: color-mix(in srgb, var(--tone) 6%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--tone) 35%, var(--line));
-  border-left: 3px solid var(--tone);
-  border-radius: var(--r-ctl);
+  border-left: var(--lit) solid var(--tone);
+  border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
   box-shadow: var(--rim), var(--float);
   color: var(--ink);
   font-size: 14px;
@@ -552,7 +572,7 @@ button.menu-item:disabled {
     padding: 8px;
     overflow-y: auto;
     overscroll-behavior: contain;
-    border-radius: 16px;
+    border-radius: var(--r-panel);
     animation: menu-sheet 200ms var(--ease);
   }
   .menu-title {
@@ -667,7 +687,7 @@ dialog.dialog:modal {
 }
 .brand svg {
   flex: none;
-  border-radius: 7px;
+  border-radius: var(--r-panel);
   box-shadow: var(--raise-s);
 }
 .brand .tile {
@@ -715,14 +735,14 @@ dialog.dialog:modal {
   color: var(--ink);
   font-weight: 600;
 }
+/* The current page: its line of light under it and the word in ink, at the weight the others have, so moving between
+   pages never nudges the links beside it. */
 .top nav a[aria-current="page"],
 .top nav a:has(.link-pending) {
-  background: var(--well);
-  box-shadow:
-    var(--sink),
-    0 0 0 1px var(--line);
+  background: none;
+  border-radius: 0;
+  box-shadow: inset 0 calc(-1 * var(--lit)) 0 var(--solid);
   color: var(--ink);
-  font-weight: 600;
 }
 /* From the click on another (components/link-pending.tsx): the page it leaves is no longer the one pressed in. */
 .top nav:has(.link-pending) a[aria-current="page"]:not(:has(.link-pending)) {
@@ -776,7 +796,7 @@ dialog.dialog:modal {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.6;
-  stroke-linecap: round;
+  stroke-linecap: square;
 }
 .main-menu[open] > summary {
   margin: 0;
@@ -842,7 +862,8 @@ main:focus {
   outline: none;
 }
 /* A team's heading: its name, state, your role, and the way to the others. */
-.team-head {
+/* Its name, state, the work under way and your role, each centred on the name's line. */
+.head.team-head {
   align-items: center;
   gap: 6px 12px;
 }
@@ -871,25 +892,26 @@ main:focus {
 }
 /* A team's pages: a rail sunk in; the current one rises out of it. */
 .tabs {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
   gap: 2px;
   max-width: 100%;
   margin: 14px 0 22px;
-  padding: 3px;
+  padding: 0;
   list-style: none;
-  background: var(--well);
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  box-shadow: var(--sink);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
 }
 .tabs a {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-height: 32px;
+  min-height: 38px;
   padding: 0 14px;
-  border-radius: var(--r-ctl);
+  border-radius: 0;
   color: var(--ink-2);
   font-size: 14.5px;
   font-weight: 500;
@@ -900,18 +922,15 @@ main:focus {
     color 120ms ease;
 }
 .tabs a:hover {
-  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  background: none;
+  box-shadow: inset 0 -1px 0 var(--edge);
   color: var(--ink);
 }
 .tabs a[aria-current="page"],
 .tabs a:has(.link-pending) {
-  background: var(--key);
-  box-shadow:
-    var(--rim),
-    var(--raise-s),
-    0 0 0 1px var(--line);
+  background: none;
+  box-shadow: inset 0 calc(-1 * var(--lit)) 0 var(--solid);
   color: var(--ink);
-  font-weight: 600;
 }
 /* From the click on another tab (components/link-pending.tsx): it rises at once, and the one it leaves sinks back. */
 .tabs:has(.link-pending) a[aria-current="page"]:not(:has(.link-pending)) {
@@ -966,8 +985,8 @@ main:focus {
   fill: none;
   stroke: var(--ink-2);
   stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
 }
 .switcher > summary::before {
   content: none;
@@ -1182,11 +1201,10 @@ main:focus {
 .team-row .shortcuts a.attention::before {
   content: "";
   flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+  align-self: stretch;
+  width: var(--lit);
+  margin: 3px 0;
   background: var(--tone);
-  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--tone) 20%, transparent);
 }
 .plain {
   list-style: none;
@@ -1213,6 +1231,10 @@ main:focus {
 .head > .chip {
   align-self: center;
 }
+/* A page's grey line of facts under its title: its stencilled marks a breath apart from the words. */
+.facts-line > .chip {
+  margin-right: 4px;
+}
 .head > h2,
 .head > h3 {
   margin: 0;
@@ -1220,17 +1242,14 @@ main:focus {
 /* How many, beside a panel's heading: a small readout, like a lane's. */
 h2 > .muted {
   display: inline-block;
-  min-width: 22px;
-  margin-left: 4px;
-  padding: 1px 7px;
+  margin-left: 8px;
+  padding: 0;
   vertical-align: 2px;
-  background: var(--well);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--ink-2);
-  font: 500 11.5px/1.4 var(--font-code);
-  font-stretch: 87.5%;
-  letter-spacing: 0;
+  background: none;
+  border-radius: var(--r-chip);
+  color: var(--ink-3);
+  font: 500 11px/1.45 var(--font-code);
+  letter-spacing: 0.07em;
   text-align: center;
 }
 .id {
@@ -1259,15 +1278,18 @@ a.title:hover,
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 22px;
-  padding: 0 8px;
-  vertical-align: middle;
-  background: var(--well);
-  border: 1px solid var(--line);
-  border-radius: var(--r-chip);
-  color: var(--ink-2);
-  font: 400 11.5px/1.2 var(--font-code);
-  font-stretch: 87.5%;
+  padding: 0;
+  vertical-align: 1px;
+  background: none;
+  border: 0;
+  justify-self: start;
+  width: max-content;
+  max-width: 100%;
+  color: var(--ink-3);
+  font: 600 10.5px/1.4 var(--font-code);
+  font-stretch: 100%;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   white-space: nowrap;
 }
 .chip.ok {
@@ -1280,20 +1302,34 @@ a.title:hover,
   --tone: var(--warn);
 }
 .chip:is(.ok, .warn, .caution) {
-  background: color-mix(in srgb, var(--tone) 9%, var(--surface));
-  border-color: color-mix(in srgb, var(--tone) 30%, transparent);
   color: var(--tone);
 }
-.chip:is(.ok, .warn, .caution)::before,
-.notice::before,
-.notice.attention > span:first-child::before {
-  content: "";
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--tone);
-  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--tone) 20%, transparent);
+/* A chip that is a link or a key is cut square: a cut corner would cut its focus ring away too. */
+a.chip,
+button.chip {
+  clip-path: none;
+  border-radius: var(--r-chip);
+}
+.answered-key {
+  max-width: 46rem;
+  margin: 2px 0 6px;
+}
+.answered-fold .head > .kind {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.answered-fold .head > .kind .weighty {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.answered .answer-state {
+  margin-left: 8px;
+}
+details.answered-key > p {
+  margin: 0;
+}
+.ask-meta > .chip + .chip {
+  margin-left: 14px;
 }
 .facts {
   display: grid;
@@ -1305,23 +1341,43 @@ a.title:hover,
 .facts dd {
   margin: 0;
 }
+/* A long label wraps rather than pushing its value into a narrow column. */
+.facts > dt {
+  max-width: 16em;
+}
+.facts dd > code {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+/* A fact whose value leads with a picture (who's at work): the label on the value's middle, not under it. */
+.facts > dt:has(+ dd .px),
+.facts > dd:has(.px) {
+  align-self: center;
+}
 /* A figure sunk in: the count, then what it counts. */
 .counts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-  gap: 8px;
+  gap: 0;
   margin: 0 0 12px;
   padding: 0;
   list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  overflow: hidden;
 }
 .counts li {
   display: grid;
   gap: 2px;
   align-content: start;
-  background: var(--well);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: var(--sink);
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: -1px 0 0 var(--line);
   padding: 11px 12px 12px;
 }
 .counts b {
@@ -1346,34 +1402,30 @@ a.title:hover,
   --tone: var(--ink-3);
   position: relative;
   margin: 12px 0;
-  padding: 11px 14px 11px 36px;
-  background: color-mix(in srgb, var(--tone) 7%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--tone) 30%, transparent);
-  border-radius: var(--r-ctl);
-}
-.notice::before {
-  position: absolute;
-  left: 15px;
-  top: calc(11px + 0.775em - 3px);
+  padding: 11px 14px 11px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 0;
+  border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
+  box-shadow: inset var(--lit) 0 0 var(--tone);
 }
 .notice.ok {
   --tone: var(--ok);
 }
 .notice.error {
-  --tone: var(--signal);
+  --tone: var(--signal-line);
   color: var(--signal);
 }
 .empty {
   color: var(--ink-3);
   margin: 0;
 }
-/* Nothing here yet: an empty slot, drawn dashed (Fairing's place to add to). */
+/* Nothing here yet: an empty panel, read from its left edge like the rest. */
 .panel.empty {
-  background: color-mix(in srgb, var(--surface) 55%, transparent);
-  border: 1px dashed var(--edge);
+  background: var(--surface);
+  border: 1px solid var(--line);
   box-shadow: none;
-  padding: 26px 22px;
-  text-align: center;
+  padding: 22px;
 }
 .panel.empty .hint {
   margin-top: 6px;
@@ -1446,7 +1498,7 @@ input[type="radio"]:where(:not(.level-graph *)) {
   min-height: 0;
   margin: 0;
   padding: 0;
-  border-radius: 5px;
+  border-radius: var(--r-chip);
   cursor: pointer;
 }
 input[type="radio"]:where(:not(.level-graph *)) {
@@ -1528,43 +1580,36 @@ button:where(:not(.level-graph *)),
     border-color 120ms ease,
     filter 120ms ease;
 }
-/* Hover starts the press: the part leans toward flush; the click finishes it. */
+/* Hover: its edge comes up to full; a press sinks it. */
 button:where(:not(.level-graph *)):hover,
 .button:hover {
   border-color: var(--edge);
-  box-shadow:
-    var(--rim),
-    1px 1px 1px rgb(84 76 60 / 16%);
-  filter: brightness(0.97);
+  box-shadow: none;
+  filter: brightness(0.98);
 }
 button:where(:not(.level-graph *)):active,
 .button:active {
-  transform: translate(0.5px, 0.5px);
   box-shadow: var(--sink);
   filter: brightness(0.94);
   transition-duration: var(--press);
 }
 button.primary,
 a.button.primary {
-  background: linear-gradient(color-mix(in srgb, var(--solid) 88%, #fff), var(--solid) 60%);
+  background: var(--solid);
   border-color: transparent;
-  box-shadow:
-    inset 1px 1px 0 rgb(255 255 255 / 20%),
-    1px 2px 3px color-mix(in srgb, var(--solid) 40%, transparent),
-    3px 6px 12px -6px color-mix(in srgb, var(--solid) 55%, transparent);
+  box-shadow: none;
   color: var(--on-solid);
 }
 button.primary:hover,
 a.button.primary:hover {
   background: var(--solid-hover);
-  box-shadow:
-    inset 1px 1px 0 rgb(255 255 255 / 16%),
-    1px 1px 2px color-mix(in srgb, var(--solid) 45%, transparent);
+  box-shadow: none;
   filter: none;
 }
 button.primary:active,
 a.button.primary:active {
-  box-shadow: inset 1px 2px 4px rgb(0 0 0 / 40%);
+  background: var(--solid-hover);
+  box-shadow: none;
   filter: none;
 }
 button.reject,
@@ -1673,6 +1718,22 @@ details:where(:not(.level-graph *)) > summary::before {
   transform: rotate(-45deg);
   transition: transform var(--release) var(--ease);
 }
+@media (prefers-reduced-motion: no-preference) {
+  details:is(.layer, .sub, .more, .foot-fold, .guide) {
+    interpolate-size: allow-keywords;
+  }
+  details:is(.layer, .sub, .more, .foot-fold, .guide)::details-content {
+    block-size: 0;
+    overflow: clip;
+    overflow-clip-margin: 4px;
+    transition:
+      block-size 160ms var(--ease),
+      content-visibility 160ms allow-discrete;
+  }
+  details:is(.layer, .sub, .more, .foot-fold, .guide)[open]::details-content {
+    block-size: auto;
+  }
+}
 details:where(:not(.level-graph *))[open] > summary::before {
   transform: rotate(45deg);
 }
@@ -1760,7 +1821,7 @@ code.path {
   padding: 14px 16px;
   background: var(--well);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-panel);
   box-shadow: var(--sink);
   font: 500 13px/1.5 var(--font-code);
   font-stretch: 87.5%;
@@ -1772,7 +1833,8 @@ code.path {
 }
 /* An IP address (the account page, a machine's card, a code to link): mono, its digits in columns; a touch smaller in a
    line of words, where mono would otherwise stand out of it. */
-.ip {
+.ip,
+.figure {
   font-family: var(--font-code);
   font-size: 0.92em;
   font-stretch: 87.5%;
@@ -1930,6 +1992,10 @@ code.path {
 .verdicts form > label {
   grid-column: 1 / -1;
 }
+/* On Decisions, every key the same width down the list, so each field ends where the one above it does. */
+.to-decide > .decide .verdicts form > div > button {
+  min-width: 9.5rem;
+}
 /* An approval the move table would refuse as it stands: the key, out of reach, and why beside it. */
 .unapprovable {
   display: flex;
@@ -1959,11 +2025,8 @@ code.path {
   margin: 0;
 }
 .to-decide > .decide {
-  padding: 14px 16px;
-  background: var(--well);
-  border: 1px solid var(--line);
-  border-radius: var(--r-panel);
-  box-shadow: var(--sink);
+  padding: 2px 0 2px 20px;
+  border-left: 1px solid var(--line);
 }
 .rows > li.to-decide {
   display: grid;
@@ -1972,6 +2035,11 @@ code.path {
 }
 .rows > li.to-decide > * + * {
   margin-top: 0;
+}
+/* Its grey line of facts, close under the title, the width of the item. */
+.rows > li.to-decide > .head + .facts-line {
+  grid-column: 1 / -1;
+  margin: -7px 0 0;
 }
 @media (min-width: 900px) {
   .rows > li.to-decide:has(> .decide) {
@@ -2008,6 +2076,9 @@ code.path {
   text-transform: uppercase;
 }
 .score-bars .steps {
+  margin: 0;
+  padding: 0;
+  border: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 2px;
@@ -2016,12 +2087,7 @@ code.path {
 .score-bars .steps i {
   background: color-mix(in srgb, var(--chart) 16%, transparent);
 }
-.score-bars .steps i:first-child {
-  border-radius: 4px 0 0 4px;
-}
-.score-bars .steps i:last-child {
-  border-radius: 0 4px 4px 0;
-}
+
 .score-bars .steps i.on {
   background: var(--chart);
 }
@@ -2036,6 +2102,37 @@ code.path {
   font-size: 12.5px;
   line-height: 1.35;
   overflow-wrap: anywhere;
+}
+/* A proposal's score folded to a line of its figures, stencilled; the bars open under it. */
+details.scores > summary {
+  color: var(--ink-2);
+}
+details.scores .score-line {
+  color: var(--ink-3);
+  font: 500 11px/1.45 var(--font-code);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+details.scores[open] > summary {
+  margin-bottom: 6px;
+}
+.about > details.reasoning > summary > .score-line {
+  margin-left: 8px;
+}
+/* What a task waiting on the operator asks, over the key that goes to answer it. */
+.asks-you {
+  max-width: 48rem;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.45;
+}
+/* An approval's long note, a line to open in its fact. */
+details.approved-note {
+  margin-top: 2px;
+}
+/* A task's brief, the rest of it under its opening. */
+details.brief-rest {
+  margin: -4px 0 8px;
 }
 /* On a phone, what a figure means goes under its bar, so the bars keep their length and the words their line. */
 @media (max-width: 560px) {
@@ -2092,7 +2189,6 @@ code.path {
 }
 .add-side .triage h3 .count {
   margin-left: 6px;
-  color: var(--ink);
 }
 @media (max-width: 860px) {
   .add-layout {
@@ -2161,7 +2257,8 @@ code.path {
 .lane:has(> .empty) {
   flex: 0 0 116px;
 }
-.lane:has(> .empty) header .hint {
+.lane:has(> .empty) header .hint,
+.lane:has(> .empty) .count {
   display: none;
 }
 .lane h2 {
@@ -2172,17 +2269,23 @@ code.path {
   margin: 3px 3px 2px;
   color: var(--ink);
   font-weight: 600;
+  white-space: nowrap;
 }
-.lane .count {
+/* A count is a graphite plate, as everywhere. */
+.lane .count,
+.add-side .triage h3 .count {
   min-width: 22px;
   padding: 1px 6px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--ink-2);
-  font-weight: 500;
+  border-radius: 0;
+  clip-path: var(--plate);
+  background: var(--plate-ink);
+  color: var(--surface);
+  font: 600 11px/1.45 var(--font-code);
   letter-spacing: 0;
   text-align: center;
+}
+.card .meta time {
+  white-space: nowrap;
 }
 .lane header .hint {
   margin: 0 3px 10px;
@@ -2206,7 +2309,7 @@ code.path {
   gap: 6px;
   background: var(--face);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--r-panel);
   box-shadow: var(--rim), var(--raise-s);
   padding: 10px 12px 11px;
 }
@@ -2251,18 +2354,30 @@ code.path {
   white-space: nowrap;
   vertical-align: bottom;
 }
-/* What a card's edge says: someone is building it (the brand's hue), or it's stopped (signal). */
+/* What a card's edge says, in one straight line of light: someone is building it (the brand's hue), or it's stopped
+   (signal). */
 .card.status-building {
+  border-left-color: var(--solid);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
   box-shadow:
-    inset 3px 0 0 var(--solid),
+    inset calc(var(--lit) - 1px) 0 0 var(--solid),
     var(--raise-s);
 }
 .card.status-blocked,
 .card.status-question,
 .card.lapsed {
+  border-left-color: var(--signal-line);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
   box-shadow:
-    inset 3px 0 0 var(--signal),
+    inset calc(var(--lit) - 1px) 0 0 var(--signal-line),
     var(--raise-s);
+}
+.lane-blocked .card:is(.status-blocked, .status-question):not(.lapsed) {
+  border-left-color: var(--line);
+  border-radius: var(--r-ctl);
+  box-shadow: var(--raise-s);
 }
 .card.status-done .card-title {
   color: var(--ink-2);
@@ -2282,7 +2397,7 @@ code.path {
   --k-task: #1f4bc6;
   --k-done: #17663f;
   --k-waiting: #475569;
-  --k-unapproved: #78716c;
+  --k-unapproved: #6b7280;
   --k-question: #b45309;
   --k-blocked: #be123c;
   --k-decision: #6d28d9;
@@ -2293,7 +2408,7 @@ code.path {
     --k-task: #93b2ff;
     --k-done: #70d49c;
     --k-waiting: #94a3b8;
-    --k-unapproved: #a8a29e;
+    --k-unapproved: #9ca3af;
     --k-question: #fbbf24;
     --k-blocked: #fb7185;
     --k-decision: #a78bfa;
@@ -2422,8 +2537,9 @@ code.path {
   display: inline-block;
   margin-right: 6px;
   padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--k-task);
+  border-radius: 0;
+  clip-path: var(--plate);
+  background: var(--plate-ink);
   color: var(--surface);
   font-size: 11px;
   font-weight: 600;
@@ -2493,7 +2609,8 @@ code.path {
   border-radius: 3px;
   background: color-mix(in srgb, var(--k) 14%, var(--surface));
   border: 1.5px solid var(--k);
-  box-shadow: inset 3px 0 0 var(--k);
+  border-radius: 0 2px 2px 0;
+  box-shadow: inset var(--lit) 0 0 var(--k);
 }
 .graph-key .swatch.k-unapproved {
   border-style: dashed;
@@ -2559,10 +2676,10 @@ code.path {
 .steps-needs {
   margin: 0 0 20px;
   padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--k-question) 40%, var(--surface));
-  border-left: 4px solid var(--k-question);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--k-question) 7%, var(--surface));
+  border: 1px solid var(--line);
+  border-left: var(--lit) solid var(--warn-line);
+  border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
+  background: var(--surface);
 }
 .steps-needs h3 {
   margin: 0 0 6px;
@@ -2579,9 +2696,10 @@ code.path {
 }
 .steps-needs .count {
   padding: 0 7px;
-  border-radius: 999px;
-  background: var(--k-question);
-  color: var(--surface);
+  border-radius: 0;
+  clip-path: var(--plate);
+  background: var(--solid);
+  color: var(--on-solid);
   font-size: 11.5px;
   line-height: 1.6;
 }
@@ -2671,7 +2789,7 @@ code.path {
   margin: 0;
   padding: 0 0 0 18px;
   list-style: none;
-  border-left: 2px solid var(--line);
+  border-left: 1px solid var(--line);
   margin-left: 6px;
 }
 .steps > li {
@@ -2709,8 +2827,8 @@ code.path {
   gap: 2px;
   padding: 8px 10px 8px 12px;
   border: 1px solid color-mix(in srgb, var(--k) 40%, var(--surface));
-  border-left: 4px solid var(--k);
-  border-radius: 6px;
+  border-left: var(--lit) solid var(--k);
+  border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
   background: color-mix(in srgb, var(--k) 6%, var(--surface));
   font-size: 13.5px;
 }
@@ -3326,7 +3444,7 @@ pre.report {
 .meter {
   display: block;
   height: 6px;
-  border-radius: 3px;
+  border-radius: 0;
   background: color-mix(in srgb, var(--ink) 14%, transparent);
   overflow: hidden;
   margin: 6px 0 2px;
@@ -3334,7 +3452,7 @@ pre.report {
 .meter > span {
   display: block;
   height: 100%;
-  border-radius: 3px;
+  border-radius: 0;
   background: var(--chart);
 }
 .meter.near > span {
@@ -3379,7 +3497,8 @@ table.figures td {
   display: inline-block;
   min-width: 20px;
   padding: 0 6px;
-  border-radius: 999px;
+  border-radius: 0;
+  clip-path: var(--plate);
   background: var(--solid);
   color: var(--on-solid);
   font: 600 11px/20px var(--font-code);
@@ -3387,10 +3506,9 @@ table.figures td {
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
-/* The call to answer, at the top of the teams and overview pages: its pip sits on the first line of its words,
-   however they wrap. */
+/* The call to answer, at the top of the teams and overview pages: lit at its left edge, its key at the right. */
 .notice.attention {
-  --tone: var(--warn);
+  --tone: var(--warn-line);
   display: flex;
   flex-wrap: wrap;
   gap: 10px 16px;
@@ -3398,18 +3516,8 @@ table.figures td {
   justify-content: space-between;
   padding: 10px 12px 10px 14px;
 }
-.notice.attention::before {
-  content: none;
-}
 .notice.attention > span:first-child {
-  position: relative;
   flex: 1 1 16rem;
-  padding-left: 20px;
-}
-.notice.attention > span:first-child::before {
-  position: absolute;
-  left: 1px;
-  top: calc(0.775em - 3px);
 }
 /* A team taken off the site, on each of its pages: laid out like the call to answer, in no tone of its own. */
 .notice.off-site {
@@ -3422,9 +3530,10 @@ table.figures td {
 }
 .chip.link {
   color: var(--ink);
-  font-family: var(--font-text);
-  font-size: 12.5px;
+  font: 500 12.5px/1.4 var(--font-text);
+  letter-spacing: 0;
   text-decoration: none;
+  text-transform: none;
 }
 .chip.link:hover {
   border-color: var(--edge);
@@ -3470,9 +3579,8 @@ li.to-decide:has(> .about > .headline) > .head .title a {
 .about > details.reasoning > summary {
   gap: 4px;
   min-height: 28px;
-  padding: 2px 12px 2px 9px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
+  padding: 4px 0;
+  border-radius: var(--r-ctl);
   color: var(--ink-3);
   font-size: 12.5px;
   font-weight: 500;
@@ -3481,8 +3589,7 @@ li.to-decide:has(> .about > .headline) > .head .title a {
     border-color 120ms ease;
 }
 .about > details.reasoning > summary:hover {
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
-  border-color: color-mix(in srgb, var(--edge) 45%, var(--line));
+  background: none;
   color: var(--ink);
 }
 .about > details.reasoning[open] > summary {
@@ -3492,7 +3599,7 @@ li.to-decide:has(> .about > .headline) > .head .title a {
 .about > details.reasoning > .reasoning-body {
   margin-top: 0;
   padding: 2px 0 4px 14px;
-  border-left: 2px solid var(--line);
+  border-left: 1px solid var(--line);
 }
 /* A council at work on a question that already waits: said in a line over its options. */
 .council-sitting {
@@ -3554,8 +3661,8 @@ dl.raised > div {
   --tone: var(--warn);
   padding: 9px 14px;
   background: color-mix(in srgb, var(--tone) 6%, var(--surface));
-  border-radius: var(--r-ctl);
-  box-shadow: inset 3px 0 0 var(--tone);
+  border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
+  box-shadow: inset var(--lit) 0 0 var(--tone);
   font-size: 14px;
 }
 dl.raised > div.recommends {
@@ -3610,10 +3717,17 @@ label.check.choice .hint {
   display: block;
   margin-top: 2px;
 }
+/* A choice picked is lit as an option on Waiting on you is: one straight 2px bar of the solid down its left edge,
+   square there, and no frame. */
 label.check.choice:has(input:checked) {
-  background: color-mix(in srgb, var(--solid) 7%, var(--surface));
-  border-color: var(--solid);
-  box-shadow: 0 0 0 1px var(--solid);
+  padding-left: 13px;
+  background:
+    linear-gradient(var(--solid), var(--solid)) 0 0 / var(--lit) 100% no-repeat border-box,
+    var(--face);
+  border-color: var(--line);
+  border-left-width: 0;
+  border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
+  box-shadow: none;
 }
 /* The principle a question carries, confirmed with a tick beside the recommendation: quieter than a choice, since the
    answer stands without it. */
@@ -3692,10 +3806,13 @@ button.council-open {
   min-height: 42px;
   padding: 0;
 }
+/* Open, a council's key stays flush: a line of ink under it says so, with its caret (cobalt is kept for the option
+   chosen, and Send). */
 .option > button.council-open[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
-  border-color: var(--edge);
-  box-shadow: var(--sink);
+  background: none;
+  border-color: transparent;
+  border-radius: 0;
+  box-shadow: inset 0 calc(-1 * var(--lit)) 0 var(--ink-2);
   color: var(--ink);
 }
 .council-icon {
@@ -3706,7 +3823,7 @@ button.council-open {
   grid-column: 1 / -1;
   margin: 2px 0 6px 8px;
   padding: 4px 0 6px 14px;
-  border-left: 2px solid var(--line);
+  border-left: 1px solid var(--line);
 }
 .breakdown {
   display: grid;
@@ -3790,7 +3907,7 @@ button.council-open {
   display: grid;
   gap: 6px;
   padding: 10px 14px;
-  border-left: 3px solid var(--warn);
+  border-left: var(--lit) solid var(--warn);
   background: color-mix(in srgb, var(--warn) 7%, var(--surface));
   border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
 }
@@ -3820,7 +3937,7 @@ button.council-open {
   display: grid;
   gap: 4px;
   padding-left: 14px;
-  border-left: 2px solid var(--line);
+  border-left: 1px solid var(--line);
 }
 .council-ranking {
   display: grid;
@@ -3881,8 +3998,8 @@ button.council-open {
 .council-seats .debate {
   padding: 8px 12px;
   background: color-mix(in srgb, var(--edge) 8%, var(--surface));
-  border-radius: var(--r-ctl);
-  box-shadow: inset 3px 0 0 var(--edge);
+  border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
+  box-shadow: inset var(--lit) 0 0 var(--edge);
 }
 /* A decision the council settled (Decided for you): said in a line under the ruling, with the key to its breakdown. */
 .council-settled {
@@ -3958,10 +4075,8 @@ button.council-open {
 }
 /* What the operator answered, waiting for the planner to act. */
 .answered {
-  padding: 9px 14px;
-  background: color-mix(in srgb, var(--ok) 6%, var(--surface));
-  border-radius: var(--r-ctl);
-  box-shadow: inset 3px 0 0 var(--ok);
+  padding: 2px 0 2px 14px;
+  border-left: 1px solid var(--line);
   margin: 8px 0;
 }
 .answered p {
@@ -3978,6 +4093,13 @@ details.settled > summary {
 /* Which rule of the working agreement made a question the operator's: a line of its own under who asked it. */
 .asked-because {
   display: block;
+}
+
+/* A task that is blocked, on its own page: its head lit in the signal, as its card is on Waiting on you. */
+article.panel.is-blocked {
+  border-left: 0;
+  border-radius: 0 var(--r-panel) var(--r-panel) 0;
+  box-shadow: inset var(--lit) 0 0 var(--signal-line);
 }
 
 /* --- Waiting on you: each item a card, read from the top down ------------------------------------------------- */
@@ -4002,7 +4124,7 @@ details.settled > summary {
   padding: 3px 5px 3px 12px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--r-ctl);
   color: var(--ink);
   font-size: 13.5px;
   font-weight: 550;
@@ -4015,7 +4137,8 @@ details.settled > summary {
   min-width: 22px;
   padding: 1px 7px;
   background: var(--solid);
-  border-radius: 999px;
+  border-radius: 0;
+  clip-path: var(--plate);
   color: var(--on-solid);
   font: 600 12px/1.5 var(--font-code);
   text-align: center;
@@ -4039,8 +4162,9 @@ li.waiting {
   gap: 4px 12px;
   margin-bottom: 14px;
   padding: 8px 0;
-  background: var(--ground);
-  border-bottom: 2px solid var(--ink);
+  background: var(--sheet);
+  background-attachment: fixed;
+  border-bottom: 1px solid var(--team-rule, var(--ink));
 }
 .team-inbox > .head h2 {
   margin: 0;
@@ -4055,10 +4179,12 @@ li.waiting {
 .team-inbox > .head h2 a:hover {
   text-decoration: underline;
 }
-.team-inbox > .head .count {
-  color: var(--ink-2);
-  font-size: 14px;
-  font-weight: 550;
+.team-inbox > .head .count,
+details.foot-fold > summary > .muted {
+  color: var(--ink-3);
+  font: 500 11px/1.45 var(--font-code);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
 }
 /* The items, one card each: the title on top, then a line of facts, why it's the operator's, the answer, and More
    detail under a rule. One column at a width a line can be followed, however wide the card. */
@@ -4082,12 +4208,28 @@ li.waiting > * {
   min-width: 0;
   margin: 0;
 }
-li.waiting.is-blocked {
-  box-shadow:
-    inset 3px 0 0 var(--signal),
-    var(--rim),
-    var(--raise-s);
+/* Blocked, or holding other work up: one straight line of light down its left edge, square at both ends. */
+li.waiting:is(.is-blocked, .holds-up) {
+  position: relative;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
 }
+li.waiting:is(.is-blocked, .holds-up)::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  left: -1px;
+  width: var(--lit);
+  background: var(--bar);
+}
+li.waiting.is-blocked {
+  --bar: var(--signal-line);
+}
+li.waiting.holds-up {
+  --bar: var(--warn-line);
+}
+
 .ask-title {
   color: var(--ink);
   font-size: 19px;
@@ -4101,11 +4243,22 @@ li.waiting > .ask-meta {
   margin-top: -6px;
 }
 /* Over a council's scores, once, what they are. */
+/* What the council's figures are, stencilled over their column: a marking, not a sentence. */
 fieldset.choices > .score-head {
   margin: 0 0 -4px;
   color: var(--ink-3);
-  font-size: 12px;
+  font: 500 10.5px/1.4 var(--font-code);
+  letter-spacing: 0.08em;
   text-align: right;
+  text-transform: uppercase;
+}
+/* The other item it goes with: a link's mark and the number, the words in its title. */
+.ask-meta .goes-with {
+  white-space: nowrap;
+}
+.ask-meta .link-icon {
+  margin-right: 3px;
+  vertical-align: -2px;
 }
 .ask-meta {
   color: var(--ink-3);
@@ -4137,7 +4290,8 @@ li.waiting > .ask-meta,
   content: none;
 }
 /* What weighs among the grey facts: major work. */
-.ask-meta .weighty {
+.ask-meta .weighty,
+.facts-line .weighty {
   color: var(--ink-2);
   font-weight: 600;
 }
@@ -4155,8 +4309,9 @@ li.waiting > .ask-meta,
   color: var(--ink-2);
 }
 .ask-meta a.id {
+  color: var(--ink-3);
   font-family: var(--font-code);
-  font-weight: 600;
+  font-weight: 500;
   text-decoration: none;
 }
 .ask-meta a.id:hover {
@@ -4212,7 +4367,7 @@ li.waiting .option .confidence > .unit {
   right: 0;
   bottom: 0;
   padding-left: 18px;
-  background: linear-gradient(90deg, transparent, var(--surface-lo) 14px);
+  background: linear-gradient(90deg, transparent, var(--face) 14px);
 }
 /* A cut says it's one: the mark of it before the key, over the end of the line. */
 .gist > .gist-more.over::before {
@@ -4260,15 +4415,44 @@ li.waiting .option {
   --option: var(--surface);
 }
 li.waiting .option:has(> label.check.choice > input:checked) {
-  --option: color-mix(in srgb, var(--solid) 7%, var(--surface));
+  --option: var(--surface);
+}
+li.waiting label.check.choice:has(input:checked) {
+  padding-left: 13px;
+  background:
+    linear-gradient(var(--solid), var(--solid)) 0 0 / var(--lit) 100% no-repeat border-box,
+    var(--option);
+  border-color: var(--line);
+  border-left-width: 0;
+  border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
+  box-shadow: none;
 }
 li.waiting label.check.choice {
   padding: 7px 12px;
   background: var(--option);
   box-shadow: none;
 }
+/* On a touch screen each key on the way to an answer is a thumb's height: the options, and Send. */
+@media (pointer: coarse) {
+  li.waiting label.check.choice {
+    padding-block: 11px;
+  }
+  li.waiting .answer > .inline > button {
+    min-height: 44px;
+  }
+}
 .option .says {
   overflow-wrap: anywhere;
+}
+/* A lettered option: its letter stencilled, quiet; its words carry the weight, as "Yes" does. */
+.option .says > b.letter {
+  color: var(--ink-3);
+  font: 500 0.86em var(--font-code);
+  font-stretch: 87.5%;
+}
+.option .says > .pick-words {
+  color: var(--ink);
+  font-weight: 550;
 }
 .option .says > .chip {
   margin: 0 2px;
@@ -4287,6 +4471,20 @@ li.waiting .option.by-council > button.council-open:has(.confidence) {
   align-self: start;
   min-height: 38px;
 }
+@media (min-width: 561px) {
+  fieldset.choices:has(.by-council) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  fieldset.choices:has(.by-council) > * {
+    grid-column: 1 / -1;
+  }
+  fieldset.choices:has(.by-council) > .option {
+    grid-template-columns: subgrid;
+  }
+  fieldset.choices:has(.by-council) > .option:not(.by-council) > label.check.choice {
+    grid-column: 1;
+  }
+}
 /* A council's option: its score is the key that opens how the council scored it, beside the option, a caret to say it
    opens. */
 li.waiting .option.by-council {
@@ -4303,6 +4501,12 @@ li.waiting .option > button.council-open:has(.confidence) {
 button.council-open .confidence > .meter {
   width: 56px;
 }
+li.waiting .option > button.council-open:not([aria-expanded="true"], :hover, :focus-visible) {
+  background: none;
+  border-color: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
 button.council-open .caret {
   width: 6px;
   height: 6px;
@@ -4316,14 +4520,13 @@ button.council-open[aria-expanded="true"] .caret {
   margin: 3px 2px 0;
   transform: rotate(-135deg);
 }
-/* The option the team recommends: its edge in the team's green, and said after it in words; its score's
-   bar the solid one, the others' a tint, so the one ranked first stands out among close scores. */
-li.waiting .option:has(.recommended) > label.check.choice,
-li.waiting label.check.choice.recommended-choice {
-  border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
+/* The option the team recommends: said in words under it, in the team's green; its score's bar graphite, as a gauge
+   is, the darker one, the others' a step back, so the one ranked first stands out among close scores. */
+li.waiting .option .council-open .meter > span {
+  background: var(--ink-2);
 }
 li.waiting .option:not(:has(.recommended)) .council-open .meter > span {
-  background: color-mix(in srgb, var(--chart) 40%, var(--surface));
+  background: var(--edge);
 }
 /* The option the team recommends, said in words, in the team's green: before its reason, on the line under the
    option's name, or after the name where it gives none. */
@@ -4351,17 +4554,22 @@ li.waiting .answer .add-note {
 }
 /* The page reads as a column a line can be followed in, however wide the window. */
 .team-inbox,
+ol.asks,
 .foot-fold,
 .quiet-teams {
   max-width: 51rem;
 }
 /* More detail: under the answer, past a rule; its line says what it holds before it's opened, and it opens in layers. */
 li.waiting > details.layer {
-  max-width: none;
+  max-width: 48rem;
   margin-top: -4px;
   padding-top: 6px;
   border-top: 1px solid var(--line);
   font-size: 14px;
+}
+details.layer > summary > .inside {
+  color: var(--ink-3);
+  font-weight: 400;
 }
 details.layer > summary {
   flex-wrap: wrap;
@@ -4375,7 +4583,7 @@ details.layer > summary {
   max-width: 48rem;
   min-width: 0;
   padding: 2px 0 8px 14px;
-  border-left: 2px solid var(--line);
+  border-left: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
 .layer-body > * {
@@ -4441,6 +4649,15 @@ details.notes[open] > summary > .inside {
 details.notes > details.sub {
   margin-top: 8px;
 }
+/* A count is a graphite plate, by night a titanium one: cobalt is kept for the commit, and for the header's count of
+   what waits on you, the one call across the site. */
+.team-jumps .count,
+.tabs .badge,
+.glance-waits .badge,
+.steps-needs .count {
+  background: var(--plate-ink);
+  color: var(--surface);
+}
 /* What's answered and with the planner, and what was settled lately: folded at the foot of the page, past a rule of
    the page's own, lighter than a team's and with no card, so neither reads as one more item of the team above it. */
 details.foot-fold {
@@ -4456,9 +4673,56 @@ details.foot-fold > summary .inline-heading {
   font-size: 16px;
   font-weight: 600;
 }
-.answered-team {
-  margin: 16px 0 0;
+.answered-fold .head {
+  display: block;
+}
+.answered-fold .head > h3.title {
+  display: inline;
   font-size: 15px;
+}
+.answered-fold .head > * + * {
+  margin-left: 6px;
+}
+.answered-fold .head > .in-journey {
+  display: block;
+  overflow: hidden;
+  max-width: 100%;
+  margin: 2px 0 0;
+  color: var(--ink-3);
+  font: 12.5px/1.5 var(--font-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.answered-fold .head > .in-journey a {
+  color: inherit;
+}
+.answered-team {
+  margin: 22px 0 8px;
+  color: var(--ink-2);
+  font: 650 14px/1.45 var(--font-text);
+}
+/* Opened, its rows lie on one flat panel, hairlines between them: off the ruled sheet, so no line of it runs through
+   the words. */
+details.foot-fold ul.rows {
+  margin-top: 10px;
+  padding: 14px 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+}
+.answered-team + ul.rows {
+  margin-top: 0;
+}
+li.answer-sent .answered:last-of-type {
+  border-left: var(--lit) solid var(--ok);
+  padding-left: 13px;
+}
+li.answer-waits .answered:last-of-type {
+  border-left: var(--lit) solid var(--warn-line);
+  padding-left: 13px;
+}
+.answer-state > .chip.quiet {
+  --tone: var(--ink-3);
 }
 .quiet-teams {
   margin: 24px 0 0;
@@ -4479,8 +4743,16 @@ details.guide.page-foot {
   }
 }
 @media (max-width: 560px) {
+  /* On a phone each item runs the screen's width, flush to its edges, a hairline over and under it: no box round the
+     options' boxes, so their words keep the width; a state's light lies on the screen's own edge. */
   li.waiting {
-    padding: 14px 14px 10px;
+    margin-inline: -16px;
+    padding: 14px 16px 10px;
+    border-inline: 0;
+    border-radius: 0;
+  }
+  li.waiting:is(.is-blocked, .holds-up)::before {
+    left: 0;
   }
   .clamp {
     --lines: 3;
@@ -4500,12 +4772,19 @@ details.guide.page-foot {
   li.waiting .option.by-council:hover {
     border-color: var(--edge);
   }
-  li.waiting .option.by-council:has(.recommended) {
-    border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
-  }
+
   li.waiting .option.by-council:has(> label.check.choice > input:checked) {
-    border-color: var(--solid);
-    box-shadow: 0 0 0 1px var(--solid);
+    background:
+      linear-gradient(var(--solid), var(--solid)) 0 0 / var(--lit) 100% no-repeat border-box,
+      var(--option);
+    border-color: var(--line);
+    border-left-width: 0;
+    border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
+    box-shadow: none;
+  }
+  li.waiting .option.by-council > label.check.choice:has(input:checked) {
+    padding-left: 13px;
+    background: none;
   }
   li.waiting .option.by-council > label.check.choice,
   li.waiting .option.by-council > label.check.choice:hover {
@@ -4609,15 +4888,18 @@ dl.raised.ruling > div.because {
 }
 /* The operator's review: agreeing reads as an answer does; an overturn takes the signal's hue. */
 .answered.overturned {
-  background: color-mix(in srgb, var(--signal) 6%, var(--surface));
-  box-shadow: inset 3px 0 0 var(--signal);
+  border-left: var(--lit) solid var(--signal-line);
 }
 /* What the planner noted since, set in from the review it follows. */
 .noted {
   padding-left: 14px;
   border-left: 1px solid var(--line);
 }
-/* A level's table: a readout, sunk in. The level in force is ringed in the solid, as a chosen option is. */
+details.graded > .hint,
+details.graded > .matrices {
+  margin-bottom: 12px;
+}
+/* A level's table: a readout, sunk in. */
 .matrices {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
@@ -4628,14 +4910,17 @@ dl.raised.ruling > div.because {
   padding: 12px 14px 8px;
   background: var(--well);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-panel);
   box-shadow: var(--sink);
 }
+/* The level in force is lit as a picked option is: one straight 2px bar of the solid down its left edge, no frame. */
 .matrix-box.in-force {
-  border-color: var(--solid);
-  box-shadow:
-    var(--sink),
-    0 0 0 1px var(--solid);
+  padding-left: 16px;
+  background:
+    linear-gradient(var(--solid), var(--solid)) 0 0 / var(--lit) 100% no-repeat border-box,
+    var(--well);
+  border-left-width: 0;
+  border-radius: 0 var(--r-panel) var(--r-panel) 0;
 }
 table.matrix {
   width: 100%;
@@ -4665,7 +4950,7 @@ table.matrix td[data-route="ask"] {
   color: var(--warn);
 }
 table.matrix td[data-route="tell"] {
-  color: var(--brand);
+  color: var(--ink);
 }
 table.matrix td[data-route="decide"] {
   color: var(--ink-2);
@@ -4818,14 +5103,14 @@ table.matrix td[data-route="decide"] {
 .level-slider input[type="range"]:active::-webkit-slider-thumb {
   box-shadow:
     var(--rim),
-    0 1px 1px rgb(84 76 60 / 20%);
+    0 1px 1px rgb(16 20 24 / 20%);
   transform: translateY(1px);
   transition-duration: var(--press);
 }
 .level-slider input[type="range"]:active::-moz-range-thumb {
   box-shadow:
     var(--rim),
-    0 1px 1px rgb(84 76 60 / 20%);
+    0 1px 1px rgb(16 20 24 / 20%);
   transform: translateY(1px);
   transition-duration: var(--press);
 }
@@ -4921,7 +5206,7 @@ table.matrix td[data-route="decide"] {
   padding: 12px 14px;
   background: var(--well);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-panel);
   box-shadow: var(--sink);
 }
 .level-now > p {
@@ -4997,7 +5282,7 @@ table.matrix td[data-route="decide"] {
 .reaches-box {
   margin: 10px 0 12px;
   overflow-x: auto;
-  border-radius: 10px;
+  border-radius: var(--r-panel);
 }
 .reaches-box:focus-visible {
   outline: 2px solid var(--focus);
@@ -5007,6 +5292,15 @@ table.reaches {
   width: 100%;
   min-width: 640px;
   margin: 0;
+}
+.reaches-box {
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--edge-fade) * 2.5), rgb(0 0 0 / 10%));
+}
+@supports (animation-timeline: scroll()) {
+  .reaches-box {
+    animation: edge-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
 }
 /* A row's kind of question is a sentence: read as one, not as a part label. */
 table.reaches th[scope="row"] {
@@ -5040,9 +5334,6 @@ table.reaches td[data-route="ask"] {
 }
 table.reaches td[data-route="decide"] {
   color: var(--ink-3);
-}
-table.reaches [data-now] {
-  background: color-mix(in srgb, var(--solid) 7%, transparent);
 }
 table.reaches thead th[data-now] {
   color: var(--ink);
@@ -5082,8 +5373,8 @@ fieldset.topics > .hint:first-of-type {
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
-/* A digest's window, set in under the choice it belongs to: a field as wide as a number of hours, and quieter while
-   another choice is made (it's kept, for when the digest is chosen). */
+/* A digest's window (or how often the team steps back), set in under the choice it belongs to: a field as wide as a
+   number, shown while that choice is made (it's kept, and posted, for when it's chosen again). */
 .every {
   display: grid;
   grid-template-columns: minmax(0, 7rem) minmax(0, 1fr);
@@ -5098,8 +5389,9 @@ fieldset.topics > .hint:first-of-type {
 .every > .hint {
   margin: 0;
 }
-fieldset.messages:has(input[value="digest"]:not(:checked)) .every {
-  opacity: 0.6;
+fieldset.messages:has(input[value="digest"]:not(:checked)) .every,
+fieldset.direction:has(input[value="on"]:not(:checked)) .every {
+  display: none;
 }
 /* What the operator's own reviews and answers suggest: what was seen, then what it points to. */
 .hints > li > p {
@@ -5137,7 +5429,7 @@ fieldset.mode > legend {
   padding: 3px;
   background: var(--well);
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--r-panel);
   box-shadow: var(--sink);
 }
 .segmented label {
@@ -5730,7 +6022,7 @@ details.team[open] > summary {
 /* What a shut row says: four figures, each in its own column on every row, so the eye runs down one. */
 .glance {
   display: grid;
-  grid-template-columns: 158px 78px 148px 136px;
+  grid-template-columns: 158px 78px 136px 148px;
   align-items: center;
   gap: 2px 14px;
   color: var(--ink-2);
@@ -5805,10 +6097,31 @@ details.team > .team-body {
 }
 /* What waits on the operator, a line each: what it is on the left, how to settle it on the right. Discard opens
    under its line, so the line keeps its place while the reason is typed. */
-.waits {
+.waits:not(.glance-item) {
   display: grid;
   margin: 0;
   border-top: 1px solid var(--line);
+}
+.wait-row .wait-what > a {
+  color: var(--ink);
+  font-weight: 550;
+  text-decoration: none;
+}
+.wait-row .wait-what > a:hover {
+  color: var(--brand);
+  text-decoration: underline;
+}
+.glance-waits {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 550;
+  text-decoration: none;
+}
+.glance-waits:hover {
+  text-decoration: underline;
 }
 .wait-row {
   display: flex;
@@ -5852,6 +6165,21 @@ details.discard[open] {
   flex-basis: 100%;
   justify-content: flex-start;
 }
+/* Discard, concealed until called: left of Answer, so Answer keeps the row's right edge; where there's a pointer it
+   shows on the row pointed at or tabbed into, its place kept so Answer never moves; on a touch screen, always. Opened,
+   its form takes a line of its own under them. */
+.wait-row details.discard:not([open]) {
+  order: -1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .wait-row details.discard:not([open]) > summary {
+    opacity: 0;
+    transition: opacity 120ms var(--ease);
+  }
+  .wait-row:is(:hover, :focus-within) details.discard > summary {
+    opacity: 1;
+  }
+}
 /* Counts at a row's size: the same sunk figures in one even strip, a word under each that never breaks, and faint
    where there's nothing to count. */
 .counts.mini {
@@ -5874,6 +6202,7 @@ details.discard[open] {
   overflow-wrap: normal;
   white-space: nowrap;
 }
+.counts li.none b,
 .counts.mini li.none b {
   color: var(--ink-3);
   font-weight: 500;
@@ -5932,29 +6261,27 @@ details.discard[open] {
   gap: 10px;
 }
 .start-card {
+  --tone: var(--chart);
   display: grid;
   gap: 10px;
   padding: 16px 20px 18px;
   background: var(--face);
   border: 1px solid var(--line);
   border-radius: var(--r-panel);
+  border-left-color: var(--tone);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
   box-shadow:
-    inset 3px 0 0 var(--chart),
+    inset calc(var(--lit) - 1px) 0 0 var(--tone),
     var(--rim),
     var(--raise);
 }
 .start-card.ended {
-  box-shadow:
-    inset 3px 0 0 var(--signal),
-    var(--rim),
-    var(--raise);
+  --tone: var(--signal);
 }
 /* Set up and paused, as asked: it waits on the operator ("held": li.waiting is the inbox's). */
 .start-card.held {
-  box-shadow:
-    inset 3px 0 0 var(--warn),
-    var(--rim),
-    var(--raise);
+  --tone: var(--warn);
 }
 .start-card > * {
   min-width: 0;
@@ -5969,7 +6296,7 @@ details.discard[open] {
   gap: 2px;
   margin: 0;
   padding-left: 10px;
-  border-left: 2px solid var(--line);
+  border-left: 1px solid var(--line);
   color: var(--ink-2);
 }
 .start-card .notes a.code {
@@ -6263,7 +6590,7 @@ input.six {
   align-items: center;
   min-height: 30px;
   padding: 0 12px;
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   color: var(--ink-2);
   font-size: 13.5px;
   font-weight: 550;
@@ -6314,7 +6641,7 @@ input.six {
   padding: 12px 14px;
   background: var(--field);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-panel);
   box-shadow: var(--sink);
   font-size: 14px;
 }
@@ -6455,7 +6782,7 @@ ol.setup > li > * {
   padding: 8px 10px 8px 12px;
   background: var(--well);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-panel);
   box-shadow: var(--sink);
 }
 .order-rest > li,
@@ -6897,15 +7224,24 @@ ol.setup > li > * {
 .team-tools:empty {
   display: none;
 }
-/* The key to a team's Settings, between its controls and the switcher: a gear and the word, as the switcher's key has
-   its arrows and its word. On a phone, the gear alone (its name stays for a screen reader). */
+/* The key to a team's Settings, between its controls and the switcher: a square key, its sliders alone (its name in its
+   title and for a screen reader), as the Settings tab under it says the word. */
+.team-tools a.button.s.settings-key {
+  width: var(--h-s);
+  padding: 0;
+  justify-content: center;
+}
 .settings-key svg {
   flex: none;
   fill: none;
   stroke: var(--ink-2);
   stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+.settings-key svg .knob {
+  stroke-width: 2.75;
+  stroke-linecap: butt;
 }
 /* How far a team's subscriptions are through their week (components/week-pace.tsx), a line each. */
 .week-pace {
@@ -6930,14 +7266,13 @@ ol.setup > li > * {
   font-size: 13.5px;
 }
 @media (max-width: 720px) {
-  .team-head {
+  .head.team-head {
     gap: 6px 10px;
   }
   .team-tools {
     flex-basis: 100%;
     margin-left: 0;
   }
-  .settings-word,
   .switch-team {
     position: absolute;
     width: 1px;
@@ -6947,7 +7282,7 @@ ol.setup > li > * {
     white-space: nowrap;
   }
 }
-/* On the narrowest phones the switcher's key is its arrows alone: with the word, the gear beside the controls pushed
+/* On the narrowest phones the switcher's key is its arrows alone: with the word, the keys beside the controls pushed
    it onto a line of its own. */
 @media (max-width: 380px) {
   .switch-word {
@@ -6967,15 +7302,15 @@ ol.setup > li > * {
    the word beside it ≥4.5:1, in both themes. */
 :root {
   --work: #c96442;
-  --work-ink: #9c4626;
+  --work-ink: var(--ink-2);
   /* How lit an unlit lamp is: on paper a faint grid, at night the glass of a dark panel. */
-  --work-off: 0.09;
+  --work-off: 0;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --work: #d97757;
-    --work-ink: #e08a6c;
-    --work-off: 0.14;
+    --work-ink: var(--ink-2);
+    --work-off: 0;
   }
 }
 @media (prefers-contrast: more) {
@@ -7106,10 +7441,6 @@ ol.setup > li > * {
   color: var(--ink);
   font-weight: 600;
 }
-.graph-show .count {
-  font: 400 11.5px/1 var(--font-code);
-  color: var(--ink-3);
-}
 .queue-note {
   margin: 0;
   color: var(--ink-3);
@@ -7121,7 +7452,8 @@ ol.setup > li > * {
   display: inline-block;
   margin-right: 6px;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: 0;
+  clip-path: var(--plate);
   background: var(--k-ready);
   color: var(--surface);
   font-size: 11px;
@@ -7172,7 +7504,11 @@ ol.setup > li > * {
     box-shadow: 0 0 0 6px color-mix(in srgb, var(--direction) 0%, transparent);
   }
 }
-/* On a phone the compass is its mark alone, beside the gear's, and both keys are narrow, so a team's keys stay on one
+/* On its own page, the key is marked as an open key is: a straight light along its foot. */
+.direction-key[aria-current="page"] {
+  box-shadow: inset 0 calc(-1 * var(--lit)) 0 var(--ink-2);
+}
+/* On a phone the compass is its mark alone, beside the sliders, and both keys are narrow, so a team's keys stay on one
    line under its name; a proposal waiting keeps its dot and its colour, and its card leads the Overview. */
 @media (max-width: 720px) {
   .direction-key .direction-word {
@@ -7183,8 +7519,7 @@ ol.setup > li > * {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .team-tools a.button.s.direction-key,
-  .team-tools a.button.s.settings-key {
+  .team-tools a.button.s.direction-key {
     gap: 5px;
     padding: 0 8px;
   }
@@ -7199,10 +7534,10 @@ ol.setup > li > * {
   justify-items: start;
   margin: var(--gap) 0;
   padding: 16px 20px;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--direction) 9%, var(--surface)), var(--surface-lo));
+  background: color-mix(in srgb, var(--direction) 6%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--direction) 35%, var(--line));
-  border-left: 4px solid var(--direction);
-  border-radius: var(--r-panel);
+  border-left: var(--lit) solid var(--direction);
+  border-radius: 0 var(--r-panel) var(--r-panel) 0;
   box-shadow: var(--rim), var(--raise);
 }
 .direction-card p {
@@ -7262,8 +7597,6 @@ h2.direction-headline {
 }
 .chip.direction {
   --tone: var(--direction);
-  background: color-mix(in srgb, var(--direction) 9%, var(--surface));
-  border-color: color-mix(in srgb, var(--direction) 30%, transparent);
   color: var(--direction);
 }
 /* The review page: the direction today and proposed side by side, what changes marked on each. */

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AnsweredItems, TeamInbox } from "../../components/inbox.tsx";
+import { AnsweredItems, AnsweredKey, TeamInbox } from "../../components/inbox.tsx";
 import { Chip, Notice, QuietNote, type SearchParams } from "../../components/ui.tsx";
 import { can } from "../../server/access.ts";
 import { allTeams, pausedTeams, tasksFor } from "../../server/factory.ts";
@@ -101,6 +101,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
           <summary>
             <h2 className="inline-heading">Answered, with the planner</h2> <span className="muted">{answers}</span>
           </summary>
+          <AnsweredKey />
           {answered.map(({ team, box, tasks, noMac }) => (
             <section key={team.name} aria-label={team.title || team.name}>
               <h3 className="answered-team title">{team.title || team.name}</h3>
