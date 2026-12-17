@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+- **Waiting on you reads from the top down, clearer with each line.** Each item is a card that opens with its title
+  (the question, where the team gave one), alone; then a grey line of facts, what makes it pressing first, as chips
+  (blocked, what it holds up), then which task (major work in darker type), the other waiting item it goes with (said
+  on both), and how long it has waited; then why it's yours, in the one line of the team's reason that says so, with a
+  "more" that opens the whole reason in its place, the sentence you'd read marked; then the answer. More detail, under
+  the answer, says what it holds before it's opened and opens in layers, the plainest first: how the task's brief (or
+  the question as the team put it) opens; the task by its own name, and who asked; the team's notes, newest first,
+  with how the newest opens on their line (one that only repeats why it's yours left out); the rest of the brief, its
+  points set apart; the rule that asked; what it holds up; and skipping the question to approve or reject the task
+  outright, with what that does.
+- **Answer early, and nothing said twice.** The team's recommendation is said once, whole, where you act on it. On a
+  lettered option: "Team recommends:" and the team's reason, under the option's name. For a question with only a
+  recommendation: a Yes or a No, the recommendation under the yes, its verdict in bold ("Approve, on conditions").
+  Under a title that only names the work (one asked before questions carried their own line), the recommendation is
+  the ask, so it's said under the title as what the team proposes, over Agree or Disagree. None is chosen for you, and
+  a note is offered once one is. Beside lettered options the way out is "Something else: I'll say what"; a
+  recommendation that names an option the item doesn't offer reads without the letter. Under a council the options
+  keep their letters in order, and an option's score (the council's confidence, the recommended one's bar the solid
+  one) opens how each seat scored it. The key just says Send.
+- **The page reads in teams.** A line of each team with its count at the top; a team's name over a rule, heavier than
+  any title, which stays in view while you're among its items; blocked work first, in a team and on the page, then
+  what has waited longest. What you've answered and the planner hasn't acted on yet is folded at the foot, past a
+  lighter rule of its own and not as a card, apart from what still waits; the teams with nothing waiting and How this
+  works are at the foot too.
+- **A phone fits.** Nothing runs off its right edge any more: a journey's long name, an option's identifiers, what
+  More detail opens keeps to its width, a council's score sits inside its option's card, and the line of facts leaves
+  out who asked.
+- **The team writes for it.** The planner's and the approver's instructions now have a reason open with one plain
+  sentence that says why the decision is yours and what rides on it, without file, variable or command names (the page
+  shows it as "Why you"); and a recommendation give its reason without repeating the option, open with its verdict
+  where the question has no options, recommend one course (two ways to go are two options), and say who acts on a yes
+  when it isn't the team.
+- **Upgrading.** The page is the web app's: it needs a deploy, and nothing stored changes shape. The instructions
+  reach a team with this release on its Mac (`a6g self-install`, then the team's upgrade); what already waits keeps
+  its words, and the page reads them as they are.
+
 ## 0.8.33: The graph shows the work under way and where the queue picks up, and the innovator weighs its bets in one unit
 
 - **Work someone is on now, at work.** A task wears Claude's asterisk in the clay orange a team at work shows while

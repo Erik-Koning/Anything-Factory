@@ -120,23 +120,33 @@ request (Article 8).
 - `/t/<team>/inbox` **Waiting on you** (admins), with its count on the tab, in the header on every page (all teams:
   `/inbox`), on the Teams page and at the top of the overview: each question the planner or the approver put to the
   operator, and each block raised to them (a block the team sorts out, or that waits on other tasks, isn't listed).
-  Every one leads with its question (the `ask`'s headline, or the task's title), then its options as choices with the
-  recommended one marked (the ask's own, or read out of the task's words, "(a) … (b) …"), then the answer. Everything
-  else is behind **Show more**, between the question and the options: who asked, why it's theirs and what the team
-  recommends in its own words (the task's `ask`, which raising it requires; from its own words for one raised before,
-  or said to be missing), what it holds up, the other questions it mentions, the notes, and deciding the task outright.
-  Where the team's council weighed the question first (`lib/tasks/council.ts`: the task's `council`, which its `ask`
-  names), the options come in the council's order, each with its confidence (the council's score for it, 0 to 100) and
-  the council's mark, which opens what each seat scored it and why; from there, the whole council opens over the page:
-  what came of it, the ranking, each seat's reasoning and what it said in the debate, and the lead planner's line. A
-  council still sitting, one too few seats sat on, and one nobody sat on (which scores nothing) each say so in a line.
-  An answer is an option, the recommendation or the admin's own words, with anything added: the factory's `answer`
-  (`lib/tasks/answer.ts`), a note by the operator marked as the answer, which leaves the task where it is. The lead's
-  watchdog passes it to the planner within a minute, which records it in its decisions and moves the task on; until
-  then it's under "Answered, with the planner" (marked when the planner hasn't acted for 15 minutes), and once it has,
-  under "Settled this week". "Or decide it yourself" approves (scored work only, never a research question) or
-  rejects, as on Decisions, and comes back here. Under a team no Mac runs (no report for 15 minutes): an answer waits
-  until one does.
+  Each is a card read from the top down, each line clearer than the last (`components/inbox.tsx`): its title (the
+  `ask`'s headline, or the task's title), alone; a grey line of facts, what makes it pressing first, as chips
+  (blocked, what it holds up), then which task, the other waiting item it goes with, and how long it has waited; why
+  it's theirs, in the one line of the team's reason that says so (`components/ask-text.ts` `whyLead`), with a "more"
+  that opens the whole reason in its place (`components/gist.tsx`); then the answer, the team's recommendation said
+  once, whole, where it's acted on: on the lettered option it picks (the ask's own options, or ones read out of the
+  task's words, "(a) … (b) …"), "Team recommends:" and its reason under the option's name; for a recommendation that
+  names no option, under the yes of a yes or no, whole, its verdict in bold; and under a title that isn't a question,
+  where the recommendation is the ask, in full under the title as what the team proposes, over Agree or Disagree. None
+  is chosen for them. Under the answer, **More detail** opens in layers, the plainest first: how the question as the
+  team put it, or the task's brief, opens; the task by its own name, its journey, and who asked; the team's notes,
+  newest first, with how the newest opens on their line (but one that only repeats why it's theirs); the rest of the
+  brief, a line to open; where the recommendation comes from (said to be missing for one raised before); the rule that
+  asked; what it holds up; and skipping the question to approve or reject the task outright, with what that does. On
+  `/inbox` a team's name stays in view over its items. Blocked work comes first, in a team and on the page, then what
+  has waited longest; what's answered is folded at the foot, past a lighter rule of its own. Where the team's council
+  weighed the question first (`lib/tasks/council.ts`: the task's `council`, which its `ask` names), the options keep
+  their letters in order, each with its confidence (the council's score for it, 0 to 100), which opens what each seat
+  scored it and why; from there, the whole council opens over the page: what came of it, the ranking, each seat's
+  reasoning and what it said in the debate, and the lead planner's line. A council still sitting, one too few seats
+  sat on, and one nobody sat on (which scores nothing) each say so in a line. An answer is an option, the
+  recommendation or the admin's own words, with anything added: the factory's `answer` (`lib/tasks/answer.ts`), a note
+  by the operator marked as the answer, which leaves the task where it is. The lead's watchdog passes it to the
+  planner within a minute, which records it in its decisions and moves the task on; until then it's under "Answered,
+  with the planner" (marked when the planner hasn't acted for 15 minutes), and once it has, under "Settled this week".
+  "Or decide it yourself" approves (scored work only, never a research question) or rejects, as on Decisions, and
+  comes back here. Under a team no Mac runs (no report for 15 minutes): an answer waits until one does.
 - `/t/<team>/board` Board (members and admins): a lane per step of a task's way through the team, left to right:
   Triage, Proposed (escalated and researching marked), Approved (in claim order, with what each waits for), Building
   (which role on which machine, and the lease left or run out), Review (branch, commit, rounds of changes), Blocked

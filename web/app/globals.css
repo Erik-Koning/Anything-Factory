@@ -324,7 +324,8 @@ li[data-leaving] {
 }
 /* A list whose every item is on its way: its section goes with them, heading and count too, and is back with any that's
    refused. */
-section:has(> ul > li[data-leaving]):not(:has(> ul > li:not([data-leaving]))) {
+section:has(> ul > li[data-leaving]):not(:has(> ul > li:not([data-leaving]))),
+section.team-inbox:has(ol.asks > li[data-leaving]):not(:has(ol.asks > li:not([data-leaving]))) {
   display: none;
 }
 @keyframes turn {
@@ -3429,17 +3430,8 @@ table.figures td {
   border-color: var(--edge);
   text-decoration: underline;
 }
-li.waiting {
-  display: grid;
-  gap: 12px;
-  padding: 18px 0;
-}
-li.waiting > p,
-li.waiting > dl {
-  margin: 0;
-}
-/* A question as a decision (components/inbox.tsx): the question, Show more under it with everything else the team
-   said, then its options and the answer. One column, at a width a line can be followed, however wide the panel. */
+/* A decision to make (Decisions, Decided for you): one column, at a width a line can be followed, however wide the
+   panel. */
 .decide {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -3450,18 +3442,13 @@ li.waiting > dl {
 .decide > * {
   margin: 0;
 }
-.rows > li.waiting > * + * {
-  margin-top: 0;
-}
-/* With a headline, the task's own title is the context above it, not a second heading (a question's, or a proposal's
-   ask on Decisions). */
-li.waiting:has(> .decide > .headline) > .head .title,
+/* With a headline, the task's own title is the context above it, not a second heading (a proposal's ask on
+   Decisions). */
 li.to-decide:has(> .about > .headline) > .head .title {
   color: var(--ink-2);
   font-size: 14px;
   font-weight: 550;
 }
-li.waiting:has(> .decide > .headline) > .head .title a,
 li.to-decide:has(> .about > .headline) > .head .title a {
   color: inherit;
 }
@@ -3478,33 +3465,8 @@ li.to-decide:has(> .about > .headline) > .head .title a {
 .decide > .headline + p.small {
   margin-top: -6px;
 }
-/* In Waiting on you the question leads its row: first, alone, the largest words there. What the task is sits over it
-   as a line of context, small. */
-li.waiting > .decide > .headline {
-  font-size: 21px;
-  line-height: 1.25;
-  letter-spacing: -0.015em;
-}
-li.waiting > .head.context {
-  font-size: 13px;
-}
-li.waiting > .head.context a.id {
-  text-decoration: none;
-}
-li.waiting > .head.context a.id:hover {
-  color: var(--brand);
-  text-decoration: underline;
-}
-li.waiting > .head.context + .decide {
-  margin-top: -6px;
-}
-/* Show more: everything else the team said about the question, behind a ghost key under it and over its options. Flat
-   on the page, a hairline to say it's a key, no fill until the pointer leans on it. A proposal's case on Decisions
-   (Show the case) opens from the same key. */
-.decide > details.context {
-  font-size: 14px;
-}
-.decide > details.context > summary,
+/* A proposal's case on Decisions (Show the case): behind a ghost key, flat on the page, a hairline to say it's a key,
+   no fill until the pointer leans on it. */
 .about > details.reasoning > summary {
   gap: 4px;
   min-height: 28px;
@@ -3518,32 +3480,19 @@ li.waiting > .head.context + .decide {
     background 120ms ease,
     border-color 120ms ease;
 }
-.decide > details.context > summary:hover,
 .about > details.reasoning > summary:hover {
   background: color-mix(in srgb, var(--ink) 6%, transparent);
   border-color: color-mix(in srgb, var(--edge) 45%, var(--line));
   color: var(--ink);
 }
-.decide > details.context > summary > .opened,
-.decide > details.context[open] > summary > .shut {
-  display: none;
-}
-.decide > details.context[open] > summary > .opened {
-  display: inline;
-}
-.decide > details.context[open] > summary,
 .about > details.reasoning[open] > summary {
   margin-bottom: 12px;
   color: var(--ink-2);
 }
-.decide > details.context > .reasoning-body,
 .about > details.reasoning > .reasoning-body {
   margin-top: 0;
   padding: 2px 0 4px 14px;
   border-left: 2px solid var(--line);
-}
-.decide > details.context .more {
-  margin-top: 0;
 }
 /* A council at work on a question that already waits: said in a line over its options. */
 .council-sitting {
@@ -4026,15 +3975,568 @@ details.settled > summary {
   font-size: 17px;
   margin: 0;
 }
-.team-inbox {
-  margin-top: 28px;
-}
-.team-inbox > .head h2 {
-  margin: 0;
-}
 /* Which rule of the working agreement made a question the operator's: a line of its own under who asked it. */
 .asked-because {
   display: block;
+}
+
+/* --- Waiting on you: each item a card, read from the top down ------------------------------------------------- */
+/* The teams with something waiting, a line of links under the count: each a pill with its own count. */
+.team-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 2px 0 12px;
+}
+.team-jumps > nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.team-jumps > nav > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 3px 5px 3px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 550;
+  text-decoration: none;
+}
+.team-jumps > nav > a:hover {
+  border-color: var(--edge);
+}
+.team-jumps .count {
+  min-width: 22px;
+  padding: 1px 7px;
+  background: var(--solid);
+  border-radius: 999px;
+  color: var(--on-solid);
+  font: 600 12px/1.5 var(--font-code);
+  text-align: center;
+}
+/* A team's part of the page: its name over a rule, heavier than any item's title, so the page reads in teams. */
+.team-inbox {
+  margin-top: 26px;
+  scroll-margin-top: 66px;
+}
+li.waiting {
+  scroll-margin-top: 118px;
+}
+/* A team's name stays in view over its items, under the page's header: a long team never leaves you asking whose. */
+.team-inbox > .head {
+  position: sticky;
+  top: 57px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 14px;
+  padding: 8px 0;
+  background: var(--ground);
+  border-bottom: 2px solid var(--ink);
+}
+.team-inbox > .head h2 {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.team-inbox > .head h2 a {
+  color: inherit;
+  text-decoration: none;
+}
+.team-inbox > .head h2 a:hover {
+  text-decoration: underline;
+}
+.team-inbox > .head .count {
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 550;
+}
+/* The items, one card each: the title on top, then a line of facts, why it's the operator's, the answer, and More
+   detail under a rule. One column at a width a line can be followed, however wide the card. */
+ol.asks {
+  display: grid;
+  gap: 14px;
+}
+li.waiting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  min-width: 0;
+  padding: 18px 22px 12px;
+  background: var(--face);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  box-shadow: var(--rim), var(--raise-s);
+}
+li.waiting > * {
+  max-width: 48rem;
+  min-width: 0;
+  margin: 0;
+}
+li.waiting.is-blocked {
+  box-shadow:
+    inset 3px 0 0 var(--signal),
+    var(--rim),
+    var(--raise-s);
+}
+.ask-title {
+  color: var(--ink);
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+li.waiting > .ask-meta {
+  margin-top: -6px;
+}
+/* Over a council's scores, once, what they are. */
+fieldset.choices > .score-head {
+  margin: 0 0 -4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-align: right;
+}
+.ask-meta {
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.6;
+}
+/* The facts stand a mark apart. Each carries its mark in a gutter on its left, and the line starts a gutter to the
+   left of the card's edge, cut off there: so a line the facts wrap to never opens with a mark, at any width. */
+li.waiting > .ask-meta,
+.layer-body > .ask-meta {
+  margin-left: -15px;
+  clip-path: inset(-6px -6px -6px 15px);
+}
+.ask-meta > span {
+  position: relative;
+  display: inline-block;
+  max-width: calc(100% - 15px);
+  margin-left: 15px;
+  white-space: nowrap;
+}
+.ask-meta > span:not(.chip)::before {
+  content: "·";
+  position: absolute;
+  left: -9px;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.ask-meta > .chip + span::before {
+  content: none;
+}
+/* What weighs among the grey facts: major work. */
+.ask-meta .weighty {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+/* In More detail the task's name is long: it wraps. */
+.layer-body .ask-meta > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ask-meta > .chip {
+  display: inline-flex;
+  margin-right: -7px;
+  vertical-align: 1px;
+}
+.ask-meta a {
+  color: var(--ink-2);
+}
+.ask-meta a.id {
+  font-family: var(--font-code);
+  font-weight: 600;
+  text-decoration: none;
+}
+.ask-meta a.id:hover {
+  color: var(--brand);
+  text-decoration: underline;
+}
+.ask-meta .journey {
+  overflow-wrap: anywhere;
+}
+/* An option's score: its bar and figure; the caption over the options says it's the council's confidence. */
+li.waiting .option .confidence > .unit {
+  display: none;
+}
+/* Why it's the operator's (components/gist.tsx): the sentence that says so, held to two lines, cut at a word, and a
+   "more" after it that opens the whole reason in place, then "less". Where the sentence itself is cut short, a "more"
+   stands over the end of its last line. */
+.gist {
+  position: relative;
+  max-width: 48rem;
+  min-width: 0;
+}
+.gist > * {
+  margin: 0;
+}
+/* A line held to a few lines: how many is --lines, which the page reads to tell a line that's cut from one the
+   hold would only shave a line off (components/gist.tsx useCut). */
+.clamp {
+  --lines: 2;
+}
+.gist:not(.open) .clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--lines);
+  overflow: hidden;
+}
+/* What the team proposes, under a title that only names the work: there it is the ask, so it's said whole, in ink. */
+.proposes {
+  color: var(--ink-2);
+  font-size: 14.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.proposes b {
+  color: var(--ink);
+}
+.gist-more {
+  font-size: 13.5px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+.gist > .gist-more.over {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding-left: 18px;
+  background: linear-gradient(90deg, transparent, var(--surface-lo) 14px);
+}
+/* A cut says it's one: the mark of it before the key, over the end of the line. */
+.gist > .gist-more.over::before {
+  content: "… ";
+  display: inline-block;
+  margin-right: 5px;
+  color: var(--ink-3);
+  font-weight: 400;
+  text-decoration: none;
+}
+.why-you {
+  color: var(--ink-3);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.why-you b {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+/* In the team's whole reason, opened in the line's place: the sentence the line came from, a shade darker, so the
+   eye finds what it had read. */
+.why-you .read {
+  color: var(--ink-2);
+}
+.why-you.missing {
+  color: var(--ink-3);
+}
+details.layer > summary .opened,
+details.layer[open] > summary .shut {
+  display: none;
+}
+details.layer[open] > summary .opened {
+  display: inline;
+}
+/* The answer sits in the card, not in a well of its own: its options are rows to pick. */
+li.waiting .answer {
+  gap: 10px;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+li.waiting .option {
+  --option: var(--surface);
+}
+li.waiting .option:has(> label.check.choice > input:checked) {
+  --option: color-mix(in srgb, var(--solid) 7%, var(--surface));
+}
+li.waiting label.check.choice {
+  padding: 7px 12px;
+  background: var(--option);
+  box-shadow: none;
+}
+.option .says {
+  overflow-wrap: anywhere;
+}
+.option .says > .chip {
+  margin: 0 2px;
+  vertical-align: 1px;
+}
+/* Why the team recommends the option it does, said on that option and nowhere else: a line under its name, whole. */
+.option .says > .because {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+/* A council's score keeps one height at the head of its option's row, however many lines the option runs to. */
+li.waiting .option.by-council > button.council-open:has(.confidence) {
+  align-self: start;
+  min-height: 38px;
+}
+/* A council's option: its score is the key that opens how the council scored it, beside the option, a caret to say it
+   opens. */
+li.waiting .option.by-council {
+  align-items: stretch;
+}
+li.waiting .option > button.council-open:has(.confidence) {
+  width: auto;
+  min-width: 128px;
+  min-height: 0;
+  padding: 0 10px 0 12px;
+  justify-content: space-between;
+  gap: 8px;
+}
+button.council-open .confidence > .meter {
+  width: 56px;
+}
+button.council-open .caret {
+  width: 6px;
+  height: 6px;
+  margin: 0 2px 3px;
+  border: solid var(--ink-3);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  transition: transform var(--release) var(--ease);
+}
+button.council-open[aria-expanded="true"] .caret {
+  margin: 3px 2px 0;
+  transform: rotate(-135deg);
+}
+/* The option the team recommends: its edge in the team's green, and said after it in words; its score's
+   bar the solid one, the others' a tint, so the one ranked first stands out among close scores. */
+li.waiting .option:has(.recommended) > label.check.choice,
+li.waiting label.check.choice.recommended-choice {
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
+}
+li.waiting .option:not(:has(.recommended)) .council-open .meter > span {
+  background: color-mix(in srgb, var(--chart) 40%, var(--surface));
+}
+/* The option the team recommends, said in words, in the team's green: before its reason, on the line under the
+   option's name, or after the name where it gives none. */
+.option .says .recommended {
+  color: var(--ok);
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.option .says > .recommended {
+  margin-left: 2px;
+}
+.option .says .recommended::before {
+  content: "✓ ";
+}
+/* Send, and a note beside it: one row under the options. */
+li.waiting .answer > .inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+li.waiting .answer .add-note {
+  font-size: 14px;
+}
+/* The page reads as a column a line can be followed in, however wide the window. */
+.team-inbox,
+.foot-fold,
+.quiet-teams {
+  max-width: 51rem;
+}
+/* More detail: under the answer, past a rule; its line says what it holds before it's opened, and it opens in layers. */
+li.waiting > details.layer {
+  max-width: none;
+  margin-top: -4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+details.layer > summary {
+  flex-wrap: wrap;
+  gap: 0 8px;
+  width: 100%;
+  font-size: 13.5px;
+}
+.layer-body {
+  display: grid;
+  gap: 12px;
+  max-width: 48rem;
+  min-width: 0;
+  padding: 2px 0 8px 14px;
+  border-left: 2px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.layer-body > * {
+  min-width: 0;
+  margin: 0;
+}
+details.sub > summary {
+  font-size: 13.5px;
+}
+/* The facts in More detail are named as its other lines are, in plain words. */
+.layer-body .facts dt {
+  color: var(--ink-3);
+  font: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+}
+/* Deciding the task outright: what that does, then the two keys, one width, so their fields end in a line. */
+.layer-body details.sub > .hint {
+  margin: 0 0 4px;
+}
+.layer-body .verdicts {
+  margin-top: 10px;
+}
+.layer-body .verdicts form > div > button {
+  min-width: 11.5rem;
+}
+details.sub[open] > summary {
+  margin-bottom: 6px;
+}
+/* The team's notes in More detail, a line to open: the newest first, the earlier ones a line to open under them. */
+details.notes {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+details.notes > summary {
+  flex-wrap: nowrap;
+  width: auto;
+  min-width: 0;
+  white-space: nowrap;
+}
+details.notes > summary > .inside {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-left: 8px;
+  overflow: hidden;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+}
+details.notes[open] > summary > .inside {
+  display: none;
+}
+/* A brief's points, each set apart. */
+.points {
+  display: grid;
+  gap: 8px;
+}
+.points > .text {
+  margin: 0;
+}
+.layer-body details.sub > .points {
+  margin-top: 0;
+}
+details.notes > details.sub {
+  margin-top: 8px;
+}
+/* What's answered and with the planner, and what was settled lately: folded at the foot of the page, past a rule of
+   the page's own, lighter than a team's and with no card, so neither reads as one more item of the team above it. */
+details.foot-fold {
+  margin: 44px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--edge);
+}
+details.foot-fold + details.foot-fold {
+  margin-top: 20px;
+}
+details.foot-fold > summary .inline-heading {
+  color: var(--ink-2);
+  font-size: 16px;
+  font-weight: 600;
+}
+.answered-team {
+  margin: 16px 0 0;
+  font-size: 15px;
+}
+.quiet-teams {
+  margin: 24px 0 0;
+}
+details.guide.page-foot {
+  margin-top: 12px;
+}
+/* Where the page's header scrolls away with the page (720px and under), a team's name sticks at the very top. */
+@media (max-width: 720px) {
+  .team-inbox > .head {
+    top: 0;
+  }
+  .team-inbox {
+    scroll-margin-top: 8px;
+  }
+  li.waiting {
+    scroll-margin-top: 60px;
+  }
+}
+@media (max-width: 560px) {
+  li.waiting {
+    padding: 14px 14px 10px;
+  }
+  .clamp {
+    --lines: 3;
+  }
+  .layer-body .verdicts form > div > button {
+    min-width: 0;
+  }
+  /* A council's option is one card, its score inside at the right edge as its figure alone, so the option's words
+     keep the width; what each seat made of it opens inside the card, under them. */
+  li.waiting .option.by-council {
+    gap: 0;
+    background: var(--option);
+    border: 1px solid var(--line);
+    border-radius: var(--r-ctl);
+    transition: border-color 120ms ease;
+  }
+  li.waiting .option.by-council:hover {
+    border-color: var(--edge);
+  }
+  li.waiting .option.by-council:has(.recommended) {
+    border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
+  }
+  li.waiting .option.by-council:has(> label.check.choice > input:checked) {
+    border-color: var(--solid);
+    box-shadow: 0 0 0 1px var(--solid);
+  }
+  li.waiting .option.by-council > label.check.choice,
+  li.waiting .option.by-council > label.check.choice:hover {
+    padding-right: 4px;
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  li.waiting .option > button.council-open:has(.confidence) {
+    min-width: 0;
+    min-height: 34px;
+    margin: 3px 3px 0 0;
+    padding: 0 8px;
+  }
+  li.waiting .option.by-council > button.council-open:not([aria-expanded="true"]) {
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  li.waiting .option.by-council > .weighing {
+    margin: 0 12px 10px;
+  }
+  button.council-open .confidence > .meter {
+    display: none;
+  }
+  .ask-title {
+    font-size: 17.5px;
+  }
+  .team-inbox > .head h2 {
+    font-size: 21px;
+  }
 }
 
 /* --- Decided for you, and the agreement ------------------------------------------------------------------------- */

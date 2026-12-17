@@ -57,8 +57,8 @@ export function OptionBreakdown({ council, optionKey, dialog }: { council: Counc
         {voters ? (
           <span className="muted">
             {ranked.firsts.length
-              ? `First choice of ${ranked.firsts.length} of the ${voters} seats that weighed it.`
-              : `No seat's first choice, of the ${voters} that weighed it.`}
+              ? `${ranked.firsts.length} of the ${voters} seats that weighed it ranked it first.`
+              : `None of the ${voters} seats that weighed it ranked it first.`}
             {voters < seated ? ` ${seated - voters} gave no opinion in time.` : ""}
           </span>
         ) : (
