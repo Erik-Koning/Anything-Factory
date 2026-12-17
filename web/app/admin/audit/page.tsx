@@ -73,9 +73,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
           <input name="ip" defaultValue={filters.ip} autoComplete="off" />
         </label>
         <div className="inline">
-          <button type="submit" className="primary">
-            Filter
-          </button>
+          <button type="submit">Filter</button>
           {Object.keys(kept).length ? <Link href="/admin/audit">Clear</Link> : null}
         </div>
       </form>
@@ -91,7 +89,8 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
                 <div>
                   <div className="head">
                     <span className="title">{ACTION_LABEL[e.action]}</span>
-                    <Chip tone={e.outcome === "ok" ? "ok" : "warn"}>{e.outcome}</Chip>
+                    {/* Only news is said: an event that went as it should carries no mark. */}
+                    {e.outcome === "ok" ? null : <Chip tone="warn">{e.outcome}</Chip>}
                     {e.team ? <Chip tone="">{e.team}</Chip> : null}
                   </div>
                   <div className="small">

@@ -738,16 +738,18 @@ test("the admin approves one proposal with a note and rejects another with a rea
   await page.goto("/t/shop/proposals");
   await expect(page.getByRole("heading", { name: "Proposed" })).toBeVisible();
 
-  // Each proposal leads with its ask; its score is bars that say what each figure means, and the case is a tap away.
+  // Each proposal leads with its ask, its facts in a grey line under its title; its score is a line of its figures
+  // beside "Show the case", which opens the bars that say what each figure means with the rest of the case.
   const card = page.locator(`#task-${approve}`);
   await expect(card.locator(".about > .headline")).toHaveText("Let support send a customer their orders as a spreadsheet?");
+  await expect(card.locator(".facts-line")).toContainText("size S, people asked for it");
+  await expect(card.locator("details.scores .score-line")).toContainText("pain 2");
+  await expect(card.getByText("support, for refunds")).toBeHidden();
+  await card.locator("details.scores > summary").click();
   const bars = card.getByRole("list", { name: "Score by dimension, 0 to 3" });
   await expect(bars.getByRole("listitem")).toHaveCount(8);
   await expect(bars.getByRole("listitem").first()).toHaveText(/^pain\s*2 of 3:\s*a job done badly today$/);
   await expect(bars.locator(".steps i.on")).toHaveCount(11);
-  await expect(card.getByText("Size S · people asked for it")).toBeVisible();
-  await expect(card.getByText("support, for refunds")).toBeHidden();
-  await card.getByText("Show the case", { exact: true }).click();
   await expect(card.getByText("support, for refunds")).toBeVisible();
   // One scored before headlines has its title alone, as it had.
   await expect(page.locator(`#task-${reject} .about > .headline`)).toHaveCount(0);
@@ -1777,7 +1779,9 @@ test("the admin changes the working agreement at once: the level, a topic and st
   // Still under Settings.
   await expect(tabs.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
   const inForce = page.getByRole("region", { name: "In force" });
-  await expect(inForce.getByText("balanced", { exact: true })).toBeVisible();
+  // The level by its name alone: where a6g agreement's word for it is the same, it isn't said again.
+  await expect(inForce.getByText("Balanced", { exact: true })).toBeVisible();
+  await expect(inForce.getByText("balanced", { exact: true })).toHaveCount(0);
   // This team has no council, so what the default leaves to one is always asked.
   await expect(inForce.getByText("Nobody has changed it: this is the default, which asks about a change of scope.")).toBeVisible();
   await expect(inForce.getByText("scope", { exact: true })).toBeVisible();
@@ -1795,7 +1799,10 @@ test("the admin changes the working agreement at once: the level, a topic and st
     "On its own",
   ]);
   await expect(reaches.getByRole("cell", { name: "asks", exact: true })).toHaveCount(11);
-  // Then how a question is graded, the table in force marked: balanced asks in one case of nine, hands-off in none.
+  // Then, folded, how a question is graded, the table in force marked: balanced asks in one case of nine, hands-off in
+  // none.
+  await expect(levels.getByRole("table")).toHaveCount(1);
+  await levels.getByText("How a question is graded").click();
   await expect(levels.getByRole("table")).toHaveCount(4);
   await expect(levels.getByRole("table", { name: /^Balanced/ }).getByText("in force")).toBeVisible();
   await expect(levels.getByRole("table", { name: /^Balanced/ }).getByRole("cell", { name: "asks", exact: true })).toHaveCount(1);
@@ -1842,6 +1849,7 @@ test("the admin changes the working agreement at once: the level, a topic and st
   });
   await expect(inForce.getByText("hands-on", { exact: true })).toBeVisible();
   await expect(inForce.getByRole("img", { name: "Stop 1 of 5" })).toBeVisible();
+  await levels.locator("details.graded").evaluate((d) => ((d as HTMLDetailsElement).open = true));
   await expect(levels.getByRole("table", { name: /^Ask first/ }).getByText("in force")).toBeVisible();
   // The slider starts from where it now is, and the same again is refused.
   await expect(slider).toHaveValue("1");
@@ -3265,7 +3273,8 @@ test("the graph draws only the queue when asked, each journey saying how many of
   const shows = page.getByRole("navigation", { name: "What the graph shows" });
   await expect(shows.getByRole("link", { name: "All work" })).toHaveAttribute("aria-current", "page");
   const queuedLink = shows.getByRole("link", { name: /^Queued/ });
-  const count = Number((await queuedLink.locator(".count").textContent()) ?? "0");
+  // How many is said once, in the line under the links.
+  const count = Number((await page.locator(".queue-note").textContent())?.match(/(\d+) features? queued/)?.[1] ?? "0");
   expect(count).toBeGreaterThan(0);
   await expect(page.getByText(`${count === 1 ? "1 feature" : `${count} features`} queued to be built`)).toBeVisible();
   await queuedLink.click();

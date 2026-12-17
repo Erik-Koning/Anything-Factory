@@ -4,6 +4,7 @@
 import Link from "next/link";
 import { PROPOSAL_WORDS, type Proposal } from "../../lib/tasks/direction.ts";
 import type { Task } from "../../lib/tasks/model.ts";
+import { HereLink } from "./here-link.tsx";
 import { LocalDay } from "./local-moment.tsx";
 
 // The compass: where the product goes. Drawn in the text's colour.
@@ -35,7 +36,8 @@ export const directionHref = (team: string, task?: Pick<Task, "id"> | null): str
 export function DirectionKey({ team, waiting, you }: { team: string; waiting: Task | null; you: boolean }) {
   if (waiting?.proposal?.draft)
     return (
-      <Link
+      <HereLink
+        under={directionHref(team)}
         className="button s direction-key waiting"
         href={directionHref(team, waiting)}
         aria-label={`${you ? "Review the direction proposal" : "The direction proposal"}: ${waiting.proposal.draft.headline}`}
@@ -44,13 +46,19 @@ export function DirectionKey({ team, waiting, you }: { team: string; waiting: Ta
         <span className="dot" aria-hidden="true" />
         <CompassIcon />
         <span className="direction-word">Direction proposal</span>
-      </Link>
+      </HereLink>
     );
   return (
-    <Link className="button s direction-key" href={directionHref(team)} aria-label={`Direction for ${team}`} title="Direction">
+    <HereLink
+      under={directionHref(team)}
+      className="button s direction-key"
+      href={directionHref(team)}
+      aria-label={`Direction for ${team}`}
+      title="Direction"
+    >
       <CompassIcon />
       <span className="direction-word">Direction</span>
-    </Link>
+    </HereLink>
   );
 }
 

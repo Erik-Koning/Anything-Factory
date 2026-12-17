@@ -34,6 +34,44 @@
   shows it as "Why you"); and a recommendation give its reason without repeating the option, open with its verdict
   where the question has no options, recommend one course (two ways to go are two options), and say who acts on a yes
   when it isn't the team.
+- **The look leans toward the new Roadster, the Blackbird and Wet Nellie, a little.** Surfaces are flush and flat in
+  cool anodised greys by day and graphite by night, with tight corners and no lit faces or shadows but on what floats.
+  A state is one straight 2px line of light along an edge, square at its ends (never bent round a corner), and its
+  word stencilled in mono capitals; every chip is such a word. A picked option lights the same way, in cobalt, which
+  is kept for the commit and the header's count of what waits on you; other counts are graphite plates cut at one
+  corner. What isn't needed to act waits behind a key or a line: the item another goes with is a link's mark and its
+  number, Decisions' scores fold to one line that opens the bars, a task's brief shows its opening with the rest a
+  line away, and an answered item's state is a word on its quote. The folds that read in layers slide open (not with
+  reduced motion).
+- **Said once, and only when it's news.** A team at work no longer says "active", and its row on Teams no longer says
+  spend isn't counted. Discard on a waiting row shows when you point at the row (always on a touch screen). The
+  Overview's graph folds its waiting list to a line, as the banner above already says it, and its progress counts use
+  the Teams page's words. Decisions and a task's page give each item its title alone, with its marks and facts in one
+  grey line under it, as Waiting on you does. On Decisions the scores are stencilled beside "Show the case", which
+  opens the bars with the rest of the case. A task waiting on you says what it asks over the key that answers it. An
+  empty case is one line in Where it stands, and a long approval note opens from a line.
+- **Finer trim.** At night the count plates are a step back and amber sits under red. The team's rule under its name
+  is 1px. The council's meters are graphite, so cobalt marks only the option you picked and Send. Ids are one quiet
+  mono, and the team's Settings key is a set of sliders. The logo's corner is tighter, and chevrons have square ends.
+  The answered and settled folds lie on a flat panel, off the ruled sheet. On a phone each waiting item runs edge to
+  edge, with its light on the screen's edge, and on a touch screen its options and Send are a thumb's height.
+- **The trim reaches every page.**
+  - **The agreement (how much the team asks you):**
+    - A picked choice is lit by the same 2px bar as on Waiting on you, and so is the level in force. Set it stays
+      plain until the slider moves.
+    - The level's name is said once. How a question is graded is folded under the comparison.
+    - The step-back interval sits under "When it has capacity", the only choice it goes with, and shows only while
+      that choice is picked; a digest's window likewise.
+    - The comparison fades at its cut edge on a phone, and a quiet month is one line.
+  - **Board:** lane names no longer break. Every count is a graphite plate, and an empty lane shows none. Cards in
+    Blocked no longer light their lane's state again.
+  - **Graph:** the drawing takes the cool greys and 4px corners. "You" is a graphite plate, and the Queued link's
+    count is said once, in the line under it.
+  - **Everywhere else:**
+    - The team's own Waiting on you reads in one column.
+    - Empty pages are flush and left-aligned.
+    - The Direction key marks its own page.
+    - The audit log marks only what didn't go through.
 - **Upgrading.** The page is the web app's: it needs a deploy, and nothing stored changes shape. The instructions
   reach a team with this release on its Mac (`a6g self-install`, then the team's upgrade); what already waits keeps
   its words, and the page reads them as they are.

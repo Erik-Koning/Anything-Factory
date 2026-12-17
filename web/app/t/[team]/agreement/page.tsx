@@ -182,8 +182,20 @@ export default async function AgreementPage({ params, searchParams }: { params: 
           <dl className="facts">
             <dt>Level</dt>
             <dd>
-              <Stops level={agreement.level} /> <b>{LEVEL_NAMES[agreement.level]}</b> <Chip tone="">{agreement.level}</Chip>{" "}
-              <span className="small">The team {LEVEL_MEANS[agreement.level]}.</span>
+              <Stops level={agreement.level} /> <b>{LEVEL_NAMES[agreement.level]}</b>
+              {/* Its name for a6g agreement, where that isn't the same word; what it means is said by the slider above. */}
+              {LEVEL_NAMES[agreement.level].toLowerCase() === agreement.level ? null : (
+                <>
+                  {" "}
+                  <span className="id">{agreement.level}</span>
+                </>
+              )}
+              {reads ? null : (
+                <>
+                  {" "}
+                  <span className="small">The team {LEVEL_MEANS[agreement.level]}.</span>
+                </>
+              )}
             </dd>
             <dt>Always asked</dt>
             <dd>{asked.length ? asked.join(", ") : <span className="muted">nothing beyond what&apos;s always yours</span>}</dd>
@@ -262,24 +274,28 @@ export default async function AgreementPage({ params, searchParams }: { params: 
         </section>
         <section className="panel" aria-labelledby="check-ins">
           <h2 id="check-ins">The last {DAYS} days</h2>
-          <ul className="counts">
-            <li>
-              <b>{stats.asked}</b>
-              <span className="small muted">Asked of you</span>
-            </li>
-            <li>
-              <b>{stats.decided}</b>
-              <span className="small muted">Decided for you</span>
-            </li>
-            <li>
-              <b>{stats.flagged}</b>
-              <span className="small muted">Of those, flagged</span>
-            </li>
-            <li>
-              <b>{stats.overturned}</b>
-              <span className="small muted">Overturned</span>
-            </li>
-          </ul>
+          {stats.asked + stats.decided + stats.flagged + stats.overturned === 0 ? (
+            <p className="muted small">Nothing asked of you, and nothing decided for you.</p>
+          ) : (
+            <ul className="counts">
+              <li>
+                <b>{stats.asked}</b>
+                <span className="small muted">Asked of you</span>
+              </li>
+              <li>
+                <b>{stats.decided}</b>
+                <span className="small muted">Decided for you</span>
+              </li>
+              <li>
+                <b>{stats.flagged}</b>
+                <span className="small muted">Of those, flagged</span>
+              </li>
+              <li>
+                <b>{stats.overturned}</b>
+                <span className="small muted">Overturned</span>
+              </li>
+            </ul>
+          )}
           {/* The council's own numbers: whether its agreement stands in for the operator well is read off these. */}
           {stats.council.held ? (
             <p className="small council-numbers">
@@ -412,23 +428,26 @@ export default async function AgreementPage({ params, searchParams }: { params: 
         <p className="hint">
           {council
             ? "A question about privacy, the rules or work only you approve goes to the team's council first: where every seat finds the choice moves nothing you guard, it's settled there and flagged, at every level but the first."
-            : "This team has no council, so nothing can be told to be agreed: what a council would weigh is asked."}{" "}
-          Below, how a question is graded before any of that: down, what a wrong call would cost; across, how sure the team is of what you&apos;d choose.{" "}
-          <b>flags</b>: the team decides, and puts the call in front of you to review.
+            : "This team has no council, so nothing can be told to be agreed: what a council would weigh is asked."}
         </p>
-        <div className="matrices">
-          {GRADED.map((level) => (
-            <Matrix
-              key={level}
-              level={level}
-              title={level === "hands-off" ? "When unclear, and the two past it" : LEVEL_NAMES[level]}
-              inForce={level === gradedAs(agreement.level)}
-            />
-          ))}
-        </div>
-        <details className="more">
-          <summary>What the costs and the sureness mean</summary>
-          <div className="grid">
+        {/* How a question is graded under each: the workings, folded. */}
+        <details className="more graded">
+          <summary>How a question is graded</summary>
+          <p className="hint">
+            Before any of that: down, what a wrong call would cost; across, how sure the team is of what you&apos;d choose. <b>flags</b>: the team decides,
+            and puts the call in front of you to review.
+          </p>
+          <div className="matrices">
+            {GRADED.map((level) => (
+              <Matrix
+                key={level}
+                level={level}
+                title={level === "hands-off" ? "When unclear, and the two past it" : LEVEL_NAMES[level]}
+                inForce={level === gradedAs(agreement.level)}
+              />
+            ))}
+          </div>
+          <div className="grid graded-means">
             <dl className="facts small">
               {GRADES.map((stakes) => (
                 <Fragment key={stakes}>
