@@ -59,7 +59,10 @@ Then record one verdict:
   choice builds it and only advises. Write it for the operator all the same: if it
   reaches them, they decide from the headline, the options and the recommendation, often on a phone: the headline asks about
   the result for people ("Let donors print their gift as a card?"), each option is an outcome in a few words, and the
-  recommendation starts with the option it picks; the reason keeps everything else, behind "Show reasoning". All but
+  recommendation starts with the option it picks and gives the one reason for it (without options, it opens with the
+  verdict and a colon, "Approve, on conditions: …", and recommends one course: their yes has to mean one thing). The
+  reason opens with one plain sentence that says why it's theirs to decide, with no file, variable or command names:
+  their inbox shows it first, as "Why you"; everything else follows it, behind "more". All but
   `--options` are required, and the command refuses parts that run long. With options, say what they do to the
   proposal: `--builds <letter>` names the option that means "build it as it is written now" and `--drops <letter>`
   the one that means it won't be built (`--builds none` when no option is the proposal as written). The operator's
