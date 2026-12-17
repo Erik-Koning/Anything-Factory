@@ -64,9 +64,7 @@ export default async function AddTaskPage({ params, searchParams }: { params: Pr
             )}
           </ol>
           <section className="triage" aria-labelledby="triage">
-            <h3 id="triage">
-              Waiting for triage <span className="count">{triage.length}</span>
-            </h3>
+            <h3 id="triage">Waiting for triage {triage.length ? <span className="count">{triage.length}</span> : null}</h3>
             {triage.length ? (
               <ol className="plain lane-cards">
                 {triage.slice(0, 12).map((card) => (

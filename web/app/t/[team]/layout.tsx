@@ -79,7 +79,8 @@ export default async function TeamLayout({ children, params }: { children: React
     <>
       <div className="head team-head">
         <h1>{team.title || team.name}</h1>
-        <Chip>{team.status?.state ?? "no status yet"}</Chip>
+        {/* Its state only when it isn't the usual one: a team at work says nothing, one that's paused says so. */}
+        {team.status?.state === "active" ? null : <Chip>{team.status?.state ?? "no status yet"}</Chip>}
         {quiet ? <QuietMark last={quiet.last} /> : null}
         {activity ? <Working activity={activity} /> : null}
         <span className="muted small">you: {role}</span>
@@ -94,14 +95,15 @@ export default async function TeamLayout({ children, params }: { children: React
           {open.includes("direction") ? (
             <DirectionKey team={team.name} waiting={proposalWaiting(tasks)} you={can(viewer, "proposals:decide", team.name)} />
           ) : null}
-          {/* How it runs (its budget, subscriptions, agreement and place on the site), beside what's done to it. */}
+          {/* How it runs (its budget, subscriptions, agreement and place on the site), beside what's done to it: a
+              mark alone, its name in its title, as the Settings tab under it says the word. */}
           {open.includes("settings") ? (
             <Link className="button s settings-key" href={`${base}/settings`} aria-label={`Settings for ${team.title || team.name}`} title="Settings">
+              {/* Three sliders, each with its knob: how it's set. */}
               <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false">
-                <circle cx="8" cy="8" r="2.25" />
-                <path d="M8 1.5v1.75M8 12.75v1.75M1.5 8h1.75M12.75 8h1.75M3.4 3.4l1.25 1.25M11.35 11.35l1.25 1.25M3.4 12.6l1.25-1.25M11.35 4.65l1.25-1.25" />
+                <path d="M2 4h12M2 8h12M2 12h12" />
+                <path className="knob" d="M10 2.5v3M5 6.5v3M11 10.5v3" />
               </svg>
-              <span className="settings-word">Settings</span>
             </Link>
           ) : null}
           <TeamSwitcher current={team.name} teams={switchTo} />

@@ -87,7 +87,7 @@ request (Article 8).
   history kept). Each completes at once and says so in a toast; the actions record a control of kind `action` that
   the lead's watchdog starts within a minute (`a6g act`), whose word on it (`acted`) the overview shows. Every in-place
   button on the site works this way: the page refreshes where it is, and a toast says what happened. Then
-  **⚙ Settings** (the gear alone on a phone), which opens the team's Settings.
+  the Settings key (its sliders alone, named in its title), which opens the team's Settings.
 - `/t/<team>` Overview: status, progress, journeys (and which are due their verification); for members and admins the
   graph (the factory's own `layout`, as SVG, a team decision a rounded box with its day and lines to what came
   after it) and recent merges. For admins, Status also says how far each subscription

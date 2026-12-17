@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { CouncilDialog, CouncilOpen } from "../../../../../components/council.tsx";
 import { LocalDay } from "../../../../../components/local-moment.tsx";
+import { opening, pointsOf } from "../../../../../components/ask-text.ts";
 import { ScoreBars } from "../../../../../components/score-bars.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../../../../components/ui.tsx";
 import { awaitsStream, journeyDue, streamLabel } from "../../../../../../lib/tasks/model.ts";
@@ -85,21 +86,25 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
         )}
       </p>
       <Notice searchParams={searchParams} />
-      <article className="panel" aria-labelledby="task-title">
+      <article className={`panel${task.status === "blocked" ? " is-blocked" : ""}`} aria-labelledby="task-title">
         {/* The id inside the heading, so a long title wraps after it rather than leaving it on a line of its own. */}
         <div className="head">
           <h2 id="task-title" className="title">
             <span className="id">#{task.id}</span> {task.title}
           </h2>
-          <Chip>{task.status}</Chip>
-          <Chip tone="">{task.kind}</Chip>
-          {task.severity ? <Chip tone={task.severity === "blocker" ? "warn" : ""}>{task.severity}</Chip> : null}
-          {task.priority !== null ? <Chip tone="">{`priority ${task.priority}`}</Chip> : null}
-          {journeyDue(task, tasks) ? <Chip tone="caution">due its verification</Chip> : null}
-          {task.stream ? <Chip tone={awaitsStream(task) ? "caution" : ""}>{streamLabel(task)}</Chip> : null}
         </div>
-        <p className="small muted">
-          {origins.of(task, true)} · added <Ago at={task.createdAt} /> · updated <Ago at={task.updatedAt} />
+        {/* The title alone; under it one grey line, as on Waiting on you: its state and what's pressing, stencilled,
+            then what it is, who added it and when. */}
+        <p className="small muted facts-line">
+          <Chip>{task.status}</Chip> {journeyDue(task, tasks) ? <Chip tone="caution">due its verification</Chip> : null}{" "}
+          {task.stream ? <Chip tone={awaitsStream(task) ? "caution" : ""}>{streamLabel(task)}</Chip> : null} {task.kind}
+          {task.severity ? (
+            <>
+              , <span className={task.severity === "blocker" || task.severity === "major" ? "weighty" : undefined}>{task.severity}</span>
+            </>
+          ) : null}
+          {task.priority !== null ? ` · priority ${task.priority}` : null} · <span>{origins.of(task, true)}</span> · added <Ago at={task.createdAt} /> ·
+          updated <Ago at={task.updatedAt} />
         </p>
         {/* A thinking stream: why the work is worth one, then the concept once it's in. Its record stays on the team's machine. */}
         {task.stream ? (
@@ -108,7 +113,8 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
             {task.stream.move ?? task.stream.why}
           </p>
         ) : null}
-        {task.body ? <p className="text">{task.body}</p> : <p className="empty">No description.</p>}
+        {/* The brief as Waiting on you opens it: its first paragraph, and the rest a line to open, each point apart. */}
+        {task.body ? <Brief text={task.body} /> : <p className="empty">No description.</p>}
         {/* A council weighed a question about it (lib/tasks/council.ts): what came of it, and each seat's reasoning,
             kept here once the question has left Waiting on you. */}
         {task.council ? (
@@ -122,6 +128,12 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
             </p>
             <CouncilDialog id={`council-${team.name}-${task.id}`} council={task.council} you={admin} />
           </>
+        ) : null}
+        {/* What it asks, in the operator's words, over the key that goes to answer it. */}
+        {answer && task.ask?.headline ? (
+          <p className="asks-you">
+            <b>Asks you:</b> {task.ask.headline}
+          </p>
         ) : null}
         {answer || decide ? (
           <p className="inline">
@@ -225,7 +237,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
               <>
                 <dt>Branch</dt>
                 <dd>
-                  <code>{`${task.branch}${task.sha ? ` @ ${task.sha.slice(0, 9)}` : ""}`}</code>
+                  <code title={task.branch}>{`${task.branch}${task.sha ? ` @ ${task.sha.slice(0, 9)}` : ""}`}</code>
                 </dd>
               </>
             ) : null}
@@ -252,10 +264,27 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
                 <dt>Approved</dt>
                 <dd>
                   by the {task.approval.by}, <Ago at={task.approval.at} />
-                  {task.approval.note ? `: ${task.approval.note}` : ""}
+                  {/* A short note in the line; a long one a line to open, so the facts stay facts. */}
+                  {task.approval.note && task.approval.note.length > 140 ? (
+                    <details className="more approved-note">
+                      <summary>What the {task.approval.by} said</summary>
+                      <p>{task.approval.note}</p>
+                    </details>
+                  ) : task.approval.note ? (
+                    `: ${task.approval.note}`
+                  ) : (
+                    ""
+                  )}
                 </dd>
               </>
             ) : null}
+            {/* Neither gated nor scored yet: one line for both, saying who makes the case. */}
+            {task.gate || task.score ? null : (
+              <>
+                <dt>The case</dt>
+                <dd className="muted">not made yet: the planner writes it, then scores it</dd>
+              </>
+            )}
           </dl>
           {children.length ? (
             <>
@@ -271,44 +300,42 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           ) : null}
         </section>
 
-        <section className="panel" aria-labelledby="case">
-          <h2 id="case">The case for it</h2>
-          {task.gate?.headline ? (
-            <p>
-              <b>Asks you:</b> {task.gate.headline}
-            </p>
-          ) : null}
-          {task.gate ? (
-            <dl className="facts small">
-              <dt>Who asked, why</dt>
-              <dd>{task.gate.asked}</dd>
-              <dt>Delete or simplify</dt>
-              <dd>{task.gate.simplify}</dd>
-              <dt>Simplest version</dt>
-              <dd>{task.gate.simplest}</dd>
-            </dl>
-          ) : task.score ? (
-            <p className="small muted">Who asked for it, what could be dropped or made simpler, and its simplest version aren&apos;t written yet.</p>
-          ) : (
-            // Neither yet: one line for both, saying what the planner writes.
-            <p className="small muted">
-              Not made yet. The planner writes who asked for it and why, what could be dropped or made simpler, and its simplest version, then scores it.
-            </p>
-          )}
-          {task.score ? (
-            <>
-              <p className="small">
-                <b>Score:</b> {task.score.why}{" "}
-                <span className="muted">
-                  (confidence {task.score.confidence}, size {task.score.size})
-                </span>
+        {/* The case, once the planner has made some of it; until then a line in Where it stands says so. */}
+        {task.gate || task.score ? (
+          <section className="panel" aria-labelledby="case">
+            <h2 id="case">The case for it</h2>
+            {task.gate?.headline ? (
+              <p>
+                <b>Asks you:</b> {task.gate.headline}
               </p>
-              <ScoreBars score={task.score} />
-            </>
-          ) : task.gate ? (
-            <p className="small muted">Not scored yet.</p>
-          ) : null}
-        </section>
+            ) : null}
+            {task.gate ? (
+              <dl className="facts small">
+                <dt>Who asked, why</dt>
+                <dd>{task.gate.asked}</dd>
+                <dt>Delete or simplify</dt>
+                <dd>{task.gate.simplify}</dd>
+                <dt>Simplest version</dt>
+                <dd>{task.gate.simplest}</dd>
+              </dl>
+            ) : (
+              <p className="small muted">Who asked for it, what could be dropped or made simpler, and its simplest version aren&apos;t written yet.</p>
+            )}
+            {task.score ? (
+              <>
+                <p className="small">
+                  <b>Score:</b> {task.score.why}{" "}
+                  <span className="muted">
+                    (confidence {task.score.confidence}, size {task.score.size})
+                  </span>
+                </p>
+                <ScoreBars score={task.score} />
+              </>
+            ) : task.gate ? (
+              <p className="small muted">Not scored yet.</p>
+            ) : null}
+          </section>
+        ) : null}
       </div>
 
       <section className="panel" aria-labelledby="notes">
@@ -340,6 +367,28 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           </ul>
         </details>
       </section>
+    </>
+  );
+}
+
+// A task's brief: how it opens, and the rest behind a line, its paragraphs and numbered points each on their own.
+function Brief({ text }: { text: string }) {
+  const start = opening(text);
+  return (
+    <>
+      <p className="text">{start.first}</p>
+      {start.rest ? (
+        <details className="more brief-rest">
+          <summary>The rest of the brief</summary>
+          <div className="points">
+            {pointsOf(start.rest).map((point, i) => (
+              <p key={i} className="text">
+                {point}
+              </p>
+            ))}
+          </div>
+        </details>
+      ) : null}
     </>
   );
 }

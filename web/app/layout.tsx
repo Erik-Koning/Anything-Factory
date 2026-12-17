@@ -58,7 +58,7 @@ async function waitingFor(viewer: Person): Promise<number> {
 function Mark() {
   return (
     <svg viewBox="0 0 28 28" width="26" height="26" aria-hidden="true" focusable="false">
-      <rect className="tile" width="28" height="28" rx="7" />
+      <rect className="tile" width="28" height="28" rx="4" />
       <path className="roof" d="M6 20.5v-8.2l5 3.2v-3.2l5 3.2V7.5h6v13z" />
     </svg>
   );

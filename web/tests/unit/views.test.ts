@@ -60,10 +60,10 @@ test("progress counts work by where it is, journeys aside", () => {
   assert.deepEqual(
     progress(tasks).map((p) => [p.label, p.count]),
     [
-      ["In triage", 0],
-      ["Waiting for a decision", 2],
-      ["Approved, to build", 1],
-      ["Being built", 1],
+      ["Triage", 0],
+      ["To decide", 2],
+      ["To build", 1],
+      ["Building", 1],
       ["In review", 0],
       ["Blocked", 0],
       ["Done", 2],

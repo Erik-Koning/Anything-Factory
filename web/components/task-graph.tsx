@@ -227,7 +227,8 @@ export function TaskGraph({
   return (
     <>
       <div className="graph-drawing">
-        <NeedsYouIn tasks={tasks} decisions={decisions} you={you} taskHref={taskHref} decisionHref={decisionHref} />
+        {/* Said once, folded to a line: the page above it already calls the operator to what waits. */}
+        <NeedsYouIn tasks={tasks} decisions={decisions} you={you} taskHref={taskHref} decisionHref={decisionHref} fold />
         <div className="graph">
           <svg
             xmlns="http://www.w3.org/2000/svg"

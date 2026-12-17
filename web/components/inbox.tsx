@@ -107,6 +107,7 @@ export function TeamInbox({
           <summary>
             <h2 className="inline-heading">Answered, with the planner</h2> <span className="muted">{box.answered.length}</span>
           </summary>
+          <AnsweredKey />
           <AnsweredItems team={team} list={box.answered} back={back} titles={titles} waits={waits} />
         </details>
       ) : null}
@@ -156,12 +157,20 @@ function Heading({ base, task, journey }: { base: string; task: Task; journey: T
       <h3 className="title">
         <Link href={`${base}/tasks/${task.id}`}>{task.title}</Link>
       </h3>
-      <Chip tone="">{task.kind}</Chip>
-      {task.severity ? <Chip tone={task.severity === "blocker" ? "warn" : ""}>{task.severity}</Chip> : null}
+      {/* Its kind and severity as Waiting on you says them: in words, major work in darker type. */}
+      <span className="kind">
+        {task.kind}
+        {task.severity ? (
+          <>
+            , <span className={task.severity === "major" || task.severity === "blocker" ? "weighty" : undefined}>{task.severity}</span>
+          </>
+        ) : null}
+      </span>
+      {/* The journey it's part of, said as More detail says it: "in …". */}
       {journey ? (
-        <Link className="chip link" href={`${base}/tasks/${journey.id}`}>
-          {journey.title}
-        </Link>
+        <span className="in-journey">
+          in <Link href={`${base}/tasks/${journey.id}`}>{journey.title}</Link>
+        </span>
       ) : null}
     </div>
   );
@@ -263,7 +272,7 @@ function WaitingItem({
   const latest = newest.slice(0, 3);
   const earlier = newest.slice(3);
   return (
-    <LeavingItem id={`task-${t.id}`} name={`#${t.id}`} className={`waiting${blocked ? " is-blocked" : ""}`}>
+    <LeavingItem id={`task-${t.id}`} name={`#${t.id}`} className={`waiting${blocked ? " is-blocked" : w.holds.length ? " holds-up" : ""}`}>
       {/* Top down, each line clearer than the last: the title; the facts in a grey line; why it's the operator's; the
         answer, the team's recommendation on the option it picks; and under it More detail, a layer at a time. */}
       <h3 className="ask-title title">{title}</h3>
@@ -287,19 +296,21 @@ function WaitingItem({
             </>
           ) : null}
         </span>
-        {/* Other items waiting on the operator that this one names: worth answering together. */}
+        {/* Other items waiting on the operator that this one names, worth answering together: a link's mark and their
+          numbers, the words behind the mark. */}
         {related.length ? (
-          <span>
-            goes with{" "}
+          <span className="goes-with" title={`Goes with ${related.map((r) => `#${r.id}`).join(", ")}, also waiting: worth answering together`}>
+            <LinkIcon />
+            <span className="sr">goes with </span>
             {related.map((r, i) => (
               <span key={r.id}>
                 {i ? ", " : ""}
-                <a href={`#task-${r.id}`} title={nameOf(r)}>
+                <a className="id" href={`#task-${r.id}`} title={nameOf(r)}>
                   #{r.id}
                 </a>
               </span>
             ))}
-            , also waiting
+            <span className="sr">, also waiting</span>
           </span>
         ) : null}
         <span>
@@ -542,6 +553,42 @@ function WaitingItem({
   );
 }
 
+// The mark of an item that goes with another: two links of a chain, drawn in the text's colour.
+function LinkIcon() {
+  return (
+    <svg
+      className="link-icon"
+      viewBox="0 0 16 16"
+      width="13"
+      height="13"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M6.6 9.4 9.4 6.6" />
+      <path d="M7.3 4.5 8.6 3.2a2.6 2.6 0 0 1 3.7 3.7L11 8.2" />
+      <path d="M8.7 11.5 7.4 12.8a2.6 2.6 0 0 1-3.7-3.7L5 7.8" />
+    </svg>
+  );
+}
+
+// What an answered item's word means, said once under the fold's heading, a line to open.
+export function AnsweredKey() {
+  return (
+    <details className="sub answered-key">
+      <summary>What the words on an answer mean</summary>
+      <p className="hint">
+        <b>Sent</b>: the planner gets it within a minute, records it and moves the task on. <b>Not acted on yet</b>: the planner hasn&apos;t moved it on;
+        it may be busy, or the team paused (its overview says how it&apos;s running). <b>Waiting for a Mac</b>: no Mac runs the team now; the planner gets
+        it once one does.
+      </p>
+    </details>
+  );
+}
+
 // One of the team's notes on a waiting task: who, when, and what it says.
 function NoteItem({ n, base, titles }: { n: Waiting["task"]["notes"][number]; base: string; titles: ReadonlyMap<string, string> }) {
   return (
@@ -577,35 +624,31 @@ function AnsweredItem({
 }) {
   const last = w.answers.at(-1);
   const slow = last ? Date.now() - Date.parse(last.at) > SLOW_MS : false;
+  // Where the answer stands, in a word on the latest answer's first line, its edge lit to match (sent, or waiting for
+  // a Mac); what each word means is said once, under the fold's heading (AnsweredKey).
+  const state = waits ? "waits" : slow ? "slow" : "sent";
+  const word =
+    state === "waits" ? (
+      <Chip tone="caution">waiting for a Mac</Chip>
+    ) : state === "slow" ? (
+      <Chip tone="caution quiet">not acted on yet</Chip>
+    ) : (
+      <Chip tone="ok">sent</Chip>
+    );
   return (
-    <li id={`task-${w.task.id}`}>
+    <li id={`task-${w.task.id}`} className={`answer-${state}`}>
       <Heading base={base} task={w.task} journey={w.journey} />
       {w.answers.map((a) => (
         <div key={a.at} className="answered">
           <p className="small muted">
             Your answer, <Ago at={a.at} />
+            {a === last ? <span className="answer-state">{word}</span> : null}
           </p>
           <p className="text">
             <LinkedText text={a.text} base={base} titles={titles} />
           </p>
         </div>
       ))}
-      <p className="small">
-        {waits ? (
-          <>
-            <Chip tone="caution">waiting for a Mac</Chip> No Mac runs the team now: the planner gets it once one does.
-          </>
-        ) : slow ? (
-          <>
-            <Chip tone="caution">not acted on yet</Chip> The planner hasn&apos;t moved #{w.task.id} on: it may be busy, or the team paused. Its overview
-            says how it&apos;s running.
-          </>
-        ) : (
-          <>
-            <Chip tone="ok">sent</Chip> The planner gets it within a minute, records it and moves #{w.task.id} on.
-          </>
-        )}
-      </p>
       <details className="more">
         <summary>Add to your answer</summary>
         <AnswerForm team={team} id={w.task.id} back={back} choices={[]} recommendation={null} adding waits={waits} />

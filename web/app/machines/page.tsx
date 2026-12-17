@@ -130,7 +130,9 @@ function MachineCard({
         {machine.factory ? (
           <>
             <dt>Factory</dt>
-            <dd>{machine.factory}</dd>
+            <dd>
+              <span className="figure">{machine.factory}</span>
+            </dd>
           </>
         ) : null}
         {subscriptions?.length ? (
@@ -179,31 +181,27 @@ function MachineCard({
               ) : null}
             </>
           ) : machine.canStart ? (
-            <span className="muted">
-              no: not turned on
+            // The way to it on a line of its own, under what it says: never a stray dot where the line wraps.
+            <>
+              <span className="muted">no: not turned on</span>
               {mine ? (
                 <>
-                  {" "}
-                  <span className="nowrap">
-                    ·{" "}
-                    <Link className="nowrap" href="#start-projects">
-                      How to turn it on
-                    </Link>
-                  </span>
+                  <br />
+                  <Link className="nowrap" href="#start-projects">
+                    How to turn it on
+                  </Link>
                 </>
               ) : null}
-            </span>
+            </>
           ) : (
             // How to update it is the same on every Mac: said on each, whoever's it is.
-            <span className="muted">
-              no: needs a newer factory{" "}
-              <span className="nowrap">
-                ·{" "}
-                <Link className="nowrap" href="#start-projects">
-                  How to update it
-                </Link>
-              </span>
-            </span>
+            <>
+              <span className="muted">no: needs a newer factory</span>
+              <br />
+              <Link className="nowrap" href="#start-projects">
+                How to update it
+              </Link>
+            </>
           )}
         </dd>
       </dl>
@@ -233,7 +231,7 @@ function TeamRow({ team, viewer, off }: { team: MachineTeam; viewer: Viewer; off
     <li>
       <div className="head">
         <span className="title">{linked ? <Link href={`/t/${team.name}`}>{team.title || team.name}</Link> : team.title || team.name}</span>
-        <Chip>{team.state}</Chip>
+        {team.state === "active" ? null : <Chip>{team.state}</Chip>}
         <span className="muted">{team.part === "lead" ? "lead" : "worker"}</span>
       </div>
       <p className="muted">
