@@ -26,13 +26,17 @@ export default async function TeamInboxPage({ params, searchParams }: { params: 
       <details className="guide">
         <summary>How this works</summary>
         <p>
-          The planner gets each answer within a minute, records it in its decisions and moves the task on. Proposals to approve are on{" "}
-          <Link href={`/t/${team.name}/proposals`}>Decisions</Link>; how you hear about new ones is in{" "}
-          <Link href="/account/notifications">Notifications</Link>.
+          Each item reads from the top down: its title, why it&apos;s yours, and the answer, with the team&apos;s reason under the option it recommends.
+          More detail, under the answer, opens what else the team said, a layer at a time.
         </p>
         <p>
-          Where the team&apos;s council weighed a question first, each option shows its confidence: the council&apos;s score for it, out of 100. The mark
-          beside an option opens what each seat made of it. Everything else the team said is behind Show more.
+          The planner gets each answer within a minute, records it in its decisions and moves the task on. Blocked work is stopped until something changes:
+          say what will, approve it again, or drop it. Proposals to approve are on <Link href={`/t/${team.name}/proposals`}>Decisions</Link>; how you hear
+          about new ones is in <Link href="/account/notifications">Notifications</Link>.
+        </p>
+        <p>
+          Where the team&apos;s council weighed a question first, each option shows its confidence: the council&apos;s score for it, out of 100. The score
+          opens what each seat made of it.
         </p>
       </details>
       {quiet ? <QuietNote last={quiet.last} /> : null}
