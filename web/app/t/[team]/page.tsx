@@ -65,20 +65,15 @@ export default async function OverviewPage({ params, searchParams }: { params: P
         <ul className="plain rows">
           {shownJourneys.map((j) => (
             <li key={j.id}>
+              {/* Its number in its title's line, as a task's page has it; its state with its progress, in a grey line. */}
               <div className="head">
-                <span className="id">#{j.id}</span>
-                {details ? (
-                  <Link className="title" href={`/t/${team.name}/tasks/${j.id}`}>
-                    {j.title}
-                  </Link>
-                ) : (
-                  <span className="title">{j.title}</span>
-                )}
-                <Chip>{j.status}</Chip>
-                {j.due ? <Chip tone="caution">due its verification</Chip> : null}
+                <span className="title">
+                  <span className="id">#{j.id}</span> {details ? <Link href={`/t/${team.name}/tasks/${j.id}`}>{j.title}</Link> : j.title}
+                </span>
               </div>
-              <p className="small muted">
-                {j.done} of {j.total} task{j.total === 1 ? "" : "s"} done
+              <p className="small muted facts-line">
+                <Chip>{j.status}</Chip> {j.due ? <Chip tone="caution">due its verification</Chip> : null} {j.done} of {j.total} task
+                {j.total === 1 ? "" : "s"} done
               </p>
             </li>
           ))}
@@ -161,7 +156,7 @@ export default async function OverviewPage({ params, searchParams }: { params: P
           <h2 id="progress">Progress</h2>
           <ul className="counts">
             {progress(tasks).map(({ label, count }) => (
-              <li key={label}>
+              <li key={label} className={count ? undefined : "none"}>
                 <b>{count}</b>
                 <span className="small muted">{label}</span>
               </li>

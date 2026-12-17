@@ -131,7 +131,7 @@ export function AnswerForm({
           <legend className="sr">Your answer to #{id}</legend>
           {choices.some((c) => c.detail && c.score !== undefined) ? (
             <p className="score-head" aria-hidden="true">
-              Council&apos;s confidence, of 100
+              Council confidence /100
             </p>
           ) : null}
           {listed.map((c) => {
@@ -142,7 +142,8 @@ export function AnswerForm({
                 <label className="check choice">
                   <input type="radio" name="pick" value={c.key} required defaultChecked={state.pick === c.key} onChange={() => setPick(c.key)} />
                   <span className="says">
-                    <b>({c.key})</b> {c.text}
+                    {/* Its letter a quiet mark, as the team names it; the weight on the answer itself. */}
+                    <b className="letter">({c.key})</b> <span className="pick-words">{c.text}</span>
                     {/* The team's mark leads its reason, a line under the option's name, whole: it's read before it's
                       agreed to. With no reason, the mark follows the name. */}
                     {c.reason ? (

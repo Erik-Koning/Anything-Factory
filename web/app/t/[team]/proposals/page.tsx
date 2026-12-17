@@ -5,7 +5,7 @@ import { LeavingItem } from "../../../../components/leaving.tsx";
 import { ScoreBars } from "../../../../components/score-bars.tsx";
 import { Chip, clip, Notice, type SearchParams } from "../../../../components/ui.tsx";
 import { Verdict } from "../../../../components/verdict.tsx";
-import type { Score } from "../../../../../lib/tasks/model.ts";
+import { DIMENSIONS, type Score } from "../../../../../lib/tasks/model.ts";
 import { can } from "../../../../server/access.ts";
 import type { Task } from "../../../../server/factory.ts";
 import { originsFor } from "../../../../server/origin.ts";
@@ -95,38 +95,46 @@ function Proposal({ team, task: t, origin }: { team: string; task: Task; origin:
   const last = t.notes.at(-1);
   return (
     <LeavingItem id={`task-${t.id}`} name={`#${t.id}`} className="to-decide">
+      {/* The title alone on top, as on Waiting on you; under it one grey line of facts: a state other than the
+          group's, stencilled, then what it is, its priority, its size and how sure the score is, and who put it here. */}
       <div className="head">
-        <span className="id">#{t.id}</span>
         <h3 className="title">
           <Link href={`/t/${team}/tasks/${t.id}`}>{t.title}</Link>
         </h3>
-        <Chip>{t.status}</Chip>
-        <Chip tone="">{t.kind}</Chip>
-        {t.severity ? <Chip tone="">{t.severity}</Chip> : null}
-        {t.priority !== null ? <Chip tone="">{`p${t.priority}`}</Chip> : null}
       </div>
+      <p className="small muted facts-line">
+        {t.status === "proposed" ? null : <Chip>{t.status}</Chip>} <span className="id">#{t.id}</span> {t.kind}
+        {t.severity ? (
+          <>
+            , <span className={t.severity === "blocker" || t.severity === "major" ? "weighty" : undefined}>{t.severity}</span>
+          </>
+        ) : null}
+        {t.priority !== null ? ` · p${t.priority}` : null}
+        {t.score ? ` · size ${t.score.size}, ${CONFIDENCE_WORDS[t.score.confidence]}` : null} · {origin}
+      </p>
       <div className="about">
-        {/* The ask first, as a question's headline is: what approving it gets people. The case behind it (who asked,
-            what could go instead, the simplest version, the task's own words) is a tap away. */}
+        {/* The ask first, as a question's headline is: what approving it gets people. The case behind it (its scores,
+            who asked, what could go instead, the simplest version, the task's own words) is a tap away. */}
         {t.gate?.headline ? <p className="headline">{t.gate.headline}</p> : null}
-        <p className="small muted">{origin}</p>
         {/* Neither yet: one line for both, as the task's page says it. */}
         {!t.gate && !t.score ? <p className="small muted">Not gated or scored yet: the planner does both.</p> : null}
-        {t.score ? (
-          <>
-            {t.score.why ? <p className="small">{clip(t.score.why, 240)}</p> : null}
-            <ScoreBars score={t.score} />
-            <p className="small muted">
-              Size {t.score.size} · {CONFIDENCE_WORDS[t.score.confidence]}
-            </p>
-          </>
-        ) : t.gate ? (
-          <p className="small muted">Not scored yet.</p>
-        ) : null}
-        {t.gate || t.body || t.request || last ? (
-          <details className="more reasoning">
-            <summary>Show the case</summary>
+        {t.score?.why ? <p className="small">{clip(t.score.why, 240)}</p> : null}
+        {t.gate && !t.score ? <p className="small muted">Not scored yet.</p> : null}
+        {t.score || t.gate || t.body || t.request || last ? (
+          <details className={`more reasoning${t.score ? " scores" : ""}`}>
+            {/* Its figures stencilled in the key, those above nothing, so they're read without opening it; the bars
+                that say what each means, first inside. */}
+            <summary>
+              Show the case
+              {t.score ? (
+                <>
+                  <span className="sr">, scores: </span>
+                  <span className="score-line">{scoreLine(t.score)}</span>
+                </>
+              ) : null}
+            </summary>
             <div className="reasoning-body">
+              {t.score ? <ScoreBars score={t.score} /> : null}
               {t.gate ? (
                 <dl className="facts small">
                   <dt>Who asked, why</dt>
@@ -189,4 +197,10 @@ function Proposal({ team, task: t, origin }: { team: string; task: Task; origin:
       </div>
     </LeavingItem>
   );
+}
+
+// A score in one line: each dimension above nothing, with its figure ("pain 2 · leverage 1"), or that none is.
+function scoreLine(score: Score): string {
+  const shown = DIMENSIONS.map((d) => [d, Math.min(3, Math.max(0, Math.round(score[d] ?? 0)))] as const).filter(([, n]) => n > 0);
+  return shown.length ? shown.map(([d, n]) => `${d} ${n}`).join(" · ") : "scored 0 on every count";
 }

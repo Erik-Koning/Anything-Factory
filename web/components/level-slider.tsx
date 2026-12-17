@@ -11,14 +11,31 @@ const STEPS = LEVELS.length;
 // and what it means): the readout isn't a live region, so a screen reader isn't read every row at each key press. `council`: the team has one; with none there's no council to disagree, so that row
 // isn't shown. `upTo`: the last stop the team's factory version reads; the ones past it are shown locked, and the
 // slider stops there (the action refuses them too, for a form posted without scripts).
-export function LevelSlider({ team, initial, council, upTo = STEPS }: { team: string; initial: Level; council: boolean; upTo?: number }) {
+export function LevelSlider({
+  team,
+  initial,
+  council,
+  upTo = STEPS,
+  onLevel,
+}: {
+  team: string;
+  initial: Level;
+  council: boolean;
+  upTo?: number;
+  // Told each stop the slider is moved to.
+  onLevel?: (level: Level) => void;
+}) {
   const last = Math.max(1, Math.min(STEPS, upTo));
   const [step, setStep] = useState(Math.min(stepOf(initial), last));
   const level = LEVELS[step - 1] ?? initial;
   const id = useId();
   const kinds = KINDS.filter((kind) => council || kind !== "split");
   const asked = kinds.filter((kind) => REACH[level][kind] === "asks").length;
-  const move = (to: number): void => setStep(Math.max(1, Math.min(last, to)));
+  const move = (to: number): void => {
+    const next = Math.max(1, Math.min(last, to));
+    setStep(next);
+    onLevel?.(LEVELS[next - 1] ?? initial);
+  };
   return (
     <fieldset className="choices level-slider">
       <legend className="sr">How much the team asks you</legend>
@@ -78,7 +95,9 @@ export function LevelSlider({ team, initial, council, upTo = STEPS }: { team: st
         <p className="level-name">
           <b>{LEVEL_NAMES[level]}</b>
           <span className="id">
-            {step} of {STEPS} · {level}
+            {step} of {STEPS}
+            {/* Its name for a6g agreement, where that isn't the same word. */}
+            {LEVEL_NAMES[level].toLowerCase() === level ? "" : ` · ${level}`}
           </span>
         </p>
         <p>The team {LEVEL_MEANS[level]}.</p>

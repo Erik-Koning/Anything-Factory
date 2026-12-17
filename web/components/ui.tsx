@@ -29,20 +29,17 @@ export async function Notice({ searchParams }: { searchParams: SearchParams }) {
   return null;
 }
 
+// A state's colour says what it asks of you: red stops (blocked, rejected), amber holds (paused), green is done. A
+// state in the ordinary run of work (active, proposed, a question, researching, new) says nothing in colour.
 const TONE: Record<string, string> = {
   done: "ok",
   approved: "ok",
   promoted: "ok",
   built: "ok",
-  active: "ok",
   complete: "ok",
   blocked: "warn",
-  question: "warn",
   rejected: "warn",
   paused: "caution",
-  proposed: "caution",
-  researching: "caution",
-  new: "caution",
 };
 export function Chip({ children, tone }: { children: ReactNode; tone?: string }) {
   const text = typeof children === "string" ? children : "";
