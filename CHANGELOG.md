@@ -35,8 +35,6 @@
   a lead on an older factory version says to install a newer one there.
 - **The sign-up page says what you can turn off.** It said either protection could be turned off from the account
   page; since 0.8.14 two-factor authentication stays on, and only the new-IP check can be.
-- **The README's limits say what a pause does:** members already running finish their turn. It said T3 Code couldn't
-  interrupt a thread, which it can now; the planner interrupts a member stuck waiting.
 - **Every dollar a team spends says what it was for.** Each is a member's (its role) and a task's or, with none, a
   reason's. Reviewers, security reviewers and the approver work on the integration branch, so before this their spend
   had no task: on a busy team, about three quarters of it. Now the message that opened each turn says (a reviewer's
