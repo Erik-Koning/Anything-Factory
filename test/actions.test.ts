@@ -1,6 +1,6 @@
-import { tmp, write } from "./helpers.ts";
+import { commit, git, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { ACTION_EXPIRES_MIN, applyActions, restartAsked } from "../lib/actions.ts";
@@ -9,6 +9,7 @@ import { applied, applyControls } from "../lib/holds.ts";
 import type { RegistryEntry } from "../lib/paths.ts";
 import { actedControl, actionControl, actionsOf, type Control, restoreControl, retireControl, retiredOf } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
+import { newTask } from "../lib/tasks/model.ts";
 
 const entryAt = (run: string): RegistryEntry => ({ name: "fixture", title: "Fixture team", home: run, run }) as unknown as RegistryEntry;
 const minutesAgo = (n: number): string => new Date(Date.now() - n * 60_000).toISOString();
@@ -172,6 +173,138 @@ describe("a6g act, and the watchdog that starts it", () => {
       assert.match(readFileSync(join(w.run, "watchdog.log"), "utf8"), /the operator's unregister \(k\d+\): done/);
       assert.notEqual((await w.a6g("act", "fixture", "k99")).code, 0, "nothing to act on for a team no longer here");
     } finally {
+      await w.close();
+    }
+  });
+
+  test("allows a commit as the operator would, and answers the question that carried it", async () => {
+    const { w, store } = await world();
+    try {
+      git(w.home, "checkout", "-q", "-b", "a6g/b1-drop");
+      const sha = commit(w.home, { "e2e/old.spec.ts": "// gone\n" }, "drop the old test");
+      git(w.home, "checkout", "-q", "a6g/next");
+      const ask = { reason: "Only you can let the tests check less.", recommendation: "Allow it", by: "planner", at: new Date().toISOString() };
+      const {
+        id: _id,
+        version: _v,
+        ...fields
+      } = { ...newTask({ team: "fixture", title: "Drop the old test", kind: "test", status: "blocked", by: "planner" }), id: "1", version: 1 };
+      await store.tasks.createAs("1", { ...fields, ask: { ...ask, allow: { branch: "a6g/b1-drop", sha } } });
+      const allow = { task: "1", branch: "a6g/b1-drop", sha, why: "the new flow's test covers checkout" };
+      const asked = await store.controls.create(actionControl("fixture", "web:s1", "allow", allow.why, undefined, allow));
+      const ran = await w.a6g("act", "fixture", asked.id);
+      assert.equal(ran.code, 0, ran.out);
+      const kept = JSON.parse(readFileSync(join(w.home, ".a6g", "run", "state", "harness-allow", "a6g_b1-drop.json"), "utf8")) as Record<string, string>;
+      assert.deepEqual([kept.branch, kept.sha, kept.why], ["a6g/b1-drop", sha, allow.why]);
+      const note = (await store.tasks.get("1"))?.notes.at(-1);
+      assert.equal(note?.kind, "answer");
+      assert.equal(note?.by, "operator");
+      assert.equal(
+        note?.text,
+        `Allowed this commit to check less: a6g/b1-drop at ${sha.slice(0, 9)}, because: the new flow's test covers checkout. The allowance is recorded (a6g harness allow); queue its merge again.`
+      );
+      const [state] = actionsOf(await store.controls.all());
+      assert.deepEqual([state?.action, state?.outcome], ["allow", "done"]);
+      assert.match(state?.said ?? "", /^Allowed a6g\/b1-drop at [0-9a-f]{9} to check less; the planner hears it with the answer/);
+
+      // A commit that isn't there is refused, as a6g harness allow refuses it, and nothing is answered.
+      const wrong = await store.controls.create(actionControl("fixture", "web:s1", "allow", "x", undefined, { ...allow, sha: "deadbeef1" }));
+      assert.equal((await w.a6g("act", "fixture", wrong.id)).code, 1);
+      const refused = actionsOf(await store.controls.all()).find((s) => s.control.id === wrong.id);
+      assert.equal(refused?.outcome, "failed");
+      assert.match(refused?.said ?? "", /The commit wasn't allowed:\n.*deadbeef1 isn't a commit/s);
+      assert.equal((await store.tasks.get("1"))?.notes.length, 1);
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("a6g pause --interrupt stops the team and interrupts its members at once, and a6g resume tells the planner what to start again", async () => {
+    const { w, store } = await world();
+    const { fakeT3Server } = await import("./fake-t3-server.ts");
+    const server = await fakeT3Server({
+      onStop: (id) => {
+        w.sql(
+          `update orchestration_v2_projection_runs set status = 'interrupted' where status = 'running' and (thread_id = '${id}' or thread_id in (select child_thread_id from orchestration_v2_projection_subagents where thread_id = '${id}'))`
+        );
+      },
+    });
+    try {
+      write(join(w.t3Home, "userdata"), {
+        "server-runtime.json": { origin: server.origin },
+        "settings.json": {
+          providerInstances: Object.fromEntries(
+            ["planner", "builder"].map((role) => [
+              `a6g-fixture-${role}`,
+              {
+                driver: "claudeAgent",
+                environment: [
+                  { name: "A6G_TEAM", value: "fixture" },
+                  { name: "A6G_ROLE", value: role },
+                ],
+              },
+            ])
+          ),
+        },
+      });
+      writeFileSync(join(w.run, "planner-thread"), "mcp:planner\n");
+      w.thread({ id: "mcp:planner", instance: "a6g-fixture-planner" });
+      w.child({ parent: "mcp:planner", id: "mcp:builder", instance: "a6g-fixture-builder", status: "running", worktreePath: "/wt/b1" });
+      w.thread({ id: "mcp:mine", instance: "claudeAgent" });
+      for (const [id, status] of [
+        ["mcp:planner", "completed"],
+        ["mcp:builder", "running"],
+        ["mcp:mine", "running"],
+      ])
+        w.sql(
+          `insert into orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider, status, requested_at, payload_json) values ('${id}:1', '${id}', 1, 'claudeAgent', '${status}', '2026-12-19T00:00:00Z', '{}')`
+        );
+      const {
+        id: _id,
+        version: _v,
+        ...fields
+      } = { ...newTask({ team: "fixture", title: "Checkout", kind: "feature", status: "building", by: "planner" }), id: "12", version: 1 };
+      await store.tasks.createAs("12", {
+        ...fields,
+        claim: { role: "builder", machine: "mac", worktree: "/wt/b1", at: "", until: new Date(Date.now() + 3_600_000).toISOString() },
+      });
+
+      const paused = await w.a6g("pause", "fixture", "--interrupt");
+      assert.equal(paused.code, 0, paused.out);
+      assert.match(paused.out, /fixture paused: the watchdog sends no ticks and starts nothing, and the planner can't start members or merge\.\n/);
+      assert.match(paused.out, /Interrupted 1 member \(the builder on #12\)\. The team stays stopped/);
+      assert.deepEqual(
+        server.commands.map((c) => [c.type, c.threadId]),
+        [["thread.stop", "mcp:planner"]],
+        "through the planner's thread, which stops its member"
+      );
+      assert.equal(
+        w.sql("select status from orchestration_v2_projection_runs where thread_id = 'mcp:mine'").trim(),
+        "running",
+        "never the operator's own"
+      );
+      const controls = await store.controls.all();
+      assert.deepEqual(
+        controls.map((c) => [c.kind, c.by, c.scope ?? c.action ?? c.acted?.outcome]),
+        [
+          ["pause", "operator", "now"],
+          ["action", "operator", "interrupt"],
+          ["acted", `machine:${controls.at(-1)?.by.slice(8)}`, "done"],
+        ]
+      );
+      assert.ok(existsSync(join(w.run, "paused")));
+
+      const resumed = await w.a6g("resume", "fixture");
+      assert.equal(resumed.code, 0, resumed.out);
+      // The fake t3 logs a message over several lines: the resume is the last one sent to the planner, whole.
+      const log = w.calls().join("\n");
+      const sent = log.slice(log.lastIndexOf("t3 thread send mcp:planner"));
+      assert.match(
+        sent,
+        /The operator resumed the team\. .*they interrupted 1 member at work \(the builder on #12\)\. The tasks they held are still claimed: release each \(a6g task release <id>: #12\)/s
+      );
+    } finally {
+      await server.close();
       await w.close();
     }
   });

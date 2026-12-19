@@ -6,18 +6,26 @@
 // is retired here, in the pass that found it free and holds the team's lock, not by a job: a job started for it found
 // the planner woken again by a tick in the seconds between. A fresh planner starts at once (a6g start). One this Mac first sees
 // more than ACTION_EXPIRES_MIN after it was asked (this Mac asleep, or the team run nowhere meanwhile) isn't acted on,
-// and says so: a restart then would surprise whoever is at work now. Deleting the team is the exception: it still
-// holds. One that has waited here that long, saying why, goes on waiting.
+// and says so: a restart then would surprise whoever is at work now. Deleting the team, interrupting its work and
+// allowing a commit are the exceptions: they still hold. One that has waited here that long, saying why, goes on
+// waiting.
+//
+// Interrupting the team's work isn't a job either: it runs in the pass that applied the pause before it, under the
+// team's lock, so nothing starts between the two (interruptTeam).
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { applied, markApplied, whoAsked } from "./holds.ts";
+import { applied, type InterruptedMember, keepInterrupted, markApplied, whoAsked } from "./holds.ts";
 import { entryOf, FACTORY_ROOT, type RegistryEntry } from "./paths.ts";
 import { plannerBusy, retirePlanner } from "./steer.ts";
+import * as t3 from "./t3.ts";
 import { type Acted, actedControl, ACTION_WORDS, type ActedOutcome, type Control, type TeamAction } from "./tasks/controls.ts";
+import { nowIso, type Task } from "./tasks/model.ts";
 import type { Store } from "./tasks/store.ts";
 
 export const ACTION_EXPIRES_MIN = 60;
+// What still holds however late this Mac sees it: nothing it does surprises whoever is at work then.
+const LASTING: readonly TeamAction[] = ["unregister", "interrupt", "allow"];
 
 // What the lead says when it starts a job for each.
 const STARTED: Record<TeamAction, string> = {
@@ -26,7 +34,126 @@ const STARTED: Record<TeamAction, string> = {
   upgrade: "Upgrading the team to the newest factory version on its Mac.",
   wake: "Running the watchdog for the team now.",
   unregister: "Taking the team off its Mac.",
+  interrupt: "Interrupting the team's work.",
+  allow: "Allowing the commit.",
 };
+
+// What a stop that interrupts does on this Mac: every thread of the team at work (on the team's own T3 instances, in
+// its project) is stopped as T3 Code's own Stop does (lib/t3.ts stopThreads). A member is stopped through the thread
+// that started it, when that's one of the team's (the planner's, or a retired planner's): T3 then stops every member
+// under it and drops their reports to it, so nothing wakes it. Whatever is still at work a moment later is stopped on
+// its own. A thread on any other instance is never touched: the operator's own sessions and other teams' members
+// aren't the team's. `tasks` maps each member to the tasks it held, by its worktree (their claims say which).
+export interface Interruption {
+  outcome: "done" | "failed";
+  said: string;
+  members: InterruptedMember[];
+  planner: boolean;
+}
+export async function interruptTeam(
+  entry: RegistryEntry,
+  tasks: () => Promise<Task[]>,
+  {
+    stop = t3.stopThreads,
+    atWork = t3.threadsAtWork,
+    instances = () => t3.teamInstances(entry.name),
+    settleMs = 2000,
+  }: {
+    stop?: typeof t3.stopThreads;
+    atWork?: typeof t3.threadsAtWork;
+    instances?: () => Record<string, { id: string }> | null;
+    settleMs?: number;
+  } = {}
+): Promise<Interruption> {
+  const nothing = { members: [], planner: false };
+  const roles = instances();
+  if (!roles) return { outcome: "failed", said: "T3 Code's settings couldn't be read, so its threads weren't interrupted.", ...nothing };
+  const roleOf = new Map(Object.entries(roles).map(([role, { id }]) => [id, role]));
+  const ids = [...roleOf.keys()];
+  const before = atWork(entry.project, ids);
+  if (!before) return { outcome: "failed", said: "T3 Code's database couldn't be read, so its threads weren't interrupted.", ...nothing };
+  if (!before.length) return { outcome: "done", said: "Nothing was at work: no member was running, and the planner was between turns.", ...nothing };
+  const ours = (instance: string | null): boolean => instance !== null && roleOf.has(instance);
+  const targets = [...new Set(before.map((w) => (w.parent && ours(w.parentInstance) ? w.parent : w.thread)))];
+  const reason = "The operator stopped the team.";
+  const errors = new Map<string, string>();
+  for (const r of await stop(targets, { reason })) if (!r.ok) errors.set(r.thread, r.error ?? "");
+  const settle = () => new Promise((done) => setTimeout(done, settleMs));
+  await settle();
+  // Anything still at work (a member whose thread outlived its starter's stop) is stopped on its own, once.
+  let left = atWork(entry.project, ids) ?? [];
+  if (left.length) {
+    const again = await stop(
+      left.map((w) => w.thread),
+      { reason }
+    );
+    for (const r of again) if (!r.ok) errors.set(r.thread, r.error ?? "");
+    await settle();
+    left = atWork(entry.project, ids) ?? left;
+  }
+  const real = (path: string): string => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return path;
+    }
+  };
+  const all = await tasks().catch(() => [] as Task[]);
+  const heldBy = (path: string | null): string[] =>
+    path === null
+      ? []
+      : all.filter((t) => t.status === "building" && t.claim && (t.claim.worktree === path || real(t.claim.worktree) === real(path))).map((t) => t.id);
+  const stillAt = new Set(left.map((w) => w.thread));
+  const members: InterruptedMember[] = before
+    .filter((w) => roleOf.get(w.instance) !== "planner" && !stillAt.has(w.thread))
+    .map((w) => ({ thread: w.thread, role: roleOf.get(w.instance) ?? "member", tasks: heldBy(w.worktreePath) }));
+  const planner = before.some((w) => roleOf.get(w.instance) === "planner" && !stillAt.has(w.thread));
+  const named = members.map((m) => `the ${m.role}${m.tasks.length ? ` on ${m.tasks.map((id) => `#${id}`).join(", ")}` : ""}`);
+  const what = [
+    planner ? "the planner's turn" : "",
+    members.length ? `${members.length} member${members.length === 1 ? "" : "s"} (${named.join("; ")})` : "",
+  ]
+    .filter(Boolean)
+    .join(" and ");
+  if (!left.length)
+    return {
+      outcome: "done",
+      said: `Interrupted ${what}. The team stays stopped; when you resume it, the planner starts that work again from its last commit.`,
+      members,
+      planner,
+    };
+  const why = [...new Set(left.map((w) => errors.get(w.thread) ?? errors.get(w.parent ?? "") ?? "").filter(Boolean))][0];
+  return {
+    outcome: "failed",
+    said: `${what ? `Interrupted ${what}, but` : "Nothing was interrupted:"} ${left.length} thread${left.length === 1 ? " is" : "s are"} still at work (${left
+      .map((w) => roleOf.get(w.instance) ?? w.title)
+      .join(", ")})${why ? `: ${why}` : ""}. The team stays stopped, and what's still at work finishes its turn.`,
+    members,
+    planner,
+  };
+}
+
+// On a worker machine: its builders (started by its own watchdog, on the team's instances there) are interrupted too,
+// since the lead reaches only its own T3 Code. Each interrupt asked since the team was last resumed is applied here
+// once, while the team is still stopped. Resolves to a line for the team's log, or null when there was none to apply.
+export async function interruptOnWorker(entry: RegistryEntry, controls: Control[], interrupt = interruptTeam): Promise<string | null> {
+  const done = applied(entry.run);
+  const asked = controls
+    .slice(controls.findLastIndex((c) => c.kind === "resume") + 1)
+    .filter((c) => c.kind === "action" && c.action === "interrupt" && !done(c.id));
+  if (!asked.length) return null;
+  const ids = asked.map((c) => c.id);
+  markApplied(entry.run, ids);
+  const result = await interrupt(entry, async () => []);
+  return `${whoAsked(asked.at(-1)?.by ?? "")} asked to interrupt the team's work (${ids.join(", ")}): on this machine, ${result.said.charAt(0).toLowerCase()}${result.said.slice(1)}`;
+}
+
+// Interrupts the team's work and keeps what it cut short for the planner's resume (lib/holds.ts).
+export async function interruptAndKeep(entry: RegistryEntry, tasks: () => Promise<Task[]>, interrupt = interruptTeam): Promise<Interruption> {
+  const result = await interrupt(entry, tasks);
+  if (result.members.length || result.planner) keepInterrupted(entry.run, { at: nowIso(), members: result.members, planner: result.planner });
+  return result;
+}
 
 // The job's log, beside the watchdog's: what each job printed.
 export const actionsLog = (run: string): string => join(run, "actions.log");
@@ -86,12 +213,14 @@ export async function applyActions(
     busy = (run: string) => plannerBusy(run, "it restarts"),
     retire = retirePlanner,
     wake = wakeTeam,
+    interrupt = interruptTeam,
   }: {
     start?: (entry: RegistryEntry, control: Control) => void;
     now?: number;
     busy?: (run: string) => string | null;
     retire?: (run: string) => string;
     wake?: (entry: RegistryEntry) => void;
+    interrupt?: typeof interruptTeam;
   } = {}
 ): Promise<string[]> {
   const done = applied(entry.run);
@@ -101,13 +230,13 @@ export async function applyActions(
     store.controls.create(actedControl(entry.name, machine, { of: control.id, outcome, said }));
   const log: string[] = [];
   let waiting: string | null = null;
-  for (const control of controls) {
+  for (const [index, control] of controls.entries()) {
     if (control.kind !== "action" || !control.action || done(control.id)) continue;
     const action = control.action;
     const what = ACTION_WORDS[action].asked.replace(/^Asked/, "asked");
     const minutes = Math.round((now - Date.parse(control.at)) / 60_000);
     // Too old only when this Mac first sees it: one it has said it waits on goes on waiting.
-    if (action !== "unregister" && minutes > ACTION_EXPIRES_MIN && !words.has(control.id)) {
+    if (!LASTING.includes(action) && minutes > ACTION_EXPIRES_MIN && !words.has(control.id)) {
       markApplied(entry.run, [control.id]);
       await say(
         control,
@@ -140,6 +269,25 @@ export async function applyActions(
       } catch (error) {
         log.push(`couldn't start the watchdog for a fresh planner now (${(error as Error).message.split("\n")[0]}); its next run does`);
       }
+      continue;
+    }
+    if (action === "interrupt") {
+      markApplied(entry.run, [control.id]);
+      // Resumed since, the team is at work again on the operator's word; and work interrupted on a team that isn't
+      // stopped would only be started again.
+      const resumed = controls.slice(index + 1).some((c) => c.kind === "resume");
+      const stopped = existsSync(join(entry.run, "paused"));
+      if (resumed || !stopped) {
+        const said = resumed
+          ? "The team was resumed before its Mac got to this, so nothing was interrupted."
+          : "The team isn't stopped, so nothing was interrupted: stop it first.";
+        await say(control, "failed", said);
+        log.push(`${whoAsked(control.by)} ${what} (${control.id}): passed over, as ${resumed ? "the team was resumed since" : "the team isn't stopped"}`);
+        continue;
+      }
+      const result = await interruptAndKeep(entry, () => store.tasks.all(), interrupt);
+      await say(control, result.outcome, result.said);
+      log.push(`${whoAsked(control.by)} ${what} (${control.id}): ${result.outcome}: ${result.said}`);
       continue;
     }
     // Said before the job starts, so its own word (done, failed) is always the newer.

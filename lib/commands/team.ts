@@ -22,6 +22,7 @@ import {
   teamsDir,
   versionDir,
 } from "../paths.ts";
+import { interruptAndKeep } from "../actions.ts";
 import { describeLimits, pausedUntil } from "../budget.ts";
 import { applied, readHold, readLimits, resetWords } from "../holds.ts";
 import {
@@ -464,7 +465,7 @@ export async function start(argv: string[]): Promise<number> {
   return status([entry.name]);
 }
 
-const PAUSE_USAGE = 'usage: a6g pause <team> [--after tasks | --after journeys [--journeys 3,7]] [--until-reset] [--note "…"]';
+const PAUSE_USAGE = 'usage: a6g pause <team> [--after tasks | --after journeys [--journeys 3,7]] [--until-reset] [--interrupt] [--note "…"]';
 
 // The operator's control, recorded in the team's store and applied in its run folder at once (the web app's wait for
 // the watchdog's next minute). On a worker machine it's recorded only: the lead applies it.
@@ -501,6 +502,17 @@ export async function recordControl(entry: RegistryEntry, make: (store: Store) =
   return control;
 }
 
+// What the team's Mac said of an action, once it has (null: nothing yet).
+async function actedOn(entry: RegistryEntry, id: string): Promise<string | null> {
+  if (!entry.tasks) return null;
+  const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
+  try {
+    return (await store.controls.all()).findLast((c) => c.kind === "acted" && c.acted?.of === id)?.acted?.said ?? null;
+  } finally {
+    await store.close();
+  }
+}
+
 // This machine alone: a worker's own pause (its builders), or the operator's when the task graph can't be reached.
 function pauseHere(entry: RegistryEntry, paused: boolean): void {
   mkdirSync(entry.run, { recursive: true });
@@ -514,10 +526,13 @@ function pauseHere(entry: RegistryEntry, paused: boolean): void {
 // work stays stopped until a6g resume. --until-reset: or until the usage limit the team waits on resets, when its
 // lead's watchdog resumes it (for a team stopped because its subscription was used up); on a team paused already, it
 // only says when the pause ends, and a6g pause without it takes that back. A team whose tickets are on a GitHub board
-// can only pause now.
+// can only pause now. --interrupt: a pause now that doesn't wait for anyone, for an emergency: every member at work and
+// the planner's current turn are interrupted at once (lib/actions.ts interruptTeam), and none starts again until the
+// team is resumed, when the planner starts the interrupted work again from its last commit. On a worker machine, it
+// interrupts that machine's builders.
 export async function pause(argv: string[]): Promise<number> {
   operatorOnly("pause");
-  const { positional, options } = parseArgs(argv, { booleans: ["until-reset"] });
+  const { positional, options } = parseArgs(argv, { booleans: ["until-reset", "interrupt"] });
   const entry = entryFor(positional[0] ?? die(PAUSE_USAGE));
   const after = typeof options["after"] === "string" ? options["after"].replace(/s$/, "") : undefined;
   if (after !== undefined && after !== "task" && after !== "journey") die(PAUSE_USAGE);
@@ -532,6 +547,13 @@ export async function pause(argv: string[]): Promise<number> {
   if (journeys && scope !== "journeys") die("--journeys goes with --after journeys");
   const note = typeof options["note"] === "string" ? options["note"] : "";
   const until = options["until-reset"] ? ("reset" as const) : null;
+  const interrupt = options["interrupt"] === true;
+  if (interrupt && scope !== "now") die(`--interrupt stops the team now, so it doesn't go with --after\n${PAUSE_USAGE}`);
+  // Interrupted here and now, when there's no task graph to ask it through (or it can't be reached).
+  const interruptHere = async (): Promise<void> => {
+    const result = await interruptAndKeep(entry, async () => []);
+    console.info(`a6g: ${result.said}`);
+  };
   let recorded: Control | null = null;
   if (!entry.tasks || entry.worker) {
     if (scope !== "now" || until)
@@ -543,8 +565,10 @@ export async function pause(argv: string[]): Promise<number> {
     pauseHere(entry, true);
     if (entry.worker) {
       console.info(`a6g: this machine's members of ${entry.name} are paused; the rest of the team isn't (a6g pause on its lead pauses it all)`);
+      if (interrupt) await interruptHere();
       return 0;
     }
+    if (interrupt) await interruptHere();
   } else
     try {
       recorded = await recordControl(entry, async (store) =>
@@ -561,9 +585,19 @@ export async function pause(argv: string[]): Promise<number> {
   const hold = readHold(entry.run);
   console.info(
     scope === "now"
-      ? `a6g: ${entry.name} paused: the watchdog sends no ticks and starts nothing, and the planner can't start members or merge. Running members finish what they're doing.`
+      ? `a6g: ${entry.name} paused: the watchdog sends no ticks and starts nothing, and the planner can't start members or merge.${interrupt ? "" : " Running members finish what they're doing."}`
       : `a6g: ${entry.name} is pausing after ${hold ? describeHold(hold) : scope}: that work finishes and merges, nothing else is claimed, and once nothing in it can move the team pauses and you get a report. a6g status ${entry.name} shows what's left.`
   );
+  // Asked through the task graph like the web app's, so it's on the record there and the team's Mac says how it went;
+  // this command applies it at once (recordControl) and says what it stopped.
+  if (interrupt && entry.tasks && !entry.worker) {
+    if (!recorded) await interruptHere();
+    else {
+      const asked = await recordControl(entry, async () => actionControl(entry.name, OPERATOR, "interrupt", note));
+      const word = await actedOn(entry, asked.id);
+      console.info(word ? `a6g: ${word}` : `a6g: the watchdog interrupts the team's work within a minute; a6g status ${entry.name} shows it.`);
+    }
+  }
   // As the run folder has it. Asked for and not there: the budget paused the team too, or the watchdog was busy with
   // the team and applies the pause within a minute.
   const reset = resetWords(hold, (iso) => localTime(new Date(iso)));

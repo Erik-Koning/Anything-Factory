@@ -10,5 +10,10 @@ case "$1 $2" in
   "thread --help") echo "start send show" ;;
   "project add") echo "added 00000000-0000-4000-8000-000000000001" ;;
   "service restart") [ -n "$FAKE_T3_UP" ] && : > "$FAKE_T3_UP"; exit 0 ;;
+  "auth session")
+    case "$3" in
+      issue) [ -n "$FAKE_T3_NO_SESSION" ] && { echo "no server" >&2; exit 1; }; echo '{"sessionId":"fake-session","token":"fake-token","method":"bearer-access-token"}' ;;
+      *) exit 0 ;;
+    esac ;;
   *) exit 0 ;;
 esac

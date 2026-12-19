@@ -67,9 +67,22 @@ export interface SubscriptionsAsk {
 //   wake        the watchdog run for it now (a6g start), not at its next run; a paused team stays paused
 //   unregister  the team taken off its lead (a6g unregister: its T3 instances and registry entry; its checkout, run
 //               folder and history stay, and a6g register brings it back), and off the web app with it (retiredOf)
-export const TEAM_ACTIONS = ["rotate", "env", "upgrade", "wake", "unregister"] as const;
+//   interrupt   every member at work and the planner's turn stopped at once (lib/actions.ts interruptTeam), on a team
+//               paused now: the web app's Stop and interrupt, and a6g pause --interrupt, ask for the pause with it
+//   allow       one commit of a branch that checks less allowed to merge (a6g harness allow), as the operator answers a
+//               question that carries it (Ask.allow): `allow` says which, and why
+export const TEAM_ACTIONS = ["rotate", "env", "upgrade", "wake", "unregister", "interrupt", "allow"] as const;
 export type TeamAction = (typeof TEAM_ACTIONS)[number];
 export const isTeamAction = (value: unknown): value is TeamAction => typeof value === "string" && (TEAM_ACTIONS as readonly string[]).includes(value);
+
+// What an ask to allow a commit allows: the task whose question carried it, the branch, its exact commit, and the
+// operator's reason, which goes with the allowance as a6g harness allow --why does.
+export interface AllowAsk {
+  task: string;
+  branch: string;
+  sha: string;
+  why: string;
+}
 
 // The lead's word on an action: a job runs it (started), it can't yet and why (waiting), or what came of it (done,
 // failed), with what the job said.
@@ -117,8 +130,9 @@ export interface Control extends Doc {
   start?: StartAsk | null;
   // Starting: where the machine has got with an ask.
   starting?: StartProgress | null;
-  // An action: what the lead is asked to do.
+  // An action: what the lead is asked to do, and for allow, the commit.
   action?: TeamAction | null;
+  allow?: AllowAsk | null;
   // Acted: the lead's word on an action.
   acted?: Acted | null;
 }
@@ -356,8 +370,16 @@ export const retiredOf = (controls: readonly Control[]): Control | null => {
   return last && last.kind !== "restore" ? last : null;
 };
 
-// An ask for the team's lead to do something at once (TEAM_ACTIONS); `note` is the operator's, for the record.
-export const actionControl = (team: string, by: string, action: TeamAction, note = "", at = nowIso()): Omit<Control, "id" | "version"> => ({
+// An ask for the team's lead to do something at once (TEAM_ACTIONS); `note` is the operator's, for the record. An ask
+// to allow a commit says which (`allow`).
+export const actionControl = (
+  team: string,
+  by: string,
+  action: TeamAction,
+  note = "",
+  at = nowIso(),
+  allow: AllowAsk | null = null
+): Omit<Control, "id" | "version"> => ({
   ...blank,
   team,
   kind: "action",
@@ -365,6 +387,7 @@ export const actionControl = (team: string, by: string, action: TeamAction, note
   at,
   note: note.trim(),
   action,
+  ...(action === "allow" && allow ? { allow } : {}),
 });
 
 // The lead's word on an action: what came of it, or how far it has got.
@@ -410,7 +433,15 @@ export const ACTION_WORDS: Record<TeamAction, { button: string; asked: string }>
   upgrade: { button: "Upgrade the factory", asked: "Asked to upgrade the factory" },
   wake: { button: "Wake it now", asked: "Asked to wake the team now" },
   unregister: { button: "Delete the team", asked: "Asked to delete the team" },
+  interrupt: { button: "Stop and interrupt", asked: "Asked to stop the team and interrupt its work" },
+  allow: { button: "Allow this commit", asked: "Asked to allow a commit that checks less" },
 };
+
+// Whether an action is still on its way: asked, started or waiting. One of the same kind (for allow, the same task's)
+// isn't asked again meanwhile.
+export const actionOpen = (s: Pick<ActionState, "outcome">): boolean => s.outcome === "asked" || s.outcome === "started" || s.outcome === "waiting";
+export const sameAction = (s: Pick<ActionState, "action" | "control">, action: TeamAction, task: string | null = null): boolean =>
+  s.action === action && (action !== "allow" || s.control.allow?.task === task);
 
 // Where an ask to start a team stands: the newest ask under its name and the machine's newest word on it ("waiting"
 // until it has said anything; "expired" once nothing picked it up in START_EXPIRES_HOURS). Null when there's no ask, or

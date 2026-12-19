@@ -118,6 +118,10 @@ export interface Ask {
   // a line, as the team reads it out of what the operator has said. Their answer may confirm it (Note.principle): the
   // next question it covers is then settled by the team, and flagged, instead of asked (principles.ts).
   principle?: string;
+  // A branch that checks less than the integration branch, which the merge queue holds for the operator's allowance
+  // (Article 5): the branch and its exact commit, as the team raised it (a6g task status … --allow-commit). The web app
+  // offers to allow that commit beside the answers; the lead runs a6g harness allow for it.
+  allow?: { branch: string; sha: string };
 }
 // A blocked task waiting on other tasks: once they're all done it closes ("close": it was folded into them) or goes
 // back to work ("resume"); if one is rejected or gone, it goes back to the planner. The merge queue and the watchdog

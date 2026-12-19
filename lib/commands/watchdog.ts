@@ -17,7 +17,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realp
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { answerCheckInByReply, relayAnswers } from "../answers.ts";
-import { applyActions } from "../actions.ts";
+import { applyActions, interruptOnWorker } from "../actions.ts";
 import { loadTeam } from "../config.ts";
 import { applyReviews } from "../reviews.ts";
 import { appSettings, cleaned, forgetLink, hasAppLink, readAppLink, sendReport } from "../app.ts";
@@ -731,8 +731,14 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
       if (oncePer("tasks-unreadable", 60)) log(`couldn't read the task graph: ${(error as Error).message}`);
     }
 
-  // A worker machine has no planner: the watchdog starts its builders while approved work is free.
+  // A worker machine has no planner: the watchdog starts its builders while approved work is free. A stop that
+  // interrupts the team's work reaches the builders here too (lib/actions.ts).
   if (entry.worker) {
+    try {
+      await interruptWorkers(entry, log);
+    } catch (error) {
+      if (oncePer("worker-interrupt-failed", 60)) log(`couldn't interrupt this machine's builders: ${(error as Error).message}`);
+    }
     try {
       await fillWorkerSlots(entry, log);
     } catch (error) {
@@ -1344,6 +1350,19 @@ export const WORKER_PROMPT =
 const WORKER_WINDOW_MIN = 30;
 type WorkerThreads = Record<string, { id: string; at: string }[]>;
 const workerBusy = t3.threadAtWork;
+async function interruptWorkers(entry: RegistryEntry, log: (text: string) => void): Promise<void> {
+  if (!entry.tasks) return;
+  const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
+  let controls: Control[];
+  try {
+    controls = await store.controls.all();
+  } finally {
+    await store.close();
+  }
+  const said = await interruptOnWorker(entry, controls);
+  if (said) log(said);
+}
+
 async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void): Promise<void> {
   if (!entry.tasks || !entry.limits) return;
   const file = join(entry.run, "worker-threads.json");

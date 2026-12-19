@@ -1,12 +1,13 @@
 // The operator's controls (lib/tasks/controls.ts), applied in a team's run folder, where the guard and the watchdog
 // read them: `paused` (nothing starts or merges, as a6g pause always did), hold.json (a pause and how far it has got),
 // budget.json (the limits in force), controls-applied (the ids applied, so each applies once, whatever order they
-// reach the store in) and planner-notes.json (what the planner should hear and couldn't yet). The watchdog applies new
-// ones on every run, and a6g pause, resume, budget and agreement at once. A new working agreement is told to the
-// planner, once, and kept in agreement.json for how often a message may go (the commands that ask or decide read the
-// one in force from the store). A review of a decision is written onto its record, which needs the store
-// (lib/reviews.ts). A pause asked to end at the usage limit's reset keeps when that is in hold.json (keepReset), and
-// the watchdog resumes the team once it has passed.
+// reach the store in), planner-notes.json (what the planner should hear and couldn't yet) and interrupted.json (the work
+// a stop cut short, which the planner hears of when the team is resumed). The watchdog applies new ones on every run,
+// and a6g pause, resume, budget and agreement at once. A new working agreement is told to the planner, once, and kept
+// in agreement.json for how often a message may go (the commands that ask or decide read the one in force from the
+// store). A review of a decision is written onto its record, which needs the store (lib/reviews.ts). A pause asked to
+// end at the usage limit's reset keeps when that is in hold.json (keepReset), and the watchdog resumes the team once
+// it has passed.
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describeLimits, resumesWhen } from "./budget.ts";
@@ -33,6 +34,50 @@ const pausedFile = (run: string): string => join(run, "paused");
 const appliedFile = (run: string): string => join(run, "controls-applied");
 const notesFile = (run: string): string => join(run, "planner-notes.json");
 const agreementFile = (run: string): string => join(run, "agreement.json");
+const interruptedFile = (run: string): string => join(run, "interrupted.json");
+
+// What a stop that interrupted the team's work left off (lib/actions.ts interruptTeam): each member stopped mid-turn,
+// by its role and the tasks it held, and whether the planner's own turn was cut short. Kept until the team is resumed,
+// when the planner hears it with the resume (applyControls), so it starts that work again.
+export interface InterruptedMember {
+  thread: string;
+  role: string;
+  tasks: string[];
+}
+export interface InterruptedWork {
+  at: string;
+  members: InterruptedMember[];
+  planner: boolean;
+}
+export const readInterrupted = (run: string): InterruptedWork | null => {
+  try {
+    return readJson<InterruptedWork | null>(interruptedFile(run), null);
+  } catch {
+    return null;
+  }
+};
+// Added to what an earlier stop in the same pause left off.
+export function keepInterrupted(run: string, work: InterruptedWork): void {
+  const kept = readInterrupted(run);
+  const members = [...(kept?.members ?? []).filter((m) => !work.members.some((n) => n.thread === m.thread)), ...work.members];
+  writeJson(interruptedFile(run), { at: kept?.at ?? work.at, members, planner: Boolean(kept?.planner) || work.planner } satisfies InterruptedWork);
+}
+
+// What the planner is told of interrupted work when the team is resumed: what to start again, and how it carries on.
+export function interruptedMessage(work: InterruptedWork): string {
+  const held = [...new Set(work.members.flatMap((m) => m.tasks))].map((id) => `#${id}`);
+  const who = work.members.map((m) => `the ${m.role}${m.tasks.length ? ` on ${m.tasks.map((id) => `#${id}`).join(", ")}` : ""}`);
+  return [
+    `When the operator stopped the team, they interrupted ${[work.planner ? "your turn" : "", who.length ? `${who.length} member${who.length === 1 ? "" : "s"} at work (${who.join("; ")})` : ""].filter(Boolean).join(" and ")}.`,
+    held.length
+      ? `The tasks they held are still claimed: release each (a6g task release <id>: ${held.join(", ")}) and start a member on it. The claim hands the next member the interrupted one's branch, so the work carries on from its last commit; what it hadn't committed is left in its worktree.`
+      : "",
+    work.members.some((m) => !m.tasks.length) ? "Start again any review or pass that was cut short: its verdict or report wasn't recorded." : "",
+    work.planner ? "What was sent to you while you were stopped was held, not delivered: read a6g progress and the tasks before you carry on." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 
 // The working agreement in force, kept in the run folder for what can't open the store on every call (the guard, the
 // planner's context, the watchdog's outbox: how often a message may go, lib/contact.ts contactInForce). The commands
@@ -213,6 +258,9 @@ export function applyControls(
             }
       );
     } else if (control.kind === "resume") {
+      // Work a stop interrupted is the planner's to start again, now that it may.
+      const cut = readInterrupted(run);
+      rmSync(interruptedFile(run), { force: true });
       rmSync(pausedFile(run), { force: true });
       rmSync(holdFile(run), { force: true });
       log.push(
@@ -220,12 +268,13 @@ export function applyControls(
           ? "the team's usage limit reset, so the pause asked to end then has: the team is resumed"
           : `${whoAsked(control.by)} resumed the team`
       );
+      const again = cut ? `\n\n${interruptedMessage(cut)}` : "";
       tell.push({
         text:
           budget || control.by === RESET
-            ? `The team starts again: ${control.note}. Carry on.`
+            ? `The team starts again: ${control.note}. Carry on.${again}`
             : `The operator resumed the team${control.note ? `, and wrote:\n\n${control.note}\n\n` : ". "}` +
-              "Record what they said where it belongs (the tasks it concerns, decisions.md), then carry on.",
+              `Record what they said where it belongs (the tasks it concerns, decisions.md), then carry on.${again}`,
         wake: true,
       });
     } else if (control.kind === "budget") {
