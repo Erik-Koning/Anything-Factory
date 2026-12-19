@@ -809,6 +809,32 @@ describe("raising to the operator, and waiting on other tasks", () => {
     assert.equal((await store().tasks.get("1"))?.ask, null);
   });
 
+  test("a branch that checks less is raised with its commit, which the operator can allow from the web app", async () => {
+    const { home, as, store } = setup();
+    await a6g(["task", "add", "Drop the old checkout test"], as("planner"));
+    git(home, "checkout", "-q", "-b", "a6g/b1-drop");
+    const sha = commit(home, { "e2e/old.spec.ts": "// gone\n" }, "drop it");
+    git(home, "checkout", "-q", "a6g/next");
+    const raise = ["task", "status", "1", "blocked", "--reason", "Only you can let the tests check less.", "--headline", "Let the old checkout test go?"];
+    const recommend = ["--recommend", "Allow it: the new flow's test covers checkout"];
+    assert.equal((await a6g([...raise, ...recommend, "--allow-commit", `a6g/b1-drop@${sha.slice(0, 9)}`], as("planner"))).code, 0);
+    assert.deepEqual((await store().tasks.get("1"))?.ask?.allow, { branch: "a6g/b1-drop", sha }, "the exact commit, in full");
+    assert.match((await a6g(["task", "show", "1"], as("planner"))).out, new RegExp(`the commit to allow: a6g/b1-drop at ${sha.slice(0, 9)}`));
+    // Raised again without it, it keeps it; taken off with none.
+    const again = ["task", "ask", "1", "--reason", "Only you can let the tests check less.", "--headline", "Let the old checkout test go?", ...recommend];
+    assert.equal((await a6g(again, as("planner"))).code, 0);
+    assert.equal((await store().tasks.get("1"))?.ask?.allow?.sha, sha);
+    assert.equal((await a6g([...again, "--allow-commit", "none"], as("planner"))).code, 0);
+    assert.equal((await store().tasks.get("1"))?.ask?.allow, undefined);
+    // Only a commit there is, named as the merge queue names it, with the branch raised to the operator.
+    assert.match((await a6g([...again, "--allow-commit", "a6g/b1-drop"], as("planner"))).out, /--allow-commit <branch>@<commit>/);
+    assert.match((await a6g([...again, "--allow-commit", "a6g/b1-drop@deadbeef1"], as("planner"))).out, /deadbeef1 isn't a commit in the team's checkout/);
+    assert.match(
+      (await a6g(["task", "status", "1", "blocked", "--reason", "the queue refused it", "--allow-commit", `a6g/b1-drop@${sha}`], as("planner"))).out,
+      /--allow-commit goes with raising the branch to the operator/
+    );
+  });
+
   test("a block says what it's on: a reason (the planner's), raised with a recommendation, or other tasks it waits on", async () => {
     const { as, store } = setup();
     for (const title of ["Ship to Canada", "Handover log rows", "Handover log filter"]) await a6g(["task", "add", title], as("planner"));
@@ -1425,7 +1451,7 @@ describe("the audit's findings stay fixed", () => {
     await a6g(["task", "add", "Thing"], as("planner"));
     assert.match(
       (await a6g(["task", "status", "1", "rejected", "--sev", "minor"], as("planner"))).out,
-      /takes --reason, --recommend, --headline, --options, --builds, --drops, --waits-on, --then, --topic, --stakes, --confidence, --principle, --secret, not --sev/
+      /takes --reason, --recommend, --headline, --options, --builds, --drops, --waits-on, --then, --topic, --stakes, --confidence, --principle, --secret, --allow-commit, not --sev/
     );
     assert.match((await a6g(["task", "graph", "--out", join(home, ".a6g/team.json")], as("reviewer"))).out, /run folder or \/tmp/);
     assert.equal((await a6g(["task", "graph", "--out", join(tmp(), "g.json")], as("reviewer"))).code, 0);

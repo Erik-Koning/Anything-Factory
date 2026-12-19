@@ -450,6 +450,19 @@ section.team-inbox:has(ol.asks > li[data-leaving]):not(:has(ol.asks > li:not([da
 .team-actions form {
   display: contents;
 }
+/* Stop and interrupt, for an emergency: beside Stop and Pause where there's room; on a phone, first under ⋯, so the
+   team's keys stay on one line under its name. */
+.team-actions button.menu-item.interrupt-item {
+  display: none;
+}
+@media (max-width: 720px) {
+  .team-actions button.interrupt-key {
+    display: none;
+  }
+  .team-actions button.menu-item.interrupt-item {
+    display: flex;
+  }
+}
 /* A menu behind ⋯ (components/overlays.tsx): a key like the switcher's; open, its items lie over the page. */
 .menu {
   position: relative;

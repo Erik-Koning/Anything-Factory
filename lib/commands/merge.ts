@@ -557,8 +557,12 @@ async function mergeLocked({
   // worktree, what the suite's own listing says.
   const suiteBefore = readHarness(home, integration).harness?.e2e;
   const allowance = allowed(state, branch, tip);
+  // How the team puts it to the operator: a block on the branch's task that carries this commit, which they allow from
+  // Waiting on you on the web app, or at the terminal.
+  const short = tip.slice(0, 9);
+  const raise = `raise it to them on its task with this commit (a6g task status ${ticketOf(branch, team.branchPrefix) ?? "<its task>"} blocked --allow-commit ${branch}@${short} --headline "…" --recommend "…" --reason "…"), and they allow it from Waiting on you, or with a6g harness allow ${branch} --sha ${short} --why "…"`;
   const checksLess = (found: string[]): string =>
-    `${branch} checks less than ${integration}: ${found.slice(0, 5).join("; ")}. That's the operator's call: ask them, and they allow this commit with a6g harness allow ${branch} --sha ${tip.slice(0, 9)} --why "…"`;
+    `${branch} checks less than ${integration}: ${found.slice(0, 5).join("; ")}. That's the operator's call: ${raise}`;
   const configs = [suiteBefore?.config, readHarness(home, tip).harness?.e2e?.config];
   const suiteTexts = !suiteBefore
     ? []
@@ -579,7 +583,7 @@ async function mergeLocked({
     if (typeof now === "string")
       return allowance
         ? null
-        : `${branch} breaks the suite's listing (${now.slice(0, 300)}), so its tests can't be counted: fix that. If the suite is meant to go, that's the operator's call: they allow this commit with a6g harness allow ${branch} --sha ${tip.slice(0, 9)} --why "…"`;
+        : `${branch} breaks the suite's listing (${now.slice(0, 300)}), so its tests can't be counted: fix that. If the suite is meant to go, that's the operator's call: ${raise}`;
     // A tag can come from a helper or a variable; the listing names the files whichever way.
     const held = proofIsOthers ? changed.filter((path) => was.journeyFiles.includes(path) || now.journeyFiles.includes(path)) : [];
     if (held.length) return ownProof(held);

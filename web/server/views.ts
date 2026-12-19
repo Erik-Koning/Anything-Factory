@@ -197,8 +197,13 @@ export const operatorPaused = (controls: Control[]): boolean =>
     .slice(controls.findLastIndex((c) => c.kind === "resume") + 1)
     .some((c) => c.kind === "pause" && Boolean(c.scope) && c.by !== "budget" && c.by !== "loops" && c.by !== "watchdog");
 
-// What an action asked for, as a line of a list begins (lib/tasks/controls.ts ACTION_WORDS).
-export const actionSaid = (c: Control): string => (isTeamAction(c.action) ? ACTION_WORDS[c.action].asked : "Asked the team's Mac to do something");
+// What an action asked for, as a line of a list begins (lib/tasks/controls.ts ACTION_WORDS); allowing a commit names it.
+export const actionSaid = (c: Control): string =>
+  c.action === "allow" && c.allow
+    ? `Asked to allow ${c.allow.branch} at ${c.allow.sha.slice(0, 9)} to check less (#${c.allow.task})`
+    : isTeamAction(c.action)
+      ? ACTION_WORDS[c.action].asked
+      : "Asked the team's Mac to do something";
 
 // When no Mac runs the team now: its lead reports its state on every full watchdog run (about every five minutes), so
 // none for ONLINE_MIN minutes, or none at all that long after it was published, means none does. `last` is when it was

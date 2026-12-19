@@ -9,6 +9,7 @@ import type { ActionResult } from "../../../components/action-result.ts";
 import { clip, withNotice } from "../../../components/ui.tsx";
 import { agreementFrom, DEFAULT_AGREEMENT, isLevel, isReserved, levelAt, TOPICS } from "../../../../lib/tasks/agreement.ts";
 import { DIRECTION_LIMITS, DIRECTION_VERDICTS, type DirectionVerdict, VERDICT_WORDS } from "../../../../lib/tasks/direction.ts";
+import { waitsOnOperator } from "../../../../lib/tasks/answer.ts";
 import { IDEAS_AREA } from "../../../../lib/tasks/model.ts";
 import {
   can,
@@ -335,11 +336,15 @@ function controlWords(control: { kind: string; scope: HoldScope | null; tasks: s
   return `pause after ${describeHold({ scope: control.scope, tasks: control.tasks, journeys: control.journeys })}${until}`;
 }
 
-// When the team's Mac applies what was asked: within a minute, or once one runs it.
-async function applies(team: string): Promise<string> {
+// Whether no Mac runs the team now (server/views.ts quietSince): what's asked of it waits for one.
+async function noMac(team: string): Promise<boolean> {
   const doc = await teamDoc(team).catch(() => null);
-  return doc && quietSince(doc) !== null ? "No Mac runs the team now: it applies once one does." : "The team's Mac applies it within a minute.";
+  return doc !== null && quietSince(doc) !== null;
 }
+
+// When the team's Mac applies what was asked: within a minute, or once one runs it.
+const applies = async (team: string): Promise<string> =>
+  (await noMac(team)) ? "No Mac runs the team now: it applies once one does." : "The team's Mac applies it within a minute.";
 
 // An admin stops, pauses or resumes the team, as the operator: "stop" is a pause now (nothing starts or merges;
 // members finish their turn), "pause" waits for the work or journeys under way. With `until` "reset", the pause ends
@@ -400,6 +405,8 @@ export async function teamAction(form: FormData): Promise<ActionResult> {
   try {
     viewer = await allowed(action === "unregister" ? "team:retire" : "team:control", team);
     if (!isTeamAction(action)) throw new Refused("That isn't something the team's Mac can do.");
+    // A commit is allowed from the question that carries it (allowAction), never on its own.
+    if (action === "allow") throw new Refused("Allow a commit from the question that asks for it, in Waiting on you.");
     if (note.length > LIMITS.note) throw new Refused(`Keep the note to ${LIMITS.note} characters.`);
     if (!(await teamDoc(team))) throw new Refused("No such team.");
     if (action === "unregister") {
@@ -413,12 +420,69 @@ export async function teamAction(form: FormData): Promise<ActionResult> {
       ok:
         action === "unregister"
           ? `Deleted from the site, and stopped. ${await applies(team)} It's taken off its Mac then, its files and history kept.`
-          : `${ACTION_WORDS[action].asked}. ${await applies(team)}`,
+          : action === "interrupt"
+            ? (await noMac(team))
+              ? "Stopped. No Mac runs the team now: its work is interrupted once one does."
+              : "Stopped. Within a minute its Mac interrupts every member at work and the planner's turn; the overview says what it stopped."
+            : `${ACTION_WORDS[action].asked}. ${await applies(team)}`,
     };
     logged(viewer, { action: audit, outcome: "ok", team, target: control.id, detail: note || ACTION_WORDS[action].asked });
   } catch (error) {
     result = { error: reasonOf(error) };
     logged(viewer ?? (await getViewer()), { action: audit, outcome: "refused", team, target: null, detail: result.error ?? "" });
+  }
+  revalidatePath("/", "layout");
+  refresh();
+  return result;
+}
+
+// An admin allows the commit a question carries (a branch that checks less, lib/tasks/model.ts Ask.allow), as the
+// operator would with a6g harness allow: the team's lead allows it within a minute and answers the question with it,
+// which the planner hears and queues the merge again. The page's copy of the commit (the form's) must still be the
+// question's: one the team raised again since is read again first. Their reason goes with the allowance.
+export async function allowAction(form: FormData): Promise<ActionResult> {
+  const team = text(form, "team");
+  const id = text(form, "id");
+  const sha = text(form, "sha");
+  const why = text(form, "why").trim().replace(/\s+/g, " ");
+  if (!TEAM_PARAM.test(team)) return { error: "No such team." };
+  let result: ActionResult;
+  let viewer = null;
+  try {
+    viewer = await allowed("team:control", team);
+    if (!TASK_ID.test(id)) throw new Refused("That isn't a task.");
+    if (!why) throw new Refused("Say why it may check less: it's kept with the allowance.");
+    if (why.length > LIMITS.note) throw new Refused(`Keep the reason to ${LIMITS.note.toLocaleString("en")} characters.`);
+    const task = await storeFor(team).tasks.get(id);
+    if (!task) throw new Refused(`There's no task #${id} on this team.`);
+    const allow = task.ask?.allow;
+    if (!waitsOnOperator(task) || !allow) throw new Refused(`#${id} doesn't wait on you to allow a commit now: the planner moved it on.`);
+    if (allow.sha !== sha)
+      throw new Refused(`The team raised #${id} again with another commit after this page was loaded. It's shown as it stands now: read it again.`);
+    const from = (await stakeholderOf(team, viewer, "operator")).id;
+    const control = await actionFromWeb(team, { action: "allow", note: why, from, allow: { task: id, branch: allow.branch, sha: allow.sha, why } });
+    const short = allow.sha.slice(0, 9);
+    result = {
+      ok: (await noMac(team))
+        ? `Asked to allow ${allow.branch} at ${short}. No Mac runs the team now: it's allowed once one does.`
+        : `Asked to allow ${allow.branch} at ${short}. Its Mac allows it within a minute, and the planner hears of it as your answer to #${id} and queues the merge again.`,
+    };
+    logged(viewer, {
+      action: "team.allow",
+      outcome: "ok",
+      team,
+      target: `#${id} ${task.title}`,
+      detail: `${allow.branch} at ${short}: ${clip(why, 300)} (${control.id})`,
+    });
+  } catch (error) {
+    result = { error: reasonOf(error) };
+    logged(viewer ?? (await getViewer()), {
+      action: "team.allow",
+      outcome: "refused",
+      team,
+      target: TASK_ID.test(id) ? `#${id}` : null,
+      detail: result.error ?? "",
+    });
   }
   revalidatePath("/", "layout");
   refresh();

@@ -117,8 +117,10 @@ export const USAGE = `usage: a6g task <command>
                they're done); raised for a key only the operator holds, --secret "<where it goes, with no value>"
                (sst secret set StripeKey --stage production), which they then set from the web app and the
                lead stores with the value on standard input
+      --allow-commit <branch>@<commit>: raising a branch that checks less, the commit the merge queue named; the
+               operator can allow it from the web app beside their answers (a6g harness allow does the same)
   ask <id> --headline "…" [--options "… | …" --builds <letter>|none [--drops <letter>]] --recommend "…" --reason "…"
-      [--topic t --stakes s --confidence c] [--secret "<where it goes>"|none]
+      [--topic t --stakes s --confidence c] [--secret "<where it goes>"|none] [--allow-commit <branch>@<commit>|none]
       a question or blocked task: the decision the operator reads first, why it's theirs and what the team recommends
   answer <id> "<your answer>" | --recommended   yours: what you say to a question, or to a block raised to you; --recommended
       takes the team's recommendation as it stands. An answer that takes the option marked as building the task
@@ -262,6 +264,10 @@ export function detail(t: Task): string {
         : [])
     );
   if (t.ask?.principle) out.push(`the principle that would settle it and others like it: ${t.ask.principle}`);
+  if (t.ask?.allow)
+    out.push(
+      `the commit to allow: ${t.ask.allow.branch} at ${t.ask.allow.sha.slice(0, 9)} (the operator allows it from the web app, or with a6g harness allow ${t.ask.allow.branch} --sha ${t.ask.allow.sha.slice(0, 9)} --why "…")`
+    );
   if (t.sentUp)
     out.push(
       `sent up by the ${t.sentUp.by}, for the council first (it isn't with the operator): ${t.sentUp.headline ?? ""}`,
@@ -690,6 +696,26 @@ const optionMark = (value: Options[string]): string | null | undefined => {
     .replace(/^\((.+)\)$/, "$1");
   return said === undefined ? undefined : said === "none" || said === "" ? null : said;
 };
+// The commit a branch that checks less is held at, as --allow-commit <branch>@<commit> gives it (the merge queue's
+// refusal names both): resolved in the team's checkout, so the operator allows exactly that commit. "none" takes it
+// off; undefined when it wasn't given.
+const ALLOW_USAGE = "--allow-commit <branch>@<commit>, as the merge queue named them (a6g/b12-checkout@3f9c2e1d0)";
+function allowHead(home: string, options: Options): Ask["allow"] | null | undefined {
+  const given = optionText(options["allow-commit"])?.trim();
+  if (given === undefined) return undefined;
+  if (given === "" || given === "none") return null;
+  const at = given.lastIndexOf("@");
+  const branch = at > 0 ? given.slice(0, at).trim() : "";
+  const sha = at > 0 ? given.slice(at + 1).trim() : "";
+  if (!/^[A-Za-z0-9._/-]+$/.test(branch) || !/^[0-9a-f]{7,64}$/i.test(sha)) throw new Refused(ALLOW_USAGE);
+  const full = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${sha}^{commit}`], { cwd: home, encoding: "utf8" }).stdout?.trim();
+  if (!full)
+    throw new Refused(
+      `--allow-commit: ${sha} isn't a commit in the team's checkout (on a team on several machines, a6g task fetch <id> fetches a worker's branch)`
+    );
+  return { branch, sha: full };
+}
+
 // A question the team raises with options says what they do to the task (model.ts BUILDS_NEEDED): the operator's own,
 // an open question and the design check-in (answered, never approved) say nothing.
 const marksOwed = (who: string, task: Pick<Task, "kind">, headed: Pick<Ask, "options">, options: Options): boolean =>
@@ -784,10 +810,15 @@ const setStatus: Handler = async ({ home, team, store, who }, [id, to], options)
   }
   if ((options["builds"] !== undefined || options["drops"] !== undefined) && target !== "question")
     throw new Refused("--builds and --drops say what a question's options do to the task: a6g task status <id> question …");
+  const allow = allowHead(home, options);
   if (target === "question" || (target === "blocked" && recommendation)) {
     const asked = askRefusal({ reason: reason ?? "", recommendation, ...headed }, who);
     if (asked) throw new Refused(asked);
   } else if (headed.headline || headed.options) throw new Refused("--headline and --options are for raising a question or a block to the operator");
+  else if (allow !== undefined)
+    throw new Refused(
+      `--allow-commit goes with raising the branch to the operator: a6g task status ${task.id} blocked --allow-commit <branch>@<commit> --headline "…" --recommend "…" --reason "…"`
+    );
   const judging = ["topic", "stakes", "confidence"].some((key) => options[key] !== undefined);
   if (judging && target !== "question")
     throw new Refused("--topic, --stakes and --confidence are for raising a question: a6g task status <id> question …");
@@ -807,7 +838,18 @@ const setStatus: Handler = async ({ home, team, store, who }, [id, to], options)
     const approval = target === "approved" && who === OPERATOR && !t.approval ? { approval: { by: OPERATOR, at, note: reason ?? "" } } : {};
     const raised =
       target === "question" || (target === "blocked" && recommendation)
-        ? { ask: { reason: reason ?? "", recommendation, ...headed, ...(secret ? { secret } : {}), by: who, at, ...(judged ?? {}) } }
+        ? {
+            ask: {
+              reason: reason ?? "",
+              recommendation,
+              ...headed,
+              ...(secret ? { secret } : {}),
+              by: who,
+              at,
+              ...(judged ?? {}),
+              ...(allow ? { allow } : {}),
+            },
+          }
         : target === "blocked"
           ? { ask: null }
           : {};
@@ -863,13 +905,14 @@ const asWeighed = (task: Task): string =>
 // a6g task ask: why a question or a blocked task is the operator's, and what the team recommends, set again (a
 // question raised before they were required, a recommendation that changed, or a blocked task only the operator can
 // unblock). The operator's inbox shows both.
-const ask: Handler = async ({ team, store, who }, [id], options) => {
+const ask: Handler = async ({ home, team, store, who }, [id], options) => {
   if (who !== "planner" && who !== "approver" && who !== OPERATOR)
     throw new Refused("the planner and the approver raise tasks to the operator; add a note (a6g task note) instead");
   const reason = optionText(options["reason"]) ?? "";
   const recommendation = optionText(options["recommend"]) ?? "";
   const headed = askHead(options);
   const secret = secretOf(options);
+  const allow = allowHead(home, options);
   const task = await getTask(store, id);
   if (secret !== undefined && task.status !== "blocked")
     throw new Refused(`--secret says where a key goes on a blocked task; #${task.id} is ${task.status}`);
@@ -904,10 +947,24 @@ const ask: Handler = async ({ team, store, who }, [id], options) => {
   await update(store.tasks, task.id, (t) => {
     const kept = { topic: t.ask?.topic, stakes: t.ask?.stakes, confidence: t.ask?.confidence, rule: t.ask?.rule ?? theirs, agreement: t.ask?.agreement };
     const how = Object.fromEntries(Object.entries(judged ?? kept).filter(([, value]) => value !== undefined));
-    // Where a key goes stays as it was raised unless it's said again (--secret none takes it off).
+    // Where a key goes stays as it was raised unless it's said again (--secret none takes it off); so does the commit it
+    // carries (--allow-commit none).
     const where = secret === undefined ? t.ask?.secret : secret;
+    const commit = allow === undefined ? t.ask?.allow : allow;
     return withEvent(
-      { ...t, ask: { reason, recommendation, ...headed, ...(where ? { secret: where } : {}), by: who, at: nowIso(), ...how } },
+      {
+        ...t,
+        ask: {
+          reason,
+          recommendation,
+          ...headed,
+          ...(where ? { secret: where } : {}),
+          by: who,
+          at: nowIso(),
+          ...how,
+          ...(commit ? { allow: commit } : {}),
+        },
+      },
       who,
       `raised to the operator: ${reason}`
     );
@@ -1321,8 +1378,23 @@ const OPTIONS: Record<string, string[]> = {
   stream: ["why", "move", "record", "note", "reason"],
   edit: ["title", "body", "body-file", "kind", "sev", "area", "files", "parent", "after", "headline", "decision"],
   score: [...DIMENSIONS, "confidence", "size", "why", "asked", "simplify", "simplest", "headline"],
-  status: ["reason", "recommend", "headline", "options", "builds", "drops", "waits-on", "then", "topic", "stakes", "confidence", "principle", "secret"],
-  ask: ["reason", "recommend", "headline", "options", "builds", "drops", "topic", "stakes", "confidence", "principle", "secret"],
+  status: [
+    "reason",
+    "recommend",
+    "headline",
+    "options",
+    "builds",
+    "drops",
+    "waits-on",
+    "then",
+    "topic",
+    "stakes",
+    "confidence",
+    "principle",
+    "secret",
+    "allow-commit",
+  ],
+  ask: ["reason", "recommend", "headline", "options", "builds", "drops", "topic", "stakes", "confidence", "principle", "secret", "allow-commit"],
   answer: ["text", "recommended", "principle"],
   approve: ["note"],
   reject: ["reason"],

@@ -261,6 +261,14 @@ team page does the same for admins (Stop, Pause… and Resume beside the team's 
 within a minute. Under ⋯ there: restart the planner or the environment, upgrade the factory, wake the team, or delete it
 (its name typed and an authenticator code): its lead's watchdog runs each as a job of its own (`a6g act`).
 
+A stop lets members already at work finish their turn. For an emergency, `a6g pause my-app --interrupt` (the web app's
+Stop and interrupt…, after a dialog) doesn't wait: the team stops, and every member at work and the planner's current
+turn are interrupted at once, as T3 Code's own Stop button does, through its server. Only the team's own threads: its
+members, its planner, and on a worker machine its builders (that Mac's watchdog interrupts them within a few minutes);
+never your own sessions or another team's. Nothing starts again until you resume the team. What a member hadn't
+committed is left in its worktree; the planner hears with the resume what was interrupted, and starts that work again
+from its last commit. The web app's Controls say what it stopped.
+
 A pause of yours stays until you resume the team, even one you made because its subscription had run out. To have it
 start again by itself then, pause it with `--until-reset` (a tick in the web app's Pause dialog; for a team stopped
 already, `a6g pause my-app --until-reset` again, or ⋯ → Resume when its usage limit resets): the watchdog resumes the
@@ -562,7 +570,9 @@ stays done.
   asked for nothing. [docs/team.md](docs/team.md) has the paths.
 - **Checking less is your call.** A branch that removes a page or the suite from the manifest, takes a state out of a
   page's `refuses`, skips, filters or retries a test, or leaves fewer tests merges only once you allow that exact
-  commit: `a6g harness allow <branch> --sha <commit> --why "…"`.
+  commit. The planner raises it to you with the commit, and Waiting on you offers **Allow this commit…** beside your
+  answers (with your reason, which goes with the allowance); the team's Mac allows it within a minute and the planner
+  queues the merge again. At the terminal: `a6g harness allow <branch> --sha <commit> --why "…"`.
 - **One environment, used one run at a time.** Runs against the team's app (`a6g pages`, `a6g e2e`, and a member's own
   `a6g env use -- <command>`) hold its lock, so a merge doesn't restart it under them. `a6g env use` waits
   `--wait-min` minutes for it (8 unless said), and ends a command that holds it past `--max-min` (30 unless said, 120
@@ -926,9 +936,12 @@ To make a release:
   seen. The package audit reads npm and pnpm lockfiles; a repository on another package manager gets a log line.
 - **Platform:** macOS only for now. The watchdog is a launchd job, notifications use `osascript`, and the email
   key is kept in the Keychain.
-- **A pause doesn't interrupt:** members already running finish their turn before the team stops. The planner
-  interrupts a member stuck waiting on a question or a command's approval (`t3_thread_interrupt`), when the watchdog
-  tells it to.
+- **A pause doesn't interrupt, unless you ask:** members already running finish their turn before the team stops.
+  `a6g pause --interrupt` (the web app's Stop and interrupt) stops them at once instead, through T3 Code's server,
+  which T3's CLI can't do: it needs `t3 auth session issue` (T3 Code 0.1.7 has it) and T3's server running, and says
+  so when it can't. A worker machine's builders are interrupted by that Mac's watchdog at its next full run, not at
+  once. The planner interrupts a member stuck waiting on a question or a command's approval (`t3_thread_interrupt`),
+  when the watchdog tells it to.
 - **One shared environment per team:** runs, rebuilds and the checks after merges take turns under locks; they aren't
   isolated. A branch that changes the database's schema can't be tried against it before it merges (prove it with
   tests on an in-memory database); the check after its merge tries it.

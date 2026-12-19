@@ -3,6 +3,10 @@
 // completes at once, says so in a toast, and the team's Mac applies it within a minute; the overview's Controls panel
 // shows how each went. Only deleting asks for more: the team's name, typed, and a code from the authenticator.
 //
+// For an emergency, Stop and interrupt doesn't wait for anyone: the team stops, and every member at work and the
+// planner's turn are interrupted (lib/actions.ts interruptTeam), after a dialog that says so. On a team stopped
+// already it interrupts what's still finishing its turn.
+//
 // A pause can end by itself when the usage limit the team waits on resets, for a team stopped because its subscription
 // was used up: a tick in the Pause dialog, and for a team stopped already, under ⋯ (where it's taken back too). Offered
 // where the team's Mac will read it (it reports that), and not while the budget paused the team, which waits for the
@@ -76,6 +80,9 @@ export function TeamActions({ team, controls, tasks, mayDelete }: { team: TeamDo
       .filter((s) => s.outcome === "asked" || s.outcome === "started" || s.outcome === "waiting")
       .map((s) => s.action)
   );
+  // Stopped already: what's left to do is interrupt what's still finishing its turn.
+  const stoppedNow = held?.scope === "now";
+  const interrupting = busy.has("interrupt");
   const open = tasks.filter((t) => t.kind === "journey" && t.status !== "done" && t.status !== "rejected");
   const underWay = new Set(journeysUnderWay(tasks).map((j) => j.id));
   // Whether its Mac ends a pause at the usage limit's reset; for one stopped already, whether that can be asked now.
@@ -108,7 +115,20 @@ export function TeamActions({ team, controls, tasks, mayDelete }: { team: TeamDo
           </OpenDialog>
         </>
       )}
+      {interrupting ? (
+        <Chip tone="caution">interrupting…</Chip>
+      ) : (
+        <OpenDialog target={dialog("interrupt")} className="danger s interrupt-key">
+          {stoppedNow ? "Interrupt…" : "Stop and interrupt…"}
+        </OpenDialog>
+      )}
       <MoreMenu label={`More for ${title}`}>
+        {/* On a phone the emergency key is here, first, so the team's keys stay on one line under its name. */}
+        {interrupting ? null : (
+          <OpenDialog target={dialog("interrupt")} className="menu-item danger interrupt-item">
+            {stoppedNow ? "Interrupt…" : "Stop and interrupt…"}
+          </OpenDialog>
+        )}
         {held ? (
           <OpenDialog target={dialog("resume")} className="menu-item">
             Resume with a note…
@@ -188,6 +208,33 @@ export function TeamActions({ team, controls, tasks, mayDelete }: { team: TeamDo
             </label>
             <div className="inline">
               <SubmitButton className="danger">Pause</SubmitButton>
+              <CloseDialog className="quiet">Cancel</CloseDialog>
+            </div>
+          </ActionForm>
+        </Dialog>
+      )}
+
+      {interrupting ? null : (
+        <Dialog id={dialog("interrupt")} title={stoppedNow ? `Interrupt ${title}'s work` : `Stop ${title} and interrupt its work`}>
+          <ActionForm action={teamAction} className="stack">
+            <input type="hidden" name="team" value={name} />
+            <input type="hidden" name="action" value="interrupt" />
+            <p>
+              {stoppedNow
+                ? "It's stopped, but members still finishing their turn run on until they're done. This interrupts them, and the planner's turn, now."
+                : "It stops now, and every member at work and the planner's current turn are interrupted at once, instead of finishing."}{" "}
+              Nothing starts again until you resume it.
+            </p>
+            <p className="hint">
+              What a member hadn&apos;t committed is left in its worktree. When you resume, the planner starts the interrupted work again from its last
+              commit.
+            </p>
+            <label htmlFor={dialog("interrupt-note")}>
+              Note (optional, for the record)
+              <textarea id={dialog("interrupt-note")} name="note" rows={2} maxLength={LIMITS.note} />
+            </label>
+            <div className="inline">
+              <SubmitButton className="danger">{stoppedNow ? "Interrupt" : "Stop and interrupt"}</SubmitButton>
               <CloseDialog className="quiet">Cancel</CloseDialog>
             </div>
           </ActionForm>

@@ -597,7 +597,7 @@ async function checkOnce(
                 .map((t) => `- ${t}`)
                 .join(
                   "\n"
-                )}\n\n${mergedSince(home, earlier.commit, at, "It checked more at")}\n\nA test that's skipped, removed or told to fail proves nothing (Article 5). Put back what was checked; or it's the operator's call that it may check less (raise it: they reject this finding, or allow the commit with a6g harness allow).`,
+                )}\n\n${mergedSince(home, earlier.commit, at, "It checked more at")}\n\nA test that's skipped, removed or told to fail proves nothing (Article 5). Put back what was checked; or it's the operator's call that it may check less: raise this finding to them as a block that carries the merged commit that narrowed it (a6g task status <this task> blocked --allow-commit <its branch>@<that commit> --headline "…" --recommend "…" --reason "…"). They allow that commit from Waiting on you or with a6g harness allow, or reject this finding.`,
             };
           }
         }

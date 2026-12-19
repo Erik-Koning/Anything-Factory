@@ -3671,6 +3671,131 @@ test("the operator asks for a direction proposal from the Direction page; a memb
   }
 });
 
+test("the admin stops a team and interrupts its work, after a dialog that says what it does, and reads what its Mac stopped", async () => {
+  const { page } = admin;
+  const { graph, accounts } = await databases();
+  const controls = async (): Promise<Control[]> =>
+    inOrder((await graph.collection("controls").find({ team: "shop" }).toArray()).map(({ _id, ...c }) => c as unknown as Control));
+  // The lead's watchdog isn't running here: the test reports what it would.
+  const report = (status: Record<string, unknown>) =>
+    graph
+      .collection("teams")
+      .updateOne({ _id: "shop" as never }, { $set: { status: { members: {}, planner: "running", at: new Date().toISOString(), ...status } } });
+  const head = page.locator(".team-head");
+  const panel = page.getByRole("region", { name: "Controls" });
+  const dialog = page.getByRole("dialog", { name: "Stop Shop and interrupt its work" });
+  await report({ state: "active", hold: null });
+  const before = new Set((await controls()).map((c) => c.id));
+  const asked = async () => (await controls()).filter((c) => !before.has(c.id));
+
+  await page.goto("/t/shop");
+  // Beside Stop and Pause, and nothing happens until the dialog is confirmed.
+  await head.getByRole("button", { name: "Stop and interrupt…" }).click();
+  await expect(dialog.getByText(/every member at work and the planner's current turn are interrupted at once, instead of finishing/)).toBeVisible();
+  await expect(dialog.getByText(/What a member hadn't committed is left in its worktree/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await asked()).toEqual([]);
+
+  await head.getByRole("button", { name: "Stop and interrupt…" }).click();
+  await dialog.getByLabel("Note (optional, for the record)").fill("A member is deleting fixtures");
+  await dialog.getByRole("button", { name: "Stop and interrupt", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Stopped. Within a minute its Mac interrupts every member at work and the planner's turn");
+  // Stopped from the moment it's asked: a pause now, then the ask to interrupt, for its Mac to run in one pass.
+  const [pause, interrupt] = await asked();
+  expect(pause).toMatchObject({ kind: "pause", scope: "now", note: "A member is deleting fixtures", by: expect.stringMatching(/^web:s\d+$/) });
+  expect(interrupt).toMatchObject({ kind: "action", action: "interrupt", note: "A member is deleting fixtures" });
+  await expect(head.getByRole("button", { name: "Resume" })).toBeVisible();
+  await expect(head.getByText("interrupting…")).toBeVisible();
+  await expect(head.getByRole("button", { name: /interrupt…/i })).toHaveCount(0);
+  await expect.poll(() => accounts.collection("audit").findOne({ team: "shop", action: "team.interrupt", outcome: "ok" })).toBeTruthy();
+
+  // Its Mac's word on it, as the watchdog's pass writes it: what it stopped, on the overview. Stopped already, the
+  // team offers to interrupt what's still finishing its turn.
+  const word = actedControl("shop", "attic", {
+    of: interrupt?.id ?? "",
+    outcome: "done",
+    said: "Interrupted the planner's turn and 1 member (the builder on #4). The team stays stopped; when you resume it, the planner starts that work again from its last commit.",
+  });
+  await graph.collection("controls").insertOne({ _id: "shop:k960" as never, ...word, id: "k960", version: 1 });
+  await page.reload();
+  await expect(panel).toContainText("Asked to stop the team and interrupt its work");
+  await expect(panel).toContainText("Interrupted the planner's turn and 1 member (the builder on #4).");
+  await head.getByRole("button", { name: "Interrupt…" }).click();
+  await expect(page.getByRole("dialog", { name: "Interrupt Shop's work" }).getByText(/members still finishing their turn run on/)).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await head.getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByRole("status")).toContainText("Asked to resume");
+  await graph.collection("controls").deleteOne({ _id: "shop:k960" as never });
+  await report({ state: "active", hold: null });
+});
+
+test("the admin allows a commit that checks less from Waiting on you, its reason started from the team's", async () => {
+  const { page } = admin;
+  const { graph, accounts } = await databases();
+  const shop = storeOver({ db: () => graph, close: async () => {} } as unknown as MongoClientLike, {
+    name: "shop",
+    tasks: { store: "mongo", database: state().a6gDatabase, lead: null },
+  });
+  // The planner raised a branch the merge queue held, with its commit (a6g task status … blocked --allow-commit).
+  const sha = "3f9c2e1d0aa1b2c3d4e5f60718293a4b5c6d7e8f";
+  const held = await shop.tasks.create(newTask({ team: "shop", title: "Drop the old checkout test", kind: "test", status: "approved", by: "planner" }));
+  await update(shop.tasks, held.id, (t) =>
+    withEvent(
+      {
+        ...t,
+        status: "blocked",
+        ask: {
+          reason: "Only you can let the tests check less than they did, and this branch would. The old spec is replaced by the new flow's.",
+          recommendation: "Allow it: the new flow's test covers checkout",
+          headline: "Let the old checkout test go?",
+          by: "planner",
+          at: new Date().toISOString(),
+          allow: { branch: `a6g/t-${held.id}-drop`, sha },
+        },
+      },
+      "planner",
+      "approved → blocked: the merge queue held it for checking less",
+      { from: "approved", to: "blocked" }
+    )
+  );
+  const item = page.locator(`#task-${held.id}`);
+  const dialog = page.getByRole("dialog", { name: `Allow #${held.id}'s commit to check less` });
+  try {
+    await page.goto("/t/shop/inbox");
+    // One more answer, beside the usual ones, naming the commit.
+    await expect(item.locator(".allow-commit")).toContainText(`lets a6g/t-${held.id}-drop at 3f9c2e1d0 merge as it is; an answer alone doesn't`);
+    await item.getByRole("button", { name: "Allow this commit…" }).click();
+    const why = dialog.getByLabel("Why it may check less (kept with the allowance)");
+    await expect(why).toHaveValue("The new flow's test covers checkout");
+    await why.fill("The new flow's test covers checkout; the old one tested a page that's gone");
+    await dialog.getByRole("button", { name: "Allow this commit", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText(`Asked to allow a6g/t-${held.id}-drop at 3f9c2e1d0.`);
+    const control = await graph.collection("controls").findOne({ team: "shop", kind: "action", action: "allow" });
+    expect(control).toMatchObject({
+      by: expect.stringMatching(/^web:s\d+$/),
+      allow: { task: held.id, branch: `a6g/t-${held.id}-drop`, sha, why: "The new flow's test covers checkout; the old one tested a page that's gone" },
+    });
+    // Asked once: a second press is refused until its Mac has said how it went.
+    await item.getByRole("button", { name: "Allow this commit…" }).click();
+    await dialog.getByRole("button", { name: "Allow this commit", exact: true }).click();
+    await expect(page.locator(".toast.error")).toContainText("That was asked already");
+    await page.keyboard.press("Escape");
+    await expect
+      .poll(async () => (await accounts.collection("audit").find({ team: "shop", action: "team.allow" }).toArray()).map((e) => e.outcome).sort())
+      .toEqual(["ok", "refused"]);
+    // And on the task's page.
+    await page.goto(`/t/shop/tasks/${held.id}`);
+    await expect(page.getByRole("button", { name: "Allow this commit…" })).toBeVisible();
+  } finally {
+    await update(shop.tasks, held.id, (t) =>
+      withEvent({ ...t, status: "rejected", ask: null }, "operator", "blocked → rejected", { from: "blocked", to: "rejected" })
+    );
+    await graph.collection("controls").deleteMany({ team: "shop", kind: "action", action: "allow" });
+  }
+});
+
 test("pages fit a phone's width without scrolling sideways", async ({ browser }) => {
   const { context, page } = await newPage(browser, { storageState: await admin.context.storageState() });
   await page.setViewportSize({ width: 360, height: 740 });
@@ -3709,6 +3834,10 @@ test("pages fit a phone's width without scrolling sideways", async ({ browser })
   const tops = await keys.evaluateAll((all) => all.map((key) => Math.round(key.getBoundingClientRect().top)));
   expect(new Set(tops).size, tops.join(" ")).toBe(1);
   await expect(page.getByText("Switch team")).toHaveCount(1);
+  // The emergency key is first under ⋯ here, not beside Stop and Pause.
+  await expect(page.locator(".team-head").getByRole("button", { name: /interrupt…/i })).toHaveCount(0);
+  await page.locator("summary[aria-label='More for Blog']").click();
+  await expect(page.locator(".menu-items").getByRole("button", { name: /interrupt…/i })).toBeVisible();
   await context.close();
 });
 

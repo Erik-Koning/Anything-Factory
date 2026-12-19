@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { AllowCommit } from "../../../../../components/allow-commit.tsx";
 import { CouncilDialog, CouncilOpen } from "../../../../../components/council.tsx";
 import { LocalDay } from "../../../../../components/local-moment.tsx";
 import { opening, pointsOf } from "../../../../../components/ask-text.ts";
@@ -47,6 +48,8 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
     task.status === "blocked" && task.ask?.secret && can(viewer, "team:control", team.name)
       ? ((await secretViewsOf(team.name, [task], await controlsFor(team.name))).get(task.id) ?? null)
       : null;
+  // Allowing a commit that checks less is a change to how the team runs: the operator's (team:control).
+  const control = can(viewer, "team:control", team.name);
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const base = `/t/${team.name}`;
   const ref = (tid: string) => (
@@ -157,6 +160,8 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
             ) : null}
           </p>
         ) : null}
+        {/* A branch held for checking less: its commit can be allowed here as on Waiting on you. */}
+        {answer && control ? <AllowCommit team={team.name} task={task} /> : null}
       </article>
 
       <div className="grid uneven">

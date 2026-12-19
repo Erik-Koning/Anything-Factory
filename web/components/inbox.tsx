@@ -12,6 +12,7 @@ import Link from "next/link";
 import { phaseOf } from "../../lib/tasks/council.ts";
 import { OPERATOR, type Task } from "../../lib/tasks/model.ts";
 import { type Inbox, type Settled, shownAs, type Waiting } from "../server/inbox.ts";
+import { AllowCommit } from "./allow-commit.tsx";
 import { AnswerForm } from "./answer-form.tsx";
 import { opening, pointsOf, sentencesOf, unlabelled, unlettered, whyLead, yesOf } from "./ask-text.ts";
 import { CouncilDialog, councilDialogId, CouncilIcon, OptionBreakdown } from "./council.tsx";
@@ -381,6 +382,8 @@ function WaitingItem({
         asks={asks}
         because={proposes ? undefined : (said ?? undefined)}
       />
+      {/* A branch held for checking less: allowing its commit is one more answer, next to the usual ones. */}
+      <AllowCommit team={team} task={t} />
       <details className="layer">
         <summary>
           <span className="shut">More detail</span>

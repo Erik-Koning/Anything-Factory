@@ -150,3 +150,19 @@ test("the whole reason comes in three, around the sentence its line came from, a
     " The rest follows.",
   ]);
 });
+
+test("the reason to allow a commit is the team's own, where its recommendation reads as allowing it", async () => {
+  const { allowReason } = await import("../../components/ask-text.ts");
+  assert.equal(allowReason("(a) Allow it: the old checkout test is replaced by the new flow's"), "The old checkout test is replaced by the new flow's");
+  assert.equal(allowReason("Yes, allow this commit: the admin page moved to its own app"), "The admin page moved to its own app");
+  assert.equal(
+    allowReason("Allow it because the suite's listing was never meant to cover the demo"),
+    "The suite's listing was never meant to cover the demo"
+  );
+  // A recommendation against it, or none, starts nothing.
+  assert.equal(allowReason("(b) Don't allow it: put the skipped test back"), "");
+  assert.equal(allowReason("Restore the test first"), "");
+  assert.equal(allowReason(null), "");
+  // "Allowance" isn't "allow".
+  assert.equal(allowReason("Allowances are the operator's"), "");
+});

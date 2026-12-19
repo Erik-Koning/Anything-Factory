@@ -11,7 +11,9 @@ import { type Agreement, agreementChanges, agreementFrom, directionSetting, type
 import { answer } from "../../lib/tasks/answer.ts";
 import {
   actionControl,
+  actionOpen,
   actionsOf,
+  type AllowAsk,
   agreementControl,
   agreementOf,
   budgetControl,
@@ -26,6 +28,7 @@ import {
   retireControl,
   retiredOf,
   startControl,
+  sameAction,
   subscriptionsControl,
   type TeamAction,
 } from "../../lib/tasks/controls.ts";
@@ -64,7 +67,8 @@ export {
   limitsOf,
   retiredOf,
 } from "../../lib/tasks/controls.ts";
-export type { ActionState, TeamAction } from "../../lib/tasks/controls.ts";
+export type { ActionState, AllowAsk, TeamAction } from "../../lib/tasks/controls.ts";
+export { actionOpen, sameAction } from "../../lib/tasks/controls.ts";
 export type { Agreement } from "../../lib/tasks/agreement.ts";
 export type { DecisionRecord } from "../../lib/tasks/decisions.ts";
 export { limitDollars, percentOf, spendByWork, type Spend, type UsageDay } from "../../lib/tasks/spend.ts";
@@ -272,19 +276,28 @@ export const resumeFromWeb = (team: string, { note, from }: { note: string; from
   storeFor(team).controls.create(resumeControl(team, `web:${from}`, note));
 
 // An action for the team's lead to do at once (lib/tasks/controls.ts TEAM_ACTIONS), by an admin's stakeholder id. One
-// of the same kind that its lead hasn't finished yet is refused, so a second press doesn't run it twice. Deleting the
-// team pauses it now first, so nothing starts or merges in the minute before its lead takes it off: from the moment
-// it's asked, it's off the web app too (retiredOf).
-export async function actionFromWeb(team: string, ask: { action: TeamAction; note: string; from: string }): Promise<Control> {
+// of the same kind (for allowing a commit, the same task's) that its lead hasn't finished yet is refused, so a second
+// press doesn't run it twice. Deleting the team pauses it now first, so nothing starts or merges in the minute before
+// its lead takes it off: from the moment it's asked, it's off the web app too (retiredOf). Interrupting its work
+// stops it now first too, unless it's stopped already, so nothing interrupted is started again.
+export async function actionFromWeb(team: string, ask: { action: TeamAction; note: string; from: string; allow?: AllowAsk }): Promise<Control> {
   const store = storeFor(team);
   const controls = await store.controls.all();
-  const open = actionsOf(controls).find((s) => s.action === ask.action && (s.outcome === "asked" || s.outcome === "started" || s.outcome === "waiting"));
+  const open = actionsOf(controls).find((s) => sameAction(s, ask.action, ask.allow?.task ?? null) && actionOpen(s));
   if (open)
     throw new Refused(`That was asked already, ${open.outcome === "waiting" ? "and waits" : "and its Mac is on it"}: it shows here when it's done.`);
+  if (ask.action === "allow" && !ask.allow) throw new Refused("Say which commit to allow.");
   const by = `web:${ask.from}`;
-  if (ask.action === "unregister" && !holdOf(controls))
-    await store.controls.create(pauseControl([], team, { scope: "now", by, note: ask.note || "Deleted from the web app" }));
-  return store.controls.create(actionControl(team, by, ask.action, ask.note));
+  const held = holdOf(controls);
+  if ((ask.action === "unregister" && !held) || (ask.action === "interrupt" && held?.scope !== "now"))
+    await store.controls.create(
+      pauseControl([], team, {
+        scope: "now",
+        by,
+        note: ask.note || (ask.action === "unregister" ? "Deleted from the web app" : "Stopped and interrupted from the web app"),
+      })
+    );
+  return store.controls.create(actionControl(team, by, ask.action, ask.note, undefined, ask.allow ?? null));
 }
 
 // What the team used, day by day and machine by machine, from `from` (YYYY-MM-DD) on (lib/usage.ts publishes it).

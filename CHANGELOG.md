@@ -54,6 +54,23 @@
   notes going back and forth), or $50 with nothing in its history at all, and raises it to you as a question: try it
   again, or drop it. It pauses the team after $60 with nothing moving anywhere. Work that costs and moves is never stopped.
   `a6g budget <team> --loop-task <$|off> --loop-team <$|off>`, or the budget on Settings, changes the limits.
+- **Stop and interrupt, for an emergency.** `a6g pause <team> --interrupt`, and Stop and interrupt… beside the team's
+  name on the web app (first under ⋯ on a phone; after a dialog that says what it does), stop the team and interrupt
+  every member at work and the planner's current turn at once, instead of letting them finish. It's T3 Code's own Stop,
+  sent to its server, for the team's threads only: never your own sessions or another team's. Nothing starts again until
+  you resume it; then the planner hears what was interrupted and which tasks those members held, and starts that work
+  again from its last commit (what a member hadn't committed stays in its worktree). The Controls panel says what was
+  stopped. On a team stopped already, Interrupt… stops what's still finishing its turn; a worker machine's builders are
+  interrupted by its own watchdog within a few minutes.
+- **Allow a commit that checks less from Waiting on you.** When the merge queue holds a branch because it checks less
+  than the team's tests did (a test skipped or removed, the suite's listing broken), the planner raises it to you on its
+  task with that commit, and the item offers Allow this commit… beside your answers, with your reason (started from the
+  team's, where it recommends allowing); an answer alone doesn't let it merge. The team's Mac allows it within a minute
+  as `a6g harness allow` does, answers the question with it, and the planner queues the merge again; the task's page
+  offers it too. Only an admin can, and it's in the audit log. `a6g harness allow` at the terminal works as before, and
+  `a6g task show` names the commit.
+- **The planner can't wake a member while the team is stopped:** a message to one is refused, so a member your stop
+  interrupted stays stopped until you resume.
 
 ## 0.8.34: Waiting on you reads from the top down, and the console takes the Ano trim
 

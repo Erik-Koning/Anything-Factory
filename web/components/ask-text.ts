@@ -90,3 +90,13 @@ export const pointsOf = (text: string): string[] =>
     .split(/\n\s*\n|\n(?=\s*(?:\d{1,2}[.)]|[-*•])\s)/)
     .map((point) => point.trim())
     .filter(Boolean);
+
+// The team's reason to allow a commit that checks less, where its recommendation reads as allowing it ("(a) Allow it:
+// the old checkout test is replaced by the new flow's", "Yes, allow this commit: …"): the reason past the verdict, to
+// start the operator's own from. Empty otherwise: a recommendation against it is no reason for it.
+export function allowReason(recommendation: string | null | undefined): string {
+  const said = unlettered(recommendation ?? "").replace(/\s+/g, " ");
+  const found = /^(?:yes[,:]?\s*)?allow(?:\s+(?:this commit|that commit|the commit|it|this))?\b\s*(?:[:,;.—-]\s*|\s+(?=because\b))?(.*)$/i.exec(said);
+  if (!found) return "";
+  return capital((found[1] ?? "").replace(/^because\s+/i, "").trim());
+}

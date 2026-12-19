@@ -122,6 +122,10 @@ export interface Ask {
   // secret set StripeKey --stage production"), read with the store forms in lib/policies.ts when it's raised. The
   // operator sets it from the web app, sealed so only the team's lead can read it (sealed.ts), and the lead stores it.
   secret?: string;
+  // A branch that checks less than the integration branch, which the merge queue holds for the operator's allowance
+  // (Article 5): the branch and its exact commit, as the team raised it (a6g task status … --allow-commit). The web app
+  // offers to allow that commit beside the answers; the lead runs a6g harness allow for it.
+  allow?: { branch: string; sha: string };
 }
 // A blocked task waiting on other tasks: once they're all done it closes ("close": it was folded into them) or goes
 // back to work ("resume"); if one is rejected or gone, it goes back to the planner. The merge queue and the watchdog
