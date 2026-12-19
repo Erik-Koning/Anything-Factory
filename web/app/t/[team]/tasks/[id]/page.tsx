@@ -5,11 +5,13 @@ import { CouncilDialog, CouncilOpen } from "../../../../../components/council.ts
 import { LocalDay } from "../../../../../components/local-moment.tsx";
 import { opening, pointsOf } from "../../../../../components/ask-text.ts";
 import { ScoreBars } from "../../../../../components/score-bars.tsx";
+import { SecretPanel } from "../../../../../components/secret-panel.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../../../../components/ui.tsx";
 import { awaitsStream, journeyDue, streamLabel } from "../../../../../../lib/tasks/model.ts";
 import { can, TASK_ID } from "../../../../../server/access.ts";
 import { outcomeWords } from "../../../../../server/council-view.ts";
-import { decisionsFor, storeFor, tasksFor } from "../../../../../server/factory.ts";
+import { controlsFor, decisionsFor, storeFor, tasksFor } from "../../../../../server/factory.ts";
+import { secretViewsOf } from "../../../../../server/secrets.ts";
 import { waitsOnOperator } from "../../../../../../lib/tasks/answer.ts";
 import { originsFor } from "../../../../../server/origin.ts";
 import { PROPOSALS } from "../../../../../server/views.ts";
@@ -40,6 +42,11 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   const admin = can(viewer, "proposals:decide", team.name);
   const decide = admin && (PROPOSALS.includes(task.status) || task.status === "triage") && task.kind !== "journey" && task.kind !== "design";
   const answer = admin && waitsOnOperator(task);
+  // Blocked on a secret only the operator holds: set here by an admin, as on Waiting on you.
+  const secret =
+    task.status === "blocked" && task.ask?.secret && can(viewer, "team:control", team.name)
+      ? ((await secretViewsOf(team.name, [task], await controlsFor(team.name))).get(task.id) ?? null)
+      : null;
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const base = `/t/${team.name}`;
   const ref = (tid: string) => (
@@ -135,6 +142,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
             <b>Asks you:</b> {task.ask.headline}
           </p>
         ) : null}
+        {secret ? <SecretPanel team={team.name} id={task.id} view={secret} /> : null}
         {answer || decide ? (
           <p className="inline">
             {answer ? (

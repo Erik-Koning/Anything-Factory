@@ -4,8 +4,9 @@ import { notFound } from "next/navigation";
 import { AnsweredItems, AnsweredKey, TeamInbox } from "../../components/inbox.tsx";
 import { Chip, Notice, QuietNote, type SearchParams } from "../../components/ui.tsx";
 import { can } from "../../server/access.ts";
-import { allTeams, pausedTeams, tasksFor } from "../../server/factory.ts";
+import { allTeams, controlsFor, pausedTeams, tasksFor } from "../../server/factory.ts";
 import { inbox } from "../../server/inbox.ts";
+import { secretViewsOf } from "../../server/secrets.ts";
 import { requireViewer } from "../../server/viewer.ts";
 import { quietSince } from "../../server/views.ts";
 
@@ -24,7 +25,12 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
     teams.map(async (team) => {
       const tasks = await tasksFor(team.name);
       const box = inbox(tasks);
-      return { team, box, tasks, open: box.questions.length + box.blocked.length, noMac: quietSince(team), paused: held.has(team.name) };
+      // Blocked work that waits on a secret, for an admin to set here.
+      const secrets =
+        can(viewer, "team:control", team.name) && box.blocked.some((w) => w.task.ask?.secret)
+          ? await secretViewsOf(team.name, tasks, await controlsFor(team.name))
+          : undefined;
+      return { team, box, tasks, secrets, open: box.questions.length + box.blocked.length, noMac: quietSince(team), paused: held.has(team.name) };
     })
   );
   // Teams with blocked work first (it stops them), then the one whose oldest item has waited longest: what's stuck or
@@ -68,7 +74,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
         </div>
       ) : null}
       <Notice searchParams={searchParams} />
-      {waiting.map(({ team, box, tasks, open, noMac, paused }) => (
+      {waiting.map(({ team, box, tasks, secrets, open, noMac, paused }) => (
         <section key={team.name} id={`team-${team.name}`} className="team-inbox" aria-labelledby={`team-${team.name}-name`}>
           <div className="head">
             <h2 id={`team-${team.name}-name`} className="title">
@@ -93,6 +99,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
             agreement={can(viewer, "team:control", team.name)}
             waits={noMac !== null}
             answered={false}
+            secrets={secrets}
           />
         </section>
       ))}

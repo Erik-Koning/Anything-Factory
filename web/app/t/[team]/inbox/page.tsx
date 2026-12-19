@@ -4,7 +4,9 @@ import { notFound } from "next/navigation";
 import { TeamInbox } from "../../../../components/inbox.tsx";
 import { Notice, QuietNote, type SearchParams } from "../../../../components/ui.tsx";
 import { can } from "../../../../server/access.ts";
+import { controlsFor } from "../../../../server/factory.ts";
 import { inbox } from "../../../../server/inbox.ts";
+import { secretViewsOf } from "../../../../server/secrets.ts";
 import { quietSince } from "../../../../server/views.ts";
 import { readAhead, tasksOf, teamFor } from "../team.ts";
 
@@ -19,6 +21,11 @@ export default async function TeamInboxPage({ params, searchParams }: { params: 
   const tasks = await tasksOf(team.name);
   const titles = new Map(tasks.map((t) => [t.id, t.title]));
   const quiet = quietSince(team);
+  // Blocked work that waits on a secret, for an admin to set here.
+  const secrets =
+    can(viewer, "team:control", team.name) && tasks.some((t) => t.status === "blocked" && t.ask?.secret)
+      ? await secretViewsOf(team.name, tasks, await controlsFor(team.name))
+      : undefined;
   return (
     <>
       <Notice searchParams={searchParams} />
@@ -47,6 +54,7 @@ export default async function TeamInboxPage({ params, searchParams }: { params: 
         titles={titles}
         agreement={can(viewer, "team:control", team.name)}
         waits={quiet !== null}
+        secrets={secrets}
       />
     </>
   );
