@@ -62,7 +62,9 @@ test("anyone creates an account: both protections on, the email confirmed, the a
     /^Check new IP addresses/,
   ]);
   await expect(
-    page.getByText("Both are on for every new account. You can turn either off from your account page once your email is confirmed.")
+    page.getByText(
+      "Both are on for every new account. Two-factor authentication stays on; the IP check can be turned off from your account page once your email is confirmed."
+    )
   ).toBeVisible();
   await fitsAPhone(page, "/sign-up");
   const seen = mailsTo(SAM).length;

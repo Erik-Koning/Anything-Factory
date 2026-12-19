@@ -865,7 +865,9 @@ To make a release:
   seen. The package audit reads npm and pnpm lockfiles; a repository on another package manager gets a log line.
 - **Platform:** macOS only for now. The watchdog is a launchd job, notifications use `osascript`, and the email
   key is kept in the Keychain.
-- **No interrupt:** T3 Code 0.1.x has no command to interrupt a thread, so the watchdog notifies you instead.
+- **A pause doesn't interrupt:** members already running finish their turn before the team stops. The planner
+  interrupts a member stuck waiting on a question or a command's approval (`t3_thread_interrupt`), when the watchdog
+  tells it to.
 - **One shared environment per team:** runs, rebuilds and the checks after merges take turns under locks; they aren't
   isolated. A branch that changes the database's schema can't be tried against it before it merges (prove it with
   tests on an in-memory database); the check after its merge tries it.

@@ -80,7 +80,7 @@ export function SignUpForm() {
         <p className="hint" id="password-hint">
           At least {MIN_PASSWORD} characters.
         </p>
-        {/* Stated, not chosen: both are on for every new account (server/auth.ts), and the account page turns one off. */}
+        {/* Stated, not chosen: both are on for every new account (server/auth.ts); two-factor stays on, and the account page turns the IP check off. */}
         <div className="protections">
           <p className="protections-title" id="protections">
             Keeping your account safe
@@ -97,7 +97,10 @@ export function SignUpForm() {
               <span className="hint">A sign-in from an address you haven&apos;t used asks you by email first.</span>
             </li>
           </ul>
-          <p className="hint">Both are on for every new account. You can turn either off from your account page once your email is confirmed.</p>
+          <p className="hint">
+            Both are on for every new account. Two-factor authentication stays on; the IP check can be turned off from your account page once your email is
+            confirmed.
+          </p>
         </div>
         <div>
           <button type="submit" className="primary" disabled={busy}>

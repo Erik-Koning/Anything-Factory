@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The sign-up page says what you can turn off.** It said either protection could be turned off from the account
+  page; since 0.8.14 two-factor authentication stays on, and only the new-IP check can be.
+- **The README's limits say what a pause does:** members already running finish their turn. It said T3 Code couldn't
+  interrupt a thread, which it can now; the planner interrupts a member stuck waiting.
+
 ## 0.8.34: Waiting on you reads from the top down, and the console takes the Ano trim
 
 - **Waiting on you reads from the top down, clearer with each line.** Each item is a card that opens with its title
