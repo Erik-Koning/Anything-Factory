@@ -97,9 +97,13 @@ request (Article 8).
   of each action; and what was asked lately. Each control goes in the audit log; the lead's watchdog applies it within
   a minute (until then the panel says it's waiting for the team's Mac). Then **Spend**: what its tokens would cost on
   the Claude API today, this week and in all (against the budget, when there is one), each of the last 14 days, and
-  the journeys and tasks that cost the most, with a way to the budget on Settings. Once the subscription is measured
+  the journeys and tasks that cost the most, with a way to **Where it went** and to the budget on Settings. Once the subscription is measured
   (`a6g subscriptions`), every figure also shows its share of a subscription's week, and the panel what the
   subscription's own usage report says.
+- `/t/<team>/spend` Where it went (admins), from the overview's Spend: every dollar the team spent in the last 7 or 30
+  days, or ever, by the member that spent it (its role, with its share and how many members, each a thread, where
+  that's known), each folded to the tasks and reasons it was for; the costliest tasks, each with who spent on it; what
+  had no task, by reason, in words; and the tasks the watchdog stopped for spending without moving forward.
 - `/t/<team>/settings` Settings (admins), from the ⚙ key beside the team's name or its tab: how the team runs, in one
   place. **Budget**: what it has spent today, this week and in all against the budget, how far its subscriptions are
   through their week, and the budget itself (a day, a week, in all, and whether a new day or week resumes a team it

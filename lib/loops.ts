@@ -25,6 +25,9 @@ export interface LoopLimits {
 // merged task's whole life cost $4–5, rarely past $25), and a few hours of a busy team's spend with nothing moving.
 export const LOOP_DEFAULTS: LoopLimits = { task: 20, team: 60 };
 export const loopLimitsOf = (limits: Pick<Limits, "loops"> | null): LoopLimits => ({ ...LOOP_DEFAULTS, ...(limits?.loops ?? {}) });
+// The limits in words (a6g budget, the web app's word on a change).
+export const describeLoops = (loops: LoopLimits): string =>
+  `spending that goes nowhere stops a task after ${loops.task === null ? "no amount (off)" : `$${loops.task}`} and pauses the team after ${loops.team === null ? "no amount (off)" : `$${loops.team}`}`;
 
 // How far along a status is: a move to a later one is a step forward; blocked and question say nothing either way.
 const STAGE: Partial<Record<Status, number>> = { triage: 0, proposed: 1, researching: 1, approved: 2, building: 3, review: 4, done: 5 };
