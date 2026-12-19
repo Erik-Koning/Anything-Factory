@@ -10,9 +10,9 @@
 // SEALED_MINUTES after it was set is dropped unread, and says so.
 import { spawnSync } from "node:child_process";
 import { accessSync, appendFileSync, constants, realpathSync } from "node:fs";
-import { isAbsolute, join, sep } from "node:path";
+import { dirname, isAbsolute, join, sep } from "node:path";
 import { startJob } from "./actions.ts";
-import { applied, markApplied, whoAsked } from "./holds.ts";
+import { applied, firstUse, markApplied, whoAsked } from "./holds.ts";
 import { machineName } from "./machine.ts";
 import type { RegistryEntry } from "./paths.ts";
 import { secretDestination } from "./policies.ts";
@@ -22,7 +22,7 @@ import { answer } from "./tasks/answer.ts";
 import { actedControl, type ActedOutcome, type Control } from "./tasks/controls.ts";
 import { OPERATOR, Refused } from "./tasks/model.ts";
 import { CLOCK_SKEW_MINUTES, keyId, SEALED_MINUTES, type SealBinding, SealError, unseal } from "./tasks/sealed.ts";
-import { signedBy } from "./tasks/signed.ts";
+import { sealedDigest, signatureMark, signedBy } from "./tasks/signed.ts";
 import { openStore, type Store } from "./tasks/store.ts";
 import { worktreesDir } from "./t3.ts";
 import { plain } from "./untrusted.ts";
@@ -35,12 +35,14 @@ const STORE_TIMEOUT_MS = 2 * 60_000;
 // shown as it is.
 export type StoreRunner = (
   words: string[],
-  options: { cwd: string; input: string; timeout: number }
+  options: { cwd: string; input: string; timeout: number; path?: string[] }
 ) => { status: number | null; out: string; error: string | null };
-export const runStore: StoreRunner = (words, { cwd, input, timeout }) => {
+export const runStore: StoreRunner = (words, { cwd, input, timeout, path }) => {
   const result = spawnSync(words[0] ?? "", words.slice(1), {
     cwd,
     input,
+    // What it starts in turn (node, python) is found on the Mac's own PATH, never in the team's checkout.
+    env: path ? { ...process.env, PATH: path.join(":") } : process.env,
     encoding: "utf8",
     timeout,
     maxBuffer: 1024 * 1024,
@@ -63,7 +65,7 @@ export const runStore: StoreRunner = (words, { cwd, input, timeout }) => {
 
 // Where each store is installed from, for a lead that has none of its own.
 const INSTALL: Record<string, string> = {
-  sst: "brew install sst/tap/sst",
+  sst: "brew install sst/tap/sst, or npm install --global sst",
   vercel: "npm install --global vercel",
   vc: "npm install --global vercel",
   gh: "brew install gh",
@@ -71,10 +73,10 @@ const INSTALL: Record<string, string> = {
   gcloud: "the Google Cloud CLI",
 };
 
-// The store's own install on this Mac: the first `tool` on the watchdog's PATH that isn't in the team's checkout, its
-// worktrees or any node_modules folder, so no code the team wrote (a package.json script, a binary its dependencies
-// put in node_modules/.bin) runs with the value. Null when there's none.
-export function storeTool(tool: string, home: string, path = process.env.PATH ?? ""): string | null {
+// The PATH entries that are this Mac's own: absolute, and not in the team's checkout or its worktrees (compared without
+// case, as macOS's disks are), so nothing the team wrote (a package.json script, its node_modules/.bin) is found on
+// them. A global install (npm's, Homebrew's) is the Mac's, as the operator's own shell would run it.
+export function trustedPath(home: string, path = process.env.PATH ?? ""): string[] {
   const real = (p: string): string => {
     try {
       return realpathSync(p);
@@ -82,18 +84,27 @@ export function storeTool(tool: string, home: string, path = process.env.PATH ??
       return p;
     }
   };
-  const theirs = [real(home), real(worktreesDir(home))].map((dir) => `${dir}${sep}`);
-  for (const dir of path.split(":")) {
-    if (!dir || !isAbsolute(dir)) continue;
+  const theirs = [real(home), real(worktreesDir(home))].map((dir) => `${dir}${sep}`.toLowerCase());
+  const inside = (p: string): boolean => {
+    const at = `${real(p)}${sep}`.toLowerCase();
+    return theirs.some((prefix) => at.startsWith(prefix));
+  };
+  return path.split(":").filter((dir) => dir && isAbsolute(dir) && !inside(dir));
+}
+
+// The store's own install on this Mac: the first `tool` on its trusted PATH, itself outside the team's checkout once
+// its links are followed. Null when there's none.
+export function storeTool(tool: string, home: string, path = process.env.PATH ?? ""): string | null {
+  const dirs = trustedPath(home, path);
+  for (const dir of dirs) {
     const candidate = join(dir, tool);
     try {
       accessSync(candidate, constants.X_OK);
     } catch {
       continue;
     }
-    const found = real(candidate);
-    if (theirs.some((prefix) => found.startsWith(prefix)) || found.split(sep).includes("node_modules")) continue;
-    return found;
+    const found = realpathSync(candidate);
+    if (trustedPath(home, dirname(found)).length) return found;
   }
   return null;
 }
@@ -157,7 +168,7 @@ export async function setSecret(
   const ask = control.secret;
   if (control.kind !== "secret" || !ask) return { outcome: "failed", said: "That isn't an ask to set a secret." };
   // Only the operator sets one: an ask the web app didn't sign isn't theirs (lib/tasks/signed.ts), and nothing is opened.
-  if (!signedBy(control, appKey)) {
+  if (!signedBy(control, appKey) || !ask.sealed) {
     await store.sealed?.remove(control.id);
     return {
       outcome: "failed",
@@ -167,7 +178,7 @@ export async function setSecret(
     };
   }
   try {
-    return await settle(entry, store, control.id, ask, { vault, run, now, machine });
+    return await settle(entry, store, control, ask, { vault, run, now, machine });
   } finally {
     await store.sealed?.remove(control.id);
   }
@@ -176,13 +187,13 @@ export async function setSecret(
 async function settle(
   entry: Pick<RegistryEntry, "name" | "home"> & { run?: string },
   store: Store,
-  id: string,
+  control: Control,
   ask: NonNullable<Control["secret"]>,
   { vault, run, now, machine }: { vault: Vault; run: StoreRunner; now: number; machine: string }
 ): Promise<Settled> {
   const failed = (said: string): Settled => ({ outcome: "failed", said });
   const again = "Set it again from the inbox.";
-  const sealed = await store.sealed?.get(id);
+  const sealed = await store.sealed?.get(control.id);
   if (!sealed) return failed(`Nothing sealed came with it: it was stored or dropped already. ${again}`);
   const age = now - Date.parse(ask.at);
   if (Date.parse(sealed.expires) <= now || age > (SEALED_MINUTES + CLOCK_SKEW_MINUTES) * 60_000 || -age > CLOCK_SKEW_MINUTES * 60_000)
@@ -214,6 +225,10 @@ async function settle(
   const binding: SealBinding = { team: entry.name, task: ask.task, destination: ask.destination, at: ask.at, kid: ask.kid };
   const own = await keyId(key);
   if (own !== ask.kid) return failed(`It was sealed to ${ask.machine}'s key, not ${machine}'s, so it doesn't open here. ${again}`);
+  // The value that came is the one the operator sealed: the signature covers its digest.
+  if (sealedDigest(sealed.sealed) !== ask.sealed) return failed(`What came with it isn't what was asked for. ${again}`);
+  if (entry.run && control.sig && !firstUse(entry.run, signatureMark(control.sig)))
+    return failed(`That ask was acted on once already: a copy of it isn't. ${again}`);
   const opened = entry.run ? readJson<string[]>(openedFile(entry.run), []) : [];
   if (opened.includes(sealed.sealed.epk)) return failed(`That sealed value was stored once already: a copy of it isn't stored again. ${again}`);
   let value: string;
@@ -229,7 +244,12 @@ async function settle(
     return failed(
       `${machine} has no ${destination.tool} of its own (outside the team's checkout and node_modules), so it wasn't stored: install it there (${INSTALL[destination.tool] ?? destination.tool}), then ${again.toLowerCase()}`
     );
-  const result = run([binary, ...destination.words.slice(1)], { cwd: entry.home, input: value, timeout: STORE_TIMEOUT_MS });
+  const result = run([binary, ...destination.words.slice(1)], {
+    cwd: entry.home,
+    input: value,
+    timeout: STORE_TIMEOUT_MS,
+    path: trustedPath(entry.home),
+  });
   if (result.error || result.status !== 0) {
     const why = scrubbed(result.out, value);
     return failed(

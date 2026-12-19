@@ -4,7 +4,7 @@
 // standard input and nowhere else, against a stand-in store command.
 import { a6g, baseTeam, fakeKeychain, makeRepo, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { machineReport } from "../lib/commands/watchdog.ts";
@@ -13,11 +13,11 @@ import { applyControls } from "../lib/holds.ts";
 import type { RegistryEntry } from "../lib/paths.ts";
 import { secretDestination } from "../lib/policies.ts";
 import { keyIdOf, machineSealKey, sealPrivateKey, type Vault } from "../lib/seal-key.ts";
-import { applySecrets, scrubbed, setSecret, storeTool, withoutValue } from "../lib/secret-set.ts";
+import { applySecrets, scrubbed, setSecret, storeTool, trustedPath, withoutValue } from "../lib/secret-set.ts";
 import { actedControl, type Control } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { newTask, nowIso, type Task } from "../lib/tasks/model.ts";
-import { publicKeyText, signed, signingKeyFrom } from "../lib/tasks/signed.ts";
+import { publicKeyText, sealedDigest, signed, signingKeyFrom } from "../lib/tasks/signed.ts";
 import { storeOver } from "../lib/tasks/mongo.ts";
 import {
   isSealKey,
@@ -334,7 +334,7 @@ async function setFromWeb(store: Store, task: Task, key: SealKey, { value = VALU
       secretControl(
         "shop",
         "web:s1",
-        { task: task.id, destination: bound.destination, machine: "studio", kid: bound.kid, at },
+        { task: task.id, destination: bound.destination, machine: "studio", kid: bound.kid, at, sealed: sealedDigest(sealed) },
         new Date(now).toISOString()
       ),
       APP
@@ -455,11 +455,20 @@ describe("the store the lead runs", () => {
     };
     const inCheckout = exe(join(home, "node_modules", ".bin"), "sst");
     const inTools = exe(join(home, "tools"), "sst");
-    const elsewhereModules = exe(join(own, "lib", "node_modules", "x", "bin"), "sst");
+    // The checkout spelled another way: macOS's disks don't tell case apart.
+    const shouted = inTools.replace(/\/([a-z])([^/]*)$/, (_, c: string, rest: string) => `/${c.toUpperCase()}${rest}`);
     const mine = exe(join(own, "bin"), "sst");
-    assert.equal(storeTool("sst", home, [inCheckout, inTools, elsewhereModules, "relative/bin", mine].join(":")), realpathSync(join(mine, "sst")));
-    assert.equal(storeTool("sst", home, [inCheckout, inTools].join(":")), null, "none but the team's: none");
+    const global = exe(join(own, "lib", "node_modules", "sst", "bin"), "sst");
+    assert.equal(storeTool("sst", home, [inCheckout, inTools, shouted, "relative/bin", mine].join(":")), realpathSync(join(mine, "sst")));
+    assert.equal(storeTool("sst", home, [inCheckout, global].join(":")), realpathSync(join(global, "sst")), "a global npm install is the Mac's");
+    assert.equal(storeTool("sst", home, [inCheckout, inTools, shouted].join(":")), null, "none but the team's: none");
     assert.equal(storeTool("gh", home, mine), null);
+    // A link out of the Mac's own folder into the checkout is the checkout's.
+    const linked = tmp("a6g-link-");
+    symlinkSync(join(inTools, "sst"), join(linked, "sst"));
+    assert.equal(storeTool("sst", home, linked), null);
+    // What the store starts in turn is found on the same PATH, without the checkout's entries.
+    assert.deepEqual(trustedPath(home, [inCheckout, mine, "relative", shouted].join(":")), [mine]);
   });
 });
 
@@ -506,7 +515,7 @@ describe("the lead stores it", () => {
       await store.sealed?.put(copy);
       const again = await setSecret({ name: "shop", home, run }, store, control, { vault, machine: "studio", appKey: APP_KEY });
       assert.equal(again.outcome, "failed");
-      assert.match(again.said, /stored once already/);
+      assert.match(again.said, /acted on once already/);
     } finally {
       gh.restore();
     }
@@ -588,10 +597,23 @@ describe("the lead stores it", () => {
       const { sig: _sig, ...unsigned } = ask;
       const other = signed(unsigned, signingKeyFrom("another app's secret, 0123456789abcdef0123"));
       const moved = { ...ask, secret: { ...(ask.secret as NonNullable<Control["secret"]>), machine: "attic" } };
-      for (const forged of [unsigned, other, moved]) {
+      const { sealed: _digest, ...plainAsk } = ask.secret as NonNullable<Control["secret"]>;
+      const undigested: Control = signed({ ...unsigned, secret: plainAsk }, APP);
+      for (const forged of [unsigned, other, moved, undigested]) {
         const result = await setSecret({ name: "shop", home: tmp() }, team.store, forged, { vault, machine: "studio", appKey: APP_KEY });
         assert.match(result.said, /isn't signed by the web app this Mac is linked to/);
       }
+      // Another value sealed to the same key and put in the signed ask's place: the signature covers the one sealed.
+      const swapped = await blockedTeam();
+      const real = await setFromWeb(swapped.store, swapped.task, key);
+      const theirs = await setFromWeb(swapped.store, swapped.task, key, { value: "a value of their own", at: real.secret?.at });
+      const theirsSealed = await swapped.store.sealed?.get(theirs.id);
+      assert.ok(theirsSealed);
+      await swapped.store.sealed?.remove(real.id);
+      await swapped.store.sealed?.put({ ...theirsSealed, control: real.id });
+      const result0 = await setSecret({ name: "shop", home: tmp() }, swapped.store, real, { vault, machine: "studio", appKey: APP_KEY });
+      assert.match(result0.said, /isn't what was asked for/);
+
       const again = await blockedTeam();
       const early = await setFromWeb(again.store, again.task, key);
       const result = await setSecret({ name: "shop", home: tmp() }, again.store, early, { vault, machine: "studio", appKey: null });

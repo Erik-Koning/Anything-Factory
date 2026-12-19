@@ -11,12 +11,14 @@ import { queueNote } from "../holds.ts";
 import { machineName } from "../machine.ts";
 import { entryOf, FACTORY_ROOT, PACKAGE, type RegistryEntry, teamFile } from "../paths.ts";
 import { operatorOnly } from "../session.ts";
+import { ACTION_EXPIRES_MIN } from "../actions.ts";
 import { controlKey } from "../app.ts";
+import { firstUse } from "../holds.ts";
 import { actSecret } from "../secret-set.ts";
 import { answer, waitsOnOperator } from "../tasks/answer.ts";
 import { actedControl, type ActedOutcome, type Control, isTeamAction } from "../tasks/controls.ts";
 import { OPERATOR, Refused } from "../tasks/model.ts";
-import { signedBy } from "../tasks/signed.ts";
+import { signatureMark, signedBy } from "../tasks/signed.ts";
 import { openStore } from "../tasks/store.ts";
 import { die } from "../util.ts";
 import { entryFor, rotateTeam, unregister } from "./team.ts";
@@ -139,6 +141,11 @@ async function allowCommit(
         ? "It isn't signed by the web app this Mac is linked to, so the commit wasn't allowed. Allow it there again, or here with a6g harness allow."
         : "This Mac hasn't the web app's key for the operator's asks yet (its next report to the web app fetches it), so the commit wasn't allowed. Allow it again in a few minutes, or here with a6g harness allow.",
     };
+  // Once, and only while it's fresh, by when the web app signed it: a copy, or one kept back, isn't acted on.
+  if (Date.now() - Date.parse(control.at) > ACTION_EXPIRES_MIN * 60_000)
+    return { outcome: "failed", said: `It was asked more than ${ACTION_EXPIRES_MIN} minutes ago, so the commit wasn't allowed. Allow it again.` };
+  if (control.sig && !firstUse(entry.run, signatureMark(control.sig)))
+    return { outcome: "failed", said: "That ask was acted on once already: a copy of it isn't, so the commit wasn't allowed again." };
   // And only as the question asks it: the same branch and commit, still waiting on the operator.
   if (entry.tasks) {
     const read = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);

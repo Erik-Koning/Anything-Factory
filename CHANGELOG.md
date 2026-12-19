@@ -63,7 +63,8 @@
 - **The asks only you may make are signed by the web app.** Allowing a commit that checks less and storing a secret
   are acted on by the team's lead only with the web app's signature, checked with the key its answer to the Mac's
   first report gave (kept until `a6g connect app` links the Mac again), and the lead checks again that the question
-  still carries that commit. Whoever else can write the task graph's database can't ask either. Allowing a commit asks
+  still carries that commit. The signature covers a secret's sealed value too, and each signed ask is acted on once.
+  Whoever else can write the task graph's database can't ask either, or swap in a value of their own. Allowing a commit asks
   for a code from your authenticator, as the budget and secrets do; an ask to allow one expires after an hour unread.
 - **A secret is stored with the Mac's own install of its store**, never one from the team's checkout: a destination
   names the store itself (no `npx`, `pnpm`, `yarn` in front, which would run the team's own script or

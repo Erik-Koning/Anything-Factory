@@ -108,6 +108,16 @@ export function markApplied(run: string, ids: string[]): void {
   writeJson(appliedFile(run), [...list, ...ids.filter((id) => !was(id))]);
 }
 
+// The web app's signatures this Mac has acted on (lib/tasks/signed.ts signatureMark), each once: an ask copied under a
+// new id, or acted on again, isn't. False when `mark` was used before; it's recorded otherwise.
+const signaturesFile = (run: string): string => join(run, "signatures-used.json");
+export function firstUse(run: string, mark: string): boolean {
+  const used = readJson<string[]>(signaturesFile(run), []);
+  if (used.includes(mark)) return false;
+  writeJson(signaturesFile(run), [...used, mark].slice(-2000));
+  return true;
+}
+
 // Messages for the planner that couldn't be sent (no planner yet, or T3 Code not answering), oldest first: the watchdog
 // sends them once there's a planner to take them.
 export const pendingNotes = (run: string): string[] => readJson<string[]>(notesFile(run), []);

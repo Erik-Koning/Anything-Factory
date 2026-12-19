@@ -7,8 +7,16 @@
 // The key is the web app's own: Ed25519, derived from its auth secret (BETTER_AUTH_SECRET), so it needs no setting of its
 // own and changes only with that secret (then each Mac links again: a6g connect app). What's signed is the ask's
 // substance, every field the lead acts on, in a fixed order: never the store's id or version, which it assigns.
-import { createPrivateKey, createPublicKey, hkdfSync, type KeyObject, sign, verify } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, hkdfSync, type KeyObject, sign, verify } from "node:crypto";
 import type { Control } from "./controls.ts";
+import type { Sealed } from "./sealed.ts";
+
+// A sealed value's digest, as an ask for it carries it: its one-off key, nonce and ciphertext.
+export const sealedDigest = (sealed: Pick<Sealed, "epk" | "iv" | "ct">): string =>
+  createHash("sha256").update(`${sealed.epk}.${sealed.iv}.${sealed.ct}`).digest("base64url");
+
+// The signature's own fingerprint, for the lead's list of those it has acted on: each acts once.
+export const signatureMark = (sig: string): string => createHash("sha256").update(sig).digest("base64url").slice(0, 32);
 
 // An Ed25519 private key's PKCS #8 wrapping, before its 32-byte seed.
 const PKCS8_ED25519 = Buffer.from("302e020100300506032b657004220420", "hex");
@@ -36,7 +44,18 @@ export function signedPart(c: Pick<Control, "team" | "kind" | "by" | "at" | "act
   if (c.kind === "action" && c.action === "allow" && c.allow)
     return JSON.stringify(["a6g allow", c.team, c.by, c.at, c.allow.task, c.allow.branch, c.allow.sha, c.allow.why]);
   if (c.kind === "secret" && c.secret)
-    return JSON.stringify(["a6g secret", c.team, c.by, c.at, c.secret.task, c.secret.destination, c.secret.machine, c.secret.kid, c.secret.at]);
+    return JSON.stringify([
+      "a6g secret",
+      c.team,
+      c.by,
+      c.at,
+      c.secret.task,
+      c.secret.destination,
+      c.secret.machine,
+      c.secret.kid,
+      c.secret.at,
+      c.secret.sealed ?? "",
+    ]);
   return null;
 }
 

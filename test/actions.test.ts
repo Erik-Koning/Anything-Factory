@@ -220,8 +220,18 @@ describe("a6g act, and the watchdog that starts it", () => {
         note?.text,
         `Allowed this commit to check less: a6g/b1-drop at ${sha.slice(0, 9)}, because: the new flow's test covers checkout. The allowance is recorded (a6g harness allow); queue its merge again.`
       );
-      const [state] = actionsOf(await store.controls.all());
+      const [state] = actionsOf(await store.controls.all()).filter((s) => s.control.id === asked.id);
       assert.deepEqual([state?.action, state?.outcome], ["allow", "done"]);
+      // The same signed ask copied under a new id, or kept back past the hour, isn't acted on.
+      const { id: _askedId, version: _askedVersion, ...copy } = asked;
+      const copied = await store.controls.create(copy);
+      assert.equal((await w.a6g("act", "fixture", copied.id)).code, 1);
+      assert.match(actionsOf(await store.controls.all()).find((s) => s.control.id === copied.id)?.said ?? "", /acted on once already/);
+      const stale = await store.controls.create(
+        signed(actionControl("fixture", "web:s1", "allow", allow.why, new Date(Date.now() - 2 * 3_600_000).toISOString(), allow), app)
+      );
+      assert.equal((await w.a6g("act", "fixture", stale.id)).code, 1);
+      assert.match(actionsOf(await store.controls.all()).find((s) => s.control.id === stale.id)?.said ?? "", /asked more than 60 minutes ago/);
       assert.match(state?.said ?? "", /^Allowed a6g\/b1-drop at [0-9a-f]{9} to check less; the planner hears it with the answer/);
 
       // Signed, but for a commit the question doesn't carry: refused, and nothing is answered.

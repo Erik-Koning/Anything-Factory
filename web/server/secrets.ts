@@ -8,6 +8,7 @@
 // one Mac whose reports say it leads the team (two that both say so are refused, as one of them isn't), linked to an
 // admin's account. A member's Mac can say it leads a team, and a member of a team on several machines can read its
 // database: sealing to a key such a Mac reports would hand that member the secret.
+import { sealedDigest } from "../../lib/tasks/signed.ts";
 import { machinesRunning, online } from "../../lib/fleet.ts";
 import type { Control } from "../../lib/tasks/controls.ts";
 import type { Task } from "../../lib/tasks/model.ts";
@@ -171,7 +172,14 @@ export async function setSecretFromWeb(
   if (open && open.ask.destination === ask.destination && (open.outcome === "asked" || open.outcome === "started"))
     throw new Refused(`It was set already and waits for ${open.ask.machine}: it says here when it's stored.`);
   const control = await store.controls.create(
-    secretControl(team, `web:${ask.from}`, { task: task.id, destination: ask.destination, machine: lead.machine, kid: lead.kid, at: ask.at })
+    secretControl(team, `web:${ask.from}`, {
+      task: task.id,
+      destination: ask.destination,
+      machine: lead.machine,
+      kid: lead.kid,
+      at: ask.at,
+      sealed: sealedDigest(sealed),
+    })
   );
   await store.sealed.put({
     control: control.id,

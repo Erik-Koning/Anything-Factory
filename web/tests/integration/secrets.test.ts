@@ -2,6 +2,8 @@
 // this machine, as machines.test.ts runs: the Mac it's sealed to (the one lead, an admin's, with a key in its report),
 // what the database keeps (the ask and the ciphertext, never the value, for an hour), and what's refused: an ask the
 // page made for a destination, key or time that isn't the one now, a second one while the first waits.
+import { signedBy } from "../../../lib/tasks/signed.ts";
+import { controlPublicKey } from "../../server/control-key.ts";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -145,7 +147,16 @@ test("a secret is sealed to the team's one lead, an admin's Mac with a key: the 
 
   const before = Date.now();
   const { control } = await setSecretFromWeb("shop", await sealedForm("shop", task, key));
-  assert.deepEqual(control.secret, { task: task.id, destination: DESTINATION, machine: "studio", kid: lead.kid, at: control.secret?.at });
+  assert.deepEqual(control.secret, {
+    task: task.id,
+    destination: DESTINATION,
+    machine: "studio",
+    kid: lead.kid,
+    at: control.secret?.at,
+    sealed: control.secret?.sealed,
+  });
+  // Signed by the app over all of it, the sealed value's digest too, so only it can ask the lead to store this value.
+  assert.ok(signedBy(control, controlPublicKey()));
   assert.ok(!(await everything()).includes(VALUE), "the value is in neither database");
   const kept = await graphDb()
     .collection<{ _id: string; expiresAt: Date }>("sealed")

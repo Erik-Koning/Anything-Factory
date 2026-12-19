@@ -58,6 +58,10 @@ export interface SecretAsk {
   machine: string;
   kid: string;
   at: string;
+  // The sealed value's digest (signed.ts sealedDigest): what the web app's signature over the ask covers, so the value
+  // that comes with it is the one the operator sealed, not another sealed to the same key by whoever can write the
+  // database.
+  sealed?: string;
 }
 // What waits for the lead in the web app's database (the "sealed" collection, beside the team's controls), under the
 // control that asked for it, until the lead applies it or it expires.

@@ -33,10 +33,18 @@ test("an ask only the operator may make is signed over all it says, and checked 
   assert.ok(!signedBy(ask, publicKeyText(signingKeyFrom(`${SECRET}!`))), "another app's key");
   assert.ok(!signedBy(ask, null), "no key kept yet");
   const secret = signed(
-    secretControl("shop", "web:s1", { task: "1", destination: "gh secret set K", machine: "studio", kid: "k".repeat(20), at: new Date().toISOString() }),
+    secretControl("shop", "web:s1", {
+      task: "1",
+      destination: "gh secret set K",
+      machine: "studio",
+      kid: "k".repeat(20),
+      at: new Date().toISOString(),
+      sealed: "digest",
+    }),
     key
   );
   assert.ok(signedBy(secret, kept));
+  assert.ok(!signedBy({ ...secret, secret: { ...(secret.secret as NonNullable<typeof secret.secret>), sealed: "another value's" } }, kept));
   assert.ok(!signedBy({ ...secret, secret: { ...(secret.secret as NonNullable<typeof secret.secret>), destination: "gh secret set OTHER" } }, kept));
 });
 
