@@ -91,11 +91,15 @@ describe("counting what a team used", () => {
     const builder = rows.find((r) => r.role === "builder");
     assert.equal(rows.length, 2, JSON.stringify(rows));
     assert.deepEqual(
-      { ...planner, cost: undefined },
+      { ...planner, cost: undefined, hours: undefined },
       {
         role: "planner",
         model: "claude-opus-5-5",
         task: null,
+        // No message opened the planner's turn here, so nothing says what it was for.
+        reason: "other",
+        sessions: ["planner"],
+        hours: undefined,
         requests: 1,
         input: 1000,
         output: 2000,
@@ -106,7 +110,11 @@ describe("counting what a team used", () => {
       }
     );
     close(planner?.cost ?? null, (1000 * 4 + 2000 * 20 + 10_000 * 0.2 + 4000 * 5) / 1e6);
+    // Its dollars by the UTC hour they were spent in.
+    assert.deepEqual(Object.keys(planner?.hours ?? {}), [new Date(at("2026-11-02")).toISOString().slice(0, 13)]);
+    close(Object.values(planner?.hours ?? {})[0] ?? null, planner?.cost ?? 0);
     assert.equal(builder?.task, "12");
+    assert.equal(builder?.reason, undefined, "a task's row has no reason");
     close(builder?.cost ?? null, (1000 * 2 + 2000 * 10 + 10_000 * 0.1 + 1000 * 2.5 + 3000 * 4) / 1e6);
 
     // Nothing new: nothing changes. A request whose lines straddle two reads counts once; a half-written line waits.

@@ -1,6 +1,7 @@
 "use server";
 // A team's writes. Each checks the session and the person's role for the team (an admin's second factor too) before
 // it reads or writes anything, then calls the factory's own code.
+import { describeLoops, loopLimitsOf } from "../../../../lib/loops.ts";
 import { refresh, revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
@@ -481,6 +482,18 @@ export async function budgetAction(form: FormData): Promise<ActionResult> {
       return n === 0 ? null : Math.round(n * 100) / 100;
     };
     const limits = { daily: amount("daily"), weekly: amount("weekly"), total: amount("total") };
+    // When spending that goes nowhere is stopped: blank is the factory's, 0 turns it off, dollars otherwise.
+    const loops: { task?: number | null; team?: number | null } = {};
+    for (const [field, key, what] of [
+      ["loopTask", "task", "a task"],
+      ["loopTeam", "team", "the team"],
+    ] as const) {
+      const value = text(form, field).trim().replace(/^\$/, "");
+      if (!value) continue;
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < 0 || n > 100_000) throw new Refused(`What stops ${what} is dollars, from 0 (off) to 100,000.`);
+      loops[key] = n === 0 ? null : Math.round(n * 100) / 100;
+    }
     if (!(await teamDoc(team))) throw new Refused("No such team.");
     const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
     if (wrong) throw new Refused(wrong);
@@ -490,12 +503,19 @@ export async function budgetAction(form: FormData): Promise<ActionResult> {
       unit,
       autoResume: text(form, "autoResume") === "yes",
       restart: text(form, "restart") === "yes",
+      loops,
       from,
     });
     const money = (n: number | null) => (n === null ? "none" : unit === "subscription" ? `${n}%` : `$${n}`);
-    const said = control.limits
-      ? `${money(limits.daily)} a day, ${money(limits.weekly)} a week, ${money(limits.total)} in all${unit === "subscription" ? " of a subscription's week" : ""}`
-      : "no budget";
+    const own = limits.daily !== null || limits.weekly !== null || limits.total !== null;
+    const said = [
+      own
+        ? `${money(limits.daily)} a day, ${money(limits.weekly)} a week, ${money(limits.total)} in all${unit === "subscription" ? " of a subscription's week" : ""}`
+        : "no budget",
+      Object.keys(loops).length ? describeLoops(loopLimitsOf({ loops })) : null,
+    ]
+      .filter(Boolean)
+      .join("; ");
     result = { ok: `The budget is ${said}. The team's Mac holds it to that from its next run.` };
     logged(viewer, { action: "team.budget", outcome: "ok", team, target: control.id, detail: said });
   } catch (error) {

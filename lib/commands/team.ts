@@ -22,7 +22,8 @@ import {
   teamsDir,
   versionDir,
 } from "../paths.ts";
-import { describeLimits, pausedUntil } from "../budget.ts";
+import { describeLimits, describeLoops, pausedUntil } from "../budget.ts";
+import { loopLimitsOf } from "../loops.ts";
 import { applied, readHold, readLimits, resetWords } from "../holds.ts";
 import {
   accounts,
@@ -578,12 +579,14 @@ export async function pause(argv: string[]): Promise<number> {
 }
 
 const BUDGET_USAGE =
-  "usage: a6g budget <team> [--account <subscription>] [--daily <$|%>] [--weekly <$|%>] [--total <$|%>] [--auto-resume | --no-auto-resume] [--restart] [--clear]";
+  "usage: a6g budget <team> [--account <subscription>] [--daily <$|%>] [--weekly <$|%>] [--total <$|%>] [--auto-resume | --no-auto-resume] [--restart] [--clear] [--loop-task <$|off>] [--loop-team <$|off>]";
 
 // a6g budget <team>: the team's spending limits, in API-equivalent dollars (lib/budget.ts enforces them: a warning at
 // four fifths, a pause after the work under way at the limit, a pause now a tenth past it). With no limit given, what
 // they are and what's spent. A limit left out keeps its value and 0 removes it; --restart counts the total from now;
 // --auto-resume starts a team the budget paused for a day or week again when the next one starts; --clear removes all.
+// --loop-task and --loop-team: after how many dollars with nothing moving forward the watchdog stops a task, and pauses
+// the team (lib/loops.ts); "off" turns one off and "default" gives it back to the factory.
 // With --account, the limits are on what the team spends on that subscription: reaching one moves the team to its next
 // subscription (lib/steer.ts) rather than pausing it, and --clear removes only those.
 export async function budget(argv: string[]): Promise<number> {
@@ -639,7 +642,26 @@ export async function budget(argv: string[]): Promise<number> {
     return n === 0 ? null : Math.round(n * 100) / 100;
   };
   const words = describeLimits;
-  const asked = ["daily", "weekly", "total", "auto-resume", "no-auto-resume", "restart", "clear"].some((key) => options[key] !== undefined);
+  // When spending that goes nowhere is stopped: dollars, "off", or "default" (the factory's).
+  const loops: NonNullable<Limits["loops"]> = { ...(current?.loops ?? {}) };
+  for (const [flag, key] of [
+    ["loop-task", "task"],
+    ["loop-team", "team"],
+  ] as const) {
+    const given = options[flag];
+    if (given === undefined) continue;
+    const said = typeof given === "string" ? given.trim().replace(/^\$/, "") : "";
+    if (said === "default") Reflect.deleteProperty(loops, key);
+    else if (said === "off" || said === "0") loops[key] = null;
+    else {
+      const n = Number(said);
+      if (!said || !Number.isFinite(n) || n < 1 || n > 100_000) die(`--${flag}: dollars from 1 to 100,000, "off", or "default" (the factory's)`);
+      loops[key] = Math.round(n * 100) / 100;
+    }
+  }
+  const asked = ["daily", "weekly", "total", "auto-resume", "no-auto-resume", "restart", "clear", "loop-task", "loop-team"].some(
+    (key) => options[key] !== undefined
+  );
   if (!asked) {
     const spend = readJson<Spend | null>(join(entry.run, "spend.json"), null);
     console.info(
@@ -647,6 +669,8 @@ export async function budget(argv: string[]): Promise<number> {
         ? `${entry.name}'s budget: ${words(current)}${current.autoResume ? "; a new day or week resumes a team it paused" : ""}`
         : `${entry.name} has no budget (${BUDGET_USAGE.replace("usage: ", "")})`
     );
+    if (!current?.loops || !Object.keys(current.loops).length)
+      console.info(`${describeLoops(loopLimitsOf(current)).replace(/^./, (c) => c.toUpperCase())} (the factory's).`);
     if (spend) console.info(describeSpend(spend, current));
     return 0;
   }
@@ -669,8 +693,9 @@ export async function budget(argv: string[]): Promise<number> {
       autoResume: options["auto-resume"] ? true : options["no-auto-resume"] ? false : (current?.autoResume ?? false),
       unit,
       ...(Object.keys(each).length ? { accounts: each } : {}),
+      ...(Object.keys(loops).length ? { loops } : {}),
     };
-    if (!own(limits) && !limits.accounts) limits = null;
+    if (!own(limits) && !limits.accounts && !limits.loops) limits = null;
   }
   await recordControl(entry, async () => budgetControl(entry.name, OPERATOR, limits));
   const week = subscriptionWeek();

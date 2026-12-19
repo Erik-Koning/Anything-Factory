@@ -1628,7 +1628,107 @@ test("the admin sets the budget with a code on Settings; a limit left blank is n
   await expect(panel.locator(".tiles li").nth(1)).toContainText("2.1%");
   await expect(panel.locator(".tiles li").nth(1)).toContainText("of 60% a week");
   await expect(panel.locator(".tiles li").nth(2)).toContainText("of 150% in all");
+
+  // When spending that goes nowhere is stopped: a task after $35, the team never.
+  await panel.getByLabel("A task, after").fill("35");
+  await panel.getByLabel("The team, after").fill("0");
+  await panel.getByLabel("Code from your authenticator").fill(await freshCode(page, state().admin.totpURI));
+  await panel.getByRole("button", { name: "Change the budget" }).click();
+  await expect(page.getByRole("status")).toContainText("spending that goes nowhere stops a task after $35 and pauses the team after no amount (off)");
+  const loops = await graph.collection("controls").findOne({ team: "shop", kind: "budget" }, { sort: { at: -1 } });
+  expect(loops).toMatchObject({ limits: { weekly: 60, total: 150, loops: { task: 35, team: null } } });
+  await expect(panel.getByLabel("A task, after")).toHaveValue("35");
+  await expect(panel.getByLabel("The team, after")).toHaveValue("0");
   await graph.collection("controls").deleteMany({ team: "shop", kind: "budget" });
+});
+
+test("where the team's dollars went: by member, each folded to what it was for; the costliest tasks; what had no task, by reason", async () => {
+  const { page } = admin;
+  const { graph } = await databases();
+  const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toLocaleDateString("sv-SE");
+  const tasks = (await graph.collection("tasks").find({ team: "shop" }).toArray()) as unknown as Task[];
+  const journey = tasks.find((t) => t.kind === "journey");
+  const child = tasks.find((t) => t.parent === journey?.id);
+  const other = tasks.find((t) => t.id !== child?.id && t.kind !== "journey");
+  const row = (role: string, fields: { task?: string; reason?: string; sessions?: string[] }, cost: number) => ({
+    role,
+    model: "claude-opus-5-5",
+    task: fields.task ?? null,
+    ...(fields.reason ? { reason: fields.reason } : {}),
+    ...(fields.sessions ? { sessions: fields.sessions } : {}),
+    requests: 2,
+    input: 1,
+    output: 1,
+    cacheRead: 1,
+    cacheWrite: 1,
+    cost,
+    unpriced: 0,
+  });
+  // Beside the days the Spend panel's test left (the builder's $18.25, the reviewer's $2 on the child, and $7.50 of the
+  // planner's counted before rows said what they were for), a day counted since: each dollar a task's or a reason's.
+  const id = `shop:${day(2)}:e2e-spend`;
+  await graph.collection("usage").updateOne(
+    { _id: id as never },
+    {
+      $set: {
+        team: "shop",
+        day: day(2),
+        machine: "e2e-spend",
+        updatedAt: new Date().toISOString(),
+        rows: [
+          row("planner", { task: child?.id ?? "", sessions: ["p1"] }, 3.25),
+          row("planner", { reason: "compaction", sessions: ["p1"] }, 5),
+          row("innovator", { reason: "ideas", sessions: ["i1"] }, 4),
+          row("reviewer", { task: other?.id ?? "", sessions: ["r1"] }, 1.5),
+        ],
+      },
+    },
+    { upsert: true }
+  );
+  try {
+    await page.goto("/t/shop");
+    await page.getByRole("region", { name: "Spend" }).getByRole("link", { name: "Where it went →" }).click();
+    await expect(page).toHaveURL(/\/t\/shop\/spend$/);
+    await expect(page.getByRole("link", { name: "Last 30 days" })).toHaveAttribute("aria-current", "page");
+    const total = page.getByRole("region", { name: /in the last 30 days/ });
+    await expect(total.getByRole("heading")).toHaveText("$42 in the last 30 days");
+    await expect(total).toContainText("On tasks $25 (60%) · With no task $9.00 (22%) · Counted before each dollar said what it was for $7.50 (18%)");
+
+    // Every member, most first, each with its share; the members counted where every row kept its sessions.
+    const members = page.getByRole("region", { name: "By member" }).locator(".spend-roles > li");
+    await expect(members).toHaveCount(4);
+    await expect(members.nth(0).locator("summary")).toContainText("Builder$18");
+    await expect(members.nth(1).locator("summary")).toContainText("Planner$16");
+    await expect(members.nth(2).locator("summary")).toContainText("Innovator$4.00");
+    await expect(members.nth(2).locator("summary")).toContainText("1 member");
+    await expect(members.nth(1).locator("summary")).not.toContainText("member");
+    // The planner's dollars, by what they were for.
+    await members.nth(1).locator("summary").click();
+    const planner = members.nth(1).locator("details > ol > li");
+    await expect(planner).toHaveText([`#${child?.id} ${child?.title}$3.25`, "Counted before each dollar said what it was for$7.50", "Catching up$5.00"]);
+
+    // The costliest tasks, each with who spent on it.
+    const costly = page.getByRole("region", { name: "The costliest tasks" }).locator("li");
+    await expect(costly.first()).toContainText(`#${child?.id} ${child?.title}`);
+    await expect(costly.first()).toContainText("Builder $18 · Planner $3.25 · Reviewer $2.00");
+    await expect(costly.first().locator(".amount")).toHaveText("$24");
+
+    // What had no task, by reason, in words.
+    const reasons = page.getByRole("region", { name: "With no task" }).locator("li");
+    await expect(reasons.nth(0)).toContainText("Catching up");
+    await expect(reasons.nth(0)).toContainText("an agent's context filled");
+    await expect(reasons.nth(0).locator(".amount")).toHaveText("$5.00");
+    await expect(reasons.nth(1)).toContainText("Idea passes");
+    await expect(reasons.nth(1)).toContainText("Innovator $4.00");
+
+    // A shorter period leaves out what came before it.
+    await page.getByRole("link", { name: "Last 7 days" }).click();
+    await expect(page.getByRole("link", { name: "Last 7 days" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("region", { name: /in the last 7 days/ }).getByRole("heading")).toHaveText("$37 in the last 7 days");
+    await page.screenshot({ path: "test-results/spend-page.png", fullPage: true });
+  } finally {
+    await graph.collection("usage").deleteOne({ _id: id as never });
+  }
 });
 
 // The operator's controls of one kind on Shop, oldest first, as the store keeps them.

@@ -302,15 +302,19 @@ export async function budgetFromWeb(
     unit: "usd" | "subscription";
     autoResume: boolean;
     restart: boolean;
+    // When spending that goes nowhere is stopped (lib/loops.ts): each one given, a limit or null for off; those not
+    // given are the factory's.
+    loops?: { task?: number | null; team?: number | null };
     from: string;
   }
 ): Promise<Control> {
   const store = storeFor(team);
   const current = limitsOf(await store.controls.all());
   const { daily, weekly, total } = ask;
+  const loops = ask.loops && Object.keys(ask.loops).length ? ask.loops : null;
   const kept = current?.accounts && Object.keys(current.accounts).length && (current.unit ?? "usd") === ask.unit ? current.accounts : null;
   const limits: Limits | null =
-    daily === null && weekly === null && total === null
+    daily === null && weekly === null && total === null && !loops
       ? null
       : {
           daily,
@@ -320,6 +324,7 @@ export async function budgetFromWeb(
           autoResume: ask.autoResume,
           since: ask.restart || !current ? new Date().toISOString() : current.since,
           ...(kept ? { accounts: kept } : {}),
+          ...(loops ? { loops } : {}),
         };
   return store.controls.create(budgetControl(team, `web:${ask.from}`, limits));
 }

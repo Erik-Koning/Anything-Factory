@@ -5,6 +5,8 @@
 // team only the budget paused starts again once nothing is over: when the next day or week starts, for a pause for a
 // day or a week, or when the operator changes the budget so that nothing is (raising the total included). Pure: the
 // watchdog applies what this decides, as controls in the team's store, the same as the operator's.
+import { describeLoops, loopLimitsOf } from "./loops.ts";
+export { describeLoops };
 import { type Control, holdOf, type Limits, pauseControl, resumeControl } from "./tasks/controls.ts";
 import type { Task } from "./tasks/model.ts";
 import { type AccountSpend, dollars, limitDollars, percentOf, type Spend, weekOf } from "./tasks/spend.ts";
@@ -17,7 +19,8 @@ export function describeLimits(limits: Limits): string {
   const each = Object.entries(limits.accounts ?? {}).map(
     ([name, own]) => `; on ${name}: ${one(own.daily)} a day, ${one(own.weekly)} a week, ${one(own.total)} in all`
   );
-  return `${one(limits.daily)} a day, ${one(limits.weekly)} a week, ${one(limits.total)} in all since ${limits.since.slice(0, 10)}${shares}${each.join("")}`;
+  const loops = limits.loops && Object.keys(limits.loops).length ? `; ${describeLoops(loopLimitsOf(limits))}` : "";
+  return `${one(limits.daily)} a day, ${one(limits.weekly)} a week, ${one(limits.total)} in all since ${limits.since.slice(0, 10)}${shares}${each.join("")}${loops}`;
 }
 
 export const WARN_AT = 0.8;

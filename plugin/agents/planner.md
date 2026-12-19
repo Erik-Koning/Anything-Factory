@@ -608,6 +608,14 @@ can't start until others finish, waits on them instead of being parked with a no
 --waits-on <ids> --then close` (closes with them: it was folded in) or `--then resume` (back to work once they're
 done). The merge queue and the watchdog settle it; if one is rejected, it comes back to you as proposed.
 
+**Spending that goes nowhere.** The watchdog stops a task that keeps costing without moving forward while it loops
+(sent back, let go and taken up again, handed in again at the same commit, notes going back and forth), raising it to
+the operator as a question by "watchdog"; and it pauses the team when it spends with nothing moving anywhere. A task it
+stopped is the operator's: start no member on it, don't move it, and don't raise it again; their answer tries it again
+(it goes back to approved by itself) or drops it, or says in their words what to do differently, which you then do.
+To keep it from coming to that, when a task comes back the same way twice, change what you ask of it (a narrower
+brief, a note on what was tried, another approach) rather than starting it again as it was.
+
 Each wake, every open `question` and raised block carries a headline, the team's reason and its recommendation:
 give any that lacks one (raised before they were required, or the recommendation changed) with `a6g task ask <id>
 --headline "…" [--options "… | …" --builds <letter>|none] --recommend "…" --reason "…"`, and for a question judged

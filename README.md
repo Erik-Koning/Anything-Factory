@@ -53,12 +53,40 @@ a6g teams                  # every team on this Mac, its version, and whether it
 a6g status                 # each team: planner, members running, its environment, what it spent, what's drained
 a6g metrics --team my-app  # agents, runs, model requests, tokens and time per role
 a6g metrics --quality --team my-app --since 2026-03-01   # how the merged work went (below)
+a6g metrics --spend --team my-app --since 2026-12-01     # where every dollar went: by member, task and reason
 a6g pause my-app           # and a6g resume my-app; a6g rotate my-app for a fresh planner
 ```
 
 What a team spends is counted from its agents' Claude transcripts each watchdog run: tokens by day, role, model and
-task, priced at the API-equivalent rate (`lib/prices.ts`; on a subscription, how fast it uses your limits). `a6g status`
-shows today, this week and in all; the web app adds each day and the costliest journeys and tasks.
+what they were for, priced at the API-equivalent rate (`lib/prices.ts`; on a subscription, how fast it uses your
+limits). `a6g status` shows today, this week and in all; the web app adds each day and the costliest journeys and tasks.
+
+Every dollar is a member's (its role) and a task's or, when it had none, a reason's (`lib/attribution.ts`). A builder
+or tester on a task's branch works for that task. The rest work in the team's checkout on the integration branch,
+where the branch says nothing, so the message that opened each turn says it: the planner's tick, a member's report
+on its task, the merge queue's word on a branch, a reviewer's "Review task 142 on branch …", the approver's
+proposals. The planner and the approver also go from task to task within a turn, so the task each turns to with a
+command (`a6g task approve 142`, `git diff …a6g/b142-…`) is the one the requests from there are for; any other role
+works for what its turn opened with, so a reviewer reading a related task still reviews its own. With no task, the
+reason: routine check-ins, starting up, catching up after a context filled, minding members, your messages, idea
+passes, page audits, the environment, and so on. `a6g metrics --spend [--since <day>] [--until <day>] [--json]` shows
+it by member (each member's dollars by task and reason), the costliest tasks by member, and what had no task by
+reason; the web app's **Where it went** page shows the same. Days counted before 0.8.35 are counted again from the
+transcripts on the first run after the upgrade, for the 27 days Claude Code still keeps them all; older days keep
+their rows, which say only the role and the branch's task.
+
+**Spending that goes nowhere is stopped** (`lib/loops.ts`). Work that costs and moves forward is the budget's to
+limit, however much it costs; work that costs without moving is a loop (a member failing the same way each time, a
+review sent back on the same point, agents talking past each other). The watchdog stops a task that has spent $20
+since it last moved forward (a new commit handed in, a review passed, a move to a later status) while its history
+shows a loop: sent back, let go by its member and taken up again, handed in again at a commit it was handed in at
+before, or notes going back and forth between two members; or $40 with nothing in its history at all (one member
+spinning). It's raised to you as a question, its claim let go so no member keeps it, the planner told to leave it:
+"try it again" approves it back to work as it is, "drop it" rejects it, and an answer in your own words goes to the
+planner. The team is paused after $60 with nothing moving anywhere (no task moved forward, none added, nothing raised
+to you), counted from your last resume at the earliest. Journeys, finished work and what already waits on you are
+never stopped. The limits go with the budget: `a6g budget my-app --loop-task 35 --loop-team 100` (dollars), `off`
+turns one off and `default` gives it back to the factory's.
 
 How the merged work went is `a6g metrics --quality [--since <time>] [--until <time>] [--json]`, read from what the
 factory records anyway (each task's history, what the check after merges filed, the suite's recorded runs, the spend
@@ -74,8 +102,9 @@ on each task's branch), so no agent reports any of it:
 - **Journeys proven:** of the team's journeys, those whose tagged tests all passed in the newest recorded run of the
   suite.
 - **Flaky tests:** the tests that passed only on a retry in the period's recorded runs (the last 20 runs are kept).
-- **Cost per merged task:** what ran on the merged tasks' branches, on any day, at the API-equivalent rate and as the
-  watchdog last counted it, beside all the team spent in the period.
+- **Cost per merged task:** what was spent on the merged tasks, on any day (their branches, and since 0.8.35 their
+  reviews and the planner's and approver's turns on them too), at the API-equivalent rate and as the watchdog last
+  counted it, beside all the team spent in the period.
 - **Claimed to merged:** the median time from a task's first claim to its merge.
 
 A number that can't be known says so, and why, rather than read 0: the suite's runs are kept on the team's lead

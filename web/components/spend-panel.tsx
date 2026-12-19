@@ -3,6 +3,7 @@
 // tokens would cost on the Claude API, which on a subscription says how much of its limits the team takes.
 import Link from "next/link";
 import { budgetAction } from "../app/t/[team]/actions.ts";
+import { LOOP_DEFAULTS } from "../../lib/loops.ts";
 import { type Limits, limitDollars, percentOf, spendByWork, type Spend, type Task, type UsageDay } from "../server/factory.ts";
 import { axis, dailySpend, dollars } from "../server/views.ts";
 import { ActionForm } from "./action-form.tsx";
@@ -152,7 +153,10 @@ export function SpendPanel({
           </>
         ) : null}
       </p>
-      <p className="small">
+      <p className="small ways">
+        <Link className="way" href={`/t/${team}/spend`}>
+          Where it went →
+        </Link>{" "}
         <Link className="way" href={`/t/${team}/settings#budget`}>
           {limits ? "Change the budget →" : "Set a budget →"}
         </Link>
@@ -290,6 +294,35 @@ export function BudgetForm({ team, limits, week }: { team: string; limits: Limit
         <label htmlFor="budget-total">
           In all
           <input id="budget-total" name="total" inputMode="decimal" defaultValue={limits?.total ?? ""} autoComplete="off" />
+        </label>
+      </div>
+      <p className="hint">
+        Spending that goes nowhere: the team&apos;s Mac stops a task that spends this much without moving forward while it goes round in a loop (sent back,
+        let go, handed in again), and asks you what to do; and it pauses the team after this much with nothing moving anywhere. Dollars, API-equivalent.
+        Blank for the factory&apos;s (${LOOP_DEFAULTS.task} and ${LOOP_DEFAULTS.team}); 0 turns one off.
+      </p>
+      <div className="inline">
+        <label htmlFor="budget-loop-task">
+          A task, after
+          <input
+            id="budget-loop-task"
+            name="loopTask"
+            inputMode="decimal"
+            placeholder={String(LOOP_DEFAULTS.task)}
+            defaultValue={limits?.loops?.task === null ? "0" : (limits?.loops?.task ?? "")}
+            autoComplete="off"
+          />
+        </label>
+        <label htmlFor="budget-loop-team">
+          The team, after
+          <input
+            id="budget-loop-team"
+            name="loopTeam"
+            inputMode="decimal"
+            placeholder={String(LOOP_DEFAULTS.team)}
+            defaultValue={limits?.loops?.team === null ? "0" : (limits?.loops?.team ?? "")}
+            autoComplete="off"
+          />
         </label>
       </div>
       <label className="check">

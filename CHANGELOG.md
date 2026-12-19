@@ -6,6 +6,23 @@
   page; since 0.8.14 two-factor authentication stays on, and only the new-IP check can be.
 - **The README's limits say what a pause does:** members already running finish their turn. It said T3 Code couldn't
   interrupt a thread, which it can now; the planner interrupts a member stuck waiting.
+- **Every dollar a team spends says what it was for.** Each is a member's (its role) and a task's or, with none, a
+  reason's. Reviewers, security reviewers and the approver work on the integration branch, so before this their spend
+  had no task: on a busy team, about three quarters of it. Now the message that opened each turn says (a reviewer's
+  "Review task 142", a member's report, the merge queue's word) and, for the planner and the approver, the task each
+  turns to with a command. Spend with no task has a reason in words: routine check-ins, catching up after a context
+  filled, idea passes, page audits and the rest. On the team that ran most in the last month, 78% now lands on a task
+  and all but a few dollars of the rest on a named reason.
+  - **`a6g metrics --spend`** and the web app's **Where it went** page (from the overview's Spend): by member, each
+    member's dollars by task and reason; the costliest tasks, each with who spent on it; what had no task, by reason.
+  - Each day's rows also keep the members they came from and their dollars hour by hour.
+  - **Cost per merged task** in `a6g metrics --quality` counts the reviews and the planner's turns on a task too, not
+    only its branch: closer to what it cost.
+- **Spending that goes nowhere is stopped.** The watchdog stops a task that has spent $20 since it last moved forward
+  while its history shows a loop (sent back, let go and taken up again, handed in again at the same commit, notes
+  going back and forth), or $40 with nothing in its history at all, and raises it to you as a question: try it again,
+  or drop it. It pauses the team after $60 with nothing moving anywhere. Work that costs and moves is never stopped.
+  `a6g budget <team> --loop-task <$|off> --loop-team <$|off>`, or the budget on Settings, changes the limits.
 
 ## 0.8.34: Waiting on you reads from the top down, and the console takes the Ano trim
 

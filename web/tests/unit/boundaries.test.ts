@@ -26,6 +26,9 @@ const ALLOWED = new Set([
   "lib/tasks/start.ts",
   "lib/tasks/direction.ts",
   "lib/fleet.ts",
+  // What each dollar was for, and when spending goes nowhere: pure, read from what the store keeps.
+  "lib/attribution.ts",
+  "lib/loops.ts",
 ]);
 
 function sources(dir: string): string[] {
