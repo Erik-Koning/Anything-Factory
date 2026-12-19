@@ -179,7 +179,7 @@ function handOver(): void {
 
 // Each command resolves to its exit code (or nothing, for 0).
 const COMMANDS: Record<string, () => Promise<number | void>> = {
-  doctor: () => import("../lib/commands/doctor.ts").then((m) => m.doctor()),
+  doctor: () => import("../lib/commands/doctor.ts").then((m) => m.doctor(args)),
   init: () => import("../lib/commands/init.ts").then((m) => m.init(args)),
   check: () => import("../lib/commands/check.ts").then((m) => m.check(args)),
   register: () => import("../lib/commands/team.ts").then((m) => m.register(args)),

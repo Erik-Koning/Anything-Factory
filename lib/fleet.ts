@@ -6,9 +6,9 @@
 // It isn't a session: it can't read anything, act as the person, or reach any other page. Every ROTATE_DAYS the app
 // answers a report with a new token, and an old one used after its successor ends the link (RFC 9700 section 4.14).
 // Nothing the app answers is ever an instruction: the link carries reports one way, from the machine. The watchdog
-// reports at the end of every full run (every five minutes): the machine's name, the factory it runs, and every team registered on
-// it, those whose tasks are in files too. The app keeps the latest report with the link (web/server/machines.ts) and
-// shows it to the person who linked the machine; an admin sees every machine.
+// reports at the end of every full run (every five minutes): the machine's name, the factory it runs, every team registered on
+// it, those whose tasks are in files too, and how well it is (lib/machine-health.ts). The app keeps the latest report
+// with the link (web/server/machines.ts) and shows it to the person who linked the machine; an admin sees every machine.
 //
 // Shared by the CLI and the web app: pure.
 import type { TeamState } from "./tasks/teams.ts";
@@ -179,6 +179,33 @@ export interface MachineSubscription {
 export const USAGE_DAYS = 90;
 export const USAGE_HOURS = 25;
 
+// How a machine is, as it says itself (lib/machine-health.ts gathers it): what the factory needs from it, and what
+// a6g doctor last found there. Every part is what the machine saw at the time of its report.
+export interface MachineHealth {
+  // T3 Code: its version (null: the watchdog finds no t3), the range this factory supports, and since when it hasn't
+  // answered the watchdog (null while it answers). While it doesn't, no team on the machine runs.
+  t3: { version: string | null; range: string; down: string | null };
+  // Claude Code: its version (null: the watchdog finds no claude), and the range this factory is tested with.
+  claude: { version: string | null; range: string };
+  // The watchdog: whether launchd has its job, and when its last full run began (null: never).
+  watchdog: { installed: boolean; lastRun: string | null };
+  // The Docker engine of each team here that needs one and isn't paused: its name (a context, or an address; null for
+  // whichever a plain `docker` reaches), whether it answers, and what starts it (a Docker app, or a Colima profile;
+  // null when the factory doesn't know).
+  docker: MachineEngine[];
+  // What a6g doctor found when it last ran here, and with which factory version: its failures and its warnings, a
+  // short line each. Null before it has run.
+  doctor: { at: string; version: string; fails: string[]; warns: string[] } | null;
+}
+export interface MachineEngine {
+  team: string;
+  engine: string | null;
+  answers: boolean;
+  starts: { app: string } | { colima: string } | null;
+}
+// The Docker apps the factory starts an engine with (lib/docker.ts DOCKER_APPS): the only ones a report may name.
+export const DOCKER_APP_NAMES = ["Docker", "Rancher Desktop", "OrbStack"] as const;
+
 // What a machine sends: the app adds when it came, and from which account's link.
 export interface MachineReport {
   name: string;
@@ -190,9 +217,12 @@ export interface MachineReport {
   projects?: MachineProjects | null;
   // Its Claude subscriptions; absent from a version that doesn't report them.
   subscriptions?: MachineSubscription[];
+  // How it is; absent from a version that doesn't say.
+  health?: MachineHealth;
 }
 
-// The most a report may hold; the app refuses a bigger one whole. `usage`: buckets across all its subscriptions.
+// The most a report may hold; the app refuses a bigger one whole. `usage`: buckets across all its subscriptions;
+// `findings`: doctor's lines of each kind, and `finding` the length of one.
 export const REPORT_LIMITS = {
   bytes: 768 * 1024,
   teams: 100,
@@ -202,6 +232,8 @@ export const REPORT_LIMITS = {
   repos: 200,
   subscriptions: 20,
   usage: 4000,
+  findings: 20,
+  finding: 300,
 } as const;
 
 const STATES: readonly TeamState["state"][] = ["active", "pausing", "paused", "idle", "complete"];
@@ -387,11 +419,65 @@ function parseSubscriptions(value: unknown): MachineSubscription[] | undefined {
   return parsed;
 }
 
+// A version as T3 Code and Claude Code print theirs, and a range of them as package.json's a6g settings have it
+// (">=0.1.4 <0.2.0"): up to four comparators.
+const SEMVER = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
+const RANGE = /^(?:>=|<=|>|<|=)?\d{1,6}\.\d{1,6}\.\d{1,6}(?: (?:>=|<=|>|<|=)?\d{1,6}\.\d{1,6}\.\d{1,6}){0,3}$/;
+const COLIMA_PROFILE = /^[A-Za-z0-9._-]{1,40}$/;
+const isFindings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length <= REPORT_LIMITS.findings && value.every((line) => isText(line, REPORT_LIMITS.finding));
+
+// How the machine is: undefined when any part is wrong.
+function parseHealth(value: unknown): MachineHealth | undefined {
+  if (!isObject(value)) return undefined;
+  const { t3, claude, watchdog, docker, doctor } = value;
+  if (!isObject(t3) || !isObject(claude) || !isObject(watchdog)) return undefined;
+  const version = (v: unknown): string | null | undefined => orNull(v, (s): s is string => typeof s === "string" && SEMVER.test(s));
+  const range = (v: unknown): v is string => typeof v === "string" && RANGE.test(v);
+  const t3Version = version(t3["version"]);
+  const down = orNull(t3["down"], isTime);
+  const claudeVersion = version(claude["version"]);
+  const lastRun = orNull(watchdog["lastRun"], isTime);
+  if (t3Version === undefined || down === undefined || !range(t3["range"])) return undefined;
+  if (claudeVersion === undefined || !range(claude["range"])) return undefined;
+  if (typeof watchdog["installed"] !== "boolean" || lastRun === undefined) return undefined;
+  if (!Array.isArray(docker) || docker.length > REPORT_LIMITS.teams) return undefined;
+  const engines: MachineEngine[] = [];
+  for (const each of docker) {
+    if (!isObject(each) || typeof each["team"] !== "string" || !TEAM.test(each["team"]) || typeof each["answers"] !== "boolean") return undefined;
+    const engine = orNull(each["engine"], (v): v is string => isText(v, REPORT_LIMITS.text) && v.length > 0);
+    if (engine === undefined) return undefined;
+    const starts = each["starts"];
+    let how: MachineEngine["starts"] = null;
+    if (starts !== null) {
+      if (!isObject(starts)) return undefined;
+      if (typeof starts["app"] === "string" && (DOCKER_APP_NAMES as readonly string[]).includes(starts["app"])) how = { app: starts["app"] };
+      else if (typeof starts["colima"] === "string" && COLIMA_PROFILE.test(starts["colima"])) how = { colima: starts["colima"] };
+      else return undefined;
+    }
+    engines.push({ team: each["team"], engine, answers: each["answers"], starts: how });
+  }
+  let found: MachineHealth["doctor"] = null;
+  if (doctor !== null) {
+    if (!isObject(doctor) || !isTime(doctor["at"]) || typeof doctor["version"] !== "string" || !VERSION.test(doctor["version"])) return undefined;
+    if (!isFindings(doctor["fails"]) || !isFindings(doctor["warns"])) return undefined;
+    found = { at: doctor["at"], version: doctor["version"], fails: doctor["fails"], warns: doctor["warns"] };
+  }
+  return {
+    t3: { version: t3Version, range: t3["range"] as string, down },
+    claude: { version: claudeVersion, range: claude["range"] as string },
+    watchdog: { installed: watchdog["installed"], lastRun },
+    docker: engines,
+    doctor: found,
+  };
+}
+
 // The report in `body`, rebuilt from the fields it may have (anything else is dropped), or null when any is wrong. Its
 // subscriptions only are dropped when they're wrong: they're for one page, and the rest still says the machine is up.
+// So is its health: a machine whose word on that can't be read is still up, and says so.
 export function parseReport(body: unknown): MachineReport | null {
   if (!isObject(body)) return null;
-  const { name, factory, teams, projects, subscriptions } = body;
+  const { name, factory, teams, projects, subscriptions, health } = body;
   if (typeof name !== "string" || !MACHINE_NAME.test(name)) return null;
   if (typeof factory !== "string" || !VERSION.test(factory)) return null;
   if (!Array.isArray(teams) || teams.length > REPORT_LIMITS.teams) return null;
@@ -400,12 +486,14 @@ export function parseReport(body: unknown): MachineReport | null {
   const offered = projects === undefined || projects === null ? null : parseProjects(projects);
   if (offered === undefined) return null;
   const subs = subscriptions === undefined ? undefined : parseSubscriptions(subscriptions);
+  const well = health === undefined ? undefined : parseHealth(health);
   return {
     name,
     factory,
     teams: parsed as MachineTeam[],
     ...(projects === undefined ? {} : { projects: offered }),
     ...(subs === undefined ? {} : { subscriptions: subs }),
+    ...(well === undefined ? {} : { health: well }),
   };
 }
 
@@ -416,6 +504,24 @@ export function parseReport(body: unknown): MachineReport | null {
 export const ONLINE_MIN = 15;
 export const online = (machine: { at: string | null }, now = Date.now()): boolean =>
   machine.at !== null && now - Date.parse(machine.at) < ONLINE_MIN * 60_000;
+
+// Where a version stands against a range the factory supports (">=0.1.4 <0.2.0"): "older" when it fails a lower
+// bound, "newer" when it fails an upper one, null when every comparator holds (or the range can't be read).
+export function outOfRange(version: string, range: string): "older" | "newer" | null {
+  const parts = (v: string) => v.split(".").map(Number);
+  const compare = (a: number[], b: number[]): number => {
+    for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return (a[i] ?? 0) - (b[i] ?? 0);
+    return 0;
+  };
+  for (const comparator of range.split(/\s+/)) {
+    const [, op = "=", bound] = /^(>=|<=|>|<|=)?(\d+\.\d+\.\d+)$/.exec(comparator) ?? [];
+    if (!bound) return null;
+    const c = compare(parts(version), parts(bound));
+    if ((op === ">=" && c < 0) || (op === ">" && c <= 0) || (op === "=" && c < 0)) return "older";
+    if ((op === "<" && c >= 0) || (op === "<=" && c > 0) || (op === "=" && c > 0)) return "newer";
+  }
+  return null;
+}
 
 // The machines `team` runs on, its lead first.
 export const machinesRunning = <M extends { name: string; teams: readonly MachineTeam[] }>(

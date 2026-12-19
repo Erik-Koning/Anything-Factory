@@ -2,7 +2,7 @@
 // stand-in for the app, the token in the Keychain and nowhere else, its replacement each week, the watchdog's report,
 // and unlinking. The app's own side is proven end to end in web/tests/e2e/app.spec.ts.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { after, before, describe, test } from "node:test";
 import { appUrl, cleaned } from "../lib/app.ts";
 import { DEVICE_GRANT, parseReport } from "../lib/fleet.ts";
 import { fakeWorld } from "./fake-t3.ts";
-import { a6g, fakeKeychain } from "./helpers.ts";
+import { a6g, fakeKeychain, ROOT } from "./helpers.ts";
 
 const TOKEN = `a6gm_${"T".repeat(43)}`;
 const NEXT = `a6gm_${"N".repeat(43)}`;
@@ -234,8 +234,42 @@ describe("a6g connect app", () => {
         parseReport(reports[0]?.body)?.teams.map((t) => [t.name, t.part]),
         [["fixture", "lead"]]
       );
+      // How it is goes with it, as the app takes it: T3 Code answering, the watchdog's last run, doctor not run yet.
+      const health = parseReport(reports[0]?.body)?.health;
+      assert.deepEqual([health?.t3.version, health?.t3.down, health?.watchdog.installed, health?.doctor], ["0.1.4", null, true, null]);
+      assert.ok(health?.watchdog.lastRun && Date.now() - Date.parse(health.watchdog.lastRun) < 60_000, "its full run began just now");
       await w.a6g("watchdog", "run", "fixture");
       assert.equal(seen("/api/machines/report").length, 1, "a6g start's run of one team doesn't");
+
+      // T3 Code down: the run goes no further, but the report still goes, and says since when; once it answers, it
+      // says nothing of it.
+      w.setUp(false);
+      await w.a6g("watchdog", "run");
+      const down = parseReport(seen("/api/machines/report").at(-1)?.body)?.health?.t3.down;
+      assert.ok(down && Date.now() - Date.parse(down) < 60_000, `T3 Code down since just now, not ${down}`);
+      await w.a6g("watchdog", "run");
+      assert.equal(parseReport(seen("/api/machines/report").at(-1)?.body)?.health?.t3.down, down, "since the first run it didn't answer");
+      w.setUp(true);
+      await w.a6g("watchdog", "run");
+      assert.equal(parseReport(seen("/api/machines/report").at(-1)?.body)?.health?.t3.down, null);
+      assert.equal(seen("/api/machines/report").length, 4);
+
+      // Doctor, due its hourly look, runs as a process of its own, and the next report says what it found; it isn't
+      // started again within the hour.
+      w.env.A6G_SKIP_DOCTOR = "0";
+      await w.a6g("watchdog", "run");
+      const found = join(w.a6gHome, "doctor.json");
+      for (let waited = 0; !existsSync(found) && waited < 90_000; waited += 250) await new Promise((done) => setTimeout(done, 250));
+      assert.ok(existsSync(found), "doctor kept what it found");
+      await w.a6g("watchdog", "run");
+      const doctor = parseReport(seen("/api/machines/report").at(-1)?.body)?.health?.doctor;
+      assert.equal(doctor?.version, JSON.parse(read(join(ROOT, "package.json"))).version);
+      assert.ok(Array.isArray(doctor?.fails) && Array.isArray(doctor?.warns));
+      assert.ok(!JSON.stringify(doctor).includes(String(w.env.HOME)), "the home folder as ~");
+      const started = statSync(join(w.a6gHome, ".stamp-doctor")).mtimeMs;
+      await w.a6g("watchdog", "run");
+      assert.equal(statSync(join(w.a6gHome, ".stamp-doctor")).mtimeMs, started, "not again within the hour");
+      w.env.A6G_SKIP_DOCTOR = "1";
 
       // Unlinked on the app (or quiet too long): the watchdog says so once and forgets the link.
       app.report = "unknown";
@@ -243,8 +277,9 @@ describe("a6g connect app", () => {
       app.report = "ok";
       assert.ok(!existsSync(settings) && !existsSync(join(keychain, "a6g-app")));
       assert.match(read(join(w.a6gHome, "watchdog.log")), /the web app no longer knows this machine/);
+      const reported = seen("/api/machines/report").length;
       await w.a6g("watchdog", "run");
-      assert.equal(seen("/api/machines/report").length, 2, "and reports nothing more");
+      assert.equal(seen("/api/machines/report").length, reported, "and reports nothing more");
     } finally {
       await w.close();
     }

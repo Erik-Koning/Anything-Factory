@@ -5,8 +5,9 @@
 // message. What needs the operator also goes through every channel they've connected (a6g connect,
 // lib/channels.ts), and their replies go to the planner. Run from a terminal (a6g watchdog run, a6g start) it also
 // clears finished worktrees. A run of every team ends by taking the web app's asks to start a project, if this machine
-// starts them (a6g connect app --projects, lib/orders.ts), reporting this machine and its teams to the web app, if it's
-// linked (a6g connect app, lib/fleet.ts), and pinging the heartbeat, if one is connected (lib/heartbeat.ts).
+// starts them (a6g connect app --projects, lib/orders.ts), reporting this machine, its teams and how it is to the web
+// app, if it's linked (a6g connect app, lib/fleet.ts, lib/machine-health.ts), and pinging the heartbeat, if one is
+// connected (lib/heartbeat.ts). While T3 Code doesn't answer, a run goes no further than the report, which says so.
 //
 // Per team, in its run folder: watchdog.log, planner-thread, heartbeat/, outbox/, replies/, paused, hold.json,
 // budget.json, controls-applied, complete, subscription.json (lib/steer.ts).
@@ -25,6 +26,7 @@ import { type Channel, channels, failingSend, outboxMessage, recordSend, type Re
 import { type Contact, contactInForce, DEFAULT_CONTACT, type MessageKind, messageKind, nextAllowed, recordSent, registeredContact } from "../contact.ts";
 import { answers as dockerAnswers, DOCKER_APPS, startEngine } from "../docker.ts";
 import { HEARTBEAT_FILE, heartbeatSettings, hostOf, ping } from "../heartbeat.ts";
+import { doctorDue, machineHealth, noteT3, startDoctor } from "../machine-health.ts";
 import { budgetCheck } from "../budget.ts";
 import {
   applyControls,
@@ -356,8 +358,11 @@ async function t3Answers(glog: (text: string) => void, reach: Channel[]): Promis
   const unanswered = join(A6G_HOME, ".stamp-t3-unanswered");
   if (await t3.serverUp()) {
     rmSync(unanswered, { force: true });
+    noteT3(true);
     return true;
   }
+  // Since when it hasn't, for the web app (lib/machine-health.ts): no team on this machine runs meanwhile.
+  noteT3(false);
   const since = minutesSince(unanswered);
   if (since < 1) return false;
   if (since > 15) {
@@ -371,6 +376,7 @@ async function t3Answers(glog: (text: string) => void, reach: Channel[]): Promis
     await new Promise((done) => setTimeout(done, 2000));
     if (await t3.serverUp()) {
       rmSync(unanswered, { force: true });
+      noteT3(true);
       return true;
     }
   }
@@ -396,7 +402,11 @@ export async function watchOnce(only?: string, before?: (entry: RegistryEntry) =
   } catch (error) {
     glog(`couldn't read how the operator is connected: ${(error as Error).message}`);
   }
-  if (!(await t3Answers(glog, reach))) return "T3 Code isn't answering (see ~/.a6g/watchdog.log)";
+  if (!(await t3Answers(glog, reach))) {
+    // The web app hears of it all the same: a machine that went quiet would say nothing of why.
+    if (!only) await reportThisMachine(glog);
+    return "T3 Code isn't answering (see ~/.a6g/watchdog.log)";
+  }
   // The subscriptions' usage, every quarter hour, or every five minutes while one is near a limit (lib/subscriptions.ts):
   // what a budget in shares of one is measured by, and what keeps each team's roles on an open one (lib/steer.ts).
   const subscriptionsRead = join(A6G_HOME, ".stamp-subscriptions");
@@ -531,10 +541,13 @@ async function takeAsksHeld(reach: Channel[], glog: (text: string) => void): Pro
   }
 }
 
-// This machine and every team registered on it (lib/fleet.ts), as a full run sees them. A title goes as one plain line
-// the app takes (team.json's has no limit): one that's too long or holds a newline mustn't stop the whole report.
+// This machine, every team registered on it and how it is (lib/fleet.ts), as a full run sees them. A title goes as one
+// plain line the app takes (team.json's has no limit): one that's too long or holds a newline mustn't stop the whole
+// report.
 export function machineReport(): MachineReport {
   const teams: MachineTeam[] = [];
+  // The teams whose Docker engine matters now: those not paused or finished.
+  const working: RegistryEntry[] = [];
   // The roles of each team led here, by the subscription each runs on now (none: this Mac's own login).
   const on: Record<string, MachineSubscription["teams"]> = {};
   const own = accounts().find((a) => a.configDir === null)?.name ?? null;
@@ -550,6 +563,7 @@ export function machineReport(): MachineReport {
   }
   for (const entry of registered()) {
     const { state, planner, members } = teamState(entry, entry.run);
+    if (state !== "paused" && state !== "complete") working.push(entry);
     const title = plain(entry.title).replace(/\s+/g, " ").trim();
     teams.push({
       name: entry.name,
@@ -574,7 +588,21 @@ export function machineReport(): MachineReport {
   try {
     subscriptions = subscriptionsReport(on);
   } catch {}
-  return { name: machineName(), factory: PACKAGE.version, teams, projects, subscriptions };
+  // How it is (lib/machine-health.ts): a report that can't say still goes, without it.
+  let health: MachineReport["health"];
+  try {
+    health = machineHealth({ teams: working, watchdog: { installed: watchdogLoaded(), lastRun: lastFullRun() } });
+  } catch {}
+  return { name: machineName(), factory: PACKAGE.version, teams, projects, subscriptions, ...(health ? { health } : {}) };
+}
+
+// When the watchdog's last full run began, or null when it hasn't run one.
+function lastFullRun(): string | null {
+  try {
+    return new Date(statSync(FULL_RUN).mtimeMs).toISOString();
+  } catch {
+    return null;
+  }
 }
 
 const registered = (): RegistryEntry[] =>
@@ -586,7 +614,8 @@ const registered = (): RegistryEntry[] =>
 
 // The report, when this machine is linked to the web app (lib/app.ts). A failing report is logged at most hourly; one
 // the app refuses because it no longer knows the token (unlinked there, or quiet too long) ends the link here too. A
-// new token the app answers with is kept before anything else.
+// new token the app answers with is kept before anything else. Doctor, when it's due its hourly look, is started first,
+// as a process of its own: the report carries what it found last (lib/machine-health.ts).
 async function reportThisMachine(glog: (text: string) => void): Promise<void> {
   const mark = join(A6G_HOME, ".stamp-machine-unreported");
   const failed = (text: string): void => {
@@ -598,6 +627,12 @@ async function reportThisMachine(glog: (text: string) => void): Promise<void> {
     if (!appSettings() && !hasAppLink()) return;
     const link = readAppLink();
     if (!link) return failed("this machine's link to the web app isn't in the Keychain any more: a6g connect app links it again");
+    try {
+      if (doctorDue()) startDoctor();
+    } catch (error) {
+      // At most hourly: it's marked started before it starts.
+      glog(`couldn't start a6g doctor for the web app: ${cleaned((error as Error).message)}`);
+    }
     const sent = await sendReport(link, machineReport());
     if (sent.ok) return rmSync(mark, { force: true });
     if (!sent.unlinked) return failed(`couldn't report this machine to the web app: ${sent.problem}`);
