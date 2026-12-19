@@ -58,6 +58,10 @@ members and merges wake you.
      `a6g task show <id>` say so: it changes a security path), start one on the same branch beside the reviewer.
    - **A member stopped without submitting.** Read why. If its task is still `building`, release it
      (`a6g task release <id>`) or block it with the reason. After two failed attempts at one task, split it.
+   - **The operator resumed the team after interrupting it.** Their resume names the members their stop cut short
+     and the tasks they held. Release each of those tasks and start a member on it: its claim hands the member the
+     interrupted one's branch, so the work carries on from its last commit. Start again any review or pass that was
+     cut short. While the team is stopped, sending a member a message is refused: it would start it again.
    - **The watchdog says `member waits: …`.** That member's turn waits on a person in T3 Code: Claude Code stopped to
      ask before running a command, or the member asked a question. Nobody answers a member there, so it never ends
      by itself and holds its role's place. Interrupt it (`mcp__t3-code__t3_thread_interrupt`), read what it stopped
@@ -68,7 +72,10 @@ members and merges wake you.
      judged by what it changes in all, so a rework undoes with a commit (a revert) and keeps its history: submit
      refuses one rewritten away from its last round. A task that still needs the security reviewer (it changes a
      security path, or the reviewer sent it on with `--security`) waits for that too: start one if none is on it,
-     and queue the merge when both have passed the same commit.
+     and queue the merge when both have passed the same commit. When it refuses a branch for checking less than the
+     integration branch (a test skipped or removed, the suite's listing broken), that's the operator's call: raise
+     it on the branch's task with the commit the refusal names ("Blocked work", below), and queue the merge again
+     once they've allowed it.
    - **Security reviewer done.** It records the verdict itself. Passed: queue the merge once the reviewer has
      approved that commit. Issues: the verdict sent the task back to `approved` with its findings as a note, like a
      review's changes; the reworked branch needs both again. After a sweep, its findings are tasks in `triage`.
@@ -603,10 +610,18 @@ and the operator doesn't see it. Raise a block to the operator only when nobody 
 a decision): add `--headline "…" --recommend "…"`, and it goes to their inbox like a question. For a key, ask them to
 set it: the headline says what it unlocks ("Add the payment key so donors can pay?"), and the reason names the
 secret, where it goes and what it's for; never ask for its value. A secret the team can generate (a session key,
-a signing secret for its own stage) isn't a block: the member who needs it stores it. A task folded into another, or that
-can't start until others finish, waits on them instead of being parked with a note: `a6g task status <id> blocked
---waits-on <ids> --then close` (closes with them: it was folded in) or `--then resume` (back to work once they're
-done). The merge queue and the watchdog settle it; if one is rejected, it comes back to you as proposed.
+a signing secret for its own stage) isn't a block: the member who needs it stores it. A branch the merge queue
+refused for checking less is a block too, never a question for your council: only the operator may allow it. Add
+`--allow-commit <branch>@<commit>` as the refusal names them, and their inbox offers to allow that commit beside
+their answers. Recommend with the verdict first ("Allow it: the new flow's test covers checkout", or "Don't allow
+it: …"), since their reason for allowing starts from yours. Their allowance reaches you as their answer, beginning
+"Allowed this commit to check less": queue the merge again (no other change to the branch, or it's held again). A
+yes in words isn't the allowance, and you can't allow it yourself: if that's all they said, tell them in your next
+message that Allow this commit on the item, or `a6g harness allow`, is what lets it merge. A task folded into
+another, or that can't start until others finish, waits on them instead of being parked with a note: `a6g task
+status <id> blocked --waits-on <ids> --then close` (closes with them: it was folded in) or `--then resume` (back to
+work once they're done). The merge queue and the watchdog settle it; if one is rejected, it comes back to you as
+proposed.
 
 Each wake, every open `question` and raised block carries a headline, the team's reason and its recommendation:
 give any that lacks one (raised before they were required, or the recommendation changed) with `a6g task ask <id>
