@@ -4,7 +4,7 @@
 // standard input and nowhere else, against a stand-in store command.
 import { a6g, baseTeam, fakeKeychain, makeRepo, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { machineReport } from "../lib/commands/watchdog.ts";
@@ -13,7 +13,7 @@ import { applyControls } from "../lib/holds.ts";
 import type { RegistryEntry } from "../lib/paths.ts";
 import { secretDestination } from "../lib/policies.ts";
 import { keyIdOf, machineSealKey, sealPrivateKey, type Vault } from "../lib/seal-key.ts";
-import { applySecrets, scrubbed, setSecret, withoutValue } from "../lib/secret-set.ts";
+import { applySecrets, scrubbed, setSecret, storeTool, withoutValue } from "../lib/secret-set.ts";
 import { actedControl, type Control } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { newTask, nowIso, type Task } from "../lib/tasks/model.ts";
@@ -172,8 +172,6 @@ describe("where a secret goes", () => {
     for (const [command, tool, name] of [
       ["sst secret set StripeKey --stage production", "sst", "StripeKey"],
       ["sst secret set StripeKey --stage=production --fallback", "sst", "StripeKey"],
-      ["npx sst secret set StripeKey", "sst", "StripeKey"],
-      ["pnpm exec sst secret set StripeKey --stage dev", "sst", "StripeKey"],
       ["gh secret set STRIPE_KEY --env production", "gh", "STRIPE_KEY"],
       ["gh secret set STRIPE_KEY -a dependabot", "gh", "STRIPE_KEY"],
       ["vercel env add STRIPE_KEY production", "vercel", "STRIPE_KEY"],
@@ -217,9 +215,16 @@ describe("where a secret goes", () => {
     assert.match(problem("doppler secrets set STRIPE_KEY"), /--silent/);
     assert.match(problem("gcloud secrets versions add stripe-key"), /--data-file=-/);
     assert.match(problem("gcloud secrets versions add stripe-key --data-file=key.txt"), /standard input/);
-    // A runner only in front of a tool published under its own name, so it never fetches another package.
-    assert.match(problem("npx gh secret set STRIPE_KEY"), /run gh itself/);
-    assert.match(problem("npx -y sst secret set StripeKey"), /isn't a secret store|shell characters|isn't sst/);
+    // Nothing in front: a runner runs what the team's checkout has under that name, a script or node_modules/.bin.
+    for (const command of [
+      "npx sst secret set StripeKey",
+      "pnpm sst secret set StripeKey",
+      "yarn sst secret set StripeKey",
+      "pnpm exec sst secret set StripeKey",
+      "bunx vercel env add K production",
+      "env gh secret set K",
+    ])
+      assert.match(problem(command), /name the store itself, with nothing in front/, command);
     assert.match(problem(""), /say where the secret goes/);
   });
 
@@ -425,6 +430,26 @@ describe("what the web app keeps", () => {
   });
 });
 
+describe("the store the lead runs", () => {
+  test("its own install, on its PATH: never one in the team's checkout, its worktrees or a node_modules folder", () => {
+    const home = tmp("a6g-home-");
+    const own = tmp("a6g-bin-");
+    const exe = (dir: string, name: string) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, name), "#!/bin/sh\n");
+      chmodSync(join(dir, name), 0o755);
+      return dir;
+    };
+    const inCheckout = exe(join(home, "node_modules", ".bin"), "sst");
+    const inTools = exe(join(home, "tools"), "sst");
+    const elsewhereModules = exe(join(own, "lib", "node_modules", "x", "bin"), "sst");
+    const mine = exe(join(own, "bin"), "sst");
+    assert.equal(storeTool("sst", home, [inCheckout, inTools, elsewhereModules, "relative/bin", mine].join(":")), realpathSync(join(mine, "sst")));
+    assert.equal(storeTool("sst", home, [inCheckout, inTools].join(":")), null, "none but the team's: none");
+    assert.equal(storeTool("gh", home, mine), null);
+  });
+});
+
 describe("the lead stores it", () => {
   test("with the value on standard input only: not in its arguments, its environment, the outcome, the log or the task", async () => {
     const { client, store, task } = await blockedTeam();
@@ -452,6 +477,26 @@ describe("the lead stores it", () => {
     assert.equal(note?.by, "operator");
     assert.match(note?.text ?? "", /Set from the web app: studio stored it with gh secret set STRIPE_KEY --env production/);
     assert.ok(!(await everything(client)).includes(VALUE));
+  });
+
+  test("a sealed value put back in the database after it was stored isn't stored again", async () => {
+    const { store, task } = await blockedTeam();
+    const { key, vault } = leadKey();
+    const control = await setFromWeb(store, task, key);
+    const copy = await store.sealed?.get(control.id);
+    assert.ok(copy);
+    const run = tmp("a6g-run-");
+    const home = makeRepo(baseTeam({ name: "shop" }));
+    const gh = fakeStore();
+    try {
+      assert.equal((await setSecret({ name: "shop", home, run }, store, control, { vault, machine: "studio" })).outcome, "done");
+      await store.sealed?.put(copy);
+      const again = await setSecret({ name: "shop", home, run }, store, control, { vault, machine: "studio" });
+      assert.equal(again.outcome, "failed");
+      assert.match(again.said, /stored once already/);
+    } finally {
+      gh.restore();
+    }
   });
 
   test("a store that fails says why in a line, with anything of the value taken out, even part of it", async () => {

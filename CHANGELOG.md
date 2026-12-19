@@ -19,7 +19,7 @@
   refused, or wasn't picked up within a day, with why and what to do; to the admin who asked. **Budget warnings:** a
   team has spent four fifths of a limit, or its budget paused it or started it again, as the watchdog already told
   you on the Mac; to admins. The watchdog records the warning beside the team's pauses, so the web app sees it.
-- **Set a key the team is blocked on from the web app, and only its Mac can read it.** When the planner raises a block
+- **Set a key the team is blocked on from the web app, sealed so the site never can read it.** When the planner raises a block
   for a key only you hold, it now says where it goes, as the store command with no value
   (`--secret "sst secret set StripeKey --stage production"`), read with the guard's store forms as it's raised: a
   store's set command, the secret's name and what it's for, never a value, an option that could carry one, or shell.

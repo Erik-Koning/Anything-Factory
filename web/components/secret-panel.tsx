@@ -63,8 +63,10 @@ export function SecretPanel({ team, id, view }: { team: string; id: string; view
           <summary>How it&apos;s kept</summary>
           <p className="small">
             The value is sealed in your browser to {lead.machine}&apos;s key, <code>{lead.shown}</code> (a6g connect on {lead.machine} shows the same), and
-            only that Mac can open it. This site keeps the sealed copy for at most an hour and deletes it once it&apos;s stored. {lead.machine} runs the
-            command above in the team&apos;s checkout with the value on its input, never in the command, a log or a message.
+            only that Mac can open it: neither this site nor its database can. Its key is in {lead.machine}&apos;s Keychain, where a program running as you
+            there could reach it, the team&apos;s own code included, so trust it as you trust what runs on that Mac. This site keeps the sealed copy for at
+            most an hour and deletes it once it&apos;s stored. {lead.machine} runs its own install of the store, never one from the team&apos;s checkout,
+            with the value on its input, never in the command, a log or a message; the team&apos;s checkout still says which project or stage it goes to.
             {lead.online ? null : ` ${lead.machine} hasn't reported in the last few minutes: it stores it when it's back, if that's within the hour.`}
           </p>
         </details>

@@ -339,10 +339,17 @@ export async function stopThreads(threads: string[], { reason, timeoutMs = 15_00
     session = JSON.parse(issued.out) as typeof session;
   } catch {}
   const { sessionId, token } = session;
-  if (!issued.ok || typeof sessionId !== "string" || typeof token !== "string")
-    return all(`T3 Code issued no session to stop it with (${(issued.err || issued.out).trim().split("\n")[0] || "t3 auth session issue failed"})`);
+  // What it printed may hold the token: only its errors are ever said.
+  const revoke = (id: unknown) => typeof id === "string" && t3(["auth", "session", "revoke", id], { timeoutMs: 15_000 });
+  if (!issued.ok || typeof sessionId !== "string" || typeof token !== "string") {
+    revoke(sessionId);
+    return all(`T3 Code issued no session to stop it with (${issued.err.trim().split("\n")[0] || "t3 auth session issue failed"})`);
+  }
   try {
     const origin = serverUrl();
+    // The token goes only to a server on this Mac.
+    if (!/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/$/.test(origin))
+      return all(`T3 Code's server isn't on this Mac (${origin}), so nothing was sent to it`);
     const response = await fetch(new URL("api/auth/websocket-ticket/rpc", origin), {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
@@ -357,7 +364,7 @@ export async function stopThreads(threads: string[], { reason, timeoutMs = 15_00
     url.searchParams.set("wsTicket", ticket);
     return await overSocket(url.href, threads, reason, timeoutMs);
   } finally {
-    t3(["auth", "session", "revoke", sessionId], { timeoutMs: 15_000 });
+    revoke(sessionId);
   }
 }
 

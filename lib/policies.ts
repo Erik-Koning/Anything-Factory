@@ -355,10 +355,10 @@ const DESTINATION_OPTIONS: Record<string, { where: string[]; flags: string[]; ne
   doppler: { where: ["-p", "--project", "-c", "--config"], flags: ["--silent", "--no-interactive"], needs: ["--silent"] },
   gcloud: { where: ["--project", "--data-file"], flags: ["--quiet", "-q"], needs: ["--data-file"] },
 };
-// The package runners that may stand in front, only before a tool published under its own name (npx sst), so a runner
-// never fetches some other package of that name.
-const DESTINATION_RUNNERS = [["npx"], ["pnpm"], ["pnpm", "exec"], ["yarn"], ["bunx"]];
-const RUN_BY_NAME = new Set(["sst", "vercel"]);
+// Nothing may stand in front of the store: a package runner (npx sst, pnpm sst) runs what the team's checkout has under
+// that name first, a script of its package.json or its node_modules, and the team wrote those. The lead runs its own
+// install of the store instead (lib/secret-set.ts storeTool).
+const IN_FRONT = new Set(["npx", "pnpx", "pnpm", "yarn", "bunx", "bun", "npm", "node", "env", "sh", "bash", "zsh", "exec", "sudo"]);
 // Letters, digits and the few marks names and stages use; never a quote, a variable, a glob or a separator.
 const DESTINATION_TEXT = /^[A-Za-z0-9 _.:/=-]+$/;
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
@@ -376,12 +376,14 @@ export function secretDestination(command: string): SecretDestination | { proble
   if (!DESTINATION_TEXT.test(text))
     return { problem: "a destination is plain words: no quotes, variables, pipes, redirections or other shell characters, and no value" };
   const words = text.split(/\s+/);
-  const runner = DESTINATION_RUNNERS.filter((r) => r.every((word, i) => words[i] === word)).sort((a, b) => b.length - a.length)[0] ?? [];
-  const tool = words[runner.length] ?? "";
+  if (IN_FRONT.has(words[0] ?? ""))
+    return {
+      problem: `name the store itself, with nothing in front (${words.slice(1).join(" ") || "sst secret set …"}): the lead runs its own install of it, never one a package runner finds in the team's checkout`,
+    };
+  const tool = words[0] ?? "";
   if (!Object.hasOwn(STORES, tool) || !Object.hasOwn(DESTINATION_OPTIONS, tool === "vc" ? "vercel" : tool))
     return { problem: `${tool || "that"} isn't a secret store the factory knows: ${forms}` };
-  if (runner.length && !RUN_BY_NAME.has(tool)) return { problem: `run ${tool} itself, with nothing in front: ${STORES[tool]?.usage}` };
-  const own = words.slice(runner.length);
+  const own = words;
   const store = storeIn(own);
   const form = STORES[tool] as StoreForm;
   if (!store) return { problem: `that isn't ${tool}'s command that stores a secret: ${form.usage}` };

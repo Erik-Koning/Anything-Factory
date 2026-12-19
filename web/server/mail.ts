@@ -51,19 +51,30 @@ const named = (url: string): string =>
     .replace(/[?#].*$/, "")
     .replace(/\/$/, "");
 
-// A paragraph, its lines kept, and every address in it a link (the full stop that ends a sentence isn't part of one).
-const linked = (paragraph: string): string =>
-  escapeHtml(paragraph)
+// A paragraph, its lines kept, and every address in it on the app's own site (`site`) a link (the full stop that ends a
+// sentence isn't part of one). An address anywhere else stays words: a note a Mac or a database wrote could hold one.
+const linked = (paragraph: string, site: string): string => {
+  let own: string | null = null;
+  try {
+    own = new URL(site).origin;
+  } catch {}
+  return escapeHtml(paragraph)
     .replace(/https?:\/\/[^\s<]+/g, (found) => {
       const url = found.replace(/[.,;:!?)]+$/, "");
+      let origin: string | null = null;
+      try {
+        origin = new URL(url.replaceAll("&amp;", "&")).origin;
+      } catch {}
+      if (!own || origin !== own) return found;
       return `<a class="a6g-link" href="${url}" style="color:${SOLID}">${named(url)}</a>${found.slice(url.length)}`;
     })
     .replaceAll("\n", "<br>");
+};
 
 // The HTML part. `site` is the app's own address, named under the card.
 export function htmlOf({ subject, text, link, heading, lines, button, foot }: Omit<Mail, "to">, site: string): string {
   const paragraphs = lines ?? text.split("\n\n");
-  const body = paragraphs.map((p) => `<p class="a6g-ink-2" style="margin:0 0 14px;font:15px/1.6 ${SANS};color:${INK_2}">${linked(p)}</p>`).join("");
+  const body = paragraphs.map((p) => `<p class="a6g-ink-2" style="margin:0 0 14px;font:15px/1.6 ${SANS};color:${INK_2}">${linked(p, site)}</p>`).join("");
   const title = heading
     ? `<h1 class="a6g-ink" style="margin:0 0 12px;font:600 22px/1.3 ${SANS};letter-spacing:-0.01em;color:${INK}">${escapeHtml(heading)}</h1>`
     : "";
@@ -71,7 +82,7 @@ export function htmlOf({ subject, text, link, heading, lines, button, foot }: Om
   const action = button
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0 8px"><tr><td bgcolor="${SOLID}" style="border-radius:8px;background:${SOLID}"><a href="${escapeHtml(link)}" style="display:inline-block;padding:13px 24px;font:600 15px/1.2 ${SANS};color:#ffffff;text-decoration:none;border-radius:8px">${escapeHtml(button)}</a></td></tr></table>`
     : "";
-  const small = foot ? `<p class="a6g-ink-3" style="margin:16px 0 0;font:13px/1.55 ${SANS};color:${INK_3}">${linked(foot)}</p>` : "";
+  const small = foot ? `<p class="a6g-ink-3" style="margin:16px 0 0;font:13px/1.55 ${SANS};color:${INK_3}">${linked(foot, site)}</p>` : "";
   // What an inbox shows beside the subject.
   const preview = escapeHtml((paragraphs[0] ?? "").replace(/https?:\/\/\S+/g, "").slice(0, 140));
   return `<!doctype html>

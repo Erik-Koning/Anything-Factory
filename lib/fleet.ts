@@ -450,7 +450,8 @@ function parseHealth(value: unknown): MachineHealth | undefined {
   const engines: MachineEngine[] = [];
   for (const each of docker) {
     if (!isObject(each) || typeof each["team"] !== "string" || !TEAM.test(each["team"]) || typeof each["answers"] !== "boolean") return undefined;
-    const engine = orNull(each["engine"], (v): v is string => isText(v, REPORT_LIMITS.text) && v.length > 0);
+    // A context's name or an engine's address: no spaces, nothing an email could make a sentence or a link of.
+    const engine = orNull(each["engine"], (v): v is string => isText(v, REPORT_LIMITS.text) && /^[\w.:/@+-]{1,200}$/.test(v) && !/^https?:/i.test(v));
     if (engine === undefined) return undefined;
     const starts = each["starts"];
     let how: MachineEngine["starts"] = null;

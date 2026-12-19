@@ -707,7 +707,7 @@ function allowHead(home: string, options: Options): Ask["allow"] | null | undefi
   const at = given.lastIndexOf("@");
   const branch = at > 0 ? given.slice(0, at).trim() : "";
   const sha = at > 0 ? given.slice(at + 1).trim() : "";
-  if (!/^[A-Za-z0-9._/-]+$/.test(branch) || !/^[0-9a-f]{7,64}$/i.test(sha)) throw new Refused(ALLOW_USAGE);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch) || !/^[0-9a-f]{7,64}$/i.test(sha)) throw new Refused(ALLOW_USAGE);
   const full = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${sha}^{commit}`], { cwd: home, encoding: "utf8" }).stdout?.trim();
   if (!full)
     throw new Refused(

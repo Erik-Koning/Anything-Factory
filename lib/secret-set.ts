@@ -9,8 +9,8 @@
 // stored the planner hears so as the operator's answer on the task, within a minute. One this Mac first sees more than
 // SEALED_MINUTES after it was set is dropped unread, and says so.
 import { spawnSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, appendFileSync, constants, realpathSync } from "node:fs";
+import { isAbsolute, join, sep } from "node:path";
 import { startJob } from "./actions.ts";
 import { applied, markApplied, whoAsked } from "./holds.ts";
 import { machineName } from "./machine.ts";
@@ -22,7 +22,9 @@ import { actedControl, type ActedOutcome, type Control } from "./tasks/controls.
 import { OPERATOR, Refused } from "./tasks/model.ts";
 import { CLOCK_SKEW_MINUTES, keyId, SEALED_MINUTES, type SealBinding, SealError, unseal } from "./tasks/sealed.ts";
 import { openStore, type Store } from "./tasks/store.ts";
+import { worktreesDir } from "./t3.ts";
 import { plain } from "./untrusted.ts";
+import { readJson, writeJson } from "./util.ts";
 
 // How long a store may take.
 const STORE_TIMEOUT_MS = 2 * 60_000;
@@ -56,6 +58,48 @@ export const runStore: StoreRunner = (words, { cwd, input, timeout }) => {
       : null,
   };
 };
+
+// Where each store is installed from, for a lead that has none of its own.
+const INSTALL: Record<string, string> = {
+  sst: "brew install sst/tap/sst",
+  vercel: "npm install --global vercel",
+  vc: "npm install --global vercel",
+  gh: "brew install gh",
+  doppler: "brew install dopplerhq/cli/doppler",
+  gcloud: "the Google Cloud CLI",
+};
+
+// The store's own install on this Mac: the first `tool` on the watchdog's PATH that isn't in the team's checkout, its
+// worktrees or any node_modules folder, so no code the team wrote (a package.json script, a binary its dependencies
+// put in node_modules/.bin) runs with the value. Null when there's none.
+export function storeTool(tool: string, home: string, path = process.env.PATH ?? ""): string | null {
+  const real = (p: string): string => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  const theirs = [real(home), real(worktreesDir(home))].map((dir) => `${dir}${sep}`);
+  for (const dir of path.split(":")) {
+    if (!dir || !isAbsolute(dir)) continue;
+    const candidate = join(dir, tool);
+    try {
+      accessSync(candidate, constants.X_OK);
+    } catch {
+      continue;
+    }
+    const found = real(candidate);
+    if (theirs.some((prefix) => found.startsWith(prefix)) || found.split(sep).includes("node_modules")) continue;
+    return found;
+  }
+  return null;
+}
+
+// The sealed values this Mac has opened, each by its one-off key: one put back in the database under a new ask (an old
+// value, to roll back one rotated since) is refused.
+const openedFile = (run: string): string => join(run, "sealed-opened.json");
+const OPENED_KEPT = 500;
 
 const HIDDEN = "[the secret]";
 // The shortest stretch of the value that's taken out of anything said, wherever it turns up (a store that echoes part
@@ -97,7 +141,7 @@ type Settled = { outcome: Extract<ActedOutcome, "done" | "failed">; said: string
 // to what came of it, in words the web app shows; the sealed value is deleted either way. `vault`, `run`, `now` and
 // `machine` are for the tests.
 export async function setSecret(
-  entry: Pick<RegistryEntry, "name" | "home">,
+  entry: Pick<RegistryEntry, "name" | "home"> & { run?: string },
   store: Store,
   control: Control,
   {
@@ -117,7 +161,7 @@ export async function setSecret(
 }
 
 async function settle(
-  entry: Pick<RegistryEntry, "name" | "home">,
+  entry: Pick<RegistryEntry, "name" | "home"> & { run?: string },
   store: Store,
   id: string,
   ask: NonNullable<Control["secret"]>,
@@ -157,6 +201,8 @@ async function settle(
   const binding: SealBinding = { team: entry.name, task: ask.task, destination: ask.destination, at: ask.at, kid: ask.kid };
   const own = await keyId(key);
   if (own !== ask.kid) return failed(`It was sealed to ${ask.machine}'s key, not ${machine}'s, so it doesn't open here. ${again}`);
+  const opened = entry.run ? readJson<string[]>(openedFile(entry.run), []) : [];
+  if (opened.includes(sealed.sealed.epk)) return failed(`That sealed value was stored once already: a copy of it isn't stored again. ${again}`);
   let value: string;
   try {
     value = await unseal(key, sealed.sealed, binding);
@@ -164,7 +210,13 @@ async function settle(
     if (!(error instanceof SealError)) throw error;
     return failed(`It doesn't open with ${machine}'s key: it was changed on the way, or sealed for something else. ${again}`);
   }
-  const result = run(destination.words, { cwd: entry.home, input: value, timeout: STORE_TIMEOUT_MS });
+  if (entry.run) writeJson(openedFile(entry.run), [...opened, sealed.sealed.epk].slice(-OPENED_KEPT));
+  const binary = storeTool(destination.tool, entry.home);
+  if (!binary)
+    return failed(
+      `${machine} has no ${destination.tool} of its own (outside the team's checkout and node_modules), so it wasn't stored: install it there (${INSTALL[destination.tool] ?? destination.tool}), then ${again.toLowerCase()}`
+    );
+  const result = run([binary, ...destination.words.slice(1)], { cwd: entry.home, input: value, timeout: STORE_TIMEOUT_MS });
   if (result.error || result.status !== 0) {
     const why = scrubbed(result.out, value);
     return failed(
@@ -207,6 +259,8 @@ export async function applySecrets(
     if (control.kind !== "secret" || !control.secret || done(control.id)) continue;
     const what = `${whoAsked(control.by)} set a secret for #${control.secret.task} (${control.id})`;
     const minutes = Math.round((now - Date.parse(control.at)) / 60_000);
+    // The web app writes the ask, then its sealed value: one read in between waits for the next minute.
+    if (minutes < 2 && store.sealed && !(await store.sealed.get(control.id))) continue;
     if (minutes > SEALED_MINUTES) {
       markApplied(entry.run, [control.id]);
       await store.sealed?.remove(control.id);
@@ -259,7 +313,7 @@ export async function actSecret(entry: RegistryEntry, control: Control): Promise
     }
     let result: Settled;
     try {
-      result = await setSecret(entry, store, control);
+      result = await setSecret({ name: entry.name, home: entry.home, run: entry.run }, store, control);
     } catch (error) {
       result = {
         outcome: "failed",
