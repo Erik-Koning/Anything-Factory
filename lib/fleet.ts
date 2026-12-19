@@ -11,6 +11,7 @@
 // with the link (web/server/machines.ts) and shows it to the person who linked the machine; an admin sees every machine.
 //
 // Shared by the CLI and the web app: pure.
+import { isSealKey, type SealKey } from "./tasks/sealed.ts";
 import type { TeamState } from "./tasks/teams.ts";
 import { UNSHOWN } from "./untrusted.ts";
 
@@ -219,6 +220,10 @@ export interface MachineReport {
   subscriptions?: MachineSubscription[];
   // How it is; absent from a version that doesn't say.
   health?: MachineHealth;
+  // The public half of its key for the secrets the operator sets on the web app (lib/tasks/sealed.ts, lib/seal-key.ts):
+  // sent by a Mac that leads a team the app shows. Null from one that leads none, or whose Keychain wouldn't keep one;
+  // absent from a version that can't take secrets.
+  sealKey?: SealKey | null;
 }
 
 // The most a report may hold; the app refuses a bigger one whole. `usage`: buckets across all its subscriptions;
@@ -474,10 +479,11 @@ function parseHealth(value: unknown): MachineHealth | undefined {
 
 // The report in `body`, rebuilt from the fields it may have (anything else is dropped), or null when any is wrong. Its
 // subscriptions only are dropped when they're wrong: they're for one page, and the rest still says the machine is up.
-// So is its health: a machine whose word on that can't be read is still up, and says so.
+// So is its health: a machine whose word on that can't be read is still up, and says so. So is a key for secrets that
+// isn't exactly one (sealed.ts isSealKey): the web app then seals nothing to the machine.
 export function parseReport(body: unknown): MachineReport | null {
   if (!isObject(body)) return null;
-  const { name, factory, teams, projects, subscriptions, health } = body;
+  const { name, factory, teams, projects, subscriptions, health, sealKey } = body;
   if (typeof name !== "string" || !MACHINE_NAME.test(name)) return null;
   if (typeof factory !== "string" || !VERSION.test(factory)) return null;
   if (!Array.isArray(teams) || teams.length > REPORT_LIMITS.teams) return null;
@@ -494,6 +500,7 @@ export function parseReport(body: unknown): MachineReport | null {
     ...(projects === undefined ? {} : { projects: offered }),
     ...(subs === undefined ? {} : { subscriptions: subs }),
     ...(well === undefined ? {} : { health: well }),
+    ...(sealKey === undefined ? {} : { sealKey: isSealKey(sealKey) ? { kty: sealKey.kty, crv: sealKey.crv, x: sealKey.x, y: sealKey.y } : null }),
   };
 }
 

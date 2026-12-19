@@ -155,7 +155,10 @@ request (Article 8).
   planner within a minute, which records it in its decisions and moves the task on; until then it's under "Answered,
   with the planner" (marked when the planner hasn't acted for 15 minutes), and once it has, under "Settled this week".
   "Or decide it yourself" approves (scored work only, never a research question) or rejects, as on Decisions, and
-  comes back here. Under a team no Mac runs (no report for 15 minutes): an answer waits until one does.
+  comes back here. Under a team no Mac runs (no report for 15 minutes): an answer waits until one does. A block raised
+  for a key only the operator holds says where it goes and on which Mac ("Goes to:
+  `sst secret set StripeKey --stage production`, on studio"), and offers the secret's field and a code from the
+  authenticator (see [Setting a secret](#setting-a-secret)).
 - `/t/<team>/board` Board (members and admins): a lane per step of a task's way through the team, left to right:
   Triage, Proposed (escalated and researching marked), Approved (in claim order, with what each waits for), Building
   (which role on which machine, and the lease left or run out), Review (branch, commit, rounds of changes), Blocked
@@ -190,8 +193,8 @@ request (Article 8).
   own proposal for the approver or the operator).
 - `/t/<team>/tasks/<id>` (members and admins): one task, as `a6g task show` prints it: where it stands, its journey and
   dependencies, who holds it, who it came from, its gate and score, notes and history (people in it said as you may
-  read them). For an admin, a proposal or a task in triage has a Decide button. The board, journeys, merges, the
-  Decisions page and a request's page link here.
+  read them). For an admin, a proposal or a task in triage has a Decide button, and a task blocked on a secret the
+  same form as Waiting on you. The board, journeys, merges, the Decisions page and a request's page link here.
 - **Switch team**, beside each team's name: the other teams you follow and their state, keeping the page you're on.
 - `/t/<team>/requests` and `/t/<team>/requests/<id>`: the form, the list, and each request with its status, the tasks
   it became and theirs, notes and the reason when it's turned down. Contributors see their own.
@@ -639,6 +642,47 @@ Things to know:
 and nothing outside `web/` is traced into the standalone server. Passkeys are bound to `BETTER_AUTH_URL`'s host:
 changing the domain means adding passkeys again.
 
+## Setting a secret
+
+When a team is blocked on a key only the operator holds, the planner raises the block with where it goes, as the
+store command with no value (`a6g task status <id> blocked … --secret "sst secret set StripeKey --stage production"`,
+read with `lib/policies.ts secretDestination` as it's raised: a store's set verb, the name, what it's for, no value,
+no shell). An admin sets it here, and this server never holds the value:
+
+1. **The key.** The team's lead makes an ECDH P-256 key pair the first time it reports leading a team whose tasks are
+   in MongoDB (`lib/seal-key.ts`): its private half only in the Mac's Keychain, its public half in every report
+   (`lib/fleet.ts`, checked as strictly as the rest: exactly a P-256 public key, or dropped). The page seals only to
+   the one machine whose report says it leads the team, and only when that machine is linked to an admin's account
+   (`server/secrets.ts`): a member's Mac can say it leads a team, and a member of a team on several machines can read
+   its database. Two Macs that both say so, a lead linked to a member, and a lead on a factory version without a key
+   (it says to run `a6g self-install` there) each say why and offer no form. Beside the form, folded, is the key's id
+   (its JWK thumbprint's first ten bytes), which `a6g connect` on the Mac shows too.
+2. **The browser seals it** (`components/secret-form.tsx`, `lib/tasks/sealed.ts`, WebCrypto): the field has no name,
+   so no form carries it, not even one posted without scripts. On Set the page makes a one-off key pair, derives a key
+   with the lead's (ECDH, then HKDF-SHA-256 salted with the one-off public key), and encrypts with AES-256-GCM, the
+   team, the task, the destination, the moment and the lead's key id as its associated data: moved onto another task
+   or destination, or opened with another key, it doesn't open. Only that, the key id, the moment and the code are
+   posted (`app/t/[team]/secret-actions.ts`), as an admin (`team:control`) with a code from the authenticator.
+3. **The server keeps ciphertext.** It checks the task still waits on that destination, the lead and its key are the
+   ones the page sealed to, the moment is within a quarter of an hour, and no earlier ask for the task still waits.
+   It records the ask in the team's controls (kind `secret`: the task, the destination, the Mac and its key id) and
+   the ciphertext beside it in `sealed`, which MongoDB drops after an hour (`expiresAt`, and the lead drops any it
+   finds past it). The audit log (`secret.set`) says where it goes and to which key, never the value.
+4. **The Mac applies it** (`lib/secret-set.ts`). Its watchdog starts a job for the ask within a minute (`a6g act`),
+   which opens it with the Keychain's key, checks what it's bound to and reads the destination again against what
+   the task asks now, runs exactly those words in the team's checkout with no shell and the value on standard input,
+   and deletes the ciphertext, whatever came of it. It says what came of it as an `acted` control: done, or why not
+   (a store's own words, a line or two with every stretch of the value taken out). Once it's stored the planner hears
+   so as the operator's answer on the task.
+
+The page says set, waiting for the Mac; then the Mac storing it; then set, or why not, with the form to set it again;
+and expired, if no Mac took it within the hour. Never the value: once it's sent the field is emptied.
+
+What it doesn't cover: the page trusts this site for the lead's key, so whoever controls the site or the database
+could swap in a key of their own for the next secret set here (compare the key's id with `a6g connect` on the Mac
+before setting one that matters); whoever can write the database can have the lead store a value of their own in a
+destination the planner named (never read one); and a secret, once stored, is the team's app's, as any in its store.
+
 ## The code
 
 - `server/access.ts`: who may see and do what (pure).
@@ -688,6 +732,8 @@ changing the domain means adding passkeys again.
   account that has one; `server/totp.ts`: an authenticator's codes, made and checked.
 - `components/level-graph.tsx`: the graph by level in BetterDiagrams' editor, in the browser only, with the journey and
   no-journey kinds registered and the level kept in the address.
+- `server/secrets.ts`: the Mac a team's secrets are sealed to, where each ask stands, and the ask itself;
+  `components/secret-panel.tsx` and `components/secret-form.tsx` draw it, and seal the value in the browser.
 - `server/machines.ts`: linked machines, their codes and reports; `server/machine-api.ts`: what the machines'
   endpoints (`app/api/machines/`) share: no caching, OAuth's errors, bodies read up to a size, the bearer's machine.
 - `app/`: the pages; `app/t/[team]/actions.ts`, `app/admin/people/actions.ts`, `app/account/actions.ts`,
@@ -696,7 +742,7 @@ changing the domain means adding passkeys again.
   session cookie off to sign in.
 - `sst.config.ts`, `Dockerfile`: the deployment (Lightsail behind CloudFront); `tsconfig.infra.json` checks it.
 
-The app imports only `model`, `store` (for `update`), `mongo`, `requests`, `decide`, `answer`, `add`, `teams`, `graph`
-and `controls` from `lib/tasks`, and `lib/fleet.ts` (machines' reports and the link's protocol); never the file store,
+The app imports only `model`, `store` (for `update`), `mongo`, `requests`, `decide`, `answer`, `add`, `teams`, `graph`,
+`controls` and `sealed` from `lib/tasks`, and `lib/fleet.ts` (machines' reports and the link's protocol); never the file store,
 the Keychain, migrations or `lib/tasks/machines.ts`, and it never calls `openStore`
 (`tests/unit/boundaries.test.ts` keeps it so).

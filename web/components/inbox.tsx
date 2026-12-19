@@ -19,6 +19,8 @@ import { DirectionCard } from "./direction-card.tsx";
 import { WhyYou } from "./gist.tsx";
 import { LeavingItem } from "./leaving.tsx";
 import { LinkedText } from "./linked-text.tsx";
+import { SecretPanel } from "./secret-panel.tsx";
+import type { SecretView } from "../server/secrets.ts";
 import { Ago, Chip, clip } from "./ui.tsx";
 import { Verdict } from "./verdict.tsx";
 
@@ -29,7 +31,8 @@ const approvable = (t: Task): boolean => t.kind !== "research" && Boolean(t.scor
 // `agreement`: the viewer may open the team's working agreement, so a question that says why it was asked links to it.
 // `waits`: no Mac runs the team now (server/views.ts quietSince), so an answer waits for one instead of reaching the
 // planner within a minute. `answered`: the answered items follow, folded (Waiting on you across teams gathers them at
-// the foot of the page instead).
+// the foot of the page instead). `secrets`: blocked work that waits on a secret, by task, with where it goes and the
+// Mac it's sealed to (server/secrets.ts), for an admin to set it here.
 export function TeamInbox({
   team,
   box,
@@ -38,6 +41,7 @@ export function TeamInbox({
   agreement = false,
   waits = false,
   answered = true,
+  secrets,
 }: {
   team: string;
   box: Inbox;
@@ -46,6 +50,7 @@ export function TeamInbox({
   agreement?: boolean;
   waits?: boolean;
   answered?: boolean;
+  secrets?: ReadonlyMap<string, SecretView>;
 }) {
   const base = `/t/${team}`;
   const open = box.questions.length + box.blocked.length;
@@ -98,6 +103,7 @@ export function TeamInbox({
               titles={titles}
               agreement={agreement}
               waits={waits}
+              secret={secrets?.get(w.task.id) ?? null}
             />
           ))}
         </ol>
@@ -196,6 +202,7 @@ function WaitingItem({
   titles,
   agreement,
   waits,
+  secret,
 }: {
   team: string;
   base: string;
@@ -206,6 +213,8 @@ function WaitingItem({
   titles: ReadonlyMap<string, string>;
   agreement: boolean;
   waits: boolean;
+  // The secret it waits on, to set here (TeamInbox).
+  secret: SecretView | null;
 }) {
   const t = w.task;
   const fromNote = w.question.by !== null;
@@ -357,6 +366,8 @@ function WaitingItem({
           here once it has finished. You can answer before it does.
         </p>
       ) : null}
+      {/* A key only the operator holds: set here, before any answer in words. */}
+      {secret ? <SecretPanel team={team} id={t.id} view={secret} /> : null}
       <AnswerForm
         team={team}
         id={t.id}

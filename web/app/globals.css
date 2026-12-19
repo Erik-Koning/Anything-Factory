@@ -4476,6 +4476,45 @@ details.layer[open] > summary .shut {
 details.layer[open] > summary .opened {
   display: inline;
 }
+/* A secret the work is blocked on, set from here (components/secret-panel.tsx): where it goes, said once; the field
+   that's never sent, with the code beside it; how it's kept, folded. Where it stands is the chip's word, as for an
+   action. */
+.secret-set {
+  display: grid;
+  gap: 10px;
+}
+.secret-set > p {
+  margin: 0;
+}
+.secret-set .goes {
+  color: var(--ink-2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.secret-set .goes b {
+  color: var(--ink);
+  font-weight: 600;
+}
+/* Inline, so a long command wraps with its line on a phone and the Mac's name stays beside it. */
+.secret-set .goes code {
+  display: inline;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.secret-form {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: end;
+}
+.secret-form > .inline {
+  grid-column: 1 / -1;
+}
+@media (max-width: 560px) {
+  .secret-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 /* The answer sits in the card, not in a well of its own: its options are rows to pick. */
 li.waiting .answer {
   gap: 10px;

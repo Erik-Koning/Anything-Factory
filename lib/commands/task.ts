@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import type { Team } from "../config.ts";
 import { machineName } from "../machine.ts";
 import { boardDir, readRegistry } from "../paths.ts";
+import { secretDestination } from "../policies.ts";
 import { leakRefusal, leaksInWorktree } from "../secrets.ts";
 import { asOperator, teamSession } from "../session.ts";
 import { isReserved, releases, route, settingOf, TOPICS } from "../tasks/agreement.ts";
@@ -113,9 +114,11 @@ export const USAGE = `usage: a6g task <command>
                 decided and recorded instead (a6g decision record)
       blocked: --reason "…" (the planner's to sort), with --headline "…" --recommend "…" to raise it to the
                operator, or --waits-on <ids> [--then close|resume] when it waits for other tasks (settled when
-               they're done)
+               they're done); raised for a key only the operator holds, --secret "<where it goes, with no value>"
+               (sst secret set StripeKey --stage production), which they then set from the web app and the
+               lead stores with the value on standard input
   ask <id> --headline "…" [--options "… | …" --builds <letter>|none [--drops <letter>]] --recommend "…" --reason "…"
-      [--topic t --stakes s --confidence c]
+      [--topic t --stakes s --confidence c] [--secret "<where it goes>"|none]
       a question or blocked task: the decision the operator reads first, why it's theirs and what the team recommends
   answer <id> "<your answer>" | --recommended   yours: what you say to a question, or to a block raised to you; --recommended
       takes the team's recommendation as it stands. An answer that takes the option marked as building the task
@@ -248,6 +251,7 @@ export function detail(t: Task): string {
       ...(t.ask.options ?? []).map((o, i) => `  (${String.fromCharCode(97 + i)}) ${o}${optionDoes(t.ask, String.fromCharCode(97 + i))}`),
       `raised to the operator by the ${t.ask.by}: ${t.ask.reason}`,
       `the team recommends: ${t.ask.recommendation || "(none: the operator raised it)"}`,
+      ...(t.ask.secret ? [`the operator sets the secret from the web app; it goes to: ${t.ask.secret}`] : []),
       ...(t.ask.rule
         ? [
             // A planner's question is judged and routed by the agreement; an escalation says which approval rule sent it up.
@@ -667,6 +671,17 @@ const askHead = (options: Options): Pick<Ask, "headline" | "options" | "builds" 
     ...(principle ? { principle } : {}),
   };
 };
+// --secret "<store command>": where a key only the operator holds goes (model.ts Ask.secret), read with the store forms
+// (lib/policies.ts secretDestination) as it's raised, and kept as those words. "none" takes it off; undefined when it
+// wasn't said.
+const secretOf = (options: Options): string | null | undefined => {
+  if (options["secret"] === undefined) return undefined;
+  const said = optionText(options["secret"])?.trim() ?? "";
+  if (said === "none") return null;
+  const destination = secretDestination(said);
+  if ("problem" in destination) throw new Refused(`--secret: ${destination.problem}`);
+  return destination.words.join(" ");
+};
 // --builds a, --builds "(a)" or --builds none: the option's letter, or null for none; undefined when it wasn't said.
 const optionMark = (value: Options[string]): string | null | undefined => {
   const said = optionText(value)
@@ -746,6 +761,11 @@ const setStatus: Handler = async ({ home, team, store, who }, [id, to], options)
   const reason = optionText(options["reason"]);
   const recommendation = optionText(options["recommend"]) ?? "";
   const headed = askHead(options);
+  const secret = secretOf(options);
+  if (secret !== undefined && !(target === "blocked" && recommendation))
+    throw new Refused(
+      `--secret says where a key goes on a block raised to the operator: a6g task status ${task.id} blocked --headline "…" --recommend "…" --reason "…" --secret "<where it goes>"`
+    );
   // A question is raised to the operator: it says why it's theirs and what the team recommends. A block says what it's
   // on: other tasks (settled when they're done), or why; with a recommendation, it's raised to the operator too.
   const waitsOn = waitIds(options["waits-on"], task.id, all);
@@ -787,7 +807,7 @@ const setStatus: Handler = async ({ home, team, store, who }, [id, to], options)
     const approval = target === "approved" && who === OPERATOR && !t.approval ? { approval: { by: OPERATOR, at, note: reason ?? "" } } : {};
     const raised =
       target === "question" || (target === "blocked" && recommendation)
-        ? { ask: { reason: reason ?? "", recommendation, ...headed, by: who, at, ...(judged ?? {}) } }
+        ? { ask: { reason: reason ?? "", recommendation, ...headed, ...(secret ? { secret } : {}), by: who, at, ...(judged ?? {}) } }
         : target === "blocked"
           ? { ask: null }
           : {};
@@ -849,7 +869,10 @@ const ask: Handler = async ({ team, store, who }, [id], options) => {
   const reason = optionText(options["reason"]) ?? "";
   const recommendation = optionText(options["recommend"]) ?? "";
   const headed = askHead(options);
+  const secret = secretOf(options);
   const task = await getTask(store, id);
+  if (secret !== undefined && task.status !== "blocked")
+    throw new Refused(`--secret says where a key goes on a blocked task; #${task.id} is ${task.status}`);
   if (task.status !== "question" && task.status !== "blocked")
     throw new Refused(
       `task ${task.id} is ${task.status}: only a question or a blocked task is raised to the operator (a6g task status ${task.id} question …)`
@@ -881,7 +904,13 @@ const ask: Handler = async ({ team, store, who }, [id], options) => {
   await update(store.tasks, task.id, (t) => {
     const kept = { topic: t.ask?.topic, stakes: t.ask?.stakes, confidence: t.ask?.confidence, rule: t.ask?.rule ?? theirs, agreement: t.ask?.agreement };
     const how = Object.fromEntries(Object.entries(judged ?? kept).filter(([, value]) => value !== undefined));
-    return withEvent({ ...t, ask: { reason, recommendation, ...headed, by: who, at: nowIso(), ...how } }, who, `raised to the operator: ${reason}`);
+    // Where a key goes stays as it was raised unless it's said again (--secret none takes it off).
+    const where = secret === undefined ? t.ask?.secret : secret;
+    return withEvent(
+      { ...t, ask: { reason, recommendation, ...headed, ...(where ? { secret: where } : {}), by: who, at: nowIso(), ...how } },
+      who,
+      `raised to the operator: ${reason}`
+    );
   });
   console.info(`task ${task.id}: raised to the operator, with the team's recommendation`);
   return 0;
@@ -1292,8 +1321,8 @@ const OPTIONS: Record<string, string[]> = {
   stream: ["why", "move", "record", "note", "reason"],
   edit: ["title", "body", "body-file", "kind", "sev", "area", "files", "parent", "after", "headline", "decision"],
   score: [...DIMENSIONS, "confidence", "size", "why", "asked", "simplify", "simplest", "headline"],
-  status: ["reason", "recommend", "headline", "options", "builds", "drops", "waits-on", "then", "topic", "stakes", "confidence", "principle"],
-  ask: ["reason", "recommend", "headline", "options", "builds", "drops", "topic", "stakes", "confidence", "principle"],
+  status: ["reason", "recommend", "headline", "options", "builds", "drops", "waits-on", "then", "topic", "stakes", "confidence", "principle", "secret"],
+  ask: ["reason", "recommend", "headline", "options", "builds", "drops", "topic", "stakes", "confidence", "principle", "secret"],
   answer: ["text", "recommended", "principle"],
   approve: ["note"],
   reject: ["reason"],

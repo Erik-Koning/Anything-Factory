@@ -154,6 +154,8 @@ export function applyControls(
     if (control.kind === "subscriptions") continue;
     // An action runs as a job of its own, marked applied once it starts (lib/actions.ts).
     if (control.kind === "action") continue;
+    // So does storing a secret the operator set on the web app (lib/secret-set.ts).
+    if (control.kind === "secret") continue;
     now.push(control.id);
     // The lead's word on an action: the web app's to read.
     if (control.kind === "acted") continue;

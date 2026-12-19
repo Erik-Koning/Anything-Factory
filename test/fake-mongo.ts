@@ -52,6 +52,11 @@ export function fakeMongo(reads?: string[]): MongoClientLike {
               Object.assign(doc, structuredClone((update.$set ?? {}) as Record<string, unknown>));
               docs.set(id, doc);
             },
+            deleteOne: async (filter) => {
+              const current = [...docs.values()].find((d) => matches(d, filter));
+              if (current) docs.delete(String(current._id));
+              return { deletedCount: current ? 1 : 0 };
+            },
             createIndex: async () => "ok",
           };
         },

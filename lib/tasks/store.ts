@@ -7,6 +7,7 @@ import { type Cycle, type Doc, type FeatureRequest, Refused, type Stakeholder, t
 import type { UsageDay } from "./spend.ts";
 import type { Control } from "./controls.ts";
 import type { DecisionRecord } from "./decisions.ts";
+import type { SealedStore } from "./sealed.ts";
 import type { TeamDoc, TeamSettings, TeamState } from "./teams.ts";
 
 export interface Collection<T extends Doc> {
@@ -35,6 +36,9 @@ export interface Store {
   decisions: Collection<DecisionRecord>;
   // What the team used, by day and machine (lib/usage.ts): each machine replaces its own documents; readers add them up.
   usage: { publish(days: UsageDay[]): Promise<void>; since(day: string): Promise<UsageDay[]> };
+  // The secrets the operator set on the web app, sealed to the team's lead, until it stores them (sealed.ts): ciphertext
+  // only. A file store has no web app, so it has none.
+  sealed?: SealedStore;
   // The team's settings and state for the web app (teams.ts); a file store has no web app, so it keeps neither.
   publish(settings: TeamSettings): Promise<void>;
   report(state: TeamState): Promise<void>;

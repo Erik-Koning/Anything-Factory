@@ -641,6 +641,22 @@ journey, columns by dependency) to open with `npx @mosphere/better-diagrams`.
   task there and then, as your approval, so a builder can start without anyone's turn between; one that takes the
   dropping option rejects it. People choose there what they're emailed about, at once or in a daily digest: what
   the teams do, and a Mac gone quiet, a project that didn't start, or a budget nearly spent.
+- **A key only you hold, set from the web app.** A block raised for one names where it goes, as the store command with
+  no value: `a6g task status <id> blocked` with `--headline`, `--recommend`, `--reason` and
+  `--secret "sst secret set StripeKey --stage production"`. That's a store's set command (`sst`, `vercel env add`,
+  `gh secret set`, `doppler secrets set --silent`, `gcloud secrets … --data-file=-`), the secret's name and what it's
+  for, and nothing else, read with the guard's store forms as it's raised. On Waiting on you and the task's page an
+  admin sees where it goes and on which Mac, types the secret into a field no form carries, and sets it with a code
+  from their authenticator. The browser seals it to the team's lead (ECDH P-256, HKDF-SHA-256, AES-256-GCM, bound to
+  the team, the task, the destination and the time), so the server and its database only ever hold ciphertext, for at
+  most an hour. The lead's private key is made on the Mac the first time it reports leading a team on the web app, and
+  kept only in its Keychain; `a6g connect` shows its id, and the page shows the same beside the form. Within a minute
+  the lead opens it, reads the destination again against what the task asks now, runs exactly those words in the
+  team's checkout with the value on standard input (never in the command, the environment, a log or what it reports),
+  deletes the ciphertext, and passes it on to the planner as your answer. The page says set, waiting for the Mac, then
+  set, or why not; the audit log says where it went and to which key, never the value. It's sealed only to the one Mac
+  that says it leads the team, and only when that Mac is linked to an admin's account; a lead on an older factory
+  version has no key, and the page says to install a newer one there.
 - **Feature requests.** `a6g request add` takes a stakeholder's request; `a6g serve` gives each a form. Agents see a
   stakeholder's id and role, never a name or address. The planner researches each request and promotes it into tasks
   (`a6g task add --request`) or rejects it with a reason.
@@ -894,6 +910,12 @@ To make a release:
   command left behind: a stage exported before the store (`export SST_STAGE=production`), or a value typed into a
   variable first and piped in by name. Production secrets are safest where the constitution's Part IV puts them: off
   the machine, behind credentials the team doesn't hold.
+- **A secret set from the web app trusts the web app for the key.** The browser seals it to the key the site says
+  the team's lead reported, so someone who controls the site or its database could swap in a key of their own for
+  the next secret set there (one already sealed stays sealed). The key's id beside the form is what to compare with
+  `a6g connect` on the Mac before setting a payment key. Anyone who can write the database can also have the lead
+  store a value of their own in a destination the planner named; they can't read one. Once stored, the secret is the
+  team's app's, as any secret in its store is.
 - **The security checks go by what can be named.** Who a page refuses is measured by where the page ends: an app
   that refuses in place, with a 200 at the same address, can't be told from one that serves the page, so that page's
   rule is proved by a test tagged `@access` instead. The security reviewer is asked for by a branch's paths, or by a

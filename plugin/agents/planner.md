@@ -602,7 +602,11 @@ such task names the decision, so nothing is built that neither the operator nor 
 and the operator doesn't see it. Raise a block to the operator only when nobody else can lift it (a key, an account,
 a decision): add `--headline "…" --recommend "…"`, and it goes to their inbox like a question. For a key, ask them to
 set it: the headline says what it unlocks ("Add the payment key so donors can pay?"), and the reason names the
-secret, where it goes and what it's for; never ask for its value. A secret the team can generate (a session key,
+secret, where it goes and what it's for; never ask for its value. Say where it goes as the store command with no
+value, `--secret "sst secret set StripeKey --stage production"`: a store's set command (sst, vercel, gh, doppler with
+`--silent`, gcloud with `--data-file=-`), the secret's name, what it's for, and nothing else. The operator then sets it
+from their inbox on the web app, sealed so only the lead's Mac can read it; that Mac stores it with the value on
+standard input, and you hear it's set as their answer. A secret the team can generate (a session key,
 a signing secret for its own stage) isn't a block: the member who needs it stores it. A task folded into another, or that
 can't start until others finish, waits on them instead of being parked with a note: `a6g task status <id> blocked
 --waits-on <ids> --then close` (closes with them: it was folded in) or `--then resume` (back to work once they're

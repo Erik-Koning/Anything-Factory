@@ -1,13 +1,15 @@
 // a6g act <team> <control>: one action the operator asked for on the web app (lib/tasks/controls.ts TEAM_ACTIONS),
 // run on the team's lead, and what came of it written to the team's store for the app to show. The lead's watchdog
-// starts it as a job of its own (lib/actions.ts); a person can run it again by hand with the control's id.
+// starts it as a job of its own (lib/actions.ts); a person can run it again by hand with the control's id. A secret
+// the operator set there is stored the same way (lib/secret-set.ts).
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { machineName } from "../machine.ts";
 import { entryOf, FACTORY_ROOT, PACKAGE, type RegistryEntry, teamFile } from "../paths.ts";
 import { operatorOnly } from "../session.ts";
-import { actedControl, type ActedOutcome, isTeamAction, type TeamAction } from "../tasks/controls.ts";
+import { actSecret } from "../secret-set.ts";
+import { actedControl, type ActedOutcome, type Control, isTeamAction, type TeamAction } from "../tasks/controls.ts";
 import { openStore } from "../tasks/store.ts";
 import { die } from "../util.ts";
 import { entryFor, rotateTeam, unregister } from "./team.ts";
@@ -108,14 +110,15 @@ export async function act(argv: string[]): Promise<number> {
   const entry = entryFor(name);
   const tasks = entry.tasks ?? die(`${name} keeps its tickets on a GitHub board, which has no actions`);
   const read = await openStore({ name, tasks }, entry.run);
-  let action: TeamAction;
+  let control: Control | undefined;
   try {
-    const control = (await read.controls.all()).find((c) => c.id === id);
-    if (control?.kind !== "action" || !isTeamAction(control.action)) die(`act: ${id} isn't an action on ${name}`);
-    action = control.action;
+    control = (await read.controls.all()).find((c) => c.id === id);
   } finally {
     await read.close();
   }
+  if (control?.kind === "secret") return actSecret(entry, control);
+  if (control?.kind !== "action" || !isTeamAction(control.action)) die(`act: ${id} isn't an action on ${name}`);
+  const action: TeamAction = control.action;
   const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
   console.info(`${stamp()} ${name}: ${action} (${id})`);
   let result: Awaited<ReturnType<typeof runAction>>;

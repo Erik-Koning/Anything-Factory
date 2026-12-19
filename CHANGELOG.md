@@ -19,6 +19,20 @@
   refused, or wasn't picked up within a day, with why and what to do; to the admin who asked. **Budget warnings:** a
   team has spent four fifths of a limit, or its budget paused it or started it again, as the watchdog already told
   you on the Mac; to admins. The watchdog records the warning beside the team's pauses, so the web app sees it.
+- **Set a key the team is blocked on from the web app, and only its Mac can read it.** When the planner raises a block
+  for a key only you hold, it now says where it goes, as the store command with no value
+  (`--secret "sst secret set StripeKey --stage production"`), read with the guard's store forms as it's raised: a
+  store's set command, the secret's name and what it's for, never a value, an option that could carry one, or shell.
+  Waiting on you and the task's page show it ("Goes to: …, on studio"), with a field no form carries and a code from
+  your authenticator. Your browser seals the value to the team's lead, so the site and its database only ever hold
+  ciphertext, kept at most an hour and deleted once it's stored; the lead stores it within a minute, with the value on
+  standard input and never in a command line, a log or what it says back, and the planner hears it's set as your
+  answer. The page says set, waiting for the Mac, then set, or why not; the audit log says where it went, never the
+  value.
+- **Each lead keeps a key for that, in its Keychain.** It's made the first time a Mac reports leading a team on the web
+  app; its public half goes with every report, and `a6g connect` shows its id, as the page does beside the form. A
+  secret is sealed only to the one Mac that says it leads the team, and only when it's linked to an admin's account;
+  a lead on an older factory version says to install a newer one there.
 - **The sign-up page says what you can turn off.** It said either protection could be turned off from the account
   page; since 0.8.14 two-factor authentication stays on, and only the new-IP check can be.
 - **The README's limits say what a pause does:** members already running finish their turn. It said T3 Code couldn't
