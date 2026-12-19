@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { interruptTasks } from "../lib/actions.ts";
 import { findLoops, lastStep, LOOP_DEFAULTS, loopLimitsOf, spentSince, stopWords } from "../lib/loops.ts";
+import type { RegistryEntry } from "../lib/paths.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { answer } from "../lib/tasks/answer.ts";
 import { type Event, newTask, OPERATOR, type Task } from "../lib/tasks/model.ts";
@@ -157,6 +159,51 @@ describe("spending that goes nowhere", () => {
     assert.match(words.headline, /^#7 cost \$22\.50 without moving forward/);
     assert.match(words.reason, /"Save the card".*\$22\.50 since it last moved forward \(2026-12-18 10:10 UTC\).*sent back twice/);
     assert.deepEqual(words.options, ["Try it again, as it is", "Drop it"]);
+  });
+});
+
+describe("a stopped task's members are interrupted", () => {
+  const at = (thread: string, title: string, instance: string, worktreePath: string | null) => ({
+    thread,
+    title,
+    instance,
+    status: "running",
+    worktreePath,
+    parent: null,
+    parentInstance: null,
+  });
+  const instances = () => ({ planner: { id: "t-planner" }, builder: { id: "t-builder" }, reviewer: { id: "t-reviewer" } });
+  const entry = { name: "t", project: "p" } as RegistryEntry;
+
+  test("the member in the task's claimed checkout and one titled for it, and no one else", async () => {
+    const asked: string[][] = [];
+    const said = await interruptTasks(entry, [{ id: "7", worktree: "/w/b7" }], "stopped", {
+      instances,
+      atWork: () => [
+        at("th-planner", "Planner", "t-planner", null),
+        at("th-b7", "b7 · Save the card", "t-builder", "/w/b7"),
+        at("th-r7", "r7 · Save the card", "t-reviewer", null),
+        at("th-b8", "b8 · Refunds", "t-builder", "/w/b8"),
+        at("th-other", "b7 · another team's", "t-elsewhere", "/w/b7"),
+      ],
+      stop: async (threads) => {
+        asked.push(threads);
+        return threads.map((thread) => ({ thread, ok: true }));
+      },
+    });
+    assert.deepEqual(asked, [["th-b7", "th-r7"]]);
+    assert.equal(said, "interrupted the builder on #7; interrupted the reviewer on #7");
+  });
+
+  test("none at work is nothing to say; one T3 Code wouldn't stop is said", async () => {
+    const none = await interruptTasks(entry, [{ id: "7", worktree: null }], "stopped", { instances, atWork: () => [], stop: async () => [] });
+    assert.equal(none, null);
+    const refused = await interruptTasks(entry, [{ id: "7", worktree: null }], "stopped", {
+      instances,
+      atWork: () => [at("th-b7", "b7 · Save", "t-builder", null)],
+      stop: async (threads) => threads.map((thread) => ({ thread, ok: false, error: "T3 Code isn't answering" })),
+    });
+    assert.equal(refused, "couldn't interrupt the builder on #7 (T3 Code isn't answering)");
   });
 });
 

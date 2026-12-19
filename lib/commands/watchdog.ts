@@ -18,7 +18,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realp
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { answerCheckInByReply, relayAnswers } from "../answers.ts";
-import { applyActions, interruptOnWorker } from "../actions.ts";
+import { applyActions, interruptOnWorker, interruptTasks } from "../actions.ts";
 import { applySecrets } from "../secret-set.ts";
 import { machineSealKey } from "../seal-key.ts";
 import { loadTeam } from "../config.ts";
@@ -85,7 +85,7 @@ import {
 } from "../subscriptions.ts";
 import { collectUsage, transcriptDirsByAccount } from "../usage.ts";
 import { expireClaims } from "../tasks/ops.ts";
-import { openStore, update } from "../tasks/store.ts";
+import { openStore, type Store, update } from "../tasks/store.ts";
 import type { TeamState } from "../tasks/teams.ts";
 import * as t3 from "../t3.ts";
 import { answers, die, hash, readJson, which, writeFileAtomic, writeJson } from "../util.ts";
@@ -1341,6 +1341,33 @@ async function enforceBudget(
 // it spent since, which only makes a stop later, never sooner.
 const LOOP_DAYS = 7;
 
+// One task stopped for spending that went nowhere: raised to the operator as a question by "watchdog", its claim let go.
+// Resolves to the checkout it was claimed in (null for none), or undefined when it moved on, or was raised, between the
+// read and now (a new hand-in, a review passed): then there's nothing to stop.
+async function stopTask(store: Store, loop: TaskLoop): Promise<string | null | undefined> {
+  const words = stopWords(loop);
+  let worktree: string | null | undefined;
+  await update(store.tasks, loop.task, (t) => {
+    if (!HELD.has(t.status) || lastStep(t).at !== loop.since) return t;
+    worktree = t.claim?.worktree ?? null;
+    const at = nowIso();
+    return withEvent(
+      {
+        ...t,
+        status: "question",
+        claim: null,
+        wait: null,
+        ask: { ...words, builds: "a", drops: "b", by: "watchdog", at },
+        notes: [...t.notes, { at, by: "watchdog", text: `${t.status} → question: ${words.reason}` }],
+      },
+      "watchdog",
+      `${t.status} → question: stopped, ${loop.spent.toFixed(2)} dollars without moving forward`,
+      { from: t.status, to: "question" }
+    );
+  });
+  return worktree;
+}
+
 // Spending that goes nowhere, stopped (lib/loops.ts), on the lead of a team that isn't paused: each task found is raised
 // to the operator as a question by "watchdog", its claim let go so no member keeps it, the planner told to leave it.
 // Their answer that tries it again approves it back to work at once, the one that drops it rejects it (answer.ts). A team
@@ -1350,6 +1377,8 @@ async function stopLoops(entry: RegistryEntry, log: (text: string) => void, aler
   const limits = loopLimitsOf(readLimits(entry.run));
   if (limits.task === null && limits.team === null) return;
   const stopped: TaskLoop[] = [];
+  // The checkout each stopped task was claimed in, so its member there is interrupted.
+  const claimed = new Map<string, string | null>();
   let team: TeamLoop | null = null;
   let paused: Control | null = null;
   try {
@@ -1363,28 +1392,10 @@ async function stopLoops(entry: RegistryEntry, log: (text: string) => void, aler
       const resumedAt = controls.findLast((c) => c.kind === "resume")?.at ?? null;
       const found = findLoops({ tasks, days, limits, resumedAt });
       for (const loop of found.tasks) {
-        const words = stopWords(loop);
-        let moved = false;
-        await update(store.tasks, loop.task, (t) => {
-          // Moved on (a new hand-in, a review passed), or raised, between the read and now: nothing to stop.
-          if (!HELD.has(t.status) || lastStep(t).at !== loop.since) return t;
-          moved = true;
-          const at = nowIso();
-          return withEvent(
-            {
-              ...t,
-              status: "question",
-              claim: null,
-              wait: null,
-              ask: { ...words, builds: "a", drops: "b", by: "watchdog", at },
-              notes: [...t.notes, { at, by: "watchdog", text: `${t.status} → question: ${words.reason}` }],
-            },
-            "watchdog",
-            `${t.status} → question: stopped, ${loop.spent.toFixed(2)} dollars without moving forward`,
-            { from: t.status, to: "question" }
-          );
-        });
-        if (moved) stopped.push(loop);
+        const worktree = await stopTask(store, loop);
+        if (worktree === undefined) continue;
+        stopped.push(loop);
+        claimed.set(loop.task, worktree);
       }
       // A team's stall is the operator's to look into once: none while a task it just stopped is theirs to answer.
       if (found.team && !stopped.length) {
@@ -1398,12 +1409,19 @@ async function stopLoops(entry: RegistryEntry, log: (text: string) => void, aler
     log(`couldn't check for spending that goes nowhere: ${(error as Error).message.split("\n")[0]}`);
     return;
   }
+  // Whoever is still at work on a stopped task is interrupted now, rather than let it finish a turn that goes nowhere.
+  const interrupted = await interruptTasks(
+    entry,
+    stopped.map((loop) => ({ id: loop.task, worktree: claimed.get(loop.task) ?? null })),
+    "The watchdog stopped this task: it kept costing without moving forward."
+  ).catch((error: Error) => `couldn't interrupt a stopped task's member: ${error.message.split("\n")[0]}`);
+  if (interrupted) log(interrupted);
   for (const loop of stopped) {
     const { headline } = stopWords(loop);
     log(`stopped #${loop.task}: $${loop.spent.toFixed(2)} since it last moved forward (${loop.signs.join(", ")})`);
     queueNote(
       entry.run,
-      `The watchdog stopped #${loop.task}: it cost $${loop.spent.toFixed(2)} since it last moved forward, and was ${loop.signs.join(", ")}. It's raised to the operator as a question; start no member on it and don't move it until they answer (trying it again sends it back to approved by itself). If a member is on it now, let it end its turn: its claim is gone, so it can't hand in.`
+      `The watchdog stopped #${loop.task}: it cost $${loop.spent.toFixed(2)} since it last moved forward, and was ${loop.signs.join(", ")}. It's raised to the operator as a question; start no member on it and don't move it until they answer (trying it again sends it back to approved by itself). A member at work on it was interrupted; its claim is gone, so nothing it did can be handed in.`
     );
     await alert(`loop-${loop.task}-${loop.since}`, headline);
   }

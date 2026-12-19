@@ -133,6 +133,62 @@ export async function interruptTeam(
   };
 }
 
+// The members at work on some tasks, and only those, interrupted (lib/loops.ts: a task stopped for spending that went
+// nowhere): each one whose worktree is a task's claimed checkout, or whose title names the task the way the planner
+// titles a member ("b142 · …", "r142 · …"). Never the planner, another member, or a thread on another instance. Resolves
+// to a line for the team's log, or null when none was at work.
+export async function interruptTasks(
+  entry: RegistryEntry,
+  tasks: { id: string; worktree: string | null }[],
+  reason: string,
+  {
+    stop = t3.stopThreads,
+    atWork = t3.threadsAtWork,
+    instances = () => t3.teamInstances(entry.name),
+  }: { stop?: typeof t3.stopThreads; atWork?: typeof t3.threadsAtWork; instances?: () => Record<string, { id: string }> | null } = {}
+): Promise<string | null> {
+  if (!tasks.length) return null;
+  const roles = instances();
+  if (!roles) return "couldn't read T3 Code's settings, so a stopped task's member wasn't interrupted: it ends its turn";
+  const roleOf = new Map(Object.entries(roles).map(([role, { id }]) => [id, role]));
+  const working = atWork(entry.project, [...roleOf.keys()]);
+  if (!working) return "couldn't read T3 Code's database, so a stopped task's member wasn't interrupted: it ends its turn";
+  const real = (path: string): string => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return path;
+    }
+  };
+  const taskOf = (w: t3.ThreadAtWork): string | null => {
+    if (!roleOf.has(w.instance) || roleOf.get(w.instance) === "planner") return null;
+    const path = w.worktreePath === null ? null : real(w.worktreePath);
+    const titled = /^[a-z]+-?(\d+) · /.exec(w.title)?.[1] ?? null;
+    return tasks.find((t) => (path !== null && t.worktree !== null && real(t.worktree) === path) || t.id === titled)?.id ?? null;
+  };
+  const targets = working.flatMap((w) => {
+    const task = taskOf(w);
+    return task ? [{ thread: w.thread, role: roleOf.get(w.instance) ?? "member", task }] : [];
+  });
+  if (!targets.length) return null;
+  const failed = new Map(
+    (
+      await stop(
+        targets.map((t) => t.thread),
+        { reason }
+      )
+    )
+      .filter((r) => !r.ok)
+      .map((r) => [r.thread, r.error ?? ""])
+  );
+  return targets
+    .map(
+      (t) =>
+        `${failed.has(t.thread) ? "couldn't interrupt" : "interrupted"} the ${t.role} on #${t.task}${failed.get(t.thread) ? ` (${failed.get(t.thread)})` : ""}`
+    )
+    .join("; ");
+}
+
 // On a worker machine: its builders (started by its own watchdog, on the team's instances there) are interrupted too,
 // since the lead reaches only its own T3 Code. Each interrupt asked since the team was last resumed is applied here
 // once, while the team is still stopped. Resolves to a line for the team's log, or null when there was none to apply.
