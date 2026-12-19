@@ -18,6 +18,8 @@ import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { answerCheckInByReply, relayAnswers } from "../answers.ts";
 import { applyActions } from "../actions.ts";
+import { applySecrets } from "../secret-set.ts";
+import { machineSealKey } from "../seal-key.ts";
 import { loadTeam } from "../config.ts";
 import { applyReviews } from "../reviews.ts";
 import { appSettings, cleaned, forgetLink, hasAppLink, readAppLink, sendReport } from "../app.ts";
@@ -574,7 +576,14 @@ export function machineReport(): MachineReport {
   try {
     subscriptions = subscriptionsReport(on);
   } catch {}
-  return { name: machineName(), factory: PACKAGE.version, teams, projects, subscriptions };
+  // The key the app seals the operator's secrets to (lib/seal-key.ts), on a Mac that leads a team the app shows: made
+  // in the Keychain the first time.
+  let sealKey: MachineReport["sealKey"] = null;
+  if (teams.some((t) => t.part === "lead" && t.store === "mongo"))
+    try {
+      sealKey = machineSealKey();
+    } catch {}
+  return { name: machineName(), factory: PACKAGE.version, teams, projects, subscriptions, sealKey };
 }
 
 const registered = (): RegistryEntry[] =>
@@ -1045,6 +1054,12 @@ export async function applyTeamControls(entry: RegistryEntry, log: (text: string
         acted = await applyActions(entry, store, controls, machineName());
       } catch (error) {
         problem(`couldn't start the operator's actions: ${(error as Error).message.split("\n")[0]}`);
+      }
+      // The secrets they set on the web app, each stored by a job of its own (lib/secret-set.ts).
+      try {
+        acted.push(...(await applySecrets(entry, store, controls, machineName())));
+      } catch (error) {
+        problem(`couldn't start storing the secrets the operator set: ${(error as Error).message.split("\n")[0]}`);
       }
     } finally {
       await store.close();

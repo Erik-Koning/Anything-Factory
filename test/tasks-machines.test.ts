@@ -341,7 +341,9 @@ describe("the machines the web app lists", () => {
         ]
       );
       assert.equal(report.teams[1]?.planner, null, "a worker runs no planner");
-      assert.deepEqual(Object.keys(report).sort(), ["factory", "name", "projects", "subscriptions", "teams"], "nothing about whose it is");
+      assert.deepEqual(Object.keys(report).sort(), ["factory", "name", "projects", "sealKey", "subscriptions", "teams"], "nothing about whose it is");
+      // It leads no team the web app shows, so it makes no key for secrets set there.
+      assert.equal(report.sealKey, null);
       // Its subscriptions by name, never a login's folder: this Mac's own login, not read yet.
       assert.deepEqual(
         report.subscriptions?.map((s) => [s.name, s.login, s.weekly, s.days.length]),

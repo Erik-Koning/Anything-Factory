@@ -13,6 +13,7 @@
 // keepReset), for a team paused because its subscription was used up.
 import { type Agreement, DEFAULT_AGREEMENT, normalised } from "./agreement.ts";
 import { designOpen, FOUNDATION, journeyDue, nowIso, Refused, type Doc, type Task } from "./model.ts";
+import type { SecretAsk } from "./sealed.ts";
 import { START_EXPIRES_HOURS, type StartAsk, type StartProgress, type StartStep } from "./start.ts";
 
 export const HOLD_SCOPES = ["now", "tasks", "journeys"] as const;
@@ -86,8 +87,10 @@ export interface Control extends Doc {
   // `start` and `starting` come before the team does: an ask to start it, and the machine's word on each step
   // (start.ts). The watchdog of the team they made passes over them. `retire` and `restore` take the team off the web
   // app and put it back (retiredOf); only the app reads them. `action` asks the team's lead to do something at once
-  // (TEAM_ACTIONS), and `acted` is the lead's word on it.
-  kind: "pause" | "resume" | "budget" | "agreement" | "review" | "subscriptions" | "start" | "starting" | "retire" | "restore" | "action" | "acted";
+  // (TEAM_ACTIONS), and `acted` is the lead's word on it. `secret` asks the lead to store a secret the operator sealed
+  // to it (sealed.ts); the lead's word on it is an `acted` too.
+  kind:
+    "pause" | "resume" | "budget" | "agreement" | "review" | "subscriptions" | "start" | "starting" | "retire" | "restore" | "action" | "acted" | "secret";
   // "operator" (the CLI), "web:<stakeholder id>" (an admin on the web app), "budget" (the watchdog, at a limit),
   // "reset" (the watchdog, ending a pause asked to end at the usage limit's reset), or "machine:<name>" (a machine's
   // word on an ask to start a team).
@@ -121,6 +124,8 @@ export interface Control extends Doc {
   action?: TeamAction | null;
   // Acted: the lead's word on an action.
   acted?: Acted | null;
+  // A secret: for which task, where it goes and to which Mac's key; never the value.
+  secret?: SecretAsk | null;
 }
 
 // The pause in force, from the latest pause or resume.

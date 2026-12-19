@@ -11,6 +11,7 @@
 // shows it to the person who linked the machine; an admin sees every machine.
 //
 // Shared by the CLI and the web app: pure.
+import { isSealKey, type SealKey } from "./tasks/sealed.ts";
 import type { TeamState } from "./tasks/teams.ts";
 import { UNSHOWN } from "./untrusted.ts";
 
@@ -190,6 +191,10 @@ export interface MachineReport {
   projects?: MachineProjects | null;
   // Its Claude subscriptions; absent from a version that doesn't report them.
   subscriptions?: MachineSubscription[];
+  // The public half of its key for the secrets the operator sets on the web app (lib/tasks/sealed.ts, lib/seal-key.ts):
+  // sent by a Mac that leads a team the app shows. Null from one that leads none, or whose Keychain wouldn't keep one;
+  // absent from a version that can't take secrets.
+  sealKey?: SealKey | null;
 }
 
 // The most a report may hold; the app refuses a bigger one whole. `usage`: buckets across all its subscriptions.
@@ -389,9 +394,10 @@ function parseSubscriptions(value: unknown): MachineSubscription[] | undefined {
 
 // The report in `body`, rebuilt from the fields it may have (anything else is dropped), or null when any is wrong. Its
 // subscriptions only are dropped when they're wrong: they're for one page, and the rest still says the machine is up.
+// So is a key for secrets that isn't exactly one (sealed.ts isSealKey): the web app then seals nothing to the machine.
 export function parseReport(body: unknown): MachineReport | null {
   if (!isObject(body)) return null;
-  const { name, factory, teams, projects, subscriptions } = body;
+  const { name, factory, teams, projects, subscriptions, sealKey } = body;
   if (typeof name !== "string" || !MACHINE_NAME.test(name)) return null;
   if (typeof factory !== "string" || !VERSION.test(factory)) return null;
   if (!Array.isArray(teams) || teams.length > REPORT_LIMITS.teams) return null;
@@ -406,6 +412,7 @@ export function parseReport(body: unknown): MachineReport | null {
     teams: parsed as MachineTeam[],
     ...(projects === undefined ? {} : { projects: offered }),
     ...(subs === undefined ? {} : { subscriptions: subs }),
+    ...(sealKey === undefined ? {} : { sealKey: isSealKey(sealKey) ? { kty: sealKey.kty, crv: sealKey.crv, x: sealKey.x, y: sealKey.y } : null }),
   };
 }
 
