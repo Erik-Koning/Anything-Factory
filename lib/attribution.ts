@@ -75,7 +75,8 @@ const first = (text: string, patterns: RegExp[]): string | null => {
 // A task's branch, wherever it's named: a6g/b142-…, a6g/t-142-…, a6g/sec142-… (lib/tasks/model.ts ticketOf makes them).
 const BRANCH = /\ba6g\/[a-z]+-?(\d+)(?:-|\b)/;
 
-// The task a turn's opening message is about, in the order the factory's messages say it; null when none is named.
+// The task a turn's opening message is about, from the factory's own words for it: a member's report, the merge
+// queue's word, a review's or the approver's brief.
 const PROMPT_TASK: RegExp[] = [
   // A member's thread finished: "Delegated task … (b1952 · Its title) [completed]".
   /^Delegated task \S+ \([a-z]+-?(\d+) · /,
@@ -83,13 +84,23 @@ const PROMPT_TASK: RegExp[] = [
   /^Delegated task \S+ \([a-z]* · [^)]*?#(\d+)/,
   /^merge-queue: .*?\bClosed: (\d+)/,
   /^merge-queue: \S*?a6g\/[a-z]+-?(\d+)/,
-  /\b(?:[Rr]eview|[Rr]ound[- ]\d+ review|[Ss]ecurity review(?:, round \d+,)?) of task #?(\d+)/,
-  /^(?:[Rr]eview|[Ss]ecurity review) task #?(\d+)/,
-  /\b[Dd]ecide on proposal #?(\d+)/,
-  /\b[Jj]ourney #?(\d+)\b/,
-  /\btask #?(\d+)\b/,
-  /#(\d+)\b/,
+  /\b(?:review|round[- ]\d+ review|security review(?:, round \d+,)?) of task #?(\d+)/i,
+  /^(?:review|security review) task #?(\d+)/i,
+  /\bdecide on proposal #?(\d+)/i,
 ];
+// Then the tasks it names, from the surest way of naming one to the loosest, each way on its own: one task named a
+// way is the turn's; several are a turn about more than one (two branches to review, three proposals), which the
+// task each then turns to says. A journey is named last: a brief that names one and a task is about the task.
+const NAMED: RegExp[] = [/\btask #?(\d+)\b/gi, new RegExp(BRANCH.source, "g"), /#(\d+)\b/g, /\bjourney #?(\d+)\b/gi];
+function named(text: string): string | null {
+  for (const pattern of NAMED) {
+    const ids = new Set([...text.matchAll(pattern)].flatMap((m) => id(m[1]) ?? []));
+    if (ids.size === 1) return [...ids][0] ?? null;
+    if (ids.size > 1) return null;
+  }
+  return null;
+}
+const promptTask = (text: string): string | null => first(text, PROMPT_TASK) ?? named(text);
 
 // What a turn opens with, from the message that opened it (the planner's tick, a member's report, a reviewer's brief).
 // `role` without the factory's prefix.
@@ -105,10 +116,10 @@ export function fromPrompt(text: string, role: string | null): Context {
   )
     return { task: null, reason: "audits" };
   if (/^(?:member waits|retired planner)\b|^Delegated task .*\[(?:failed|interrupted|cancelled)\]/.test(head) && !BRANCH.test(head))
-    return { task: first(head, PROMPT_TASK), reason: "members" };
-  if (/^(?:The operator|Operator|Erik|From the operator|Reply from)\b|\bthe operator (?:replied|wrote|says|said|answered)\b/i.test(head))
-    return { task: first(head, PROMPT_TASK), reason: "operator" };
-  const task = first(head, PROMPT_TASK) ?? id(BRANCH.exec(head)?.[1]);
+    return { task: promptTask(head), reason: "members" };
+  if (/^(?:The operator|Operator|From the operator|Reply from)\b|\bthe operator (?:replied|wrote|says|said|answered)\b/i.test(head))
+    return { task: promptTask(head), reason: "operator" };
+  const task = promptTask(head);
   if (task) return { task, reason: null };
   // A member's report on work that names no task.
   if (/^Delegated task /.test(head)) return { task: null, reason: "members" };

@@ -4,11 +4,14 @@
 // costs: that's the budget's to limit (lib/budget.ts).
 //
 // What a task has spent since it last moved forward comes from what each dollar was for (lib/attribution.ts), hour by
-// hour (UsageRow.hours, every machine's); whether it moved, from its history. A task is stopped when it has spent the
-// limit since then and its history shows a loop (sent back, let go, handed in again at the same commit, notes going
-// back and forth), or twice the limit with nothing in its history at all (one member spinning). The team is paused
-// when it has spent its limit with nothing moving anywhere: no task forward, none added, nothing raised to the
-// operator, since then or since the operator last resumed it.
+// hour (UsageRow.hours, every machine's), counted from the hour after the step so that nothing spent before it counts;
+// whether it moved, from its history. Only approved work is held to it (approved, building, in review): what's still
+// proposed, researched or weighed by a council is the approver's and the operator's to settle, and a direction
+// proposal has its own page. A task is stopped when it has spent the limit since then and its history shows a loop
+// (sent back, let go, handed in again at the same commit, notes going back and forth), or twice the limit with nothing
+// in its history at all (one member spinning). The team is paused when it has spent its limit with nothing moving
+// anywhere: no task forward, none added, nothing raised to the operator, since then or since the operator last
+// resumed it.
 //
 // Pure: the watchdog applies what this finds (a stopped task raised to the operator as a question, whose answer tries
 // it again or gives it up; a pause by "loops").
@@ -22,8 +25,9 @@ export interface LoopLimits {
   team: number | null;
 }
 // What the factory holds a team to when it says nothing: well above what a task costs that moves (on a busy team, a
-// merged task's whole life cost $4–5, rarely past $25), and a few hours of a busy team's spend with nothing moving.
-export const LOOP_DEFAULTS: LoopLimits = { task: 20, team: 60 };
+// merged task's whole life cost $4–5, rarely past $25, and its costliest day $34), and a few hours of a busy team's
+// spend with nothing moving.
+export const LOOP_DEFAULTS: LoopLimits = { task: 25, team: 60 };
 export const loopLimitsOf = (limits: Pick<Limits, "loops"> | null): LoopLimits => ({ ...LOOP_DEFAULTS, ...(limits?.loops ?? {}) });
 // The limits in words (a6g budget, the web app's word on a change).
 export const describeLoops = (loops: LoopLimits): string =>
@@ -31,9 +35,11 @@ export const describeLoops = (loops: LoopLimits): string =>
 
 // How far along a status is: a move to a later one is a step forward; blocked and question say nothing either way.
 const STAGE: Partial<Record<Status, number>> = { triage: 0, proposed: 1, researching: 1, approved: 2, building: 3, review: 4, done: 5 };
-// Kinds whose cost isn't their own work: a journey's is verification spread over the team's, and the design check-in
-// waits on the operator.
-const PASSED_OVER = new Set(["journey", "design"]);
+// Kinds whose cost isn't their own work: a journey's is verification spread over the team's, the design check-in waits
+// on the operator, and a direction proposal is answered on its own page, never as a question.
+const PASSED_OVER = new Set(["journey", "design", "direction"]);
+// The statuses of approved work: the only ones a stop takes a task from, and "try it again" puts it back to approved.
+export const HELD: ReadonlySet<Status> = new Set<Status>(["approved", "building", "review"]);
 
 export interface TaskLoop {
   task: string;
@@ -95,15 +101,16 @@ export function lastStep(task: Pick<Task, "createdAt" | "history">): {
   return { at, sentBack, letGo, again, notes, by };
 }
 
-// What rows for `task` (or every row, with null) spent from the hour `since` falls in, every machine's. Rows counted
-// before hours were kept can't be placed in time, so they count for nothing here.
+// What rows for `task` (or every row, with null) spent after the hour `since` falls in, every machine's: what was
+// spent in that hour may have come before it, so it never counts (a stop comes later for it, never sooner). Rows
+// counted before hours were kept can't be placed in time, so they count for nothing here.
 export function spentSince(days: UsageDay[], since: string, task: string | null): number {
-  const from = new Date(since).toISOString().slice(0, 13);
+  const after = new Date(since).toISOString().slice(0, 13);
   let spent = 0;
   for (const day of days)
     for (const row of day.rows) {
       if (task !== null && row.task !== task) continue;
-      for (const [hour, cost] of Object.entries(row.hours ?? {})) if (hour >= from) spent += cost;
+      for (const [hour, cost] of Object.entries(row.hours ?? {})) if (hour > after) spent += cost;
     }
   return round(spent);
 }
@@ -125,9 +132,7 @@ export function findLoops(opts: { tasks: Task[]; days: UsageDay[]; limits: LoopL
     const raised = task.ask && (task.status === "question" || task.status === "blocked") ? task.ask.at : "";
     const latest = [step.at, raised].sort().at(-1) ?? step.at;
     if (latest > teamSince) teamSince = latest;
-    if (limits.task === null || PASSED_OVER.has(task.kind)) continue;
-    // Finished, or waiting on the operator or on other tasks: nothing of its own to stop.
-    if (task.status === "done" || task.status === "rejected" || task.status === "question" || task.status === "blocked") continue;
+    if (limits.task === null || PASSED_OVER.has(task.kind) || !HELD.has(task.status)) continue;
     const spent = spentSince(days, step.at, task.id);
     if (spent < limits.task) continue;
     const signs: string[] = [];

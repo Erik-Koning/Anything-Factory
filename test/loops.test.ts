@@ -76,8 +76,9 @@ describe("spending that goes nowhere", () => {
   test("what a task spent since a time, by the hour; rows from before hours were kept count nothing", () => {
     const { hours: _none, ...before } = row("7", {});
     const days = day(row("7", { 9: 1, 11: 2, 12: 3 }), row("8", { 12: 5 }), { ...before, cost: 50 });
-    assert.equal(spentSince(days, at(11), "7"), 5);
-    assert.equal(spentSince(days, at(11), null), 10);
+    // From the hour after 11:10: what came in 11:00–11:59 may have been before the step.
+    assert.equal(spentSince(days, at(11), "7"), 3);
+    assert.equal(spentSince(days, at(11), null), 8);
   });
 
   test("a task that spent the limit since it moved and shows a loop is stopped; one that moves, however costly, isn't", () => {
@@ -88,32 +89,45 @@ describe("spending that goes nowhere", () => {
       ev(12, "x", { from: "review", to: "approved" }, "reviewer"),
     ]);
     const moving = task("8", "review", [ev(9, "x", { from: "approved", to: "building" }), ev(13, "x", { from: "building", to: "review", sha: "z" })]);
-    const found = findLoops({ tasks: [looping, moving], days: day(row("7", { 10: 8, 12: 14 }), row("8", { 9: 60, 13: 2 })), limits: LOOP_DEFAULTS });
+    const found = findLoops({
+      tasks: [looping, moving],
+      days: day(row("7", { 10: 9, 11: 10, 12: 16 }), row("8", { 9: 60, 13: 2 })),
+      limits: LOOP_DEFAULTS,
+    });
     assert.deepEqual(
       found.tasks.map((l) => [l.task, l.spent, l.signs]),
-      [["7", 22, ["sent back twice"]]]
+      [["7", 26, ["sent back twice"]]],
+      "what it spent in the hour of its last step (10:10) isn't counted"
     );
     assert.equal(found.team, null, "the team moved forward at 13:10");
   });
 
   test("under the limit, or a loop with too little spent, isn't stopped; twice the limit with no step at all is", () => {
     const quiet = task("7", "building", [ev(9, "x", { from: "approved", to: "building" })]);
-    assert.deepEqual(findLoops({ tasks: [quiet], days: day(row("7", { 10: 25 })), limits: LOOP_DEFAULTS }).tasks, [], "spent, but no loop shows");
-    const spinning = findLoops({ tasks: [quiet], days: day(row("7", { 10: 25, 11: 16 })), limits: LOOP_DEFAULTS }).tasks;
+    assert.deepEqual(findLoops({ tasks: [quiet], days: day(row("7", { 10: 30 })), limits: LOOP_DEFAULTS }).tasks, [], "spent, but no loop shows");
+    const spinning = findLoops({ tasks: [quiet], days: day(row("7", { 10: 30, 11: 21 })), limits: LOOP_DEFAULTS }).tasks;
     assert.deepEqual(
       spinning.map((l) => [l.task, l.spent, l.signs]),
-      [["7", 41, ["nothing in its history since"]]]
+      [["7", 51, ["nothing in its history since"]]]
     );
   });
 
-  test("journeys, finished work and what waits on the operator aren't stopped; a limit turned off stops nothing", () => {
+  test("only approved work is stopped: not journeys, direction proposals, what isn't approved yet, finished work or what waits on the operator", () => {
     const history = [
       ev(9, "x", { from: "approved", to: "building" }),
       ev(10, "x", { from: "review", to: "approved" }),
       ev(11, "x", { from: "review", to: "approved" }),
     ];
-    const days = day(row("1", { 12: 50 }), row("2", { 12: 50 }), row("3", { 12: 50 }), row("4", { 12: 50 }));
-    const tasks = [task("1", "building", history, "journey"), task("2", "done", history), task("3", "question", history), task("4", "building", history)];
+    const days = day(...["1", "2", "3", "4", "5", "6", "7"].map((id) => row(id, { 12: 50 })));
+    const tasks = [
+      task("1", "building", history, "journey"),
+      task("2", "done", history),
+      task("3", "question", history),
+      task("4", "building", history),
+      task("5", "researching", history, "direction"),
+      task("6", "proposed", history),
+      task("7", "researching", history),
+    ];
     assert.deepEqual(
       findLoops({ tasks, days, limits: LOOP_DEFAULTS }).tasks.map((l) => l.task),
       ["4"]
@@ -126,7 +140,7 @@ describe("spending that goes nowhere", () => {
     const days = day(row(null, { 10: 30, 12: 35 }));
     assert.deepEqual(findLoops({ tasks: [old], days, limits: LOOP_DEFAULTS }).team, { spent: 65, since: at(9) });
     assert.equal(findLoops({ tasks: [old], days, limits: LOOP_DEFAULTS, resumedAt: at(11) }).team, null, "resumed at 11:10: $35 since");
-    assert.equal(findLoops({ tasks: [old], days, limits: { task: 20, team: 100 } }).team, null);
+    assert.equal(findLoops({ tasks: [old], days, limits: { task: 25, team: 100 } }).team, null);
     // A question raised to the operator is the team's step: it moved the work to them.
     const raised = { ...task("8", "question", []), ask: { reason: "r", recommendation: "x", by: "planner", at: at(12) } } as Task;
     assert.equal(findLoops({ tasks: [old, raised], days, limits: LOOP_DEFAULTS }).team, null);
@@ -135,7 +149,7 @@ describe("spending that goes nowhere", () => {
   test("the limits are the budget's where it says, the factory's where it doesn't", () => {
     assert.deepEqual(loopLimitsOf(null), LOOP_DEFAULTS);
     assert.deepEqual(loopLimitsOf({ loops: { task: 35 } }), { task: 35, team: 60 });
-    assert.deepEqual(loopLimitsOf({ loops: { team: null } }), { task: 20, team: null });
+    assert.deepEqual(loopLimitsOf({ loops: { team: null } }), { task: 25, team: null });
   });
 
   test("the operator reads what it cost, what loops, and the two ways on", () => {
@@ -194,16 +208,16 @@ describe("the watchdog stops it", () => {
           { at: earlier, by: "reviewer", what: "changes requested", from: "review", to: "approved" },
         ],
       });
-      transcript(w, "b7", "builder", "a6g/b7-save-the-card", 24);
+      transcript(w, "b7", "builder", "a6g/b7-save-the-card", 26);
       assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
       const stopped = await store.tasks.get("7");
       assert.equal(stopped?.status, "question");
       assert.equal(stopped?.claim, null, "its claim let go, so no member keeps it");
       assert.equal(stopped?.ask?.by, "watchdog");
-      assert.match(stopped?.ask?.headline ?? "", /^#7 cost \$24\.00 without moving forward/);
-      assert.match(readFileSync(join(w.run, "watchdog.log"), "utf8"), /stopped #7: \$24\.00 since it last moved forward \(sent back twice\)/);
+      assert.match(stopped?.ask?.headline ?? "", /^#7 cost \$26\.00 without moving forward/);
+      assert.match(readFileSync(join(w.run, "watchdog.log"), "utf8"), /stopped #7: \$26\.00 since it last moved forward \(sent back twice\)/);
       assert.ok(
-        w.calls().some((c) => /#7 cost \$24\.00 without moving forward/.test(c)),
+        w.calls().some((c) => /#7 cost \$26\.00 without moving forward/.test(c)),
         "the operator is told"
       );
       assert.ok(
@@ -226,7 +240,15 @@ describe("the watchdog stops it", () => {
   test("a team that spends its limit with nothing moving is paused by loops; turned off, it isn't", async () => {
     const { w, store } = await world();
     try {
-      await store.tasks.createAs("3", newTask({ team: "fixture", title: "waiting", kind: "feature", status: "approved", by: "planner" }));
+      // Approved two hours ago, and nothing since.
+      const two = new Date(Date.now() - 2 * 3_600_000).toISOString();
+      const waiting = await store.tasks.createAs("3", newTask({ team: "fixture", title: "waiting", kind: "feature", status: "approved", by: "planner" }));
+      assert.ok(waiting);
+      await store.tasks.replace({
+        ...waiting,
+        createdAt: two,
+        history: [{ at: two, by: "approver", what: "proposed → approved", from: "proposed", to: "approved" }],
+      });
       transcript(w, "p1", "planner", "a6g/next", 64, "tick (2026-12-18 10:00).");
       assert.equal((await w.a6g("budget", "fixture", "--loop-team", "off")).code, 0);
       assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);

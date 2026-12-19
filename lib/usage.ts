@@ -164,78 +164,75 @@ export function readRequests(
     for (const name of names) {
       const path = join(dir, name);
       const cursor = cursors[path] ?? { at: 0, role: null, seen: [] };
-      const read = readFrom(path, cursor.at);
-      if (!read) continue;
-      const { text, from } = read;
-      // Only complete lines: a line still being written is read next time.
-      const end = text.lastIndexOf("\n");
-      if (end < 0) continue;
       const seen = new Set(cursor.seen);
       const session = name.slice(0, -".jsonl".length);
-      for (const raw of text.slice(0, end).split("\n")) {
-        // Only a request, the agent a transcript runs as, or the message that opens a turn says anything here: the rest
-        // (a tool's result above all, often a whole file) isn't parsed at all.
-        const opens = raw.includes('"type":"user"') && !raw.includes('"tool_result"');
-        if (!raw || (!opens && !raw.includes('"assistant"') && !raw.includes('"agent-setting"'))) continue;
-        let line: Line;
-        try {
-          line = JSON.parse(raw) as Line;
-        } catch {
-          continue;
+      // Only complete lines, a chunk at a time: a line still being written is read next time.
+      for (const { text, next } of wholeLines(path, cursor.at)) {
+        for (const raw of text.split("\n")) {
+          // Only a request, the agent a transcript runs as, or the message that opens a turn says anything here: the rest
+          // (a tool's result above all, often a whole file) isn't parsed at all.
+          const opens = raw.includes('"type":"user"') && !raw.includes('"tool_result"');
+          if (!raw || (!opens && !raw.includes('"assistant"') && !raw.includes('"agent-setting"'))) continue;
+          let line: Line;
+          try {
+            line = JSON.parse(raw) as Line;
+          } catch {
+            continue;
+          }
+          if (line.type === "agent-setting") cursor.role = roleOfAgent(line.agentSetting) ?? cursor.role;
+          if (line.type === "user") {
+            const text = line.isMeta ? null : promptText(line.message?.content);
+            if (text) Object.assign(cursor, fromPrompt(text, cursor.role));
+            continue;
+          }
+          const message = line.message;
+          // The task a call turns to is the one the requests from here are for, for the roles whose commands say so.
+          if (line.type === "assistant") {
+            const turned = toolTask(message?.content);
+            const context: Context = { task: cursor.task ?? null, reason: cursor.reason ?? null };
+            if (turned && commandsMove(cursor.role, context)) cursor.task = turned;
+          }
+          if (line.type !== "assistant" || !message?.id || seen.has(message.id)) continue;
+          seen.add(message.id);
+          cursor.seen = [...cursor.seen, message.id].slice(-50);
+          // A line Claude Code made up itself: no request to count, but one turned away at a limit is worth knowing at
+          // once (lib/subscriptions.ts noteLimitHits).
+          if (!message.model || message.model.startsWith("<")) {
+            const hit = limited ? limitHitOf(line, session) : null;
+            if (hit) limited?.(hit);
+            continue;
+          }
+          const at = new Date(line.timestamp ?? "");
+          if (Number.isNaN(at.getTime())) continue;
+          const usage = message.usage ?? {};
+          const tokens: Tokens = {
+            input: usage.input_tokens ?? 0,
+            output: usage.output_tokens ?? 0,
+            cacheRead: usage.cache_read_input_tokens ?? 0,
+            cacheWrite5m: usage.cache_creation ? (usage.cache_creation.ephemeral_5m_input_tokens ?? 0) : (usage.cache_creation_input_tokens ?? 0),
+            cacheWrite1h: usage.cache_creation?.ephemeral_1h_input_tokens ?? 0,
+            fast: usage.speed === "fast",
+          };
+          const model = modelKey(message.model);
+          const parts = costParts(model, tokens);
+          visit({
+            at,
+            role: cursor.role,
+            model,
+            branch: line.gitBranch ?? null,
+            cwd: line.cwd ?? null,
+            tokens,
+            cost: parts ? parts.input + parts.output + parts.cacheRead + parts.cacheWrite : null,
+            parts,
+            session,
+            about: cursor.task ?? null,
+            reason: cursor.task ? null : (cursor.reason ?? null),
+          });
+          any = true;
         }
-        if (line.type === "agent-setting") cursor.role = roleOfAgent(line.agentSetting) ?? cursor.role;
-        if (line.type === "user") {
-          const text = line.isMeta ? null : promptText(line.message?.content);
-          if (text) Object.assign(cursor, fromPrompt(text, cursor.role));
-          continue;
-        }
-        const message = line.message;
-        // The task a call turns to is the one the requests from here are for, for the roles whose commands say so.
-        if (line.type === "assistant") {
-          const turned = toolTask(message?.content);
-          const context: Context = { task: cursor.task ?? null, reason: cursor.reason ?? null };
-          if (turned && commandsMove(cursor.role, context)) cursor.task = turned;
-        }
-        if (line.type !== "assistant" || !message?.id || seen.has(message.id)) continue;
-        seen.add(message.id);
-        cursor.seen = [...cursor.seen, message.id].slice(-50);
-        // A line Claude Code made up itself: no request to count, but one turned away at a limit is worth knowing at
-        // once (lib/subscriptions.ts noteLimitHits).
-        if (!message.model || message.model.startsWith("<")) {
-          const hit = limited ? limitHitOf(line, session) : null;
-          if (hit) limited?.(hit);
-          continue;
-        }
-        const at = new Date(line.timestamp ?? "");
-        if (Number.isNaN(at.getTime())) continue;
-        const usage = message.usage ?? {};
-        const tokens: Tokens = {
-          input: usage.input_tokens ?? 0,
-          output: usage.output_tokens ?? 0,
-          cacheRead: usage.cache_read_input_tokens ?? 0,
-          cacheWrite5m: usage.cache_creation ? (usage.cache_creation.ephemeral_5m_input_tokens ?? 0) : (usage.cache_creation_input_tokens ?? 0),
-          cacheWrite1h: usage.cache_creation?.ephemeral_1h_input_tokens ?? 0,
-          fast: usage.speed === "fast",
-        };
-        const model = modelKey(message.model);
-        const parts = costParts(model, tokens);
-        visit({
-          at,
-          role: cursor.role,
-          model,
-          branch: line.gitBranch ?? null,
-          cwd: line.cwd ?? null,
-          tokens,
-          cost: parts ? parts.input + parts.output + parts.cacheRead + parts.cacheWrite : null,
-          parts,
-          session,
-          about: cursor.task ?? null,
-          reason: cursor.task ? null : (cursor.reason ?? null),
-        });
-        any = true;
+        cursor.at = next;
+        cursors[path] = cursor;
       }
-      cursor.at = from + Buffer.byteLength(text.slice(0, end + 1));
-      cursors[path] = cursor;
     }
   }
   return any;
@@ -319,7 +316,11 @@ export function collectUsage(opts: {
         else row.unpriced += 1;
         changed.add(day);
       },
-      opts.limited ? (hit) => opts.limited?.(account, hit) : undefined
+      opts.limited
+        ? (hit) => {
+            if (!recountFrom || now.getTime() - hit.at.getTime() < 3_600_000) opts.limited?.(account, hit);
+          }
+        : undefined
     );
   // A recount publishes every day it counted again, the ones that came out empty too, so the store's old rows go.
   if (recountFrom) for (const day of Object.keys(read.days)) if (day >= recountFrom) changed.add(day);
@@ -468,22 +469,56 @@ export function countedDays(run: string, team: string, machine: string, now = ne
     .map((day) => ({ team, day, machine, rows: state.days[day] ?? [], updatedAt: now.toISOString() }));
 }
 
-// The text after byte `at` and where it starts, or null when there's nothing new. A transcript shorter than where the
-// last read stopped was replaced: it's read from the start.
-function readFrom(path: string, at: number): { text: string; from: number } | null {
+// How much of a transcript is read at once, and the longest line read at all: a transcript can be hundreds of
+// megabytes (more than a string may hold), and a line past LONGEST (a tool's result, never a request) is passed over.
+export const READ = { chunk: 32 * 1024 * 1024, longest: 256 * 1024 * 1024 };
+
+// The complete lines after byte `at`, a chunk at a time, each with the byte just after its last line (where the next
+// read starts). A transcript shorter than where the last read stopped was replaced: it's read from the start. A line
+// still being written ends it: it's read next time.
+export function* wholeLines(path: string, at: number): Generator<{ text: string; next: number }> {
   let fd: number;
   try {
     fd = openSync(path, "r");
   } catch {
-    return null;
+    return;
   }
   try {
     const size = fstatSync(fd).size;
-    const from = size < at ? 0 : at;
-    if (size === from) return null;
-    const buffer = Buffer.alloc(size - from);
-    readSync(fd, buffer, 0, buffer.length, from);
-    return { text: buffer.toString("utf8"), from };
+    let from = size < at ? 0 : at;
+    const bytes = (start: number, length: number): Buffer => {
+      const buffer = Buffer.alloc(length);
+      const got = readSync(fd, buffer, 0, length, start);
+      return got < length ? buffer.subarray(0, got) : buffer;
+    };
+    while (from < size) {
+      let want = Math.min(READ.chunk, size - from);
+      let buffer = bytes(from, want);
+      let end = buffer.lastIndexOf(10);
+      while (end < 0 && from + want < size && want < READ.longest) {
+        want = Math.min(want * 2, size - from, READ.longest);
+        buffer = bytes(from, want);
+        end = buffer.lastIndexOf(10);
+      }
+      if (end < 0) {
+        if (from + want >= size) return;
+        // One line longer than LONGEST: on to the line after it.
+        let past = from + want;
+        let found = -1;
+        while (found < 0 && past < size) {
+          const more = bytes(past, Math.min(READ.chunk, size - past));
+          const at = more.indexOf(10);
+          if (at >= 0) found = past + at;
+          else past += more.length;
+        }
+        if (found < 0) return;
+        from = found + 1;
+        yield { text: "", next: from };
+        continue;
+      }
+      yield { text: buffer.subarray(0, end).toString("utf8"), next: from + end + 1 };
+      from += end + 1;
+    }
   } finally {
     closeSync(fd);
   }

@@ -26,8 +26,12 @@ describe("what a turn is for, from the message that opens it", () => {
         "1976",
       ],
       ["Decide on proposal 1974 again (`a6g task show 1974`). You sent it back for its file list only", "approver", "1974"],
-      ["You are the approver. Three proposals wait: #2070 (the shop's admins hear the day), #2071", "approver", "2070"],
       ["Audit journey 881 for the team (`a6g task show 881` and the tasks under it)", "ux-specialist", "881"],
+      // However a task is named, case and all; a branch alone; a task before the journey it's in.
+      ["Task #1017 needs a second look before it merges.", "reviewer", "1017"],
+      ["Review the tester's branch a6g/t-2018-flaky-checkout at 9f8e7d6c5.", "reviewer", "2018"],
+      ["A thinking stream on task 1164 (it serves journey #1064).", "planner", "1164"],
+      ["A note on the order: 1. #1585 can go first (journey 1066).", "planner", "1585"],
     ];
     for (const [text, role, task] of cases) assert.deepEqual(fromPrompt(text, role), { task, reason: null }, text);
   });
@@ -53,8 +57,19 @@ describe("what a turn is for, from the message that opens it", () => {
       ["Keep the environment healthy: the app didn't answer on its port.", "scaffolder", "environment"],
       ["Something the factory has never said before.", "planner", "other"],
       ["Something the factory has never said before.", null, "other"],
+      // A brief that names several tasks is about each in turn: the task each then turns to says which.
+      ["You are the approver. Three proposals wait: #2070 (the shop's admins hear the day), #2071", "approver", "proposals"],
+      [
+        "Review two branches. 1. Task #1017, branch a6g/b1017-save-the-card. 2. Task #1018, branch a6g/b1018-refunds. The blocker fix #1031 needs you after.",
+        "reviewer",
+        "other",
+      ],
     ];
     for (const [text, role, reason] of cases) assert.deepEqual(fromPrompt(text, role), { task: null, reason }, text);
+  });
+
+  test("the operator's own message is theirs, about the task it names", () => {
+    assert.deepEqual(fromPrompt("From the operator: 1. #1585 can go first (journey 1066).", "planner"), { task: "1585", reason: "operator" });
   });
 
   test("every reason has words for the operator", () => {

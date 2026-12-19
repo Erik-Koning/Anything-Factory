@@ -195,7 +195,12 @@ export function storeOver(client: MongoClientLike, team: Pick<Team, "name" | "ta
         for (const day of days) await db.collection("usage").updateOne({ _id: `${team.name}:${day.day}:${day.machine}` }, { $set: day }, { upsert: true });
       },
       since: async (from) =>
-        (await db.collection("usage").find({ team: team.name }).toArray())
+        (
+          await db
+            .collection("usage")
+            .find({ team: team.name, day: { $gte: from } })
+            .toArray()
+        )
           .map(({ _id: _ignored, ...doc }) => doc as unknown as UsageDay)
           .filter((day) => day.day >= from)
           .sort((a, b) => a.day.localeCompare(b.day) || a.machine.localeCompare(b.machine)),

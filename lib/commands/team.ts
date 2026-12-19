@@ -449,7 +449,7 @@ export async function start(argv: string[]): Promise<number> {
     if (hold) {
       const reset = resetWords(readHold(entry.run), (iso) => localTime(new Date(iso)));
       console.info(
-        `a6g: ${entry.name} is paused (${hold.by === "budget" ? "by its budget" : "by the operator"}, ${describeHold(hold)}): ${when ? `auto-resume starts it again ${when} at the earliest, or a6g resume ${entry.name} now` : reset ? `${reset}, or a6g resume ${entry.name} now` : `a6g resume ${entry.name} starts it again`}`
+        `a6g: ${entry.name} is paused (${hold.by === "budget" ? "by its budget" : hold.by === "loops" ? "by the watchdog, for spending that went nowhere" : "by the operator"}, ${describeHold(hold)}): ${when ? `auto-resume starts it again ${when} at the earliest, or a6g resume ${entry.name} now` : reset ? `${reset}, or a6g resume ${entry.name} now` : `a6g resume ${entry.name} starts it again`}`
       );
       return status([entry.name]);
     }

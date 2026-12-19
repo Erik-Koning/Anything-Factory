@@ -77,15 +77,17 @@ their rows, which say only the role and the branch's task.
 
 **Spending that goes nowhere is stopped** (`lib/loops.ts`). Work that costs and moves forward is the budget's to
 limit, however much it costs; work that costs without moving is a loop (a member failing the same way each time, a
-review sent back on the same point, agents talking past each other). The watchdog stops a task that has spent $20
-since it last moved forward (a new commit handed in, a review passed, a move to a later status) while its history
+review sent back on the same point, agents talking past each other). The watchdog stops approved work (a task
+approved, being built or in review) that has spent $25 since it last moved forward (a new commit handed in, a review
+passed, a move to a later status; counted from the hour after it, so nothing spent before the step counts) while its
+history
 shows a loop: sent back, let go by its member and taken up again, handed in again at a commit it was handed in at
-before, or notes going back and forth between two members; or $40 with nothing in its history at all (one member
+before, or notes going back and forth between two members; or $50 with nothing in its history at all (one member
 spinning). It's raised to you as a question, its claim let go so no member keeps it, the planner told to leave it:
 "try it again" approves it back to work as it is, "drop it" rejects it, and an answer in your own words goes to the
 planner. The team is paused after $60 with nothing moving anywhere (no task moved forward, none added, nothing raised
-to you), counted from your last resume at the earliest. Journeys, finished work and what already waits on you are
-never stopped. The limits go with the budget: `a6g budget my-app --loop-task 35 --loop-team 100` (dollars), `off`
+to you), counted from your last resume at the earliest. Journeys, direction proposals, what isn't approved yet (the
+approver's and the council's to weigh), finished work and what already waits on you are never stopped. The limits go with the budget: `a6g budget my-app --loop-task 35 --loop-team 100` (dollars), `off`
 turns one off and `default` gives it back to the factory's.
 
 How the merged work went is `a6g metrics --quality [--since <time>] [--until <time>] [--json]`, read from what the

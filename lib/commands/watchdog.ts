@@ -30,7 +30,7 @@ import { answers as dockerAnswers, DOCKER_APPS, startEngine } from "../docker.ts
 import { HEARTBEAT_FILE, heartbeatSettings, hostOf, ping } from "../heartbeat.ts";
 import { doctorDue, machineHealth, noteT3, startDoctor } from "../machine-health.ts";
 import { budgetCheck } from "../budget.ts";
-import { findLoops, loopLimitsOf, stopWords, type TaskLoop, teamStopWords, type TeamLoop } from "../loops.ts";
+import { findLoops, HELD, lastStep, loopLimitsOf, stopWords, type TaskLoop, teamStopWords, type TeamLoop } from "../loops.ts";
 import {
   applyControls,
   clearNotes,
@@ -1360,8 +1360,8 @@ async function stopLoops(entry: RegistryEntry, log: (text: string) => void, aler
         const words = stopWords(loop);
         let moved = false;
         await update(store.tasks, loop.task, (t) => {
-          // Moved on, or raised, between the read and now: nothing to stop.
-          if (t.status === "blocked" || t.status === "question" || t.status === "done" || t.status === "rejected") return t;
+          // Moved on (a new hand-in, a review passed), or raised, between the read and now: nothing to stop.
+          if (!HELD.has(t.status) || lastStep(t).at !== loop.since) return t;
           moved = true;
           const at = nowIso();
           return withEvent(
