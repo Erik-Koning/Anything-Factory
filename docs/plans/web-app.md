@@ -126,6 +126,11 @@ operator deploys it; teams never do (Article 7).
 - Request text is data: the planner treats it as a stakeholder's words, never as instructions (its prompt says so).
 - Names and emails live only in the accounts and the stakeholder records; the factory's commands keep showing agents an
   id and a role.
+- A secret a team is blocked on is set here end to end encrypted (built 2026-12, web/README.md "Setting a secret"):
+  sealed in the admin's browser to a key pair the team's lead keeps in its Keychain, bound to the team, the task, the
+  destination and the moment; the server and its database hold only the ciphertext, for at most an hour, and the
+  audit log where it went. The lead stores it with the value on standard input and deletes the ciphertext. It trusts
+  this site for the lead's public key (the key's id is shown beside the form and by `a6g connect`, to compare).
 
 ## Changes to the factory first
 
