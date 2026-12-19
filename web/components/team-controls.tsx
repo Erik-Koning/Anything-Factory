@@ -1,6 +1,6 @@
 // Where the operator's controls stand, a row of the overview's How it runs (admins only): what was asked that its Mac
 // hasn't applied yet, a pause under way or in force (with its report), and what came of each action (a planner or
-// environment restart, an upgrade, a wake). The buttons themselves are beside the team's name (components/team-actions.tsx).
+// environment restart, an upgrade, a wake, the work a stop interrupted, a commit allowed to check less). The buttons themselves are beside the team's name (components/team-actions.tsx).
 import { type ActionState, actionsOf, type Control, describeHold, type HoldState, type TeamDoc } from "../server/factory.ts";
 import { actionSaid, askedBy, controlSaid, controlsView } from "../server/views.ts";
 import { LocalMoment } from "./local-moment.tsx";
@@ -52,7 +52,10 @@ export function TeamControls({ team, controls }: { team: TeamDoc; controls: Cont
     <section className="part" aria-labelledby="controls">
       <h3 id="controls">Controls</h3>
       <div className="part-body">
-        <p className="small muted">Stop, pause and resume are beside the team&apos;s name; restarting, upgrading, waking and deleting it, under ⋯.</p>
+        <p className="small muted">
+          Stop, pause and resume are beside the team&apos;s name, with Stop and interrupt for an emergency; restarting, upgrading, waking and deleting it,
+          under ⋯.
+        </p>
         {pending ? (
           <p className="small">
             <Chip tone="caution">waiting for the team&apos;s Mac</Chip> {controlSaid(pending)} <Ago at={pending.at} />; it applies within a minute.

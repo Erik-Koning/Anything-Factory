@@ -316,3 +316,17 @@ test("a team stays off the site until its lead reports after it was taken off", 
   assert.equal(offSite({ status: reported("2026-11-13T12:05:00.000Z") }, off), null, "a Mac runs it again");
   assert.equal(offSite({ status: null }, null), null);
 });
+
+test("an ask to interrupt the team's work, and to allow a commit, say what they asked, the commit by its branch and number", async () => {
+  const { actionControl } = await import("../../../lib/tasks/controls.ts");
+  const control = (fields: Omit<Control, "id" | "version">): Control => ({ ...fields, id: "k1", version: 1 });
+  const allow = { task: "12", branch: "a6g/b12-drop", sha: "3f9c2e1d0aa1b2c3", why: "the new flow's test covers it" };
+  assert.deepEqual(
+    [control(actionControl("shop", "web:s1", "interrupt")), control(actionControl("shop", "web:s1", "allow", allow.why, undefined, allow))].map(
+      controlSaid
+    ),
+    ["Asked to stop the team and interrupt its work", "Asked to allow a6g/b12-drop at 3f9c2e1d0 to check less (#12)"]
+  );
+  // An ask to allow carries its commit only when it's one.
+  assert.equal(control(actionControl("shop", "web:s1", "wake", "", undefined, allow)).allow, undefined);
+});
