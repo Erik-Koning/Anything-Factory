@@ -11,6 +11,10 @@
 // where the team stands; work stays stopped until the operator resumes it. Or, when they asked for that with the pause
 // (`until` "reset"), until the usage limit the team waits on resets: its lead's watchdog resumes it then (lib/holds.ts
 // keepReset), for a team paused because its subscription was used up.
+//
+// One kind is no ask but the budget's word to the operator: a `warning` that four fifths of a limit is spent (or that
+// the budget can't be checked yet), recorded by the lead's watchdog as it warns them on the machine, so the web app
+// emails it too (web/server/events.ts). Nothing applies it.
 import { type Agreement, DEFAULT_AGREEMENT, normalised } from "./agreement.ts";
 import { designOpen, FOUNDATION, journeyDue, nowIso, Refused, type Doc, type Task } from "./model.ts";
 import { START_EXPIRES_HOURS, type StartAsk, type StartProgress, type StartStep } from "./start.ts";
@@ -90,8 +94,21 @@ export interface Control extends Doc {
   // `start` and `starting` come before the team does: an ask to start it, and the machine's word on each step
   // (start.ts). The watchdog of the team they made passes over them. `retire` and `restore` take the team off the web
   // app and put it back (retiredOf); only the app reads them. `action` asks the team's lead to do something at once
-  // (TEAM_ACTIONS), and `acted` is the lead's word on it.
-  kind: "pause" | "resume" | "budget" | "agreement" | "review" | "subscriptions" | "start" | "starting" | "retire" | "restore" | "action" | "acted";
+  // (TEAM_ACTIONS), and `acted` is the lead's word on it. `warning` is the budget's word to the operator (its note).
+  kind:
+    | "pause"
+    | "resume"
+    | "budget"
+    | "agreement"
+    | "review"
+    | "subscriptions"
+    | "start"
+    | "starting"
+    | "retire"
+    | "restore"
+    | "action"
+    | "acted"
+    | "warning";
   // "operator" (the CLI), "web:<stakeholder id>" (an admin on the web app), "budget" (the watchdog, at a limit),
   // "reset" (the watchdog, ending a pause asked to end at the usage limit's reset), or "machine:<name>" (a machine's
   // word on an ask to start a team).
@@ -109,7 +126,8 @@ export interface Control extends Doc {
   // A budget: the limits from now on (null: none).
   limits: Limits | null;
   // A pause or resume the budget made: which limit, for which period ("daily:2026-11-04", "weekly:2026-11-02",
-  // "total:2026-10-02"), and ":hard" for the pause past the limit's last tenth. Null for the operator's.
+  // "total:2026-10-02"), and ":hard" for the pause past the limit's last tenth. Null for the operator's. A warning: the
+  // limit, period and amount it warns of (lib/budget.ts BudgetMove's key).
   trigger?: string | null;
   // An agreement: the working agreement from now on, whole (lib/tasks/agreement.ts).
   agreement?: Agreement | null;
@@ -215,6 +233,17 @@ export const resumeControl = (team: string, by: string, note = "", at = nowIso()
   by,
   at,
   note: note.trim(),
+});
+
+// The budget's warning to the operator, in its words (`note`), for the limit and period `trigger` names: once each.
+export const warningControl = (team: string, text: string, trigger: string, at = nowIso()): Omit<Control, "id" | "version"> => ({
+  ...blank,
+  team,
+  kind: "warning",
+  by: "budget",
+  at,
+  note: text,
+  trigger,
 });
 
 export const budgetControl = (team: string, by: string, limits: Limits | null, at = nowIso()): Omit<Control, "id" | "version"> => ({

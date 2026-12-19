@@ -6,6 +6,7 @@ import { SubmitButton } from "../../components/submit-button.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../components/ui.tsx";
 import { can, roleIn, type Viewer, visibleMachines } from "../../server/access.ts";
 import { allTeams, retirements } from "../../server/factory.ts";
+import { type Problem, problemsOf } from "../../server/machine-health.ts";
 import { linkedMachines, type Machine, machineSubscriptions, ownersOf } from "../../server/machines.ts";
 import { requireViewer } from "../../server/viewer.ts";
 import { offSite } from "../../server/views.ts";
@@ -29,7 +30,7 @@ export default async function MachinesPage({ searchParams }: { searchParams: Sea
       <h1>Machines</h1>
       <p className="lede">
         {everyone ? "Every machine linked to an account here, whose it is, and the teams each runs." : "Your machines, and the teams each runs."} A linked
-        machine reports every five minutes while its watchdog runs.
+        machine reports every five minutes while its watchdog runs, and says when something on it needs you.
       </p>
       <Notice searchParams={searchParams} />
       {machines.length ? (
@@ -100,12 +101,15 @@ function MachineCard({
 }) {
   // Only its own person asks it to start a project, or turns that on at its terminal.
   const mine = machine.userId === viewer.userId;
+  // What's wrong with it, worst first (server/machine-health.ts): nothing at all for one that's well.
+  const problems = problemsOf(machine, up);
   return (
-    <li>
+    <li id={machine.id}>
       <div className="head">
         <h2 className="title">{machine.name}</h2>
         <Chip tone={up ? "ok" : "caution"}>{up ? "reporting" : machine.at ? "not reporting" : "no report yet"}</Chip>
       </div>
+      {problems.length ? <Health problems={problems} name={machine.name} /> : null}
       <dl className="facts small">
         {owner !== null ? (
           <>
@@ -220,6 +224,47 @@ function MachineCard({
         <SubmitButton className="quiet danger s">{`Unlink ${machine.name}`}</SubmitButton>
       </ActionForm>
     </li>
+  );
+}
+
+// What's wrong with a machine, at the top of its card, lit at its left edge: each problem said plainly, a line each,
+// and what to do about it (the words, the command to run on it, doctor's own lines) folded under that line.
+function Health({ problems, name }: { problems: Problem[]; name: string }) {
+  const stops = problems.some((p) => p.tone === "stop");
+  return (
+    <div className={`notice health${stops ? " stops" : ""}`} role="group" aria-label={`What's wrong with ${name}`}>
+      <ul className="plain">
+        {problems.map((problem) => (
+          <li key={problem.key}>
+            {problem.fix || problem.command || problem.detail.length ? (
+              <details className="more">
+                <summary>{problem.text}</summary>
+                {problem.detail.length ? (
+                  <ul className="findings small">
+                    {problem.detail.map((line, index) => (
+                      <li key={index}>{line}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                {problem.fix ? (
+                  <p className="small">
+                    {problem.at ? (
+                      <>
+                        Found <Ago at={problem.at} />.{" "}
+                      </>
+                    ) : null}
+                    {problem.fix}
+                  </p>
+                ) : null}
+                {problem.command ? <Command>{problem.command}</Command> : null}
+              </details>
+            ) : (
+              <p>{problem.text}</p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

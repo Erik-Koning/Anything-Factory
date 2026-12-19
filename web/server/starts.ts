@@ -3,7 +3,7 @@
 // with one control per step. The page that asks is app/new; the Teams page shows them until the team has published its
 // settings, and for a fortnight after one stopped, so its reason can be read.
 import { type Control, startOf, type StartState } from "../../lib/tasks/controls.ts";
-import { START_TEAM, startEnded } from "../../lib/tasks/start.ts";
+import { START_EXPIRES_HOURS, START_TEAM, startEnded } from "../../lib/tasks/start.ts";
 import { graphDb } from "./db.ts";
 import type { Machine } from "./machines.ts";
 
@@ -46,6 +46,34 @@ export async function starts(published: ReadonlySet<string>, now = Date.now()): 
     found.push({ ...state, team });
   }
   return found.sort((a, b) => b.asked.localeCompare(a.asked));
+}
+
+// The asks with anything new since `since` (ISO), each with where it stands, for the notifier (notifier.ts): those with a
+// step written since, or asked within the day before it, which may have expired since with nothing written. Each such
+// team's every ask and step is read, as its newest step may answer an older ask.
+export async function startsChangedSince(since: string, now = Date.now()): Promise<Start[]> {
+  const from = new Date(Date.parse(since) - START_EXPIRES_HOURS * 3_600_000).toISOString();
+  const kinds = { $in: ["start", "starting"] };
+  const teams = (
+    await graphDb()
+      .collection("controls")
+      .distinct("team", { kind: kinds, at: { $gte: from } })
+  ).filter((team): team is string => typeof team === "string" && START_TEAM.test(team));
+  if (!teams.length) return [];
+  const rows = await graphDb()
+    .collection("controls")
+    .find({ team: { $in: teams }, kind: kinds })
+    .toArray();
+  const found: Start[] = [];
+  for (const team of teams) {
+    const controls = rows
+      .filter((row) => row["team"] === team)
+      .map(({ _id: _ignored, ...doc }) => doc as unknown as Control)
+      .sort((a, b) => numbered(a.id) - numbered(b.id));
+    const state = startOf(controls, now);
+    if (state) found.push({ ...state, team });
+  }
+  return found;
 }
 
 // Whether an ask is still open: waiting for its machine, or being carried out.

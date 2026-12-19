@@ -161,6 +161,8 @@ export function applyControls(
     if (control.kind === "start" || control.kind === "starting") continue;
     // Whether the web app lists the team: the app's to read, nothing for the run folder.
     if (control.kind === "retire" || control.kind === "restore") continue;
+    // The budget's warning, which the watchdog gave as it recorded it: the web app's to email.
+    if (control.kind === "warning") continue;
     const hold = control.kind === "pause" ? holdOf([control]) : null;
     const budget = control.by === "budget";
     // The watchdog's own record of a hold that settled: the run folder has it already.

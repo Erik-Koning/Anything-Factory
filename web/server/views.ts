@@ -179,6 +179,7 @@ export function controlSaid(c: Control): string {
   if (c.kind === "starting") return "Said how far the team's start had got";
   if (c.kind === "retire") return "Took the team off the site";
   if (c.kind === "restore") return "Put the team back on the site";
+  if (c.kind === "warning") return "Warned about the budget";
   const until = c.until === "reset" ? ", until its usage limit resets" : "";
   return c.scope === "now" || !c.scope
     ? `Asked to pause now${until}`

@@ -1,6 +1,6 @@
 // What each person is emailed about, and when: for each kind of event (events.ts), at once, in a daily digest, or not
-// at all; the hour of their digest in their time zone; teams they'd rather not hear about; and, for admins, whether the
-// digest also says what still waits on them. Their choices are in the accounts database (notification_prefs); until
+// at all; the hour of their digest in their time zone; teams they'd rather not hear about (a Mac's news isn't a team's,
+// so it isn't muted with one); and, for admins, whether the digest also says what still waits on them. Their choices are in the accounts database (notification_prefs); until
 // they make any, the defaults for their role on each team apply. The emails are written here too (pure), and the
 // notifier (notifier.ts) sends them.
 import { authDb } from "./db.ts";
@@ -20,14 +20,50 @@ export const KIND_TEXT: Record<EventKind, { label: string; hint: string }> = {
   team: { label: "A team pauses or finishes", hint: "It stopped, or reached its finish line." },
   merged: { label: "Work merged", hint: "Each task the merge queue lands." },
   request: { label: "Your requests", hint: "The planner takes up or turns down a request you sent." },
+  machine: { label: "A Mac goes quiet", hint: "A linked Mac that runs a team stops reporting, or can't run its teams; and when it's back." },
+  start: { label: "A project doesn't start", hint: "A project you asked a Mac to start stopped, was refused, or wasn't picked up." },
+  budget: { label: "Budget warnings", hint: "A team has spent four fifths of a limit, or its budget paused it or started it again." },
 };
 
 // What each role hears of until they choose: admins what needs them at once and the rest in the digest; members and
-// contributors what they'd follow on the overview.
+// contributors what they'd follow on the overview, and a member a Mac of theirs going quiet.
 const DEFAULTS: Record<"admin" | TeamRole, Record<EventKind, Mode>> = {
-  admin: { question: "now", decided: "digest", blocked: "digest", journey: "now", team: "now", merged: "digest", request: "now" },
-  member: { question: "off", decided: "off", blocked: "digest", journey: "now", team: "now", merged: "off", request: "now" },
-  contributor: { question: "off", decided: "off", blocked: "off", journey: "digest", team: "off", merged: "off", request: "now" },
+  admin: {
+    question: "now",
+    decided: "digest",
+    blocked: "digest",
+    journey: "now",
+    team: "now",
+    merged: "digest",
+    request: "now",
+    machine: "now",
+    start: "now",
+    budget: "now",
+  },
+  member: {
+    question: "off",
+    decided: "off",
+    blocked: "digest",
+    journey: "now",
+    team: "now",
+    merged: "off",
+    request: "now",
+    machine: "now",
+    start: "off",
+    budget: "off",
+  },
+  contributor: {
+    question: "off",
+    decided: "off",
+    blocked: "off",
+    journey: "digest",
+    team: "off",
+    merged: "off",
+    request: "now",
+    machine: "off",
+    start: "off",
+    budget: "off",
+  },
 };
 
 export interface Prefs {
@@ -107,17 +143,23 @@ const SUBJECT: Record<EventKind, (e: TeamEvent) => string> = {
   team: (e) => e.title,
   merged: (e) => `Merged: ${e.title}`,
   request: (e) => e.title,
+  machine: (e) => e.title,
+  start: (e) => e.title,
+  budget: (e) => e.title,
 };
 
 const footer = (base: string): string => `You get this because of your notification settings: ${base}/account/notifications`;
 const teamOf = (titles: Titles, team: string): string => titles.get(team) || team;
+// Where an event happened, as a subject's brackets and a digest's headings name it: its team, or the Macs (each Mac's
+// news names its Mac).
+const placeOf = (titles: Titles, e: TeamEvent): string => (e.machine ? "Macs" : teamOf(titles, e.team));
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
 function grouped(events: TeamEvent[], titles: Titles, base: string): string[] {
-  const teams = [...new Set(events.map((e) => e.team))];
-  return teams.flatMap((team) => [
-    ...(teams.length > 1 ? [`${teamOf(titles, team)}:`] : []),
-    ...events.filter((e) => e.team === team).map((e) => `- ${SUBJECT[e.kind](e)}\n  ${base}${e.path}`),
+  const places = [...new Set(events.map((e) => placeOf(titles, e)))];
+  return places.flatMap((place) => [
+    ...(places.length > 1 ? [`${place}:`] : []),
+    ...events.filter((e) => placeOf(titles, e) === place).map((e) => `- ${SUBJECT[e.kind](e)}\n  ${base}${e.path}`),
     "",
   ]);
 }
@@ -126,10 +168,19 @@ function grouped(events: TeamEvent[], titles: Titles, base: string): string[] {
 export function nowMail(events: TeamEvent[], titles: Titles, base: string): Mail {
   const [first] = events;
   if (!first) throw new Error("nothing to send");
-  const where = [...new Set(events.map((e) => teamOf(titles, e.team)))];
+  const where = [...new Set(events.map((e) => placeOf(titles, e)))];
   if (events.length === 1) {
     const link = `${base}${first.path}`;
-    const action = first.kind === "question" ? "Answer it" : first.kind === "decided" ? "Agree with it, or overturn it" : "See it";
+    const action =
+      first.kind === "question"
+        ? "Answer it"
+        : first.kind === "decided"
+          ? "Agree with it, or overturn it"
+          : first.kind === "start"
+            ? "See it, and ask again"
+            : first.kind === "budget"
+              ? "See the budget"
+              : "See it";
     return {
       subject: `[${where[0]}] ${SUBJECT[first.kind](first)}`,
       text: [SUBJECT[first.kind](first), first.detail, `${action}: ${link}`, footer(base)].filter(Boolean).join("\n\n"),

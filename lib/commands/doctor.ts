@@ -1,5 +1,11 @@
 // a6g doctor: is this machine ready to run teams? Checks the tools, T3 Code against the range this factory supports
-// and against what its adapter reads, the launcher and the watchdog, disk space, and every registered team.
+// and against what its adapter reads, the launcher and the watchdog, disk space, and every registered team. Each run
+// keeps its failures and warnings for the machine's next report to the web app (lib/machine-health.ts), and the
+// watchdog runs it hourly for that, quietly (--quiet). Run by the watchdog's launchd job, it never reads a team's
+// checkout (in ~/Documents that would ask macOS for access on node's behalf): what it says of each team is what the
+// registry and the run folder hold.
+//
+//   a6g doctor [--quiet]
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -17,6 +23,7 @@ import { tightRoom } from "../room.ts";
 import { readSteering } from "../steer.ts";
 import { accounts, configDirOf, describeWait, loginOf, modelNotices, onOwn, sameLogins, teamUses } from "../subscriptions.ts";
 import * as t3 from "../t3.ts";
+import { type Finding, saveFindings } from "../machine-health.ts";
 import { localTime, readJson, which } from "../util.ts";
 import { readToken, whatsappSettings } from "../whatsapp.ts";
 import { teamNames } from "./team.ts";
@@ -49,8 +56,20 @@ function pinnedStale(pin: string, name: string, run: string, roles: string[]): {
   return { stale };
 }
 
-export async function doctor(): Promise<number> {
-  const results: ["ok" | "warn" | "FAIL", string][] = [];
+// Runs doctor: prints what it found (unless --quiet), and keeps it for the machine's next report. Exits 1 on a failure.
+export async function doctor(args: string[] = []): Promise<number> {
+  const results = await findings({ checkouts: !process.env.A6G_LAUNCHD });
+  try {
+    saveFindings(results);
+  } catch {}
+  if (!args.includes("--quiet")) for (const [level, text] of results) console.info(`${level.padEnd(4)}  ${text}`);
+  return results.some(([level]) => level === "FAIL") ? 1 : 0;
+}
+
+// What doctor finds, in order. Without `checkouts` (the watchdog's run), each team is judged by its registry entry and
+// run folder only: its rules, its prompts and its pinned version are left to a run at the terminal.
+export async function findings({ checkouts = true }: { checkouts?: boolean } = {}): Promise<Finding[]> {
+  const results: Finding[] = [];
   const ok = (text: string) => results.push(["ok", text]);
   const warn = (text: string) => results.push(["warn", text]);
   const fail = (text: string) => results.push(["FAIL", text]);
@@ -213,6 +232,44 @@ export async function doctor(): Promise<number> {
           `${name}: its ${these.map((t) => `${t.role}s`).join(", ")} run on ${modelName(fallbackModel(model) ?? model)} for now, not ${modelName(model)}: ${tooOldWords(model, these[0]?.min ?? "", here)}`
         );
       }
+      // Its Docker engine (lib/docker.ts): running, and holding what the team's checkout started. `needs`: whether the
+      // team needs one; `fix`: how one is chosen for a team registered before teams had one.
+      const engineChecks = (needs: boolean, fix: string): void => {
+        const engine = entry.docker;
+        if (engine) {
+          const id = engines.find((candidate) => candidate.host === engine.host)?.id ?? docker.engineId(engine.host);
+          if (id === null && needs) warn(`${name}: its Docker engine (${docker.label(engine)}) isn't running`);
+          const roots = [entry.home, entry.worktreesDir];
+          for (const { engine: other, containers } of docker.strays(
+            roots,
+            onEach.filter((candidate) => candidate.id !== id)
+          ))
+            warn(
+              `${name}: ${containers.length} ${containers.length === 1 ? "container of its checkout is" : "containers of its checkout are"} on ${other} (${docker.some(containers)}), though its Docker engine is ${docker.label(engine)}`
+            );
+        } else if (needs) {
+          // Registered before teams had an engine, or by a version that has none.
+          if (engines.length > 1)
+            warn(
+              `${name}: no Docker engine is chosen for it and ${engines.length} are running (${engines.map((candidate) => candidate.name).join(", ")}), so its containers go to whichever a command reaches (${fix})`
+            );
+          else if (!docker.answers()) warn(`${name}: needs Docker, which isn't running`);
+        }
+      };
+      const installed = (): void => {
+        if (!existsSync(versionDir(entry.version))) fail(`${name}: its agents run Anything Factory ${entry.version}, which isn't installed`);
+      };
+      const keptWork = (): void => {
+        const kept = keptWorktrees(entry.run);
+        if (kept.length) warn(`${name}: ${kept.length} finished worktrees are kept because they may hold work (a6g status ${name} lists them)`);
+      };
+      // The watchdog's run: what the registry and the run folder say, and no more.
+      if (!checkouts) {
+        engineChecks(entry.needsDocker, `a6g register ${entry.home} --docker <name>`);
+        installed();
+        keptWork();
+        continue;
+      }
       // Whether the rules load is the pinned version's to say (below); this version's loader only reads the pin.
       const team = loadTeam(entry.home, { strict: false });
       // A planner whose rules and documents nearly fill the window its context is compacted in (lib/room.ts).
@@ -222,29 +279,11 @@ export async function doctor(): Promise<number> {
       // Its agents run the registered version; a6g register would compile with the pinned one.
       const pin = team.factory ?? PACKAGE.version;
       if (pin === PACKAGE.version && team.problems.length) throw new TeamError(team.file, team.problems);
-      // Its Docker engine (lib/docker.ts): running, and holding what the team's checkout started.
-      const engine = entry.docker;
-      if (engine) {
-        const id = engines.find((candidate) => candidate.host === engine.host)?.id ?? docker.engineId(engine.host);
-        if (id === null && team.environment.needsDocker) warn(`${name}: its Docker engine (${docker.label(engine)}) isn't running`);
-        const roots = [entry.home, entry.worktreesDir];
-        for (const { engine: other, containers } of docker.strays(
-          roots,
-          onEach.filter((candidate) => candidate.id !== id)
-        ))
-          warn(
-            `${name}: ${containers.length} ${containers.length === 1 ? "container of its checkout is" : "containers of its checkout are"} on ${other} (${docker.some(containers)}), though its Docker engine is ${docker.label(engine)}`
-          );
-      } else if (team.environment.needsDocker) {
-        // Registered before teams had an engine, or by a version that has none.
-        const fix = pin === PACKAGE.version ? `a6g register ${entry.home} --docker <name>` : `a6g upgrade ${name} --docker <name>`;
-        if (engines.length > 1)
-          warn(
-            `${name}: no Docker engine is chosen for it and ${engines.length} are running (${engines.map((candidate) => candidate.name).join(", ")}), so its containers go to whichever a command reaches (${fix})`
-          );
-        else if (!docker.answers()) warn(`${name}: needs Docker, which isn't running`);
-      }
-      if (!existsSync(versionDir(entry.version))) fail(`${name}: its agents run Anything Factory ${entry.version}, which isn't installed`);
+      engineChecks(
+        team.environment.needsDocker,
+        pin === PACKAGE.version ? `a6g register ${entry.home} --docker <name>` : `a6g upgrade ${name} --docker <name>`
+      );
+      installed();
       if (pin !== entry.version) warn(`${name}: pins Anything Factory ${pin} but is registered with ${entry.version} (a6g register ${entry.home})`);
       if (pin !== PACKAGE.version && !existsSync(versionDir(pin))) {
         fail(`${name}: pins Anything Factory ${pin}, which isn't installed`);
@@ -283,8 +322,7 @@ export async function doctor(): Promise<number> {
             `${name}: prompts out of date for ${stale.join(", ")}${known ? ", and team.json changed after it was registered" : ""} (a6g register ${entry.home})`
           );
       } else ok(`${name}: rules load, prompts current${pin === PACKAGE.version ? "" : ` (judged by ${pin})`}`);
-      const kept = keptWorktrees(entry.run);
-      if (kept.length) warn(`${name}: ${kept.length} finished worktrees are kept because they may hold work (a6g status ${name} lists them)`);
+      keptWork();
     } catch (error) {
       fail(
         `${name}: ${String((error as Error).message)
@@ -295,6 +333,5 @@ export async function doctor(): Promise<number> {
     }
   }
 
-  for (const [level, text] of results) console.info(`${level.padEnd(4)}  ${text}`);
-  return results.some(([level]) => level === "FAIL") ? 1 : 0;
+  return results;
 }
