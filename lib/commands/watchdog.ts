@@ -52,7 +52,7 @@ import { operatorOnly } from "../session.ts";
 import { type MachineReport, type MachineSubscription, type MachineTeam, REPORT_LIMITS } from "../fleet.ts";
 import { plain } from "../untrusted.ts";
 import { machineName } from "../machine.ts";
-import { type Control, describeHold, endsAtReset, holdOf, limitsOf, RESET, resumeControl, settledControl } from "../tasks/controls.ts";
+import { type Control, describeHold, endsAtReset, holdOf, limitsOf, RESET, resumeControl, settledControl, warningControl } from "../tasks/controls.ts";
 import { claimRefusal, FOUNDATION, journeyDue, OPERATOR, type Task, waitsOnlyOnOperator } from "../tasks/model.ts";
 import { blendedWeek, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
 import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
@@ -1273,13 +1273,28 @@ async function enforceBudget(
     log(`couldn't check the budget: ${(error as Error).message.split("\n")[0]}`);
     return;
   }
+  // Each warning once: on this Mac and through its channels, and in the team's store, where the web app emails it to
+  // those who chose to hear of the budget (lib/tasks/controls.ts warningControl).
+  const fresh: { key: string; text: string }[] = [];
   for (const { key, text } of move.warn) {
     const mark = join(entry.run, `.${key.replace(/[^\w-]/g, "-")}`);
     if (existsSync(mark)) continue;
     writeFileSync(mark, "");
     log(text);
     await alert(key, text);
+    fresh.push({ key, text });
   }
+  if (fresh.length)
+    try {
+      const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
+      try {
+        for (const { key, text } of fresh) await store.controls.create(warningControl(entry.name, text, key));
+      } finally {
+        await store.close();
+      }
+    } catch (error) {
+      log(`couldn't record the budget's warning for the web app: ${(error as Error).message.split("\n")[0]}`);
+    }
   if (made && move.why) {
     await applyTeamControls(entry, log, log);
     await alert(`budget-${made.id}`, move.why);
