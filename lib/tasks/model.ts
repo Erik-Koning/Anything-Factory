@@ -118,6 +118,10 @@ export interface Ask {
   // a line, as the team reads it out of what the operator has said. Their answer may confirm it (Note.principle): the
   // next question it covers is then settled by the team, and flagged, instead of asked (principles.ts).
   principle?: string;
+  // On a block raised for a key only the operator holds: where it goes, as the store command without its value ("sst
+  // secret set StripeKey --stage production"), read with the store forms in lib/policies.ts when it's raised. The
+  // operator sets it from the web app, sealed so only the team's lead can read it (sealed.ts), and the lead stores it.
+  secret?: string;
 }
 // A blocked task waiting on other tasks: once they're all done it closes ("close": it was folded into them) or goes
 // back to work ("resume"); if one is rejected or gone, it goes back to the planner. The merge queue and the watchdog
