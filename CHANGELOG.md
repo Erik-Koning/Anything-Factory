@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Machines says when a Mac is unwell, and what to do.** Each Mac's report now says how it is: T3 Code's and Claude
+  Code's versions against what this factory supports, whether T3 Code answers, whether the watchdog is installed and
+  when it last ran, whether each team's Docker engine is up, and what `a6g doctor` last found there. A Mac that's well
+  looks as it did. One with a problem says it at the top of its card, a line each, the worst first, lit red when its
+  teams can't run and amber otherwise; each line opens on what to do (the command to run on the Mac, or doctor's own
+  lines). A Mac that stops reporting while it runs a team says that first, rather than only "not reporting". The
+  watchdog has doctor look the Mac over once an hour, in the background, and every run of `a6g doctor` at the
+  terminal counts too. While T3 Code isn't answering, the watchdog still reports, so the page says why nothing runs.
+  A report from an older factory, or one whose word on its health can't be read, still counts; it just says nothing
+  of how the Mac is.
+- **Three new emails, each in your notification settings like the others.** **A Mac goes quiet:** a linked Mac that
+  runs a team has sent nothing for half an hour, or its T3 Code hasn't answered for that long, emailed once per
+  silence with what its last report said, and once more when it's back. Its person hears of it, and admins, as they
+  see it on Machines; at once by default. **A project doesn't start:** one you asked a Mac to start stopped, was
+  refused, or wasn't picked up within a day, with why and what to do; to the admin who asked. **Budget warnings:** a
+  team has spent four fifths of a limit, or its budget paused it or started it again, as the watchdog already told
+  you on the Mac; to admins. The watchdog records the warning beside the team's pauses, so the web app sees it.
 - **The sign-up page says what you can turn off.** It said either protection could be turned off from the account
   page; since 0.8.14 two-factor authentication stays on, and only the new-IP check can be.
 - **The README's limits say what a pause does:** members already running finish their turn. It said T3 Code couldn't

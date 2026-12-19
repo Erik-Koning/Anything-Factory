@@ -610,7 +610,8 @@ journey, columns by dependency) to open with `npx @mosphere/better-diagrams`.
   it as it's written; `--drops <letter>`: don't build it; the team is asked for them whenever a question has
   options, and `a6g task show` says them beside each option). An answer that takes the building option approves the
   task there and then, as your approval, so a builder can start without anyone's turn between; one that takes the
-  dropping option rejects it. People choose there what they're emailed about, at once or in a daily digest.
+  dropping option rejects it. People choose there what they're emailed about, at once or in a daily digest: what
+  the teams do, and a Mac gone quiet, a project that didn't start, or a budget nearly spent.
 - **Feature requests.** `a6g request add` takes a stakeholder's request; `a6g serve` gives each a form. Agents see a
   stakeholder's id and role, never a name or address. The planner researches each request and promotes it into tasks
   (`a6g task add --request`) or rejects it with a reason.
@@ -677,9 +678,16 @@ the end of every full watchdog run it reports every team registered on it, those
 worker, where the team stands, who's at work, and its checkout (as `~/…` under your home folder); and its Claude
 subscriptions, by name, with their limits as last read and what each used there by hour and day (never a login's
 folder or account id: a hash of the login, so one login on two Macs shows once, and the address it signs in with,
-which names it on the page). **Machines** on the
+which names it on the page); and how it is: T3 Code's and Claude Code's versions against what the factory supports,
+since when T3 Code hasn't answered (it reports then too), whether the watchdog is installed, whether each team's
+Docker engine is up, and what `a6g doctor` last found there (the watchdog runs doctor hourly in the background for it,
+and your own runs count). **Machines** on the
 web app shows you your machines, and an admin every machine and whose it is; a team's card on **Teams** names the
-machines its members and admins run it on. A machine not heard from for 15 minutes shows as not reporting. Admins and
+machines its members and admins run it on. A machine not heard from for 15 minutes shows as not reporting. One with a
+problem says it at the top of its card, with what to do folded under each line; one that's well says nothing more.
+A Mac that runs a team and goes quiet for half an hour (or whose T3 Code hasn't answered that long) is emailed to its
+person and to admins, once, and again when it's back; so are a project that didn't start, to the admin who asked,
+and the budget's warnings and pauses, to admins, each a choice in their notification settings. Admins and
 the members of a team link machines, ten each. Unlink one from its card or with `a6g disconnect app`; one that reports
 nothing for 30 days, or whose person is banned or no longer on a team as a member, is unlinked too. Linking a Mac
 again replaces its old link only because the CLI shows the old token: a machine someone else names after yours is a

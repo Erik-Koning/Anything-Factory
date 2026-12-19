@@ -62,7 +62,12 @@ request (Article 8).
 - `/machines` Machines: your linked machines (an admin's: every one, with its owner), those reporting first, each with
   its last report and the address it came from, when it was linked, whether it starts projects (and in which folder),
   and the teams registered on it: lead or worker, state, planner, members at work and checkout (a team whose tasks
-  are in files is named, with no pages here); and Unlink. `/machines/link`: where `a6g connect app` sends you to look
+  are in files is named, with no pages here); and Unlink. A machine with a problem says it at the top of its card,
+  worst first, lit at its left edge (red when its teams can't run, amber otherwise), each line opening on what to do:
+  stopped reporting while it runs a team, T3 Code not answering, its watchdog not installed or not running, a team's
+  Docker engine down, T3 Code or Claude Code outside the range its factory supports, and what `a6g doctor` found
+  (`server/machine-health.ts`, from the report's `health`). A machine that's well, or whose factory doesn't say, shows
+  nothing more. `/machines/link`: where `a6g connect app` sends you to look
   up its code, check it, and approve or refuse it.
 - `/subscriptions` Subscriptions: the Claude subscriptions on the machines you see (an admin, every linked one's), one
   per login however many Macs report it, named by the address it signs in with (its names in a6g beside it, and said
@@ -239,11 +244,11 @@ request (Article 8).
 - `/admin/audit` (admins): the audit log, newest first, filtered by what, how it went, who and IP address.
 - `/account/notifications`: what the person is emailed about, for each kind of event they could see in the app
   (questions for them, what the team decided for them and flagged, blocked work, journeys done, a team pausing or
-  finishing, work merged, their requests): at once, in a daily digest at the hour and time zone they choose (the
+  finishing, work merged, their requests, a Mac going quiet, a project that didn't start, the budget's warnings): at once, in a daily digest at the hour and time zone they choose (the
   browser's until they save one), or not at all; the teams they hear about; for admins, whether the digest also
   lists what still waits on them and how many of the team's flagged calls they haven't reviewed. Until they save,
-  their role's defaults apply (an admin hears of questions at once, and of blocked work and flagged calls in the
-  digest); a kind of event added after they saved has their role's default until they choose. It shows the last
+  their role's defaults apply (an admin hears of questions, a Mac gone quiet, a project that didn't start and the
+  budget at once, and of blocked work and flagged calls in the digest; a member, of a Mac of theirs gone quiet); a kind of event added after they saved has their role's default until they choose. It shows the last
   email sent and what's waiting to go, and sends a test email (three an hour).
 - `/account`: passkeys; the authenticator (on for admins; anyone else turns it on, and once on it stays on) and
   backup codes; where you're signed in, with each session's address, and **Keep this device signed in**; the IP
@@ -281,7 +286,7 @@ handles the machine's token. Admins and the members of a team link machines, at 
    unlink it.
 4. The watchdog reports with it (`POST /api/machines/report`, `Authorization: Bearer …`): the report is rebuilt from
    the fields it may have (`lib/fleet.ts parseReport`: no control or format characters, checkouts as absolute or
-   `~/` paths) and refused whole otherwise (400; wrong subscriptions only are dropped, the rest kept), over 768 KB
+   `~/` paths) and refused whole otherwise (400; wrong subscriptions or health only are dropped, the rest kept), over 768 KB
    (413), or sooner than 20 seconds after the last (429). It
    doesn't rename the machine. When the token is a week old, the answer carries the next one (200); the old one keeps
    working for a day, for a CLI that missed it, until the new one is used, and if it's used after that, the link ends
@@ -650,12 +655,17 @@ changing the domain means adding passkeys again.
   rules themselves (the levels' tables, what a review may follow, what makes a hint) are the factory's, in
   `../lib/tasks/agreement.ts` and `decisions.ts`.
 - `server/events.ts`, `server/notifications.ts`, `server/notifier.ts`, `instrumentation.ts`: notifications. The events
-  are worked out from each team's history and its decision log, never stored (pure); a person's settings and the emails' words; and the
+  are worked out from each team's history, its decision log and its controls (the budget's warnings, pauses and new
+  starts, which the lead's watchdog records), the asks to start a project, and the linked machines' latest reports,
+  never stored (pure); a person's settings and the emails' words; and the
   notifier, which the server starts (`instrumentation.ts`) and which runs every `NOTIFY_EVERY_SECONDS` under a lease in
   the accounts database, so one container sends. It queues an email per person and event (`notification_queue`, its id
   the person and the event, so each goes once, kept 30 days), sends what goes at once in one email per person a run,
-  and each digest once its hour has come. A team it sees for the first time has no news; a person hears only of what
-  they could open in the app (`access.ts`), and of a request only when it's theirs.
+  and each digest once its hour has come. A team or a machine it sees for the first time has no news; a person hears
+  only of what they could open in the app (`access.ts`), of a request only when it's theirs, of a project's start only
+  when they asked for it, and of a machine only when they see it on Machines. As nothing comes from a machine that's
+  off, the notifier is also what notices one gone quiet (`server/machine-health.ts` `QUIET_MIN`, 30 minutes): it keeps
+  each machine's state in `notifier`, so a silence is emailed once and its end once.
 - `server/origin.ts`: who a task came from, as the person looking may read it, the same on every page.
 - `server/auth-indexes.ts`: the indexes Better Auth's MongoDB adapter doesn't make (sessions by token, people by
   address, passkeys by credential, rate limits by key) and expiry for old sessions and verifications.
