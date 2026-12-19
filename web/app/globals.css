@@ -5562,6 +5562,42 @@ input.code-field {
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
+/* What's wrong with a machine, at the top of its card: one straight light at its left edge, amber, or red when its
+   teams don't run. Each problem is a line; what to do about it opens under that line. */
+.notice.health {
+  --tone: var(--warn-line);
+  padding: 6px 12px 6px 14px;
+  overflow-wrap: break-word;
+}
+.notice.health.stops {
+  --tone: var(--signal-line);
+}
+.notice.health > ul {
+  display: grid;
+  gap: 2px;
+}
+.notice.health p,
+.notice.health details.more {
+  margin: 0;
+  font-size: inherit;
+}
+.notice.health > ul > li > p {
+  padding: 4px 0;
+}
+.notice.health details.more > summary {
+  color: var(--ink);
+}
+.notice.health details.more > :not(summary) {
+  margin: 0 0 8px;
+}
+.notice.health .findings {
+  display: grid;
+  gap: 4px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  color: var(--ink-2);
+  list-style: none;
+}
 
 /* --- Signing in ------------------------------------------------------------------------------------------------- */
 /* The sign-in page: a team at work drawn on the sheet, what the page asks at the foot of it, and under that a bar

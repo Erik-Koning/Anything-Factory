@@ -1,14 +1,19 @@
-// What happened on a team that someone may want to hear about, worked out from its graph's history (never stored):
-// a question for the operator, a call the team made in their place and flagged, work that's blocked, a merge, a
-// journey done, a request taken up or turned down, the team stopping or finishing. Pure: the notifier (notifier.ts)
-// reads it, and the unit tests prove it. Each event has an id of its own, made from what it is and when, so it's
-// emailed to a person once however often it's read.
+// What happened that someone may want to hear about, worked out from what's stored (never stored itself): from a
+// team's graph's history, a question for the operator, a call the team made in their place and flagged, work that's
+// blocked, a merge, a journey done, a request taken up or turned down, the team stopping or finishing; from its
+// controls, the budget warning, pausing it or starting it again; an ask to start a project that stopped; and a linked
+// Mac that stopped looking after its teams, and came back. Pure: the notifier (notifier.ts) reads it, and the unit
+// tests prove it. Each event has an id of its own, made from what it is and when, so it's emailed to a person once
+// however often it's read.
+import type { Control, StartState } from "../../lib/tasks/controls.ts";
 import { type DecisionRecord, flagged } from "../../lib/tasks/decisions.ts";
 import { MERGE, OPERATOR, type FeatureRequest, type Task } from "../../lib/tasks/model.ts";
+import { START_EXPIRES_HOURS } from "../../lib/tasks/start.ts";
 import type { TeamState } from "../../lib/tasks/teams.ts";
 import type { Ability } from "./access.ts";
+import { busyTeams, type Down, problemsOf, type Reported, span } from "./machine-health.ts";
 
-export const EVENT_KINDS = ["question", "decided", "blocked", "journey", "team", "merged", "request"] as const;
+export const EVENT_KINDS = ["question", "decided", "blocked", "journey", "team", "merged", "request", "machine", "start", "budget"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 // Who may hear of each kind: what they'd need to see it in the app.
@@ -22,11 +27,19 @@ export const AUDIENCE: Record<EventKind, Ability> = {
   merged: "team:board",
   // And only the request's sender (its stakeholder's account).
   request: "requests:send",
+  // Those who may link a Mac, a team's members and admins (access.ts mayLinkMachines); and of each Mac, only those who
+  // see it on the Machines page: its own person, and admins.
+  machine: "team:board",
+  // And only the admin who asked for it.
+  start: "projects:start",
+  // Those who set the budget, beside what the team has spent.
+  budget: "team:control",
 };
 
 export interface TeamEvent {
   id: string;
   kind: EventKind;
+  // The team it's about; "" for a Mac's, which names `machine` instead.
   team: string;
   at: string;
   // One line for a subject or a digest, and a few for the body: the team's own words, clipped.
@@ -34,8 +47,11 @@ export interface TeamEvent {
   detail: string;
   // The app's page for it (a path).
   path: string;
-  // A request's sender, by stakeholder id: only they hear of it.
+  // A request's sender, or the admin who asked for a project, by stakeholder id: only they hear of it.
   to?: string | null;
+  // The Mac it's about, by name, and its id (for whose it is).
+  machine?: string;
+  machineId?: string;
 }
 
 const clip = (text: string, max: number): string => {
@@ -172,5 +188,162 @@ export function stateEvent(team: string, title: string, state: TeamState | null,
             : "Nothing starts or merges until it's resumed."
         : "",
     path: `/t/${team}`,
+  };
+}
+
+// --- The budget ----------------------------------------------------------------------------------------------------
+
+const sentence = (text: string): string => {
+  const said = text.trim().replace(/\s+/g, " ");
+  return said ? `${said.charAt(0).toUpperCase()}${said.slice(1)}${/[.!?]$/.test(said) ? "" : "."}` : "";
+};
+const lowerFirst = (text: string): string => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+
+// What the budget did from `since` on, from the controls its lead's watchdog recorded (lib/budget.ts decides, the
+// watchdog records): each warning of a limit nearly spent, each pause it made, and each time it started the team again.
+// Controls oldest first, as the store lists them.
+export function budgetEvents(team: string, title: string, controls: Control[], since: string): TeamEvent[] {
+  const path = `/t/${team}/settings#budget`;
+  const events: TeamEvent[] = [];
+  for (const [index, c] of controls.entries()) {
+    if (c.by !== "budget" || c.at < since) continue;
+    const base = { id: `budget:${team}:${c.id}`, kind: "budget" as const, team, at: c.at, path };
+    if (c.kind === "warning") {
+      // What comes at the limit: a limit on one subscription moves the team to its next one; the team's own pause it.
+      const trigger = c.trigger ?? "";
+      const then = trigger.startsWith("budget-unmeasured")
+        ? ""
+        : trigger.includes("@")
+          ? "At that limit the team moves to its next subscription, and roles with none left wait."
+          : "At a limit the team pauses once the work under way is merged, and a tenth past it, at once.";
+      events.push({
+        ...base,
+        title: `Budget: ${lowerFirst(c.note.trim().replace(/\.$/, ""))}`,
+        detail: [then, "Its budget and what it has spent are on its settings page."].filter(Boolean).join(" "),
+      });
+    } else if (c.kind === "pause") {
+      const hard = (c.trigger ?? "").endsWith(":hard");
+      const limit = (c.trigger ?? "").split(":")[0] ?? "";
+      const limits = controls.slice(0, index).findLast((b) => b.kind === "budget")?.limits ?? null;
+      const again =
+        limits?.autoResume && (limit === "daily" || limit === "weekly")
+          ? `With auto-resume, it starts again ${limit === "weekly" ? "on Monday" : "tomorrow"}, or when you resume it.`
+          : "It stays paused until you resume it, or change its budget.";
+      events.push({
+        ...base,
+        title: `Budget: ${title} ${hard ? "is paused now" : "pauses once the work under way is merged"}`,
+        detail: [sentence(c.note), again].filter(Boolean).join(" "),
+      });
+    } else if (c.kind === "resume") events.push({ ...base, title: `Budget: ${title} starts again`, detail: sentence(c.note) });
+  }
+  return events;
+}
+
+// --- Starting a project ----------------------------------------------------------------------------------------------
+
+// An ask to start a project that ended without a team, from `since` on: it stopped, the Mac refused it, or no Mac
+// picked it up within a day. For the admin who asked (`to`, their stakeholder id on the new team's name). Null for any
+// other.
+export function startEvent(team: string, start: StartState, since: string): TeamEvent | null {
+  const { ask, step } = start;
+  if (step !== "failed" && step !== "refused" && step !== "expired") return null;
+  const at = step === "expired" ? new Date(Date.parse(start.asked) + START_EXPIRES_HOURS * 3_600_000).toISOString() : start.at;
+  if (at < since) return null;
+  const by = start.control.by;
+  const mac = ask.machineName;
+  const fix = [start.fix ? sentence(start.fix) : "", start.command ? `On ${mac}: ${start.command}` : ""].filter(Boolean).join(" ");
+  return {
+    id: `start:${team}:${start.control.id}:${step}`,
+    kind: "start",
+    team,
+    at,
+    title:
+      step === "expired"
+        ? `${ask.title} wasn't started: ${mac} didn't pick it up`
+        : step === "refused"
+          ? `${mac} refused to start ${ask.title}`
+          : `Couldn't start ${ask.title}`,
+    detail:
+      step === "expired"
+        ? `${mac} didn't pick it up within a day, so it was dropped. Check that it's on and still starts projects: on it, a6g projects.`
+        : [
+            sentence(start.problem ?? "It stopped, and didn't say why."),
+            start.said ? `It said: ${clip(start.said, 400)}` : "",
+            fix,
+            "Ask again from its card on the Teams page: the form opens as you left it.",
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+    path: `/#start-${team}`,
+    to: by.startsWith("web:") ? by.slice("web:".length) : null,
+  };
+}
+
+// --- A Mac's health --------------------------------------------------------------------------------------------------
+
+// What the notifier remembers of each linked Mac: since when it has been down (machine-health.ts downOf), and why,
+// and whether that was said. Null the first time it sees the Mac, when nothing is news yet.
+export interface MachineMark {
+  since: string | null;
+  why: Down["why"] | null;
+  told: boolean;
+}
+export interface Mac extends Reported {
+  id: string;
+  name: string;
+}
+
+const when = (iso: string): string => `${new Date(iso).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+// The news about a Mac, from where it stands now (`down`) and the mark the notifier kept: once per silence, when it has
+// been down QUIET_MIN minutes, and once when it's back after that was said. With the mark to keep from now on.
+export function machineNews(mac: Mac, down: Down | null, before: MachineMark | null, now = Date.now()): { event: TeamEvent | null; after: MachineMark } {
+  const kept: MachineMark = { since: down?.since ?? null, why: down?.why ?? null, told: false };
+  if (!before) return { event: null, after: kept };
+  const base = { kind: "machine" as const, team: "", machine: mac.name, machineId: mac.id, path: `/machines#${mac.id}` };
+  if (down) {
+    if (down.since === before.since) return { event: null, after: before };
+    const teams = busyTeams(mac).map((t) => t.title || t.name);
+    const names = teams.length <= 1 ? (teams[0] ?? "") : `${teams.slice(0, -1).join(", ")} and ${teams.at(-1)}`;
+    const lastSaid = problemsOf(mac, true)
+      .filter((p) => p.key !== "t3-down")
+      .map((p) => `- ${p.text}`);
+    const detail =
+      down.why === "quiet"
+        ? [
+            `${mac.name} hasn't reported since ${when(down.since)}, ${span(now - Date.parse(down.since))} ago, and it runs ${names}: nothing looks after ${teams.length === 1 ? "it" : "them"} until it's back.`,
+            "It's asleep, off or offline, or its watchdog stopped. Once it's on, a6g doctor on it says which.",
+            lastSaid.length ? ["At its last report:", ...lastSaid].join("\n") : "",
+          ]
+        : [
+            `T3 Code hasn't answered the watchdog on ${mac.name} since ${when(down.since)}, so ${names} ${teams.length === 1 ? "doesn't" : "don't"} run.`,
+            "The watchdog restarts it every quarter of an hour. If it won't start, run t3 service restart on it.",
+          ];
+    return {
+      event: {
+        ...base,
+        id: `machine:${mac.id}:down:${Date.parse(down.since)}`,
+        at: new Date(Math.max(now, Date.parse(down.since))).toISOString(),
+        title: down.why === "quiet" ? `${mac.name} went quiet` : `${mac.name} can't run its teams: T3 Code isn't answering`,
+        detail: detail.filter(Boolean).join("\n\n"),
+      },
+      after: { since: down.since, why: down.why, told: true },
+    };
+  }
+  // Back once it has reported since: a report is what says so.
+  if (!before.since || !mac.at || mac.at <= before.since) return { event: null, after: before.since ? before : kept };
+  if (!before.told) return { event: null, after: kept };
+  return {
+    event: {
+      ...base,
+      id: `machine:${mac.id}:back:${Date.parse(before.since)}`,
+      at: mac.at,
+      title: `${mac.name} is back`,
+      detail:
+        before.why === "t3"
+          ? `T3 Code answers again on ${mac.name}, after ${span(Date.parse(mac.at) - Date.parse(before.since))}: its teams run.`
+          : `${mac.name} reported again at ${when(mac.at)}, after ${span(Date.parse(mac.at) - Date.parse(before.since))} quiet: its teams are looked after.`,
+    },
+    after: kept,
   };
 }
