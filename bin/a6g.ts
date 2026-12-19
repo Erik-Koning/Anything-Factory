@@ -28,6 +28,7 @@ Set up and run a team (the operator)
                                       --until-reset: it starts again by itself when its usage limit resets
   a6g resume <team> [--note "…"]      start it again; the note goes to the planner
   a6g budget <team> [--account <sub>] [--daily <$|%>] [--weekly <$|%>] [--total <$|%>] [--auto-resume] [--restart] [--clear]
+                                      [--loop-task <$|off>] [--loop-team <$|off>]
                                       its spending limits, in API-equivalent $ or % of a subscription's week
                                       (60%; over 100% for more than one): warned at 80%, paused at 100%;
                                       --account: its limits on one subscription, which it moves off at 100%
@@ -49,6 +50,9 @@ Set up and run a team (the operator)
   a6g metrics [--team <t>] [--since]  agents, runs, requests, tokens and time per role
   a6g metrics --quality [--since] [--until] [--json]
                                       how the merged work went: first-time reviews, found after merge, cost per task
+  a6g metrics --spend [--since <day>] [--until <day>] [--json]
+                                      where every dollar went: by member, each member's by task or reason; the
+                                      costliest tasks by member; what had no task, by reason
   a6g prompt <team> <role>            the text a role works under
   a6g upgrade <team> [<version>] [--force] [--docker <context>]   move a team to another installed factory version
   a6g unregister <team>               remove its T3 instances and registry entry (keeps its files), and take it off

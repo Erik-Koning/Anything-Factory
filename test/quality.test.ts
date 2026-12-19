@@ -186,8 +186,8 @@ describe("the quality numbers", () => {
       "  counted apart: 2 gaps in the harness; 1 package advisory; 3 about the checks themselves (one that didn't run, a flaky test, fewer tests); 1 of a kind this version doesn't know",
       "Journeys proven: 1 of 2, by the suite's run at c0ffee123 (2026-03-20)",
       "Flaky tests: 2 in 3 recorded runs since 2026-03-05 (e2e/pays.spec.ts › pays [chromium], 2 times; e2e/lists.spec.ts › lists [chromium])",
-      "Cost per merged task: $2.00 ($10 on their branches, at the API-equivalent rate; the team spent $8.00 in the period)",
-      "  2 requests on those branches had no known price and count as $0",
+      "Cost per merged task: $2.00 ($10 spent on them, at the API-equivalent rate; the team spent $8.00 in the period; a6g metrics --spend shows where)",
+      "  2 requests on those tasks had no known price and count as $0",
       "Claimed to merged: 2 h 30 min (the median of 4 tasks)",
     ]);
   });
@@ -389,7 +389,7 @@ describe("a6g metrics --quality", { concurrency: true }, () => {
       text.out,
       /^How team fixture's merged work went, all of it:\n {2}Merged: 2 tasks \(1 bug, 1 feature\)\n {2}Reviews passed first time: 1 of 2 reviewed \(50%\)\n/
     );
-    assert.match(text.out, /\n {2}Cost per merged task: \$1\.50 \(\$3\.00 on their branches/);
+    assert.match(text.out, /\n {2}Cost per merged task: \$1\.50 \(\$3\.00 spent on them/);
 
     // A period after all of it, and before it.
     const since = await a6g(["metrics", "--quality", "--since", "2999-01-01"], member());

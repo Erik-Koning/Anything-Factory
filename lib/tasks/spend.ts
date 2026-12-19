@@ -1,13 +1,17 @@
 // A team's use and spend as the store keeps them (lib/usage.ts collects them from the transcripts): the documents, and
 // the sums budgets and the web app read. Pure, for the CLI and the web app alike.
+import type { Reason } from "../attribution.ts";
 import type { Limits } from "./controls.ts";
 import type { Task } from "./model.ts";
 
-// A day's use by one role, model, task and subscription.
+// A day's use by one role, model, task (or reason) and subscription.
 export interface UsageRow {
   role: string;
   model: string;
+  // The task it was for, or null with the reason it was made instead (lib/attribution.ts); a row counted before 0.8.35
+  // has a task only from the branch it ran on, and no reason.
   task: string | null;
+  reason?: Reason;
   // The subscription it ran on (lib/subscriptions.ts), by its name on the machine that counted it; missing in rows
   // counted before 0.7.0, which all ran on that machine's own login.
   account?: string;
@@ -19,6 +23,10 @@ export interface UsageRow {
   // API-equivalent US dollars; requests of a model the price table doesn't know add nothing, and are counted here.
   cost: number;
   unpriced: number;
+  // The sessions it came from, each by the start of its id (every member is one), and its dollars by UTC hour
+  // ("2026-12-19T14"); missing in rows counted before 0.8.35.
+  sessions?: string[];
+  hours?: Record<string, number>;
 }
 
 // One machine's use on one day (a calendar day on that machine's clock, YYYY-MM-DD).
@@ -110,6 +118,111 @@ export function blendedWeek(accounts: Record<string, AccountSpend>, weeks: Recor
     share += account.week / week;
   }
   return share ? round(spent / share) : null;
+}
+
+// Where the team's dollars went (lib/attribution.ts): every one is a role's, and a task's or a reason's. By role, each
+// role's dollars by what they were for; by task, each task's by role; by reason, each reason's by role. `members` counts
+// the sessions (each one a member's thread) a part came from. Rows counted before 0.8.35 that ran on no task's branch
+// said nothing of what they were for: they're `unattributed`, the role's still. Most first throughout.
+export interface SpendPart {
+  cost: number;
+  requests: number;
+  // Null when some of it was counted before sessions were kept, so the members can't be told apart.
+  members: number | null;
+}
+export interface SpendBreakdown {
+  total: number;
+  unpriced: number;
+  // The first and last day counted, or null with nothing.
+  from: string | null;
+  to: string | null;
+  roles: (SpendPart & { role: string; parts: (SpendPart & { task: string | null; reason: Reason | null })[] })[];
+  tasks: (SpendPart & { id: string; roles: (SpendPart & { role: string })[] })[];
+  reasons: (SpendPart & { reason: Reason; roles: (SpendPart & { role: string })[] })[];
+  unattributed: SpendPart & { roles: (SpendPart & { role: string })[] };
+}
+export function spendBreakdown(days: UsageDay[], period: { from?: string | null; to?: string | null } = {}): SpendBreakdown {
+  interface Tally {
+    cost: number;
+    requests: number;
+    sessions: Set<string>;
+    unknown: number;
+  }
+  const tally = (): Tally => ({ cost: 0, requests: 0, sessions: new Set(), unknown: 0 });
+  const roles = new Map<string, { all: Tally; parts: Map<string, Tally> }>();
+  const tasks = new Map<string, { all: Tally; roles: Map<string, Tally> }>();
+  const reasons = new Map<Reason, { all: Tally; roles: Map<string, Tally> }>();
+  const unattributed = { all: tally(), roles: new Map<string, Tally>() };
+  const add = (t: Tally, row: UsageRow) => {
+    t.cost += row.cost;
+    t.requests += row.requests;
+    // A session's id is its own across machines.
+    if (row.sessions?.length) for (const session of row.sessions) t.sessions.add(session);
+    else t.unknown += 1;
+  };
+  const inside = <K>(map: Map<K, Tally>, key: K): Tally => {
+    let t = map.get(key);
+    if (!t) map.set(key, (t = tally()));
+    return t;
+  };
+  let total = 0;
+  let unpriced = 0;
+  let from: string | null = null;
+  let to: string | null = null;
+  for (const day of days) {
+    if ((period.from && day.day < period.from) || (period.to && day.day > period.to)) continue;
+    for (const row of day.rows) {
+      total += row.cost;
+      unpriced += row.unpriced;
+      if (row.cost || row.requests) {
+        if (!from || day.day < from) from = day.day;
+        if (!to || day.day > to) to = day.day;
+      }
+      const role = roles.get(row.role) ?? { all: tally(), parts: new Map<string, Tally>() };
+      roles.set(row.role, role);
+      add(role.all, row);
+      add(inside(role.parts, row.task ? `task:${row.task}` : row.reason ? `reason:${row.reason}` : "unattributed"), row);
+      if (row.task) {
+        const task = tasks.get(row.task) ?? { all: tally(), roles: new Map<string, Tally>() };
+        tasks.set(row.task, task);
+        add(task.all, row);
+        add(inside(task.roles, row.role), row);
+      } else if (row.reason) {
+        const reason = reasons.get(row.reason) ?? { all: tally(), roles: new Map<string, Tally>() };
+        reasons.set(row.reason, reason);
+        add(reason.all, row);
+        add(inside(reason.roles, row.role), row);
+      } else {
+        add(unattributed.all, row);
+        add(inside(unattributed.roles, row.role), row);
+      }
+    }
+  }
+  const part = (t: Tally): SpendPart => ({ cost: round(t.cost), requests: t.requests, members: t.unknown ? null : t.sessions.size });
+  const byCost = <T extends { cost: number }>(list: T[]): T[] => list.sort((a, b) => b.cost - a.cost);
+  const byRole = (map: Map<string, Tally>) => byCost([...map].map(([role, t]) => ({ role, ...part(t) })));
+  return {
+    total: round(total),
+    unpriced,
+    from,
+    to,
+    roles: byCost(
+      [...roles].map(([role, r]) => ({
+        role,
+        ...part(r.all),
+        parts: byCost(
+          [...r.parts].map(([key, t]) => ({
+            task: key.startsWith("task:") ? key.slice(5) : null,
+            reason: key.startsWith("reason:") ? (key.slice(7) as Reason) : null,
+            ...part(t),
+          }))
+        ),
+      }))
+    ),
+    tasks: byCost([...tasks].map(([id, t]) => ({ id, ...part(t.all), roles: byRole(t.roles) }))),
+    reasons: byCost([...reasons].map(([reason, t]) => ({ reason, ...part(t.all), roles: byRole(t.roles) }))),
+    unattributed: { ...part(unattributed.all), roles: byRole(unattributed.roles) },
+  };
 }
 
 // Spend by journey and by task, every machine's and day's in `days` added up: a task's cost goes to its journey too

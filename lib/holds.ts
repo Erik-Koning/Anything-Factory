@@ -97,7 +97,14 @@ export function writeLimits(run: string, limits: Limits | null): void {
   else rmSync(budgetFile(run), { force: true });
 }
 
-export const whoAsked = (by: string): string => (by === "budget" ? "the budget" : by.startsWith("web:") ? "the operator (web app)" : "the operator");
+export const whoAsked = (by: string): string =>
+  by === "budget"
+    ? "the budget"
+    : by === "loops"
+      ? "the watchdog, for spending that went nowhere"
+      : by.startsWith("web:")
+        ? "the operator (web app)"
+        : "the operator";
 
 // A message for the planner from a control: one that `wake`s it starts a turn (the rest only matter to a planner in
 // the middle of one), and one to `keep` waits for the resume when the team is paused, since it asks for work.

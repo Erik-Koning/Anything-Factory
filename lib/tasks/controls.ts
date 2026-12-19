@@ -34,6 +34,10 @@ export interface Limits {
   autoResume: boolean;
   unit?: "usd" | "subscription";
   accounts?: Record<string, AccountLimits>;
+  // When spending that goes nowhere is stopped (lib/loops.ts): a task, and the team, after so many API-equivalent dollars
+  // with nothing moving forward; null turns one off, and one left out is the factory's (LOOP_DEFAULTS). A budget with
+  // no limit of its own may carry only these.
+  loops?: { task?: number | null; team?: number | null };
 }
 export interface AccountLimits {
   daily: number | null;

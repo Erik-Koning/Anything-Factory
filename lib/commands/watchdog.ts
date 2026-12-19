@@ -26,6 +26,7 @@ import { type Contact, contactInForce, DEFAULT_CONTACT, type MessageKind, messag
 import { answers as dockerAnswers, DOCKER_APPS, startEngine } from "../docker.ts";
 import { HEARTBEAT_FILE, heartbeatSettings, hostOf, ping } from "../heartbeat.ts";
 import { budgetCheck } from "../budget.ts";
+import { findLoops, loopLimitsOf, stopWords, type TaskLoop, teamStopWords, type TeamLoop } from "../loops.ts";
 import {
   applyControls,
   clearNotes,
@@ -50,8 +51,8 @@ import { operatorOnly } from "../session.ts";
 import { type MachineReport, type MachineSubscription, type MachineTeam, REPORT_LIMITS } from "../fleet.ts";
 import { plain } from "../untrusted.ts";
 import { machineName } from "../machine.ts";
-import { type Control, describeHold, endsAtReset, holdOf, limitsOf, RESET, resumeControl, settledControl } from "../tasks/controls.ts";
-import { claimRefusal, FOUNDATION, journeyDue, OPERATOR, type Task, waitsOnlyOnOperator } from "../tasks/model.ts";
+import { type Control, describeHold, endsAtReset, holdOf, limitsOf, pauseControl, RESET, resumeControl, settledControl } from "../tasks/controls.ts";
+import { claimRefusal, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, waitsOnlyOnOperator, withEvent } from "../tasks/model.ts";
 import { blendedWeek, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
 import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
 import {
@@ -69,7 +70,7 @@ import {
 } from "../subscriptions.ts";
 import { collectUsage, transcriptDirsByAccount } from "../usage.ts";
 import { expireClaims } from "../tasks/ops.ts";
-import { openStore } from "../tasks/store.ts";
+import { openStore, update } from "../tasks/store.ts";
 import type { TeamState } from "../tasks/teams.ts";
 import * as t3 from "../t3.ts";
 import { answers, die, hash, readJson, which, writeFileAtomic, writeJson } from "../util.ts";
@@ -662,6 +663,9 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
   const spend = await trackUsage(entry, (text) => oncePer("usage-untracked", 60) && log(text), log);
   // The budget, against it (lib/budget.ts): a warning, a pause, or a new day's resume, applied at once.
   if (spend) await enforceBudget(entry, spend, log, alert);
+  // Spending that goes nowhere (lib/loops.ts): a task that costs without moving forward is stopped and raised to the
+  // operator; a team that spends with nothing moving is paused.
+  if (spend) await stopLoops(entry, log, alert);
   // Each role on an open subscription (lib/steer.ts): members move at once, the planner once it's free, and a role
   // none is open to waits.
   let plannerMoved = false;
@@ -1248,6 +1252,82 @@ async function enforceBudget(
   if (made && move.why) {
     await applyTeamControls(entry, log, log);
     await alert(`budget-${made.id}`, move.why);
+  }
+}
+
+// How far back what a task spent since it last moved forward is read: a task that last moved before then is held to what
+// it spent since, which only makes a stop later, never sooner.
+const LOOP_DAYS = 7;
+
+// Spending that goes nowhere, stopped (lib/loops.ts), on the lead of a team that isn't paused: each task found is raised
+// to the operator as a question by "watchdog", its claim let go so no member keeps it, the planner told to leave it.
+// Their answer that tries it again approves it back to work at once, the one that drops it rejects it (answer.ts). A team
+// found is paused now by "loops". The operator is told either way.
+async function stopLoops(entry: RegistryEntry, log: (text: string) => void, alert: (kind: string, text: string) => Promise<void>): Promise<void> {
+  if (!entry.tasks || entry.worker || existsSync(join(entry.run, "paused"))) return;
+  const limits = loopLimitsOf(readLimits(entry.run));
+  if (limits.task === null && limits.team === null) return;
+  const stopped: TaskLoop[] = [];
+  let team: TeamLoop | null = null;
+  let paused: Control | null = null;
+  try {
+    const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
+    try {
+      const [tasks, days, controls] = await Promise.all([
+        store.tasks.all(),
+        store.usage.since(dayOf(new Date(Date.now() - LOOP_DAYS * 86_400_000))),
+        store.controls.all(),
+      ]);
+      const resumedAt = controls.findLast((c) => c.kind === "resume")?.at ?? null;
+      const found = findLoops({ tasks, days, limits, resumedAt });
+      for (const loop of found.tasks) {
+        const words = stopWords(loop);
+        let moved = false;
+        await update(store.tasks, loop.task, (t) => {
+          // Moved on, or raised, between the read and now: nothing to stop.
+          if (t.status === "blocked" || t.status === "question" || t.status === "done" || t.status === "rejected") return t;
+          moved = true;
+          const at = nowIso();
+          return withEvent(
+            {
+              ...t,
+              status: "question",
+              claim: null,
+              wait: null,
+              ask: { ...words, builds: "a", drops: "b", by: "watchdog", at },
+              notes: [...t.notes, { at, by: "watchdog", text: `${t.status} → question: ${words.reason}` }],
+            },
+            "watchdog",
+            `${t.status} → question: stopped, ${loop.spent.toFixed(2)} dollars without moving forward`,
+            { from: t.status, to: "question" }
+          );
+        });
+        if (moved) stopped.push(loop);
+      }
+      // A team's stall is the operator's to look into once: none while a task it just stopped is theirs to answer.
+      if (found.team && !stopped.length) {
+        team = found.team;
+        paused = await store.controls.create(pauseControl(tasks, entry.name, { scope: "now", by: "loops", note: teamStopWords(found.team) }));
+      }
+    } finally {
+      await store.close();
+    }
+  } catch (error) {
+    log(`couldn't check for spending that goes nowhere: ${(error as Error).message.split("\n")[0]}`);
+    return;
+  }
+  for (const loop of stopped) {
+    const { headline } = stopWords(loop);
+    log(`stopped #${loop.task}: $${loop.spent.toFixed(2)} since it last moved forward (${loop.signs.join(", ")})`);
+    queueNote(
+      entry.run,
+      `The watchdog stopped #${loop.task}: it cost $${loop.spent.toFixed(2)} since it last moved forward, and was ${loop.signs.join(", ")}. It's raised to the operator as a question; start no member on it and don't move it until they answer (trying it again sends it back to approved by itself). If a member is on it now, let it end its turn: its claim is gone, so it can't hand in.`
+    );
+    await alert(`loop-${loop.task}-${loop.since}`, headline);
+  }
+  if (paused && team) {
+    await applyTeamControls(entry, log, log);
+    await alert(`loops-${paused.id}`, teamStopWords(team));
   }
 }
 
