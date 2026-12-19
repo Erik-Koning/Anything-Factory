@@ -655,7 +655,11 @@ async function reportThisMachine(glog: (text: string) => void): Promise<void> {
       glog(`couldn't start a6g doctor for the web app: ${cleaned((error as Error).message)}`);
     }
     const sent = await sendReport(link, machineReport());
-    if (sent.ok) return rmSync(mark, { force: true });
+    if (sent.ok) {
+      if (sent.note) failed(sent.note);
+      else rmSync(mark, { force: true });
+      return;
+    }
     if (!sent.unlinked) return failed(`couldn't report this machine to the web app: ${sent.problem}`);
     forgetLink();
     glog("the web app no longer knows this machine (unlinked there, or quiet too long), so it stops reporting: a6g connect app links it again");

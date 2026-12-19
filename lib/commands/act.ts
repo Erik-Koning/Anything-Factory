@@ -11,10 +11,12 @@ import { queueNote } from "../holds.ts";
 import { machineName } from "../machine.ts";
 import { entryOf, FACTORY_ROOT, PACKAGE, type RegistryEntry, teamFile } from "../paths.ts";
 import { operatorOnly } from "../session.ts";
+import { controlKey } from "../app.ts";
 import { actSecret } from "../secret-set.ts";
-import { answer } from "../tasks/answer.ts";
+import { answer, waitsOnOperator } from "../tasks/answer.ts";
 import { actedControl, type ActedOutcome, type Control, isTeamAction } from "../tasks/controls.ts";
 import { OPERATOR, Refused } from "../tasks/model.ts";
+import { signedBy } from "../tasks/signed.ts";
 import { openStore } from "../tasks/store.ts";
 import { die } from "../util.ts";
 import { entryFor, rotateTeam, unregister } from "./team.ts";
@@ -60,10 +62,10 @@ const changed = (entry: RegistryEntry, path: string): boolean =>
 // Runs one action. Resolves to what came of it, in the words the app shows.
 export async function runAction(
   entry: RegistryEntry,
-  control: Pick<Control, "action" | "allow">
+  control: Pick<Control, "team" | "kind" | "by" | "at" | "action" | "allow" | "secret" | "sig">
 ): Promise<{ outcome: Exclude<ActedOutcome, "started" | "waiting">; said: string }> {
   const action = control.action;
-  if (action === "allow") return allowCommit(entry, control.allow ?? null);
+  if (action === "allow") return allowCommit(entry, control);
   if (action === "interrupt") {
     const tasks = entry.tasks;
     const store = tasks ? await openStore({ name: entry.name, tasks }, entry.run) : null;
@@ -125,9 +127,31 @@ export async function runAction(
 // longer waits on the operator (the planner moved it on) is told to the planner directly.
 async function allowCommit(
   entry: RegistryEntry,
-  allow: Control["allow"]
+  control: Pick<Control, "team" | "kind" | "by" | "at" | "action" | "allow" | "secret" | "sig">
 ): Promise<{ outcome: Exclude<ActedOutcome, "started" | "waiting">; said: string }> {
+  const allow = control.allow;
   if (!allow) return { outcome: "failed", said: "It didn't say which commit to allow." };
+  // Only the operator may allow it: an ask the web app didn't sign isn't the operator's (lib/tasks/signed.ts).
+  if (!signedBy(control, controlKey()))
+    return {
+      outcome: "failed",
+      said: controlKey()
+        ? "It isn't signed by the web app this Mac is linked to, so the commit wasn't allowed. Allow it there again, or here with a6g harness allow."
+        : "This Mac hasn't the web app's key for the operator's asks yet (its next report to the web app fetches it), so the commit wasn't allowed. Allow it again in a few minutes, or here with a6g harness allow.",
+    };
+  // And only as the question asks it: the same branch and commit, still waiting on the operator.
+  if (entry.tasks) {
+    const read = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
+    let task: Awaited<ReturnType<typeof read.tasks.get>> = null;
+    try {
+      task = await read.tasks.get(allow.task);
+    } finally {
+      await read.close();
+    }
+    const asks = task?.ask?.allow;
+    if (!task || !waitsOnOperator(task) || asks?.branch !== allow.branch || asks.sha !== allow.sha)
+      return { outcome: "failed", said: `#${allow.task} doesn't wait on that commit any more, so it wasn't allowed.` };
+  }
   const short = allow.sha.slice(0, 9);
   const allowed = a6g(entry, ["harness", "allow", allow.branch, "--sha", allow.sha, "--why", allow.why]);
   if (allowed.status !== 0) return { outcome: "failed", said: `The commit wasn't allowed:\n${tail(allowed.out) || `exit ${allowed.status}`}` };

@@ -29,6 +29,7 @@ const ALLOWED = new Set([
   "lib/fleet.ts",
   // What each dollar was for, and when spending goes nowhere: pure, read from what the store keeps.
   "lib/attribution.ts",
+  "lib/tasks/signed.ts",
   "lib/loops.ts",
 ]);
 

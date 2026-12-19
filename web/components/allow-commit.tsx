@@ -40,6 +40,10 @@ export function AllowCommit({ team, task }: { team: string; task: Task }) {
             Why it may check less (kept with the allowance)
             <textarea id={`${dialog}-why`} name="why" rows={3} maxLength={LIMITS.note} required defaultValue={allowReason(task.ask?.recommendation)} />
           </label>
+          <label htmlFor={`${dialog}-code`}>
+            Code from your authenticator
+            <input id={`${dialog}-code`} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" maxLength={7} required />
+          </label>
           <div className="inline">
             <SubmitButton className="primary">Allow this commit</SubmitButton>
             <CloseDialog className="quiet">Cancel</CloseDialog>

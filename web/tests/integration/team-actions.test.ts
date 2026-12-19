@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { after, before, mock, test } from "node:test";
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";
 import { actedControl, holdOf } from "../../../lib/tasks/controls.ts";
+import { signedBy } from "../../../lib/tasks/signed.ts";
+import { controlPublicKey } from "../../server/control-key.ts";
 import { closeMongo } from "../../server/db.ts";
 import { actionFromWeb, actionsOf, pauseFromWeb, storeFor } from "../../server/factory.ts";
 
@@ -73,6 +75,8 @@ test("an ask to allow a commit says which, and one for the same task isn't asked
       ["allow", "12", "a6g/b12-drop", "asked"],
     ]
   );
+  // Each is signed by this app, with the key its report answers give each Mac (lib/tasks/signed.ts); a wake isn't.
+  for (const state of states) assert.ok(signedBy(state.control, controlPublicKey()), state.control.id);
   // Allowing a commit doesn't pause anything.
   assert.equal(holdOf(await storeFor("deli").controls.all()), null);
 });

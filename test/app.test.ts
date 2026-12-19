@@ -1,6 +1,7 @@
 // Linking this machine to the web app (a6g connect app, lib/app.ts): the device authorization grant against a local
 // stand-in for the app, the token in the Keychain and nowhere else, its replacement each week, the watchdog's report,
 // and unlinking. The app's own side is proven end to end in web/tests/e2e/app.spec.ts.
+import { publicKeyText, signingKeyFrom } from "../lib/tasks/signed.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -14,6 +15,9 @@ import { a6g, fakeKeychain, ROOT } from "./helpers.ts";
 
 const TOKEN = `a6gm_${"T".repeat(43)}`;
 const NEXT = `a6gm_${"N".repeat(43)}`;
+// The web app's key for the operator's asks (lib/tasks/signed.ts), and another app's.
+const APP_KEY = publicKeyText(signingKeyFrom("the web app's auth secret in these tests, 0123456789abcdef"));
+const OTHER_KEY = publicKeyText(signingKeyFrom("another app's auth secret, 0123456789abcdef0123"));
 interface Seen {
   method: string;
   path: string;
@@ -27,7 +31,7 @@ const app = {
   base: "",
   polls: 0,
   answer: "approve" as "approve" | "refuse",
-  report: "ok" as "ok" | "rotate" | "unknown" | "proxy",
+  report: "ok" as "ok" | "rotate" | "unknown" | "proxy" | "otherkey",
   seen: [] as Seen[],
 };
 const server = createServer(async (request, response) => {
@@ -70,10 +74,11 @@ const server = createServer(async (request, response) => {
     });
   }
   if (request.url === "/api/machines/report") {
-    if (app.report === "rotate") return send(200, { access_token: NEXT });
+    if (app.report === "rotate") return send(200, { access_token: NEXT, control_key: APP_KEY });
     if (app.report === "unknown") return send(401, { error: "invalid_token" });
     if (app.report === "proxy") return send(401, "<html>Sign in to the Wi-Fi</html>");
-    return send(204);
+    if (app.report === "otherkey") return send(200, { control_key: OTHER_KEY });
+    return send(200, { control_key: APP_KEY });
   }
   if (request.url === "/api/machines/self") return send(204);
   send(404);
@@ -154,10 +159,11 @@ describe("a6g connect app", () => {
     assert.doesNotMatch(settings, /a6gm_|example\.com/, "neither the token nor whose account it is");
     assert.equal(JSON.parse(read(join(home, "machine.json"))).name, "studio");
 
-    // Its first report goes at once, with the token.
+    // Its first report goes at once, with the token; the answer's key for the operator's asks is kept from then on.
     const [first] = seen("/api/machines/report");
     assert.equal(first?.auth, `Bearer ${TOKEN}`);
     assert.equal(parseReport(first?.body)?.name, "studio");
+    assert.equal(JSON.parse(read(join(home, "app.json"))).controlKey, APP_KEY);
 
     assert.match((await a6g(["connect"])).out, /^app {2}http:\/\/127\.0\.0\.1:\d+, as the machine studio, since /m);
     assert.equal((await a6g(["connect", "app", "--test"])).code, 0);
@@ -171,6 +177,12 @@ describe("a6g connect app", () => {
     assert.deepEqual(stored(keychain), { url: app.base, token: NEXT });
     await a6g(["connect", "app", "--test"]);
     assert.equal(seen("/api/machines/report").at(-1)?.auth, `Bearer ${NEXT}`);
+
+    // Another key in an answer isn't taken in place of the one kept: only linking again takes a new one.
+    app.report = "otherkey";
+    await a6g(["connect", "app", "--test"]);
+    app.report = "ok";
+    assert.equal(JSON.parse(read(join(home, "app.json"))).controlKey, APP_KEY);
 
     // A 401 from something on the way isn't the app forgetting the machine; the app's own invalid_token is.
     app.report = "proxy";

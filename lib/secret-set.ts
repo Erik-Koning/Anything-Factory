@@ -16,11 +16,13 @@ import { applied, markApplied, whoAsked } from "./holds.ts";
 import { machineName } from "./machine.ts";
 import type { RegistryEntry } from "./paths.ts";
 import { secretDestination } from "./policies.ts";
+import { controlKey } from "./app.ts";
 import { keychainVault, sealPrivateKey, type Vault } from "./seal-key.ts";
 import { answer } from "./tasks/answer.ts";
 import { actedControl, type ActedOutcome, type Control } from "./tasks/controls.ts";
 import { OPERATOR, Refused } from "./tasks/model.ts";
 import { CLOCK_SKEW_MINUTES, keyId, SEALED_MINUTES, type SealBinding, SealError, unseal } from "./tasks/sealed.ts";
+import { signedBy } from "./tasks/signed.ts";
 import { openStore, type Store } from "./tasks/store.ts";
 import { worktreesDir } from "./t3.ts";
 import { plain } from "./untrusted.ts";
@@ -149,10 +151,21 @@ export async function setSecret(
     run = runStore,
     now = Date.now(),
     machine = machineName(),
-  }: { vault?: Vault; run?: StoreRunner; now?: number; machine?: string } = {}
+    appKey = controlKey(),
+  }: { vault?: Vault; run?: StoreRunner; now?: number; machine?: string; appKey?: string | null } = {}
 ): Promise<Settled> {
   const ask = control.secret;
   if (control.kind !== "secret" || !ask) return { outcome: "failed", said: "That isn't an ask to set a secret." };
+  // Only the operator sets one: an ask the web app didn't sign isn't theirs (lib/tasks/signed.ts), and nothing is opened.
+  if (!signedBy(control, appKey)) {
+    await store.sealed?.remove(control.id);
+    return {
+      outcome: "failed",
+      said: appKey
+        ? "It isn't signed by the web app this Mac is linked to, so nothing was opened or stored. Set it again from the web app."
+        : `${machine} hasn't the web app's key for the operator's asks yet (its next report fetches it), so nothing was opened or stored. Set it again in a few minutes.`,
+    };
+  }
   try {
     return await settle(entry, store, control.id, ask, { vault, run, now, machine });
   } finally {

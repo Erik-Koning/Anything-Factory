@@ -60,6 +60,15 @@
   again from its last commit (what a member hadn't committed stays in its worktree). The Controls panel says what was
   stopped. On a team stopped already, Interrupt… stops what's still finishing its turn; a worker machine's builders are
   interrupted by its own watchdog within a few minutes.
+- **The asks only you may make are signed by the web app.** Allowing a commit that checks less and storing a secret
+  are acted on by the team's lead only with the web app's signature, checked with the key its answer to the Mac's
+  first report gave (kept until `a6g connect app` links the Mac again), and the lead checks again that the question
+  still carries that commit. Whoever else can write the task graph's database can't ask either. Allowing a commit asks
+  for a code from your authenticator, as the budget and secrets do; an ask to allow one expires after an hour unread.
+- **A secret is stored with the Mac's own install of its store**, never one from the team's checkout: a destination
+  names the store itself (no `npx`, `pnpm`, `yarn` in front, which would run the team's own script or
+  `node_modules/.bin` first), and a lead without one says what to install. A sealed value is stored once: put back in
+  the database later, it's refused.
 - **Allow a commit that checks less from Waiting on you.** When the merge queue holds a branch because it checks less
   than the team's tests did (a test skipped or removed, the suite's listing broken), the planner raises it to you on its
   task with that commit, and the item offers Allow this commit… beside your answers, with your reason (started from the

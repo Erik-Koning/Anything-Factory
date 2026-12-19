@@ -10,6 +10,7 @@ import type { RegistryEntry } from "../lib/paths.ts";
 import { actedControl, actionControl, actionsOf, type Control, restoreControl, retireControl, retiredOf } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { newTask } from "../lib/tasks/model.ts";
+import { publicKeyText, signed, signingKeyFrom } from "../lib/tasks/signed.ts";
 
 const entryAt = (run: string): RegistryEntry => ({ name: "fixture", title: "Fixture team", home: run, run }) as unknown as RegistryEntry;
 const minutesAgo = (n: number): string => new Date(Date.now() - n * 60_000).toISOString();
@@ -191,7 +192,23 @@ describe("a6g act, and the watchdog that starts it", () => {
       } = { ...newTask({ team: "fixture", title: "Drop the old test", kind: "test", status: "blocked", by: "planner" }), id: "1", version: 1 };
       await store.tasks.createAs("1", { ...fields, ask: { ...ask, allow: { branch: "a6g/b1-drop", sha } } });
       const allow = { task: "1", branch: "a6g/b1-drop", sha, why: "the new flow's test covers checkout" };
-      const asked = await store.controls.create(actionControl("fixture", "web:s1", "allow", allow.why, undefined, allow));
+      // The web app signs it; this Mac keeps the app's key, as its report's answer gave it (lib/app.ts).
+      const app = signingKeyFrom("the web app's auth secret in these tests, 0123456789abcdef");
+      writeFileSync(
+        join(w.a6gHome, "app.json"),
+        JSON.stringify({
+          url: "https://app.example",
+          machine: { id: "m1", name: "studio" },
+          linkedAt: new Date().toISOString(),
+          controlKey: publicKeyText(app),
+        })
+      );
+      // Unsigned, as whoever can write the database could make it: nothing is allowed.
+      const forged = await store.controls.create(actionControl("fixture", "web:s1", "allow", allow.why, undefined, allow));
+      assert.equal((await w.a6g("act", "fixture", forged.id)).code, 1);
+      assert.match(actionsOf(await store.controls.all()).find((s) => s.control.id === forged.id)?.said ?? "", /isn't signed by the web app/);
+      assert.ok(!existsSync(join(w.home, ".a6g", "run", "state", "harness-allow", "a6g_b1-drop.json")), "nothing allowed");
+      const asked = await store.controls.create(signed(actionControl("fixture", "web:s1", "allow", allow.why, undefined, allow), app));
       const ran = await w.a6g("act", "fixture", asked.id);
       assert.equal(ran.code, 0, ran.out);
       const kept = JSON.parse(readFileSync(join(w.home, ".a6g", "run", "state", "harness-allow", "a6g_b1-drop.json"), "utf8")) as Record<string, string>;
@@ -207,12 +224,12 @@ describe("a6g act, and the watchdog that starts it", () => {
       assert.deepEqual([state?.action, state?.outcome], ["allow", "done"]);
       assert.match(state?.said ?? "", /^Allowed a6g\/b1-drop at [0-9a-f]{9} to check less; the planner hears it with the answer/);
 
-      // A commit that isn't there is refused, as a6g harness allow refuses it, and nothing is answered.
-      const wrong = await store.controls.create(actionControl("fixture", "web:s1", "allow", "x", undefined, { ...allow, sha: "deadbeef1" }));
+      // Signed, but for a commit the question doesn't carry: refused, and nothing is answered.
+      const wrong = await store.controls.create(signed(actionControl("fixture", "web:s1", "allow", "x", undefined, { ...allow, sha: "deadbeef1" }), app));
       assert.equal((await w.a6g("act", "fixture", wrong.id)).code, 1);
       const refused = actionsOf(await store.controls.all()).find((s) => s.control.id === wrong.id);
       assert.equal(refused?.outcome, "failed");
-      assert.match(refused?.said ?? "", /The commit wasn't allowed:\n.*deadbeef1 isn't a commit/s);
+      assert.match(refused?.said ?? "", /#1 doesn't wait on that commit any more/);
       assert.equal((await store.tasks.get("1"))?.notes.length, 1);
     } finally {
       await w.close();

@@ -25,7 +25,7 @@ import type { Store } from "./tasks/store.ts";
 
 export const ACTION_EXPIRES_MIN = 60;
 // What still holds however late this Mac sees it: nothing it does surprises whoever is at work then.
-const LASTING: readonly TeamAction[] = ["unregister", "interrupt", "allow"];
+const LASTING: readonly TeamAction[] = ["unregister", "interrupt"];
 
 // What the lead says when it starts a job for each.
 const STARTED: Record<TeamAction, string> = {

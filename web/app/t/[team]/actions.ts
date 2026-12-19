@@ -453,6 +453,9 @@ export async function allowAction(form: FormData): Promise<ActionResult> {
     if (!TASK_ID.test(id)) throw new Refused("That isn't a task.");
     if (!why) throw new Refused("Say why it may check less: it's kept with the allowance.");
     if (why.length > LIMITS.note) throw new Refused(`Keep the reason to ${LIMITS.note.toLocaleString("en")} characters.`);
+    // Letting the tests check less is a guardrail lifted: a code from the authenticator, as for the budget and secrets.
+    const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
+    if (wrong) throw new Refused(wrong);
     const task = await storeFor(team).tasks.get(id);
     if (!task) throw new Refused(`There's no task #${id} on this team.`);
     const allow = task.ask?.allow;

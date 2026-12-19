@@ -163,6 +163,8 @@ export interface Control extends Doc {
   acted?: Acted | null;
   // A secret: for which task, where it goes and to which Mac's key; never the value.
   secret?: SecretAsk | null;
+  // The web app's signature over an ask only the operator may make (signed.ts): allowing a commit, storing a secret.
+  sig?: string;
 }
 
 // The pause in force, from the latest pause or resume.

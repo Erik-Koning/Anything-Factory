@@ -6,6 +6,8 @@
 // direction.ts and sealed.ts (server/secrets.ts).
 // Never files.ts, ops.ts, machines.ts, migrate.ts or mongoUri.ts, and never openStore (the Keychain, the run folder and
 // child processes are the CLI's).
+import { signed } from "../../lib/tasks/signed.ts";
+import { controlSigningKey } from "./control-key.ts";
 import { addTask, type TaskInput } from "../../lib/tasks/add.ts";
 import { type Agreement, agreementChanges, agreementFrom, directionSetting, type Level, LEVEL_NAMES, sameAgreement } from "../../lib/tasks/agreement.ts";
 import { answer } from "../../lib/tasks/answer.ts";
@@ -83,7 +85,12 @@ export function storeFor(team: string): Store {
   let store = stores.get(team);
   if (!store) {
     const own = storeOver(mongo() as unknown as MongoClientLike, { name: team, tasks: { store: "mongo", database: config().a6gDatabase, lead: null } });
-    store = { ...own, tasks: { ...own.tasks, all: () => teamTasks(team) } };
+    // What the operator asks of the team's lead carries the app's signature where only the operator may ask it.
+    store = {
+      ...own,
+      tasks: { ...own.tasks, all: () => teamTasks(team) },
+      controls: { ...own.controls, create: (control) => own.controls.create(signed(control, controlSigningKey())) },
+    };
     stores.set(team, store);
   }
   return store;

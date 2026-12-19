@@ -17,6 +17,7 @@ import { applySecrets, scrubbed, setSecret, storeTool, withoutValue } from "../l
 import { actedControl, type Control } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { newTask, nowIso, type Task } from "../lib/tasks/model.ts";
+import { publicKeyText, signed, signingKeyFrom } from "../lib/tasks/signed.ts";
 import { storeOver } from "../lib/tasks/mongo.ts";
 import {
   isSealKey,
@@ -321,11 +322,23 @@ async function blockedTeam(destination = DESTINATION): Promise<{ client: ReturnT
 
 // What the web app's action does (web/server/secrets.ts setSecretFromWeb): the ask in the team's log, and what the
 // browser sealed beside it for SEALED_MINUTES.
+// The web app's key for the operator's asks, and its public half as the lead keeps it.
+const APP = signingKeyFrom("the web app's auth secret in these tests, 0123456789abcdef");
+const APP_KEY = publicKeyText(APP);
+
 async function setFromWeb(store: Store, task: Task, key: SealKey, { value = VALUE, now = Date.now(), at = new Date(now).toISOString() } = {}) {
   const bound = await binding(key, { task: task.id, at });
   const sealed = await seal(key, value, bound);
   const control = await store.controls.create(
-    secretControl("shop", "web:s1", { task: task.id, destination: bound.destination, machine: "studio", kid: bound.kid, at }, new Date(now).toISOString())
+    signed(
+      secretControl(
+        "shop",
+        "web:s1",
+        { task: task.id, destination: bound.destination, machine: "studio", kid: bound.kid, at },
+        new Date(now).toISOString()
+      ),
+      APP
+    )
   );
   await store.sealed?.put({
     control: control.id,
@@ -375,7 +388,7 @@ describe("what the web app keeps", () => {
     const home = makeRepo(baseTeam({ name: "shop" }));
     const gh = fakeStore();
     try {
-      const done = await setSecret({ name: "shop", home }, store, control, { vault, machine: "studio" });
+      const done = await setSecret({ name: "shop", home }, store, control, { vault, machine: "studio", appKey: APP_KEY });
       assert.equal(done.outcome, "done", done.said);
     } finally {
       gh.restore();
@@ -459,7 +472,7 @@ describe("the lead stores it", () => {
     const gh = fakeStore();
     let result: Awaited<ReturnType<typeof setSecret>>;
     try {
-      result = await setSecret({ name: "shop", home }, store, control, { vault, machine: "studio" });
+      result = await setSecret({ name: "shop", home }, store, control, { vault, machine: "studio", appKey: APP_KEY });
     } finally {
       gh.restore();
     }
@@ -489,9 +502,9 @@ describe("the lead stores it", () => {
     const home = makeRepo(baseTeam({ name: "shop" }));
     const gh = fakeStore();
     try {
-      assert.equal((await setSecret({ name: "shop", home, run }, store, control, { vault, machine: "studio" })).outcome, "done");
+      assert.equal((await setSecret({ name: "shop", home, run }, store, control, { vault, machine: "studio", appKey: APP_KEY })).outcome, "done");
       await store.sealed?.put(copy);
-      const again = await setSecret({ name: "shop", home, run }, store, control, { vault, machine: "studio" });
+      const again = await setSecret({ name: "shop", home, run }, store, control, { vault, machine: "studio", appKey: APP_KEY });
       assert.equal(again.outcome, "failed");
       assert.match(again.said, /stored once already/);
     } finally {
@@ -506,7 +519,11 @@ describe("the lead stores it", () => {
     const gh = fakeStore({ exit: 1, prints: `HTTP 422: invalid value ${VALUE.slice(2, 14)}… (from ${VALUE})` });
     let result: Awaited<ReturnType<typeof setSecret>>;
     try {
-      result = await setSecret({ name: "shop", home: makeRepo(baseTeam({ name: "shop" })) }, store, control, { vault, machine: "studio" });
+      result = await setSecret({ name: "shop", home: makeRepo(baseTeam({ name: "shop" })) }, store, control, {
+        vault,
+        machine: "studio",
+        appKey: APP_KEY,
+      });
     } finally {
       gh.restore();
     }
@@ -527,28 +544,59 @@ describe("the lead stores it", () => {
         ...moved.task,
         ask: { ...(moved.task.ask as NonNullable<Task["ask"]>), secret: "gh secret set STRIPE_KEY --env preview" },
       });
-      const changed = await setSecret({ name: "shop", home: tmp() }, moved.store, control, { vault, machine: "studio" });
+      const changed = await setSecret({ name: "shop", home: tmp() }, moved.store, control, { vault, machine: "studio", appKey: APP_KEY });
       assert.equal(changed.outcome, "failed");
       assert.match(changed.said, /changed where #1's secret goes/);
 
       const other = await blockedTeam();
       const theirs = await setFromWeb(other.store, other.task, key);
-      const wrong = await setSecret({ name: "shop", home: tmp() }, other.store, theirs, { vault: leadKey().vault, machine: "attic" });
+      const wrong = await setSecret({ name: "shop", home: tmp() }, other.store, theirs, { vault: leadKey().vault, machine: "attic", appKey: APP_KEY });
       assert.match(wrong.said, /sealed to studio's key, not attic's/);
 
       const old = await blockedTeam();
       const late = await setFromWeb(old.store, old.task, key, { now: Date.now() - 2 * SEALED_MINUTES * 60_000 });
-      assert.match((await setSecret({ name: "shop", home: tmp() }, old.store, late, { vault, machine: "studio" })).said, /sealed too long ago/);
+      assert.match(
+        (await setSecret({ name: "shop", home: tmp() }, old.store, late, { vault, machine: "studio", appKey: APP_KEY })).said,
+        /sealed too long ago/
+      );
 
       // What came with it moved onto another destination by whoever can write the database: the cipher refuses it.
       const swapped = await blockedTeam("gh secret set OTHER_KEY");
       const ask = await setFromWeb(swapped.store, swapped.task, key);
-      const forged = { ...ask, secret: { ...(ask.secret as NonNullable<Control["secret"]>), destination: "gh secret set OTHER_KEY" } };
+      // (Signed again as though the web app had asked it, so it's the cipher that refuses it.)
+      const forged = signed({ ...ask, secret: { ...(ask.secret as NonNullable<Control["secret"]>), destination: "gh secret set OTHER_KEY" } }, APP);
       const sealed = await swapped.store.sealed?.get(ask.id);
       assert.ok(sealed);
       await swapped.store.sealed?.remove(ask.id);
       await swapped.store.sealed?.put({ ...sealed, destination: "gh secret set OTHER_KEY" });
-      assert.match((await setSecret({ name: "shop", home: tmp() }, swapped.store, forged, { vault, machine: "studio" })).said, /doesn't open/);
+      assert.match(
+        (await setSecret({ name: "shop", home: tmp() }, swapped.store, forged, { vault, machine: "studio", appKey: APP_KEY })).said,
+        /doesn't open/
+      );
+    } finally {
+      gh.restore();
+    }
+    assert.ok(!existsSync(join(gh.dir, "stdin")), "the store never ran");
+  });
+
+  test("only an ask the web app signed is opened: not one whoever can write the database made, nor one before the Mac has the app's key", async () => {
+    const { key, vault } = leadKey();
+    const gh = fakeStore();
+    try {
+      const team = await blockedTeam();
+      const ask = await setFromWeb(team.store, team.task, key);
+      const { sig: _sig, ...unsigned } = ask;
+      const other = signed(unsigned, signingKeyFrom("another app's secret, 0123456789abcdef0123"));
+      const moved = { ...ask, secret: { ...(ask.secret as NonNullable<Control["secret"]>), machine: "attic" } };
+      for (const forged of [unsigned, other, moved]) {
+        const result = await setSecret({ name: "shop", home: tmp() }, team.store, forged, { vault, machine: "studio", appKey: APP_KEY });
+        assert.match(result.said, /isn't signed by the web app this Mac is linked to/);
+      }
+      const again = await blockedTeam();
+      const early = await setFromWeb(again.store, again.task, key);
+      const result = await setSecret({ name: "shop", home: tmp() }, again.store, early, { vault, machine: "studio", appKey: null });
+      assert.match(result.said, /hasn't the web app's key for the operator's asks yet/);
+      assert.equal(await again.store.sealed?.get(early.id), null, "nothing kept that the Mac won't open");
     } finally {
       gh.restore();
     }

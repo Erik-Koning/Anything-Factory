@@ -24,6 +24,7 @@ import {
 } from "./fleet.ts";
 import { forgetSecret, hasSecret, readSecret, storeSecret } from "./keychain.ts";
 import { A6G_HOME, PACKAGE } from "./paths.ts";
+import { isPublicKeyText } from "./tasks/signed.ts";
 import { readJson, writeJson } from "./util.ts";
 
 export const APP_FILE = join(A6G_HOME, "app.json");
@@ -40,6 +41,9 @@ export interface AppSettings {
   // Set by `a6g connect app --projects <dir>`, at this machine's terminal only: the folder in which it starts the
   // projects the web app asks for (lib/orders.ts). Absent: it starts none.
   projects?: { dir: string } | null;
+  // The key the web app signs the operator's asks with (lib/tasks/signed.ts): the first its report's answer gave, kept
+  // until this Mac links again. Absent: none yet, and an ask only the operator may make isn't acted on.
+  controlKey?: string;
 }
 // What the Keychain holds: where the token goes, and the token.
 export interface AppLink {
@@ -238,7 +242,8 @@ export async function awaitLink(
 }
 
 export type ReportOutcome =
-  | { ok: true; token: string | null }
+  // `note`: something to log, such as the app answering with another key than the one this Mac keeps.
+  | { ok: true; token: string | null; note?: string }
   // `unlinked`: the app no longer knows the token (an OAuth invalid_token, not any 401 on the way).
   | { ok: false; unlinked: boolean; problem: string };
 
@@ -247,14 +252,35 @@ export type ReportOutcome =
 export async function sendReport(link: AppLink, report: MachineReport): Promise<ReportOutcome> {
   const answer = await call<ReportAnswer>(link.url, APP_PATHS.report, { token: link.token, body: report });
   if (!answer.ok) return { ok: false, unlinked: answer.status === 401 && answer.error === "invalid_token", problem: answer.problem };
-  const next = answer.body.access_token;
-  if (next === undefined) return { ok: true, token: null };
+  const note = keepControlKey(link.url, answer.body?.control_key);
+  const next = answer.body?.access_token;
+  if (next === undefined) return { ok: true, token: null, ...(note ? { note } : {}) };
   if (typeof next !== "string" || !MACHINE_TOKEN.test(next))
     return { ok: false, unlinked: false, problem: "the app answered with a token that isn't one" };
   if (!saveToken(link.url, next))
     return { ok: false, unlinked: false, problem: "the app sent this machine's next token, but the Keychain wouldn't take it" };
-  return { ok: true, token: next };
+  return { ok: true, token: next, ...(note ? { note } : {}) };
 }
+
+// Keeps the key the web app at `url` signs the operator's asks with, the first time it gives one (lib/tasks/signed.ts):
+// the answer comes over the link only that app answers. One that differs from the key kept isn't taken: the app's
+// secret changed, or something answers in its place; linking again (a6g connect app) takes the new one. Resolves to a
+// line to log when it differs.
+function keepControlKey(url: string, key: unknown): string | null {
+  if (!isPublicKeyText(key)) return null;
+  const settings = appSettings();
+  if (!settings || settings.url !== url) return null;
+  if (!settings.controlKey) {
+    writeJson(APP_FILE, { ...settings, controlKey: key } satisfies AppSettings);
+    return null;
+  }
+  return settings.controlKey === key
+    ? null
+    : "the web app answered with another key for the operator's asks than the one this Mac keeps, so it keeps its own: allowing a commit or storing a secret from the web app waits until a6g connect app links this Mac again";
+}
+
+// The key this Mac keeps for the operator's asks from the web app, or null when it has none yet.
+export const controlKey = (): string | null => appSettings()?.controlKey ?? null;
 
 // Unlinks this machine on the app: null when it's done (or the app had forgotten it already).
 export async function unlinkSelf(link: AppLink): Promise<string | null> {

@@ -942,6 +942,15 @@ To make a release:
   so when it can't. A worker machine's builders are interrupted by that Mac's watchdog at its next full run, not at
   once. The planner interrupts a member stuck waiting on a question or a command's approval (`t3_thread_interrupt`),
   when the watchdog tells it to.
+- **The asks only the operator may make are signed; the others aren't yet.** The web app signs an ask to allow a
+  commit or store a secret (Ed25519, its key derived from its auth secret), and the lead acts on one only with that
+  signature, checked with the key the web app's answer to its first report gave it (kept until `a6g connect app` links
+  it again). A pause, a budget, a restart or taking a team off its Mac aren't signed yet: whoever can write the task
+  graph's database (a member's worker Mac holds its credentials, and teams share a database by default) could still
+  ask those. A sealed secret is opened with a key in the lead's Keychain, which a program running as you there, the
+  team's own code included, could reach: the site and its database can't open it, but that Mac is trusted as much as
+  what runs on it. The lead stores it with its own install of the store, never one from the team's checkout, but the
+  checkout still says which project or stage it goes to (an `sst.config.ts`, a `.vercel` link, the git remote).
 - **One shared environment per team:** runs, rebuilds and the checks after merges take turns under locks; they aren't
   isolated. A branch that changes the database's schema can't be tried against it before it merges (prove it with
   tests on an in-memory database); the check after its merge tries it.

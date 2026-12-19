@@ -3770,6 +3770,7 @@ test("the admin allows a commit that checks less from Waiting on you, its reason
     const why = dialog.getByLabel("Why it may check less (kept with the allowance)");
     await expect(why).toHaveValue("The new flow's test covers checkout");
     await why.fill("The new flow's test covers checkout; the old one tested a page that's gone");
+    await dialog.getByLabel("Code from your authenticator").fill(await freshCode(page, state().admin.totpURI));
     await dialog.getByRole("button", { name: "Allow this commit", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(`Asked to allow a6g/t-${held.id}-drop at 3f9c2e1d0.`);
     const control = await graph.collection("controls").findOne({ team: "shop", kind: "action", action: "allow" });
@@ -3779,6 +3780,7 @@ test("the admin allows a commit that checks less from Waiting on you, its reason
     });
     // Asked once: a second press is refused until its Mac has said how it went.
     await item.getByRole("button", { name: "Allow this commit…" }).click();
+    await dialog.getByLabel("Code from your authenticator").fill(await freshCode(page, state().admin.totpURI));
     await dialog.getByRole("button", { name: "Allow this commit", exact: true }).click();
     await expect(page.locator(".toast.error")).toContainText("That was asked already");
     await page.keyboard.press("Escape");
