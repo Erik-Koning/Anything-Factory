@@ -1,40 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.8.35: Where every dollar goes, spending that goes nowhere stopped, and the operator's asks from the web app
 
-- **Machines says when a Mac is unwell, and what to do.** Each Mac's report now says how it is: T3 Code's and Claude
-  Code's versions against what this factory supports, whether T3 Code answers, whether the watchdog is installed and
-  when it last ran, whether each team's Docker engine is up, and what `a6g doctor` last found there. A Mac that's well
-  looks as it did. One with a problem says it at the top of its card, a line each, the worst first, lit red when its
-  teams can't run and amber otherwise; each line opens on what to do (the command to run on the Mac, or doctor's own
-  lines). A Mac that stops reporting while it runs a team says that first, rather than only "not reporting". The
-  watchdog has doctor look the Mac over once an hour, in the background, and every run of `a6g doctor` at the
-  terminal counts too. While T3 Code isn't answering, the watchdog still reports, so the page says why nothing runs.
-  A report from an older factory, or one whose word on its health can't be read, still counts; it just says nothing
-  of how the Mac is.
-- **Three new emails, each in your notification settings like the others.** **A Mac goes quiet:** a linked Mac that
-  runs a team has sent nothing for half an hour, or its T3 Code hasn't answered for that long, emailed once per
-  silence with what its last report said, and once more when it's back. Its person hears of it, and admins, as they
-  see it on Machines; at once by default. **A project doesn't start:** one you asked a Mac to start stopped, was
-  refused, or wasn't picked up within a day, with why and what to do; to the admin who asked. **Budget warnings:** a
-  team has spent four fifths of a limit, or its budget paused it or started it again, as the watchdog already told
-  you on the Mac; to admins. The watchdog records the warning beside the team's pauses, so the web app sees it.
-- **Set a key the team is blocked on from the web app, sealed so the site never can read it.** When the planner raises a block
-  for a key only you hold, it now says where it goes, as the store command with no value
-  (`--secret "sst secret set StripeKey --stage production"`), read with the guard's store forms as it's raised: a
-  store's set command, the secret's name and what it's for, never a value, an option that could carry one, or shell.
-  Waiting on you and the task's page show it ("Goes to: …, on studio"), with a field no form carries and a code from
-  your authenticator. Your browser seals the value to the team's lead, so the site and its database only ever hold
-  ciphertext, kept at most an hour and deleted once it's stored; the lead stores it within a minute, with the value on
-  standard input and never in a command line, a log or what it says back, and the planner hears it's set as your
-  answer. The page says set, waiting for the Mac, then set, or why not; the audit log says where it went, never the
-  value.
-- **Each lead keeps a key for that, in its Keychain.** It's made the first time a Mac reports leading a team on the web
-  app; its public half goes with every report, and `a6g connect` shows its id, as the page does beside the form. A
-  secret is sealed only to the one Mac that says it leads the team, and only when it's linked to an admin's account;
-  a lead on an older factory version says to install a newer one there.
-- **The sign-up page says what you can turn off.** It said either protection could be turned off from the account
-  page; since 0.8.14 two-factor authentication stays on, and only the new-IP check can be.
 - **Every dollar a team spends says what it was for.** Each is a member's (its role) and a task's or, with none, a
   reason's. Reviewers, security reviewers and the approver work on the integration branch, so before this their spend
   had no task: on a busy team, about three quarters of it. Now the message that opened each turn says (a reviewer's
@@ -60,16 +27,6 @@
   again from its last commit (what a member hadn't committed stays in its worktree). The Controls panel says what was
   stopped. On a team stopped already, Interrupt… stops what's still finishing its turn; a worker machine's builders are
   interrupted by its own watchdog within a few minutes.
-- **The asks only you may make are signed by the web app.** Allowing a commit that checks less and storing a secret
-  are acted on by the team's lead only with the web app's signature, checked with the key its answer to the Mac's
-  first report gave (kept until `a6g connect app` links the Mac again), and the lead checks again that the question
-  still carries that commit. The signature covers a secret's sealed value too, and each signed ask is acted on once.
-  Whoever else can write the task graph's database can't ask either, or swap in a value of their own. Allowing a commit asks
-  for a code from your authenticator, as the budget and secrets do; an ask to allow one expires after an hour unread.
-- **A secret is stored with the Mac's own install of its store**, never one from the team's checkout: a destination
-  names the store itself (no `npx`, `pnpm`, `yarn` in front, which would run the team's own script or
-  `node_modules/.bin` first), and a lead without one says what to install. A sealed value is stored once: put back in
-  the database later, it's refused.
 - **Allow a commit that checks less from Waiting on you.** When the merge queue holds a branch because it checks less
   than the team's tests did (a test skipped or removed, the suite's listing broken), the planner raises it to you on its
   task with that commit, and the item offers Allow this commit… beside your answers, with your reason (started from the
@@ -77,8 +34,59 @@
   as `a6g harness allow` does, answers the question with it, and the planner queues the merge again; the task's page
   offers it too. Only an admin can, and it's in the audit log. `a6g harness allow` at the terminal works as before, and
   `a6g task show` names the commit.
+- **The asks only you may make are signed by the web app.** Allowing a commit that checks less and storing a secret
+  are acted on by the team's lead only with the web app's signature, checked with the key its answer to the Mac's
+  first report gave (kept until `a6g connect app` links the Mac again), and the lead checks again that the question
+  still carries that commit. The signature covers a secret's sealed value too, and each signed ask is acted on once.
+  Whoever else can write the task graph's database can't ask either, or swap in a value of their own. Allowing a commit asks
+  for a code from your authenticator, as the budget and secrets do; an ask to allow one expires after an hour unread.
+- **Set a key the team is blocked on from the web app, sealed so the site never can read it.** When the planner raises a block
+  for a key only you hold, it now says where it goes, as the store command with no value
+  (`--secret "sst secret set StripeKey --stage production"`), read with the guard's store forms as it's raised: a
+  store's set command, the secret's name and what it's for, never a value, an option that could carry one, or shell.
+  Waiting on you and the task's page show it ("Goes to: …, on studio"), with a field no form carries and a code from
+  your authenticator. Your browser seals the value to the team's lead, so the site and its database only ever hold
+  ciphertext, kept at most an hour and deleted once it's stored; the lead stores it within a minute, with the value on
+  standard input and never in a command line, a log or what it says back, and the planner hears it's set as your
+  answer. The page says set, waiting for the Mac, then set, or why not; the audit log says where it went, never the
+  value.
+- **A secret is stored with the Mac's own install of its store**, never one from the team's checkout: a destination
+  names the store itself (no `npx`, `pnpm`, `yarn` in front, which would run the team's own script or
+  `node_modules/.bin` first), and a lead without one says what to install. A sealed value is stored once: put back in
+  the database later, it's refused.
+- **Each lead keeps a key for that, in its Keychain.** It's made the first time a Mac reports leading a team on the web
+  app; its public half goes with every report, and `a6g connect` shows its id, as the page does beside the form. A
+  secret is sealed only to the one Mac that says it leads the team, and only when it's linked to an admin's account;
+  a lead on an older factory version says to install a newer one there.
+- **Machines says when a Mac is unwell, and what to do.** Each Mac's report now says how it is: T3 Code's and Claude
+  Code's versions against what this factory supports, whether T3 Code answers, whether the watchdog is installed and
+  when it last ran, whether each team's Docker engine is up, and what `a6g doctor` last found there. A Mac that's well
+  looks as it did. One with a problem says it at the top of its card, a line each, the worst first, lit red when its
+  teams can't run and amber otherwise; each line opens on what to do (the command to run on the Mac, or doctor's own
+  lines). A Mac that stops reporting while it runs a team says that first, rather than only "not reporting". The
+  watchdog has doctor look the Mac over once an hour, in the background, and every run of `a6g doctor` at the
+  terminal counts too. While T3 Code isn't answering, the watchdog still reports, so the page says why nothing runs.
+  A report from an older factory, or one whose word on its health can't be read, still counts; it just says nothing
+  of how the Mac is.
+- **Three new emails, each in your notification settings like the others.** **A Mac goes quiet:** a linked Mac that
+  runs a team has sent nothing for half an hour, or its T3 Code hasn't answered for that long, emailed once per
+  silence with what its last report said, and once more when it's back. Its person hears of it, and admins, as they
+  see it on Machines; at once by default. **A project doesn't start:** one you asked a Mac to start stopped, was
+  refused, or wasn't picked up within a day, with why and what to do; to the admin who asked. **Budget warnings:** a
+  team has spent four fifths of a limit, or its budget paused it or started it again, as the watchdog already told
+  you on the Mac; to admins. The watchdog records the warning beside the team's pauses, so the web app sees it.
 - **The planner can't wake a member while the team is stopped:** a message to one is refused, so a member your stop
   interrupted stays stopped until you resume.
+- **The sign-up page says what you can turn off.** It said either protection could be turned off from the account
+  page; since 0.8.14 two-factor authentication stays on, and only the new-IP check can be.
+- **Upgrading.** The web app needs a deploy: Where it went, Machines' health, the new emails, Allow this commit, Stop
+  and interrupt, and the secret field are its. It signs the operator's asks with a key derived from its auth secret, so
+  nothing new is set; each Mac keeps that key from its next report. `a6g upgrade <team>` for the planner's
+  instructions (where a key goes, as the store itself; allowing a commit; tasks the watchdog stops) and the watchdog's:
+  on each Mac's first run after it, what it counted is counted again from the transcripts for the last 27 days (about
+  half a minute on a busy team), so those days say what each dollar was for; older days keep what they said. A lead
+  that's to store secrets set on the web app needs its own install of the store, outside any project: `brew install
+sst/tap/sst` (or `npm install --global sst`), `npm install --global vercel`, `brew install gh`.
 
 ## 0.8.34: Waiting on you reads from the top down, and the console takes the Ano trim
 
