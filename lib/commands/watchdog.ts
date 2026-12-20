@@ -46,6 +46,7 @@ import {
   writeLimits,
 } from "../holds.ts";
 import { PLANNER_TAG } from "../labels.ts";
+import { machineBusy } from "../load.ts";
 import { machineProjects, projectsSetting, takeOrders, underHome } from "../orders.ts";
 import { driver } from "../tasks/mongo.ts";
 import { readUri } from "../tasks/mongoUri.ts";
@@ -71,6 +72,7 @@ import { claimRefusal, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, wait
 import { blendedWeek, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
 import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
 import {
+  type SignInAlert,
   accounts,
   describeWait,
   loginDirs,
@@ -347,6 +349,25 @@ export { answers };
 // What keeps roles off their family's newest model (lib/subscriptions.ts modelNotices), each said once: those new at a
 // reading go in one message, on this Mac and through each connected channel, and a6g doctor keeps listing them until
 // they're put right. Resolves to what to log.
+// A subscription signed out, or whose sign-in ends within the week: the operator hears once, here and through each
+// channel, since its teams stop until it's signed in again.
+async function tellSignInAlerts(reach: Channel[], alerts: SignInAlert[]): Promise<string[]> {
+  const mark = (key: string) => join(A6G_HOME, `.stamp-signin-${hash(key)}`);
+  const fresh = alerts.filter((alert) => !existsSync(mark(alert.key)));
+  if (!fresh.length) return [];
+  const text = fresh.map((alert) => `${alert.text.charAt(0).toUpperCase()}${alert.text.slice(1)}.`).join("\n\n");
+  notify("Anything Factory", fresh.length === 1 ? text : `${fresh.length} subscriptions need signing in: a6g subscriptions lists them`);
+  const said = await alertChannels(
+    reach,
+    A6G_HOME,
+    `signin-${hash(...fresh.map((alert) => alert.key))}`,
+    "[Anything Factory] A subscription needs signing in",
+    text
+  );
+  for (const alert of fresh) writeFileSync(mark(alert.key), "");
+  return said;
+}
+
 async function tellModelNotices(reach: Channel[]): Promise<string[]> {
   const mark = (key: string) => join(A6G_HOME, `.stamp-model-${hash(key)}`);
   const fresh = modelNotices().filter((notice) => !existsSync(mark(notice.key)));
@@ -435,7 +456,9 @@ export async function watchOnce(only?: string, before?: (entry: RegistryEntry) =
   if (!only && minutesSince(subscriptionsRead) >= (near ? 5 : 15)) {
     writeFileSync(subscriptionsRead, "");
     try {
-      for (const line of observeSubscriptions()) glog(line);
+      const alerts: SignInAlert[] = [];
+      for (const line of observeSubscriptions(new Date(), alerts)) glog(line);
+      for (const line of await tellSignInAlerts(reach, alerts)) glog(line);
     } catch (error) {
       glog(`couldn't read the subscriptions' usage: ${(error as Error).message.split("\n")[0]}`);
     }
@@ -976,7 +999,15 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
   // The same once everything open waits on the operator, their answers to its questions and, where they decide every
   // proposal, their decisions on its proposals: both reach the planner within a minute by themselves (lib/answers.ts).
   const awaitsOperator = graph !== null && unsorted === 0 && members.every((r) => r.n === 0) && waitsOnlyOnOperator(graph, operatorDecides(entry.home));
-  const tickText = (extra = "") => `tick (${new Date().toLocaleString("sv-SE").slice(0, 16)}${extra}).${envNote}${holdNote(run)}${steeringNote(run)}`;
+  // The machine, which other teams share, past what it can run (lib/load.ts): the guard starts no member then, so a tick
+  // says so rather than have the planner try one role after another, and a routine one isn't sent while its own members
+  // are at work (their reports wake it).
+  const busy = machineBusy();
+  const busyNote = busy
+    ? ` This Mac is too busy to start members now (${busy}): start none this wake; merge, triage and answer what waits, then end your turn.`
+    : "";
+  const tickText = (extra = "") =>
+    `tick (${new Date().toLocaleString("sv-SE").slice(0, 16)}${extra}).${envNote}${busyNote}${holdNote(run)}${steeringNote(run)}`;
   if (BUSY.includes(status) && !stalledQueue) {
     if (quiet >= (w.stuckAfterMin ?? 45) && oncePer("stuck", 60)) {
       log(`planner ${planner} has been ${status} with nothing happening for ${quiet} min`);
@@ -1021,6 +1052,8 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
       t3.threadSend(planner, tickText(", hourly: everything open waits for the operator's answers or decisions"))
     )
       log("hourly tick (everything open waits for the operator)");
+  } else if (busy && !envNote && members.some((r) => r.n > 0)) {
+    if (oncePer("busy-no-tick", 30)) log(`no tick: this Mac is busy (${busy}) and members are at work; their reports wake the planner`);
   } else if ((envNote && oncePer("env-down", 30)) || oncePer("tick", w.tickEveryMin ?? 10)) {
     log(t3.threadSend(planner, tickText()) ? `tick (planner was ${standing})` : "couldn't send a tick");
   }

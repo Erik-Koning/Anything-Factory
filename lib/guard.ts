@@ -1169,7 +1169,10 @@ export function check(input: HookInput): void {
     if (waits) refuse(waits);
     // The machine itself, which other teams share: past what it can run, one more member slows them all (lib/load.ts).
     const busy = LIGHT_ROLES.includes(childRole) ? null : machineBusy();
-    if (busy) refuse(`this machine is too busy to start another member now (${busy}): start the ${childRole} at your next wake.`);
+    if (busy)
+      refuse(
+        `this machine is too busy to start another member now (${busy}), and stays so for minutes: start no member this wake, of any role, and end your turn once nothing else needs you. Your next tick says when there's room.`
+      );
     const child = team.roles[childRole];
     // Each role runs on the model the team's rules give it, or on its fallback while the subscription it runs on has
     // used up that model's own limit (lib/steer.ts). T3 Code reads it from the target; without one there, the member

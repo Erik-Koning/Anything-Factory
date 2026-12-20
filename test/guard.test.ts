@@ -582,7 +582,7 @@ describe("guard", () => {
     assert.match(
       busy.said,
       new RegExp(
-        `this machine is too busy to start another member now \\(its load is ${cores * 3} on ${cores} cores\\): start the builder at your next wake`
+        `this machine is too busy to start another member now \\(its load is ${cores * 3} on ${cores} cores\\), and stays so for minutes: start no member this wake, of any role`
       )
     );
     // A councillor starts all the same: it runs no build or test, and its council waits only so long for its seats.

@@ -14,8 +14,10 @@ import { midTurn, stalled, STALLED_AFTER_MIN, teamInstances } from "../lib/t3.ts
 
 const read = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
 const minutesAgo = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
-// Decisions long enough to fill most of the default window: about 86,000 tokens of them.
-const LONG = { ".a6g/decisions.md": `# Decisions\n\n${"- The team decided something, and why it did.\n".repeat(6_500)}` };
+// A CLAUDE.md long enough to fill most of the default window: about 86,000 tokens of it. (The team's decisions and
+// lessons can't: a role carries only their newest, lib/prompts.ts CARRIED.)
+const LONG = { "CLAUDE.md": `# Rules\n\n${"The repository's own rules, and why they hold.\n".repeat(6_300)}` };
+const LONG_DECISIONS = { ".a6g/decisions.md": `# Decisions\n\n${"- The team decided something, and why it did.\n".repeat(6_500)}` };
 
 describe("the room a planner has to work in", () => {
   test("what it carries: its rules, the repository's CLAUDE.md, and Claude Code's own", () => {
@@ -23,7 +25,9 @@ describe("the room a planner has to work in", () => {
     assert.equal(carried(small, "planner"), CARRIED_BEFORE_RULES + Math.round(compile(small, "planner").length / 3.5));
     const withClaude = loadTeam(makeRepo(baseTeam(), { "CLAUDE.md": "x".repeat(35_000) }));
     assert.ok(carried(withClaude, "planner") - carried(small, "planner") >= 10_000, "CLAUDE.md counts");
-    assert.ok(carried(loadTeam(makeRepo(baseTeam(), LONG)), "planner") > 150_000, "and the decisions in its rules");
+    assert.ok(carried(loadTeam(makeRepo(baseTeam(), LONG)), "planner") > 150_000, "a long CLAUDE.md is carried whole");
+    // A long decision log isn't: the planner carries its newest, up to the limit.
+    assert.ok(carried(loadTeam(makeRepo(baseTeam(), LONG_DECISIONS)), "planner") - carried(small, "planner") < 5_000, "decisions are capped");
   });
 
   test("its window: what leaves it 80,000 tokens over what it carries, 160,000 at least; team.json's own when it sets one", () => {
@@ -47,7 +51,7 @@ describe("the room a planner has to work in", () => {
     assert.equal(tightRoom(long, plannerWindow(long), { set: false, name: "app" }), null);
     assert.match(
       tightRoom(long, 160_000, { set: false, name: "app" }) ?? "",
-      /^its planner carries about 1\d\d,000 tokens of rules and documents into every turn and its context is compacted in a window of 160,000, which leaves it nothing to work in: it compacts every few minutes and loses its place \(a6g upgrade app gives it room; shorter \.a6g\/decisions\.md/
+      /^its planner carries about 1\d\d,000 tokens of rules and documents into every turn and its context is compacted in a window of 160,000, which leaves it nothing to work in: it compacts every few minutes and loses its place \(a6g upgrade app gives it room; a shorter CLAUDE\.md/
     );
     assert.match(
       tightRoom(long, 200_000, { set: true, name: "app" }) ?? "",
@@ -67,8 +71,8 @@ describe("the room a planner has to work in", () => {
       assert.equal(teamInstances("fixture", settings())?.["builder"]?.compactAt, null);
       assert.doesNotMatch((await w.a6g("doctor")).out, /its planner carries/);
 
-      // Its decisions grew: the registered window is too small now, and registering again fits it.
-      writeFileSync(join(w.home, ".a6g", "decisions.md"), LONG[".a6g/decisions.md"]);
+      // Its CLAUDE.md grew: the registered window is too small now, and registering again fits it.
+      writeFileSync(join(w.home, "CLAUDE.md"), LONG["CLAUDE.md"]);
       assert.match(
         (await w.a6g("doctor")).out,
         new RegExp(

@@ -245,6 +245,47 @@ describe("a6g budget in percent, a6g subscriptions, and the watchdog", () => {
     }
   });
 
+  test("one signed out is held, and one whose sign-in ends within the week is said, each with what signs it in", async () => {
+    const { w } = await world();
+    try {
+      const dir = join(w.a6gHome, "logins", "work");
+      assert.equal((await w.a6g("subscriptions", "add", "work")).code, 0);
+      writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-work-1", emailAddress: "work@example.com" } }));
+      const bin = tmp("a6g-claude-");
+      w.env["PATH"] = `${bin}:${w.env["PATH"]}`;
+      const state = () => JSON.parse(readFileSync(join(w.a6gHome, "subscriptions", "state.json"), "utf8")) as SubscriptionState;
+
+      // Signed out: no usage report, and Claude Code says so.
+      writeFileSync(join(bin, "claude"), `#!/bin/sh\nif [ "$1" = auth ]; then echo '{"loggedIn": false, "authMethod": "none"}'; exit 0; fi\nexit 1\n`, {
+        mode: 0o755,
+      });
+      const out = await w.a6g("subscriptions", "check");
+      assert.match(
+        out.out,
+        /the work subscription is signed out of Claude: its teams don't run on it until it's signed in again \(a6g subscriptions signin work\)/
+      );
+      assert.doesNotMatch(out.out, /couldn't read the work subscription's usage/);
+      assert.ok(state().held?.["work"], "its teams are held");
+
+      // Signed in, its report read, but its sign-in ends in two days: said, with what signs it in again.
+      const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+      writeFileSync(
+        join(bin, "claude"),
+        `#!/bin/sh\nif [ "$1" = auth ]; then echo '{"loggedIn": true}'; exit 0; fi\necho "Warning: this sign-in ends between ${day(2)} and ${day(5)} (in 2 days at the earliest)." >&2\ncat <<'EOF'\n${report(40)}\nEOF\n`,
+        { mode: 0o755 }
+      );
+      const ending = await w.a6g("subscriptions", "check");
+      assert.ok(
+        ending.out.includes(
+          `the work subscription's sign-in ends between ${day(2)} and ${day(5)}, and can't be renewed in place: sign it in again before then (a6g subscriptions signin work)`
+        ),
+        ending.out
+      );
+    } finally {
+      await w.close();
+    }
+  });
+
   test("a subscription keeps its account: signed in to another since, it's held and not read, until it's back or that one is made its own", async () => {
     const { w } = await world();
     try {

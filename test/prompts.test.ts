@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { loadTeam } from "../lib/config.ts";
-import { articles, compile, promptFile, promptStale, writePrompt } from "../lib/prompts.ts";
+import { articles, CARRIED, compile, newestOf, promptFile, promptStale, writePrompt } from "../lib/prompts.ts";
 
 describe("prompts", () => {
   const home = makeRepo(
@@ -98,7 +98,7 @@ describe("prompts", () => {
     const innovator = compile(withIdeas, "innovator");
     assert.match(innovator, /`a6g task add "<the outcome, in a few words>" --kind feature --body-file <file>/);
     assert.match(innovator, /`a6g request list --all`, `a6g request show <id>`/);
-    assert.match(innovator, /`WebSearch` and `WebFetch`/);
+    assert.match(innovator, /`WebSearch`: .*To read a page, ask the Agent tool with `subagent_type: "web-fetch"`/);
     assert.match(innovator, /You file ideas, not work to build/);
     assert.match(innovator, /works to a finish line, so an idea beyond the documents is a change of scope/);
     assert.doesNotMatch(compile(team, "planner"), /Ideas: keep at least/, "no ideas line without an innovator");
@@ -163,6 +163,67 @@ describe("prompts", () => {
     }
     write(home, { ".a6g/team.json": baseTeam({ title: "Renamed" }) });
     assert.ok(promptStale(loadTeam(home), "builder", run), "team.json changed");
+  });
+});
+
+describe("what every member carries stays short", () => {
+  // A log of `n` entries, each about `size` characters, numbered so the newest can be told apart.
+  const log = (title: string, n: number, size: number) =>
+    `# ${title}\n\nWhat the team keeps.\n\n${Array.from({ length: n }, (_, i) => `- Entry ${i + 1}: ${"x".repeat(size)}`).join("\n")}\n`;
+  const roles = { planner: {}, builder: {}, reviewer: {}, approver: {} };
+
+  test("the newest entries of a log, whole and in order, up to a budget", () => {
+    const text = log("Decisions", 10, 90);
+    const newest = newestOf(text, 320);
+    assert.deepEqual([newest.kept, newest.left], [3, 7]);
+    assert.match(newest.text, /^- Entry 8: x+\n- Entry 9: x+\n- Entry 10: x+$/);
+    // An entry that goes on over several lines stays whole; one larger than the budget is still the newest.
+    assert.equal(newestOf("- a\n  more of a\n- b\n", 100).text, "- a\n  more of a\n- b");
+    assert.deepEqual([newestOf(`- ${"y".repeat(500)}\n`, 10).kept, newestOf("", 10).kept], [1, 0]);
+  });
+
+  test("a short decision log goes to everyone whole; a long one only to those who decide, its newest, with the file for the rest", () => {
+    const small = loadTeam(makeRepo(baseTeam({ roles }), { ".a6g/decisions.md": log("Decisions", 5, 100) }));
+    for (const role of Object.keys(roles)) assert.match(compile(small, role), /- Entry 1: [\s\S]*- Entry 5: /, role);
+    const long = loadTeam(makeRepo(baseTeam({ roles }), { ".a6g/decisions.md": log("Decisions", 300, 200) }));
+    const builder = compile(long, "builder");
+    assert.doesNotMatch(builder, /- Entry \d+:/, "a builder carries none of a long log");
+    assert.match(builder, /The team has made 300 decisions, in `\.a6g\/decisions\.md`: your task's brief and notes carry the ones that bear on it/);
+    for (const role of ["planner", "approver"]) {
+      const prompt = compile(long, role);
+      assert.match(prompt, /- Entry 300: /, `${role}: the newest`);
+      assert.doesNotMatch(prompt, /- Entry 1: /, `${role}: not the oldest`);
+      assert.match(prompt, /The newest \d+ decisions of 300; the \d+ older ones are in `\.a6g\/decisions\.md`: search it/, role);
+      const carried = (/## Decisions made from it[\s\S]*?(?=\n## |$)/.exec(prompt)?.[0] ?? "").length;
+      assert.ok(carried < CARRIED.decisions + 1000, `${role}: ${carried} characters of decisions`);
+    }
+  });
+
+  test("lessons past their limit: everyone carries the newest, and the planner is asked to condense them", () => {
+    const long = loadTeam(makeRepo(baseTeam({ roles }), { ".a6g/lessons.md": log("Lessons", 200, 120) }));
+    for (const role of Object.keys(roles)) {
+      const prompt = compile(long, role);
+      assert.match(prompt, /The newest \d+ lessons; the \d+ older ones are in `\.a6g\/lessons\.md`/, role);
+      assert.match(prompt, /- Entry 200: /, role);
+      assert.equal(/Condense them this wake/.test(prompt), role === "planner", role);
+    }
+    const short = loadTeam(makeRepo(baseTeam({ roles }), { ".a6g/lessons.md": log("Lessons", 3, 50) }));
+    assert.doesNotMatch(compile(short, "planner"), /Condense them|The newest/);
+  });
+
+  test("a CLAUDE.md past its limit: the planner is asked to move its areas into docs/, and every member to keep it short", () => {
+    const long = loadTeam(makeRepo(baseTeam({ roles }), { "CLAUDE.md": `# Rules\n\n${"Area documentation. ".repeat(1500)}\n` }));
+    assert.match(compile(long, "planner"), /## CLAUDE\.md is long\n\nThe repository's `CLAUDE\.md` is 30,\d{3} characters/);
+    assert.doesNotMatch(compile(long, "builder"), /## CLAUDE\.md is long/);
+    assert.match(compile(long, "builder"), /keep it to commands and conventions, and write an area's documentation in `docs\/`/);
+    const short = loadTeam(makeRepo(baseTeam({ roles }), { "CLAUDE.md": "# Rules\n\nRun npm test.\n" }));
+    assert.doesNotMatch(compile(short, "planner"), /## CLAUDE\.md is long/);
+    // Crossing the limit makes the planner's rules stale, so they're compiled again with it.
+    const home = makeRepo(baseTeam({ roles }), { "CLAUDE.md": "# Rules\n\nRun npm test.\n" });
+    const run = tmp("a6g-run-");
+    writePrompt(loadTeam(home), "planner", run);
+    write(home, { "CLAUDE.md": `# Rules\n\n${"Area documentation. ".repeat(1500)}\n` });
+    assert.ok(promptStale(loadTeam(home), "planner", run));
   });
 });
 
