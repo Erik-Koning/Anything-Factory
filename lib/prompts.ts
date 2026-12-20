@@ -56,6 +56,76 @@ const lessonsFile = (team: Team): string => join(team.home, ".a6g", "lessons.md"
 const directionFile = (team: Team): string => join(team.home, ".a6g", "direction.md");
 const decisionsFile = (team: Team): string => join(team.home, ".a6g", "decisions.md");
 
+// What every member carries on every request stays short. The decision log and the lessons grow as long as the team
+// works, and a role's rules are in its context on every request it makes: on a team a month old they had come to three
+// quarters of every role's rules, and the planner's context filled within a few turns of being summarised. So a role
+// carries the newest of each up to these many characters, and the files themselves for the rest; the roles that don't
+// make or weigh the product calls carry no decisions at all once the log is long (their tasks' briefs and notes carry
+// the ones that bear on them). The repository's CLAUDE.md is in every member's context too: past its limit the planner
+// is asked to have it moved into docs/.
+export const CARRIED = { decisions: 12_000, lessons: 12_000, everyone: 6_000, claudeMd: 25_000 } as const;
+const DECIDING = new Set(["planner", "approver", "councillor", "innovator", "business-lead"]);
+
+// A log's entries (its "- " lines, each with the lines that continue it), and what comes before them.
+function entriesOf(text: string): { head: string; entries: string[] } {
+  const lines = text.split("\n");
+  const first = lines.findIndex((line) => line.startsWith("- "));
+  if (first < 0) return { head: text, entries: [] };
+  const entries: string[] = [];
+  for (const line of lines.slice(first)) {
+    if (line.startsWith("- ") || !entries.length) entries.push(line);
+    else entries[entries.length - 1] += `\n${line}`;
+  }
+  return { head: lines.slice(0, first).join("\n").trim(), entries: entries.map((entry) => entry.trimEnd()).filter(Boolean) };
+}
+
+// The newest entries of a log, whole and in order, up to `budget` characters; and how many were left out.
+export function newestOf(text: string, budget: number): { text: string; kept: number; left: number } {
+  const { entries } = entriesOf(text);
+  const kept: string[] = [];
+  let size = 0;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i] ?? "";
+    if (kept.length && size + entry.length + 1 > budget) break;
+    kept.unshift(entry);
+    size += entry.length + 1;
+  }
+  return { text: kept.join("\n"), kept: kept.length, left: entries.length - kept.length };
+}
+
+const count = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+
+// The decision log as `role` carries it.
+function decisionsText(team: Team, role: string): string | null {
+  const text = readFilled(decisionsFile(team));
+  if (!text) return null;
+  const intro =
+    "The planner's rulings and the operator's answers, each with the direction it follows. Treat them as settled; a member who thinks one is wrong says so in its report.";
+  if (text.length <= CARRIED.everyone || (DECIDING.has(role) && text.length <= CARRIED.decisions))
+    return `## Decisions made from it (.a6g/decisions.md)\n\n${intro}\n\n${text}`;
+  const all = entriesOf(text).entries.length;
+  if (!DECIDING.has(role))
+    return `## Decisions made from it (.a6g/decisions.md)\n\n${intro} The team has made ${count(all, "decision")}, in ${code(".a6g/decisions.md")}: your task's brief and notes carry the ones that bear on it. Search the file (\`grep -i <word> .a6g/decisions.md\`) when a call in your work isn't settled there.`;
+  const newest = newestOf(text, CARRIED.decisions);
+  return `## Decisions made from it (.a6g/decisions.md)\n\n${intro} The newest ${count(newest.kept, "decision")} of ${all.toLocaleString("en-US")}; the ${count(newest.left, "older one")} ${newest.left === 1 ? "is" : "are"} in ${code(".a6g/decisions.md")}: search it (\`grep -i <word> .a6g/decisions.md\`, or ${code("a6g decision list")}) before a call one may already settle.\n\n${newest.text}`;
+}
+
+// The lessons as `role` carries them, and for the planner, when they're past the limit, what to do about it.
+function lessonsText(team: Team, role: string): string | null {
+  const text = read(lessonsFile(team));
+  if (!text) return null;
+  if (text.length <= CARRIED.lessons) return `## Lessons the team has learned (.a6g/lessons.md)\n\n${text}`;
+  const newest = newestOf(text, CARRIED.lessons);
+  const tidy =
+    role === "planner"
+      ? `\n\n**Condense them this wake.** ${code(".a6g/lessons.md")} is ${text.length.toLocaleString("en-US")} characters, past the ${CARRIED.lessons.toLocaleString("en-US")} every member carries: merge the ones that say the same, drop what no longer holds, keep each to a line, the standing rules first, so every lesson reaches every member again.`
+      : "";
+  return `## Lessons the team has learned (.a6g/lessons.md)\n\nThe newest ${count(newest.kept, "lesson")}; the ${count(newest.left, "older one")} ${newest.left === 1 ? "is" : "are"} in ${code(".a6g/lessons.md")}: read it when one may bear on what you do.${tidy}\n\n${newest.text}`;
+}
+
+// The repository's CLAUDE.md, in characters (0 with none): every member's context carries it whole.
+const claudeMdSize = (team: Team): number => read(join(team.home, "CLAUDE.md")).length;
+
 // The documents a prompt lists are the ones that exist when it's compiled.
 const existingDocs = (team: Team): string[] => team.docs.filter((doc) => existsSync(join(team.home, doc)));
 
@@ -71,8 +141,9 @@ export function sourcesHash(team: LoadedTeam, role: string): string {
     read(directionFile(team)),
     read(decisionsFile(team)),
     existingDocs(team).join("\n"),
-    // The rules name CLAUDE.md only when the repository has one.
-    String(existsSync(join(team.home, "CLAUDE.md")))
+    // The rules name CLAUDE.md only when the repository has one, and ask the planner to slim it once it's past its limit.
+    String(existsSync(join(team.home, "CLAUDE.md"))),
+    String(claudeMdSize(team) > CARRIED.claudeMd)
   );
 }
 
@@ -580,15 +651,20 @@ export function compile(team: LoadedTeam, role: string): string {
     }`,
     `## Secrets\n\n${secretsText(team, role)}`,
     `## Read first\n\n${list([
-      ...(existsSync(join(team.home, "CLAUDE.md")) ? ["`CLAUDE.md` (the repository's own rules; already in your context)"] : []),
+      ...(existsSync(join(team.home, "CLAUDE.md"))
+        ? [
+            "`CLAUDE.md` (the repository's own rules; already in your context, as it is in every member's on every request: keep it to commands and conventions, and write an area's documentation in `docs/`, linked from CLAUDE.md in a line)",
+          ]
+        : []),
       ...existingDocs(team).map(code),
     ])}`,
-    readFilled(directionFile(team)) ? `## The operator's direction (.a6g/direction.md)\n\n${readFilled(directionFile(team))}` : null,
-    readFilled(decisionsFile(team))
-      ? `## Decisions made from it (.a6g/decisions.md)\n\nThe planner's rulings and the operator's answers, each with the direction it follows. Treat them as settled; a member who thinks one is wrong says so in its report.\n\n${readFilled(decisionsFile(team))}`
+    role === "planner" && claudeMdSize(team) > CARRIED.claudeMd
+      ? `## CLAUDE.md is long\n\nThe repository's ${code("CLAUDE.md")} is ${claudeMdSize(team).toLocaleString("en-US")} characters (about ${Math.round(claudeMdSize(team) / 4000)}K tokens), and every member reads it on every request, so it costs on each and crowds what they work with. Keep it under ${CARRIED.claudeMd.toLocaleString("en-US")}: file a chore that moves each area's documentation into its own file in ${code("docs/")} and links it from CLAUDE.md in a line, nothing lost, and keep the commands and conventions where they are.`
       : null,
+    readFilled(directionFile(team)) ? `## The operator's direction (.a6g/direction.md)\n\n${readFilled(directionFile(team))}` : null,
+    decisionsText(team, role),
     read(roleNotesFile(team, role)) ? `## The operator's notes for the ${role}\n\n${read(roleNotesFile(team, role))}` : null,
-    read(lessonsFile(team)) ? `## Lessons the team has learned (.a6g/lessons.md)\n\n${read(lessonsFile(team))}` : null,
+    lessonsText(team, role),
   ];
   return `${sections.filter(Boolean).join("\n\n")}\n`;
 }

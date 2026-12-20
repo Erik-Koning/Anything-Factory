@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **What every member carries on every request stays short.** A role's rules are in its context on every request it
+  makes, and they carried the team's whole decision log and lessons, which grow as long as it works: on the busiest
+  team, a month in, they were three quarters of every role's rules, its members began each session at 137,000 tokens
+  (49,000 on a team with short ones), and the planner's context filled within a few turns of being summarised
+  ("Autocompact is thrashing", 16 times in a month). Now:
+  - Those who make or weigh the product calls (the planner, the approver, the council, the innovator, the business
+    lead) carry the newest decisions, up to 12,000 characters, and are told to search `.a6g/decisions.md` for the rest.
+    The others carry none once the log passes 6,000: their tasks' briefs and notes carry the ones that bear on them.
+  - Every member carries the newest lessons, up to 12,000 characters; past that the planner is asked, each wake, to
+    condense `.a6g/lessons.md`.
+  - The repository's `CLAUDE.md` is in every member's context whole. Every role is told to keep it to commands and
+    conventions, with each area's documentation in `docs/`; past 25,000 characters the planner is asked to file a chore
+    that moves it there. `a6g doctor`'s word on a planner with too little room says so.
+  - On the busiest team, the builders', reviewers' and testers' rules go from 171,000 characters to 34,000, the
+    planner's from 196,000 to 72,000.
+
 ## 0.8.35: Where every dollar goes, spending that goes nowhere stopped, and the operator's asks from the web app
 
 - **Every dollar a team spends says what it was for.** Each is a member's (its role) and a task's or, with none, a

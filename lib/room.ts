@@ -22,8 +22,8 @@ export const LEAST_WINDOW = 160_000;
 
 const read = (file: string): string => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
-// About how many tokens a role carries into every turn: its compiled rules (the team's decisions and lessons are in
-// them), the repository's CLAUDE.md, and Claude Code's own.
+// About how many tokens a role carries into every turn: its compiled rules (with the newest of the team's decisions
+// and lessons, lib/prompts.ts CARRIED), the repository's CLAUDE.md, whole, and Claude Code's own.
 export const carried = (team: LoadedTeam, role: string): number =>
   CARRIED_BEFORE_RULES + Math.round((compile(team, role).length + read(join(team.home, "CLAUDE.md")).length) / CHARS_A_TOKEN);
 
@@ -47,5 +47,5 @@ export function tightRoom(team: LoadedTeam, window: number, { set, name }: { set
   const fix = set
     ? `raise roles.planner.compactAt in .a6g/team.json to ${k(windowFor(carries))} or leave it out, then a6g upgrade ${name}`
     : `a6g upgrade ${name} gives it room`;
-  return `its planner carries about ${k(carries)} tokens of rules and documents into every turn and its context is compacted in a window of ${k(window)}, which leaves it ${room > 0 ? `about ${k(room)}` : "nothing"} to work in: it compacts every few minutes and loses its place (${fix}; shorter .a6g/decisions.md, .a6g/lessons.md and CLAUDE.md help too)`;
+  return `its planner carries about ${k(carries)} tokens of rules and documents into every turn and its context is compacted in a window of ${k(window)}, which leaves it ${room > 0 ? `about ${k(room)}` : "nothing"} to work in: it compacts every few minutes and loses its place (${fix}; a shorter CLAUDE.md helps too, its areas moved into docs/, since every member carries it whole)`;
 }
