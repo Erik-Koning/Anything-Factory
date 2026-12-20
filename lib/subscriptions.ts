@@ -85,8 +85,10 @@ export interface SubscriptionState {
   // The estimate in use across all of them: the median of the newest, or null before there's one. Each
   // subscription's own is weekFor's.
   week: number | null;
-  // Subscriptions whose folder is signed in to another account than their own, and since when: closed to the teams.
+  // Subscriptions whose folder is signed in to another account than their own, or signed out, and since when: closed to
+  // the teams. `out` names those signed out.
   held?: Record<string, string>;
+  out?: string[];
   // A model's own limit Claude turned a request away at, by subscription, as its transcripts said (noteLimitHits):
   // the family, when it resets, and when it was seen. Kept beside the readings, which a later /usage report replaces
   // whole: a report that doesn't name the limit yet mustn't put a role back on a model it can't use. One that names
@@ -270,12 +272,8 @@ export function parseUsageReport(output: string): Pick<Reading, "percent" | "res
 }
 
 // Asks the account's Claude Code for its usage report, from a folder of the factory's own (its transcript there costs
-// nothing, and belongs to no team). Null when it can't say. `heard` gets the warning Claude Code gives beside it when
-// its sign-in ends soon (signInEnds).
-export function readUsage(
-  account: Account,
-  heard?: (ends: SignInEnds) => void
-): Pick<Reading, "percent" | "resetsAt" | "scoped" | "session" | "extra"> | null {
+// nothing, and belongs to no team). Null when it can't say.
+export function readUsage(account: Account): Pick<Reading, "percent" | "resetsAt" | "scoped" | "session" | "extra"> | null {
   const run = spawnSync("claude", ["-p", "/usage", "--output-format", "stream-json", "--verbose"], {
     cwd: probeDir(),
     env: envFor(account),
@@ -283,8 +281,6 @@ export function readUsage(
     timeout: 90_000,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const ends = signInEnds(`${run.stderr ?? ""}\n${run.stdout ?? ""}`);
-  if (ends) heard?.(ends);
   return run.status === 0 ? parseUsageReport(run.stdout) : null;
 }
 const probeDir = (): string => {
@@ -295,20 +291,14 @@ const probeDir = (): string => {
 const envFor = (account: Account): NodeJS.ProcessEnv =>
   account.configDir ? { ...process.env, CLAUDE_CONFIG_DIR: account.configDir } : { ...process.env };
 
-// When a sign-in ends, as Claude Code warns of it ("this sign-in ends between 2026-12-22 and 2026-12-25"): it can't be
-// renewed in place, so its teams stop then unless it's signed in again.
-export interface SignInEnds {
-  from: string;
-  to: string;
+// The account's sign-in, as its Claude Code says (claude auth status): whether it's signed in, and when a sign-in to
+// claude.ai ends (it can't be renewed in place, so its teams stop then unless it's signed in again). Null when it can't
+// say: a login made another way (a key) is never taken for none.
+export interface SignIn {
+  loggedIn: boolean;
+  endsAt: string | null;
 }
-export function signInEnds(text: string): SignInEnds | null {
-  const found = /sign-in ends between (\d{4}-\d{2}-\d{2}) and (\d{4}-\d{2}-\d{2})/i.exec(text);
-  return found ? { from: found[1] ?? "", to: found[2] ?? "" } : null;
-}
-
-// Whether the account's Claude Code says it's signed out (claude auth status), asked only once its usage report has
-// failed. False when it can't say: a login made another way (a key) isn't taken for none.
-export function signedOut(account: Account): boolean {
+export function signInOf(account: Account): SignIn | null {
   const run = spawnSync("claude", ["auth", "status"], {
     cwd: probeDir(),
     env: envFor(account),
@@ -317,11 +307,16 @@ export function signedOut(account: Account): boolean {
     stdio: ["ignore", "pipe", "pipe"],
   });
   try {
-    return (JSON.parse(run.stdout ?? "") as { loggedIn?: unknown }).loggedIn === false;
+    const status = JSON.parse(run.stdout ?? "") as { loggedIn?: unknown; loginExpiresAt?: unknown };
+    if (typeof status.loggedIn !== "boolean") return null;
+    const ends = typeof status.loginExpiresAt === "string" && !Number.isNaN(Date.parse(status.loginExpiresAt)) ? status.loginExpiresAt : null;
+    return { loggedIn: status.loggedIn, endsAt: ends };
   } catch {
-    return false;
+    return null;
   }
 }
+// How far ahead an ending sign-in is said.
+const ENDS_WARN_DAYS = 7;
 
 // What the operator must do about a subscription's sign-in, each said to them once (the watchdog sends them).
 export interface SignInAlert {
@@ -383,6 +378,7 @@ export function sameLogins(list: Account[], login = loginOf): string[][] {
 export function observeSubscriptions(now = new Date(), alerts?: SignInAlert[]): string[] {
   let state = subscriptionState();
   const said: string[] = [];
+  const out: string[] = [];
   const list = accounts();
   const held: Record<string, string> = {};
   for (const account of list) {
@@ -406,22 +402,31 @@ export function observeSubscriptions(now = new Date(), alerts?: SignInAlert[]): 
     }
     if (was) said.push(`${account.name} is signed in to its own account again: its teams run on it`);
     const hours = collectHours(join(SUBS, `${account.name}.hours.json`), allTranscriptDirs(configDir), now);
-    const report = readUsage(account, (ends) => {
-      // Within a week of when it ends: the operator signs it in again before then.
-      if (Date.parse(`${ends.from}T00:00:00Z`) - now.getTime() > 7 * 86_400_000) return;
-      const text = `the ${account.name} subscription's sign-in ends between ${ends.from} and ${ends.to}, and can't be renewed in place: sign it in again before then (a6g subscriptions signin ${account.name}), or the teams on it stop`;
+    const signIn = signInOf(account);
+    // Signed out: its teams can't run on it, and the operator is told what signs it in.
+    if (signIn && !signIn.loggedIn) {
+      held[account.name] = was ?? now.toISOString();
+      out.push(account.name);
+      const text = `the ${account.name} subscription is signed out of Claude: its teams don't run on it until it's signed in again (a6g subscriptions signin ${account.name})`;
       said.push(text);
-      alerts?.push({ key: `signin-ends-${account.name}-${ends.from}`, text });
-    });
+      alerts?.push({ key: `signed-out-${account.name}-${held[account.name]}`, text });
+      continue;
+    }
+    // Ending within the week: the operator signs it in again before then.
+    if (signIn?.endsAt && Date.parse(signIn.endsAt) - now.getTime() < ENDS_WARN_DAYS * 86_400_000) {
+      const when = new Date(signIn.endsAt).toLocaleString("en-CA", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      const text = `the ${account.name} subscription's sign-in ends ${when}, and can't be renewed in place: sign it in again before then (a6g subscriptions signin ${account.name}), or the teams on it stop`;
+      said.push(text);
+      alerts?.push({ key: `signin-ends-${account.name}-${signIn.endsAt.slice(0, 10)}`, text });
+    }
+    const report = readUsage(account);
     if (!report) {
-      // Signed out: its teams can't run on it, and the operator is told what signs it in.
-      if (signedOut(account)) {
-        held[account.name] = was ?? now.toISOString();
-        const text = `the ${account.name} subscription is signed out of Claude: its teams don't run on it until it's signed in again (a6g subscriptions signin ${account.name})`;
-        said.push(text);
-        alerts?.push({ key: `signed-out-${account.name}-${held[account.name]}`, text });
-        continue;
-      }
       said.push(`couldn't read the ${account.name} subscription's usage (claude -p /usage gave no usage report)`);
       continue;
     }
@@ -431,8 +436,8 @@ export function observeSubscriptions(now = new Date(), alerts?: SignInAlert[]): 
     state = withReading(state, account.name, { ...report, login: login?.login ?? null, plan: login?.plan ?? null }, hours, now);
   }
   for (const names of sameLogins(list)) said.push(`${names.join(" and ")} are the same Claude account: its usage counts once per name`);
-  const { held: _held, ...rest } = state;
-  state = Object.keys(held).length ? { ...rest, held } : rest;
+  const { held: _held, out: _out, ...rest } = state;
+  state = Object.keys(held).length ? { ...rest, held, ...(out.length ? { out } : {}) } : rest;
   mkdirSync(SUBS, { recursive: true });
   writeJson(stateFile, state);
   // Read again: the operator may have changed the list meanwhile.
@@ -489,7 +494,14 @@ export function gate(name: string, state: SubscriptionState, limits: Record<stri
     until,
     kind,
   });
-  if (state.held?.[name]) return closed(`${name} is signed in to another Claude account than its own (a6g subscriptions signin ${name})`, null, "account");
+  if (state.held?.[name])
+    return closed(
+      state.out?.includes(name)
+        ? `${name} is signed out of Claude (a6g subscriptions signin ${name})`
+        : `${name} is signed in to another Claude account than its own (a6g subscriptions signin ${name})`,
+      null,
+      "account"
+    );
   if (week && week.percent >= 100) return closed(`${name} has used its week`, week.resetsAt, "used");
   if (session && session.percent >= 100) return closed(`${name} has used its five hours`, session.resetsAt, "used");
   if (week && week.percent >= weeklyCap) return closed(`${name} is at ${week.percent}% of its week, its limit is ${weeklyCap}%`, week.resetsAt, "limit");

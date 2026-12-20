@@ -267,20 +267,29 @@ describe("a6g budget in percent, a6g subscriptions, and the watchdog", () => {
       assert.doesNotMatch(out.out, /couldn't read the work subscription's usage/);
       assert.ok(state().held?.["work"], "its teams are held");
 
-      // Signed in, its report read, but its sign-in ends in two days: said, with what signs it in again.
-      const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+      assert.match((await w.a6g("subscriptions")).out, /closed: work is signed out of Claude \(a6g subscriptions signin work\)/);
+
+      // Signed in again, its report read, but its sign-in ends in two days: said, with what signs it in again; it's
+      // open to its teams again.
+      const ends = new Date(Date.now() + 2 * 86_400_000).toISOString();
       writeFileSync(
         join(bin, "claude"),
-        `#!/bin/sh\nif [ "$1" = auth ]; then echo '{"loggedIn": true}'; exit 0; fi\necho "Warning: this sign-in ends between ${day(2)} and ${day(5)} (in 2 days at the earliest)." >&2\ncat <<'EOF'\n${report(40)}\nEOF\n`,
+        `#!/bin/sh\nif [ "$1" = auth ]; then echo '{"loggedIn": true, "loginExpiresAt": "${ends}"}'; exit 0; fi\ncat <<'EOF'\n${report(40)}\nEOF\n`,
         { mode: 0o755 }
       );
       const ending = await w.a6g("subscriptions", "check");
-      assert.ok(
-        ending.out.includes(
-          `the work subscription's sign-in ends between ${day(2)} and ${day(5)}, and can't be renewed in place: sign it in again before then (a6g subscriptions signin work)`
-        ),
-        ending.out
+      assert.match(
+        ending.out,
+        /the work subscription's sign-in ends .+, and can't be renewed in place: sign it in again before then \(a6g subscriptions signin work\), or the teams on it stop/
       );
+      assert.equal(state().held?.["work"], undefined, "open again once it's signed in");
+      // A sign-in that ends in a month isn't news.
+      writeFileSync(
+        join(bin, "claude"),
+        `#!/bin/sh\nif [ "$1" = auth ]; then echo '{"loggedIn": true, "loginExpiresAt": "${new Date(Date.now() + 30 * 86_400_000).toISOString()}"}'; exit 0; fi\ncat <<'EOF'\n${report(40)}\nEOF\n`,
+        { mode: 0o755 }
+      );
+      assert.doesNotMatch((await w.a6g("subscriptions", "check")).out, /sign-in ends/);
     } finally {
       await w.close();
     }
