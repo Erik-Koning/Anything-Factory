@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.37: A sign-in's end is read from Claude Code itself, a week ahead
+
+- **When a subscription's sign-in ends is read from Claude Code (`claude auth status`),** not from a warning its usage
+  report doesn't print: you're told a week ahead, once, here and through your channels, what signs it in again. And
+  `a6g subscriptions` says a subscription it holds is signed out, where it said it was signed in to another account.
+- **Upgrading.** The factory's alone: no web deploy. The watchdog reads it from its next quarter-hour reading;
+  `a6g upgrade <team>` for nothing else.
+
 ## 0.8.36: What every member carries stays short, a busy machine says so, and a signed-out subscription reaches you
 
 - **What every member carries on every request stays short.** A role's rules are in its context on every request it
