@@ -2,16 +2,20 @@
 // The app keeps no rules of its own about tasks or requests; it only reads, and writes through these.
 //
 // Only these modules of ../lib/tasks are imported: mongo.ts (storeOver), store.ts (update), model.ts, requests.ts,
-// decide.ts, answer.ts, add.ts, teams.ts, graph.ts, controls.ts, agreement.ts, decisions.ts, spend.ts, start.ts and
-// direction.ts.
+// decide.ts, answer.ts, add.ts, teams.ts, graph.ts, controls.ts, agreement.ts, decisions.ts, spend.ts, start.ts,
+// direction.ts and sealed.ts (server/secrets.ts).
 // Never files.ts, ops.ts, machines.ts, migrate.ts or mongoUri.ts, and never openStore (the Keychain, the run folder and
 // child processes are the CLI's).
+import { signed } from "../../lib/tasks/signed.ts";
+import { controlSigningKey } from "./control-key.ts";
 import { addTask, type TaskInput } from "../../lib/tasks/add.ts";
 import { type Agreement, agreementChanges, agreementFrom, directionSetting, type Level, LEVEL_NAMES, sameAgreement } from "../../lib/tasks/agreement.ts";
 import { answer } from "../../lib/tasks/answer.ts";
 import {
   actionControl,
+  actionOpen,
   actionsOf,
+  type AllowAsk,
   agreementControl,
   agreementOf,
   budgetControl,
@@ -26,6 +30,7 @@ import {
   retireControl,
   retiredOf,
   startControl,
+  sameAction,
   subscriptionsControl,
   type TeamAction,
 } from "../../lib/tasks/controls.ts";
@@ -64,7 +69,8 @@ export {
   limitsOf,
   retiredOf,
 } from "../../lib/tasks/controls.ts";
-export type { ActionState, TeamAction } from "../../lib/tasks/controls.ts";
+export type { ActionState, AllowAsk, TeamAction } from "../../lib/tasks/controls.ts";
+export { actionOpen, sameAction } from "../../lib/tasks/controls.ts";
 export type { Agreement } from "../../lib/tasks/agreement.ts";
 export type { DecisionRecord } from "../../lib/tasks/decisions.ts";
 export { limitDollars, percentOf, spendByWork, type Spend, type UsageDay } from "../../lib/tasks/spend.ts";
@@ -79,7 +85,12 @@ export function storeFor(team: string): Store {
   let store = stores.get(team);
   if (!store) {
     const own = storeOver(mongo() as unknown as MongoClientLike, { name: team, tasks: { store: "mongo", database: config().a6gDatabase, lead: null } });
-    store = { ...own, tasks: { ...own.tasks, all: () => teamTasks(team) } };
+    // What the operator asks of the team's lead carries the app's signature where only the operator may ask it.
+    store = {
+      ...own,
+      tasks: { ...own.tasks, all: () => teamTasks(team) },
+      controls: { ...own.controls, create: (control) => own.controls.create(signed(control, controlSigningKey())) },
+    };
     stores.set(team, store);
   }
   return store;
@@ -272,19 +283,28 @@ export const resumeFromWeb = (team: string, { note, from }: { note: string; from
   storeFor(team).controls.create(resumeControl(team, `web:${from}`, note));
 
 // An action for the team's lead to do at once (lib/tasks/controls.ts TEAM_ACTIONS), by an admin's stakeholder id. One
-// of the same kind that its lead hasn't finished yet is refused, so a second press doesn't run it twice. Deleting the
-// team pauses it now first, so nothing starts or merges in the minute before its lead takes it off: from the moment
-// it's asked, it's off the web app too (retiredOf).
-export async function actionFromWeb(team: string, ask: { action: TeamAction; note: string; from: string }): Promise<Control> {
+// of the same kind (for allowing a commit, the same task's) that its lead hasn't finished yet is refused, so a second
+// press doesn't run it twice. Deleting the team pauses it now first, so nothing starts or merges in the minute before
+// its lead takes it off: from the moment it's asked, it's off the web app too (retiredOf). Interrupting its work
+// stops it now first too, unless it's stopped already, so nothing interrupted is started again.
+export async function actionFromWeb(team: string, ask: { action: TeamAction; note: string; from: string; allow?: AllowAsk }): Promise<Control> {
   const store = storeFor(team);
   const controls = await store.controls.all();
-  const open = actionsOf(controls).find((s) => s.action === ask.action && (s.outcome === "asked" || s.outcome === "started" || s.outcome === "waiting"));
+  const open = actionsOf(controls).find((s) => sameAction(s, ask.action, ask.allow?.task ?? null) && actionOpen(s));
   if (open)
     throw new Refused(`That was asked already, ${open.outcome === "waiting" ? "and waits" : "and its Mac is on it"}: it shows here when it's done.`);
+  if (ask.action === "allow" && !ask.allow) throw new Refused("Say which commit to allow.");
   const by = `web:${ask.from}`;
-  if (ask.action === "unregister" && !holdOf(controls))
-    await store.controls.create(pauseControl([], team, { scope: "now", by, note: ask.note || "Deleted from the web app" }));
-  return store.controls.create(actionControl(team, by, ask.action, ask.note));
+  const held = holdOf(controls);
+  if ((ask.action === "unregister" && !held) || (ask.action === "interrupt" && held?.scope !== "now"))
+    await store.controls.create(
+      pauseControl([], team, {
+        scope: "now",
+        by,
+        note: ask.note || (ask.action === "unregister" ? "Deleted from the web app" : "Stopped and interrupted from the web app"),
+      })
+    );
+  return store.controls.create(actionControl(team, by, ask.action, ask.note, undefined, ask.allow ?? null));
 }
 
 // What the team used, day by day and machine by machine, from `from` (YYYY-MM-DD) on (lib/usage.ts publishes it).
@@ -302,15 +322,19 @@ export async function budgetFromWeb(
     unit: "usd" | "subscription";
     autoResume: boolean;
     restart: boolean;
+    // When spending that goes nowhere is stopped (lib/loops.ts): each one given, a limit or null for off; those not
+    // given are the factory's.
+    loops?: { task?: number | null; team?: number | null };
     from: string;
   }
 ): Promise<Control> {
   const store = storeFor(team);
   const current = limitsOf(await store.controls.all());
   const { daily, weekly, total } = ask;
+  const loops = ask.loops && Object.keys(ask.loops).length ? ask.loops : null;
   const kept = current?.accounts && Object.keys(current.accounts).length && (current.unit ?? "usd") === ask.unit ? current.accounts : null;
   const limits: Limits | null =
-    daily === null && weekly === null && total === null
+    daily === null && weekly === null && total === null && !loops
       ? null
       : {
           daily,
@@ -320,6 +344,7 @@ export async function budgetFromWeb(
           autoResume: ask.autoResume,
           since: ask.restart || !current ? new Date().toISOString() : current.since,
           ...(kept ? { accounts: kept } : {}),
+          ...(loops ? { loops } : {}),
         };
   return store.controls.create(budgetControl(team, `web:${ask.from}`, limits));
 }

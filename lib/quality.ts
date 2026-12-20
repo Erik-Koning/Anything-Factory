@@ -31,7 +31,8 @@ export interface Quality {
   // Tests that passed only on a retry, in the recorded runs of the period that ran (the factory keeps the last 20).
   // `runs` is null where the runs aren't kept (a machine that isn't the team's lead).
   flaky: { runs: number | null; since: string | null; tests: { id: string; times: number }[] };
-  // Dollars at the API-equivalent rate. `merged` is what ran on the merged tasks' branches, on any day; `unpriced`
+  // Dollars at the API-equivalent rate. `merged` is what was spent on the merged tasks, on any day: on their branches,
+  // and since 0.8.35 their reviews and the planner's and approver's turns on them too (lib/attribution.ts); `unpriced`
   // the requests among it that had no known price; `team` all the team spent on the period's days.
   cost: { merged: number; perMerged: number | null; unpriced: number; team: number };
   // From a task's first claim to its merge, for the merged tasks that were claimed.
@@ -224,8 +225,8 @@ export function describeQuality(q: Quality): string[] {
           }`,
     q.cost.perMerged === null
       ? `Cost per merged task: none merged; the team spent ${dollars(q.cost.team)} in the period`
-      : `Cost per merged task: ${dollars(q.cost.perMerged)} (${dollars(q.cost.merged)} on their branches, at the API-equivalent rate; the team spent ${dollars(q.cost.team)} in the period)`,
-    ...(q.cost.unpriced ? [`  ${count(q.cost.unpriced, "request")} on those branches had no known price and count as $0`] : []),
+      : `Cost per merged task: ${dollars(q.cost.perMerged)} (${dollars(q.cost.merged)} spent on them, at the API-equivalent rate; the team spent ${dollars(q.cost.team)} in the period; a6g metrics --spend shows where)`,
+    ...(q.cost.unpriced ? [`  ${count(q.cost.unpriced, "request")} on those tasks had no known price and count as $0`] : []),
     q.claimedToMerged.medianMin === null
       ? "Claimed to merged: no merged task was claimed"
       : `Claimed to merged: ${span(q.claimedToMerged.medianMin)} (the median of ${count(q.claimedToMerged.tasks, "task")})`,

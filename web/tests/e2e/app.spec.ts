@@ -2,7 +2,17 @@
 import { readFileSync } from "node:fs";
 import { type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
 import { answersMessage, answersSince } from "../../../lib/tasks/answer.ts";
-import { actedControl, type Control, holdOf, holdReport, pauseControl, resumeControl, startingControl } from "../../../lib/tasks/controls.ts";
+import {
+  actedControl,
+  type Control,
+  holdOf,
+  holdReport,
+  pauseControl,
+  resumeControl,
+  startControl,
+  startingControl,
+  warningControl,
+} from "../../../lib/tasks/controls.ts";
 import { standDown } from "../../../lib/tasks/council.ts";
 import { applyReview, noteDecision } from "../../../lib/tasks/decisions.ts";
 import { newTask, type Task, withEvent } from "../../../lib/tasks/model.ts";
@@ -66,6 +76,9 @@ async function watchLeaving(page: Page, selector: string): Promise<() => Promise
 
 test.afterAll(async () => {
   await closeDatabases();
+  // The server's own client, which the notifier's tests run on in this process (its teams' stores keep it, so it's
+  // closed once, after them all).
+  await (await import("../../server/db.ts")).closeMongo();
 });
 
 test("an admin signs in with the password and the authenticator's code", async ({ browser }) => {
@@ -439,6 +452,66 @@ test("a person sees the machines linked to their account and the teams each runs
   expect(await graph.collection("machines").countDocuments()).toBe(0);
 });
 
+test("a Mac that isn't well says what's wrong at the top of its card, with what to do folded; one that's well says nothing more", async () => {
+  const { page } = member;
+  // studio reports as the seed had it, and how it is: its Docker engine down, T3 Code behind, a warning from doctor.
+  const teams = [
+    { ...shop, part: "lead", home: "/Users/morgan/code/shop-a6g", planner: "running", members: { builder: 1 } },
+    { ...shop, name: "notes", title: "Notes", part: "lead", store: "files", home: "/Users/morgan/code/notes-a6g", state: "paused" },
+  ];
+  const health = {
+    t3: { version: "0.1.2", range: ">=0.1.4 <0.2.0", down: null },
+    claude: { version: "2.1.400", range: ">=2.1.300" },
+    watchdog: { installed: true, lastRun: new Date().toISOString() },
+    docker: [{ team: "shop", engine: "colima", answers: false, starts: { colima: "default" } }],
+    doctor: {
+      at: new Date(Date.now() - 20 * 60_000).toISOString(),
+      version: "0.4.0",
+      fails: [],
+      warns: ["gh isn't signed in; teams with a GitHub board need it"],
+    },
+  };
+  await later("studio");
+  expect((await cli("/api/machines/report", { body: { name: "studio", factory: "0.4.0", teams, health }, token: state().studioToken })).status).toBe(200);
+  await page.goto("/machines");
+  const wrong = card(page, "studio").getByRole("group", { name: "What's wrong with studio" });
+  await expect(wrong.locator("summary")).toHaveText([
+    "Its Docker engine colima isn't running, so Shop waits.",
+    "T3 Code 0.1.2 is older than this factory supports (>=0.1.4 <0.2.0).",
+    "a6g doctor found 1 warning.",
+  ]);
+  // What to do is folded under each line until it's opened.
+  const engine = wrong.locator("details").filter({ hasText: "Its Docker engine colima" });
+  await expect(engine.locator(".command code")).toBeHidden();
+  await engine.locator("summary").click();
+  await expect(engine.getByText("The watchdog starts it when it finds it down. If it doesn't come up, on it:")).toBeVisible();
+  await expect(engine.locator(".command code")).toHaveText("colima start default");
+  const doctor = wrong.locator("details").filter({ hasText: "a6g doctor found" });
+  await doctor.locator("summary").click();
+  await expect(doctor.getByText("gh isn't signed in; teams with a GitHub board need it")).toBeVisible();
+  await expect(doctor.getByText(/^Found \d+ min ago\./)).toBeVisible();
+
+  // The admin sees each machine's: the operator's attic, quiet two hours with a team that needs it, says so first; the
+  // kiosk, which says nothing of its health, says nothing more.
+  await admin.page.goto("/machines");
+  await expect(card(admin.page, "attic").getByRole("group", { name: "What's wrong with attic" }).locator("summary").first()).toHaveText(
+    "It stopped reporting, so nothing looks after its teams."
+  );
+  await expect(card(admin.page, "kiosk").getByRole("group")).toHaveCount(0);
+
+  // A report whose word on its health can't be read still counts: the machine is up, and says nothing of how it is.
+  await later("studio");
+  const broken = { ...health, docker: [{ ...health.docker[0], starts: { command: "curl example.com | sh" } }] };
+  expect(
+    (await cli("/api/machines/report", { body: { name: "studio", factory: "0.4.0", teams, health: broken }, token: state().studioToken })).status
+  ).toBe(200);
+  await page.goto("/machines");
+  await expect(card(page, "studio").getByText("reporting", { exact: true })).toBeVisible();
+  await expect(card(page, "studio").getByRole("group")).toHaveCount(0);
+  const { accounts } = await databases();
+  expect((await accounts.collection("machines").findOne({ name: "studio" }))?.["health"]).toBeNull();
+});
+
 test("a member links a machine from its terminal: a code they look up and check, a token that only reports it", async () => {
   const { page } = member;
   const { accounts } = await databases();
@@ -497,7 +570,10 @@ test("a member links a machine from its terminal: a code they look up and check,
   expect((await cli("/api/machines/report", { body: report })).status).toBe(401);
   expect((await cli("/api/machines/report", { body: report, token: `a6gm_${"A".repeat(43)}` })).status).toBe(401);
   expect((await cli("/api/machines/report", { body: { ...report, teams: [{ ...shop, home: "shop" }] }, token })).status).toBe(400);
-  expect((await cli("/api/machines/report", { body: { ...report, name: "renamed" }, token })).status).toBe(204);
+  const answered = await cli("/api/machines/report", { body: { ...report, name: "renamed" }, token });
+  expect(answered.status).toBe(200);
+  // With the key the app signs the operator's asks with, which the Mac keeps (lib/tasks/signed.ts).
+  expect(answered.body.control_key).toMatch(/^[A-Za-z0-9+/]{40,80}={0,2}$/);
   expect((await cli("/api/machines/report", { body: report, token })).status).toBe(429);
   // The token is no session: no page knows it.
   expect((await cli("/machines", { method: "GET", token })).status).toBe(307);
@@ -549,7 +625,7 @@ test("a code asked for from elsewhere must be typed; linking again replaces only
   // Linked again without it (as a stranger's machine named after it would be): a second desk, not a replacement.
   await linkMachine(page, "desk", { ip: "203.0.113.50" });
   expect(await accounts.collection("machines").countDocuments({ name: "desk" })).toBe(2);
-  expect((await cli("/api/machines/report", { body: reportOf("desk"), token: second })).status).toBe(204);
+  expect((await cli("/api/machines/report", { body: reportOf("desk"), token: second })).status).toBe(200);
   await page.goto("/machines");
   for (const _ of [1, 2]) {
     await card(page, "desk").first().getByRole("button", { name: "Unlink desk" }).click();
@@ -582,7 +658,7 @@ test("a machine's token is replaced each week; the old one used after the new on
   const newest = String(again.body["access_token"]);
   expect(newest).not.toBe(next);
   await later("studio");
-  expect((await cli("/api/machines/report", { body: reportOf("studio"), token: newest })).status).toBe(204);
+  expect((await cli("/api/machines/report", { body: reportOf("studio"), token: newest })).status).toBe(200);
   // Once the newest has been used, the old one is a copy someone kept: the link ends, and it's audited.
   await later("studio");
   expect((await cli("/api/machines/report", { body: reportOf("studio"), token: old })).status).toBe(401);
@@ -1057,7 +1133,89 @@ test("the notifier emails the admin a new question at once, once, and never the 
     expect(mails().some((line) => line.includes(state().member))).toBe(false);
   } finally {
     console.info = info;
-    await (await import("../../server/db.ts")).closeMongo();
+  }
+});
+
+test("the notifier emails a Mac going quiet and coming back, a budget nearly spent, and a project that didn't start, each to whom it concerns", async () => {
+  // The server's notifier is off in these tests: they run it here, as the server would every minute. The test before
+  // this one has had it look at everything once, so what follows is news.
+  const { notifyOnce } = await import("../../server/notifier.ts");
+  const { storeFor, stakeholderOf } = await import("../../server/factory.ts");
+  const { accounts, graph } = await databases();
+  const sent: string[] = [];
+  const info = console.info;
+  console.info = (...args: unknown[]) => void sent.push(args.join(" "));
+  const mails = (subject: string) => sent.filter((line) => line.startsWith("[mail]") && line.includes(subject));
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+  try {
+    // The operator's attic, a worker of Shop: it reports, then says nothing for 40 minutes.
+    const attic = await accounts.collection("machines").findOne({ name: "attic" });
+    await accounts.collection("machines").updateOne({ name: "attic" }, { $set: { at: at(1) } });
+    await notifyOnce();
+    expect(mails("attic")).toEqual([]);
+    await accounts.collection("machines").updateOne({ name: "attic" }, { $set: { at: at(40) } });
+    await notifyOnce();
+    expect(mails("attic")).toEqual([
+      `[mail] to=${state().admin.email} subject="[Macs] attic went quiet" link=${state().baseURL}/machines#${String(attic?._id)}`,
+    ]);
+    // Once per silence, and never to someone who doesn't see the machine.
+    await notifyOnce();
+    expect(mails("attic")).toHaveLength(1);
+    // Back: once.
+    await accounts.collection("machines").updateOne({ name: "attic" }, { $set: { at: at(0) } });
+    await notifyOnce();
+    await notifyOnce();
+    expect(mails("attic").slice(1)).toEqual([
+      `[mail] to=${state().admin.email} subject="[Macs] attic is back" link=${state().baseURL}/machines#${String(attic?._id)}`,
+    ]);
+    expect(sent.some((line) => line.includes("attic") && line.includes(state().member))).toBe(false);
+
+    // Shop's lead warns that four fifths of the day's budget is spent: the admin hears, as they set it; the member doesn't.
+    await storeFor("shop").controls.create(
+      warningControl("shop", "The team has spent $40.00 of the $50 a day budget (API-equivalent).", "budget-daily:2026-12-19-50")
+    );
+    await notifyOnce();
+    expect(mails("Budget:")).toEqual([
+      `[mail] to=${state().admin.email} subject="[Shop] Budget: the team has spent $40.00 of the $50 a day budget (API-equivalent)" link=${state().baseURL}/t/shop/settings#budget`,
+    ]);
+
+    // A project the admin asked for stops on its Mac: the admin who asked hears why.
+    const user = await accounts.collection("user").findOne({ email: state().admin.email });
+    const asker = await stakeholderOf("halted", { userId: String(user?._id), name: "Ada", email: state().admin.email }, "operator");
+    const ask = {
+      machine: String(attic?._id),
+      machineName: "attic",
+      title: "Halted shop",
+      repo: { create: "halted" },
+      goal: "A shop.",
+      technical: true,
+      limits: null,
+      use: [],
+    };
+    const asked = await storeFor("halted").controls.create(startControl("halted", `web:${asker.id}`, ask));
+    await notifyOnce();
+    await storeFor("halted").controls.create(
+      startingControl("halted", "attic", {
+        of: asked.id,
+        step: "failed",
+        stoppedAt: "setup",
+        problem: "the setup agent stopped",
+        fix: "look at its thread",
+        command: null,
+      })
+    );
+    await notifyOnce();
+    expect(mails("Halted shop")).toEqual([
+      `[mail] to=${state().admin.email} subject="[halted] Couldn't start Halted shop" link=${state().baseURL}/#start-halted`,
+    ]);
+    // Nothing of these is left for the tests after this one: Shop's controls as they were (its next is still k1), and
+    // no ask to start Halted shop.
+    await graph.collection("controls").deleteMany({ $or: [{ team: "shop", kind: "warning" }, { team: "halted" }] });
+    await graph.collection("stakeholders").deleteMany({ team: "halted" });
+    await graph.collection("counters").updateOne({ _id: "shop:controls" as never }, { $inc: { seq: -1 } });
+    await graph.collection("counters").deleteMany({ _id: { $in: ["halted:controls", "halted:stakeholders"] as never[] } });
+  } finally {
+    console.info = info;
   }
 });
 
@@ -1628,7 +1786,107 @@ test("the admin sets the budget with a code on Settings; a limit left blank is n
   await expect(panel.locator(".tiles li").nth(1)).toContainText("2.1%");
   await expect(panel.locator(".tiles li").nth(1)).toContainText("of 60% a week");
   await expect(panel.locator(".tiles li").nth(2)).toContainText("of 150% in all");
+
+  // When spending that goes nowhere is stopped: a task after $35, the team never.
+  await panel.getByLabel("A task, after").fill("35");
+  await panel.getByLabel("The team, after").fill("0");
+  await panel.getByLabel("Code from your authenticator").fill(await freshCode(page, state().admin.totpURI));
+  await panel.getByRole("button", { name: "Change the budget" }).click();
+  await expect(page.getByRole("status")).toContainText("spending that goes nowhere stops a task after $35 and pauses the team after no amount (off)");
+  const loops = await graph.collection("controls").findOne({ team: "shop", kind: "budget" }, { sort: { at: -1 } });
+  expect(loops).toMatchObject({ limits: { weekly: 60, total: 150, loops: { task: 35, team: null } } });
+  await expect(panel.getByLabel("A task, after")).toHaveValue("35");
+  await expect(panel.getByLabel("The team, after")).toHaveValue("0");
   await graph.collection("controls").deleteMany({ team: "shop", kind: "budget" });
+});
+
+test("where the team's dollars went: by member, each folded to what it was for; the costliest tasks; what had no task, by reason", async () => {
+  const { page } = admin;
+  const { graph } = await databases();
+  const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toLocaleDateString("sv-SE");
+  const tasks = (await graph.collection("tasks").find({ team: "shop" }).toArray()) as unknown as Task[];
+  const journey = tasks.find((t) => t.kind === "journey");
+  const child = tasks.find((t) => t.parent === journey?.id);
+  const other = tasks.find((t) => t.id !== child?.id && t.kind !== "journey");
+  const row = (role: string, fields: { task?: string; reason?: string; sessions?: string[] }, cost: number) => ({
+    role,
+    model: "claude-opus-5-5",
+    task: fields.task ?? null,
+    ...(fields.reason ? { reason: fields.reason } : {}),
+    ...(fields.sessions ? { sessions: fields.sessions } : {}),
+    requests: 2,
+    input: 1,
+    output: 1,
+    cacheRead: 1,
+    cacheWrite: 1,
+    cost,
+    unpriced: 0,
+  });
+  // Beside the days the Spend panel's test left (the builder's $18.25, the reviewer's $2 on the child, and $7.50 of the
+  // planner's counted before rows said what they were for), a day counted since: each dollar a task's or a reason's.
+  const id = `shop:${day(2)}:e2e-spend`;
+  await graph.collection("usage").updateOne(
+    { _id: id as never },
+    {
+      $set: {
+        team: "shop",
+        day: day(2),
+        machine: "e2e-spend",
+        updatedAt: new Date().toISOString(),
+        rows: [
+          row("planner", { task: child?.id ?? "", sessions: ["p1"] }, 3.25),
+          row("planner", { reason: "compaction", sessions: ["p1"] }, 5),
+          row("innovator", { reason: "ideas", sessions: ["i1"] }, 4),
+          row("reviewer", { task: other?.id ?? "", sessions: ["r1"] }, 1.5),
+        ],
+      },
+    },
+    { upsert: true }
+  );
+  try {
+    await page.goto("/t/shop");
+    await page.getByRole("region", { name: "Spend" }).getByRole("link", { name: "Where it went →" }).click();
+    await expect(page).toHaveURL(/\/t\/shop\/spend$/);
+    await expect(page.getByRole("link", { name: "Last 30 days" })).toHaveAttribute("aria-current", "page");
+    const total = page.getByRole("region", { name: /in the last 30 days/ });
+    await expect(total.getByRole("heading")).toHaveText("$42 in the last 30 days");
+    await expect(total).toContainText("On tasks $25 (60%) · With no task $9.00 (22%) · Counted before each dollar said what it was for $7.50 (18%)");
+
+    // Every member, most first, each with its share; the members counted where every row kept its sessions.
+    const members = page.getByRole("region", { name: "By member" }).locator(".spend-roles > li");
+    await expect(members).toHaveCount(4);
+    await expect(members.nth(0).locator("summary")).toContainText("Builder$18");
+    await expect(members.nth(1).locator("summary")).toContainText("Planner$16");
+    await expect(members.nth(2).locator("summary")).toContainText("Innovator$4.00");
+    await expect(members.nth(2).locator("summary")).toContainText("1 member");
+    await expect(members.nth(1).locator("summary")).not.toContainText("member");
+    // The planner's dollars, by what they were for.
+    await members.nth(1).locator("summary").click();
+    const planner = members.nth(1).locator("details > ol > li");
+    await expect(planner).toHaveText([`#${child?.id} ${child?.title}$3.25`, "Counted before each dollar said what it was for$7.50", "Catching up$5.00"]);
+
+    // The costliest tasks, each with who spent on it.
+    const costly = page.getByRole("region", { name: "The costliest tasks" }).locator("li");
+    await expect(costly.first()).toContainText(`#${child?.id} ${child?.title}`);
+    await expect(costly.first()).toContainText("Builder $18 · Planner $3.25 · Reviewer $2.00");
+    await expect(costly.first().locator(".amount")).toHaveText("$24");
+
+    // What had no task, by reason, in words.
+    const reasons = page.getByRole("region", { name: "With no task" }).locator("li");
+    await expect(reasons.nth(0)).toContainText("Catching up");
+    await expect(reasons.nth(0)).toContainText("an agent's context filled");
+    await expect(reasons.nth(0).locator(".amount")).toHaveText("$5.00");
+    await expect(reasons.nth(1)).toContainText("Idea passes");
+    await expect(reasons.nth(1)).toContainText("Innovator $4.00");
+
+    // A shorter period leaves out what came before it.
+    await page.getByRole("link", { name: "Last 7 days" }).click();
+    await expect(page.getByRole("link", { name: "Last 7 days" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("region", { name: /in the last 7 days/ }).getByRole("heading")).toHaveText("$37 in the last 7 days");
+    await page.screenshot({ path: "test-results/spend-page.png", fullPage: true });
+  } finally {
+    await graph.collection("usage").deleteOne({ _id: id as never });
+  }
 });
 
 // The operator's controls of one kind on Shop, oldest first, as the store keeps them.
@@ -3416,6 +3674,133 @@ test("the operator asks for a direction proposal from the Direction page; a memb
   }
 });
 
+test("the admin stops a team and interrupts its work, after a dialog that says what it does, and reads what its Mac stopped", async () => {
+  const { page } = admin;
+  const { graph, accounts } = await databases();
+  const controls = async (): Promise<Control[]> =>
+    inOrder((await graph.collection("controls").find({ team: "shop" }).toArray()).map(({ _id, ...c }) => c as unknown as Control));
+  // The lead's watchdog isn't running here: the test reports what it would.
+  const report = (status: Record<string, unknown>) =>
+    graph
+      .collection("teams")
+      .updateOne({ _id: "shop" as never }, { $set: { status: { members: {}, planner: "running", at: new Date().toISOString(), ...status } } });
+  const head = page.locator(".team-head");
+  const panel = page.getByRole("region", { name: "Controls" });
+  const dialog = page.getByRole("dialog", { name: "Stop Shop and interrupt its work" });
+  await report({ state: "active", hold: null });
+  const before = new Set((await controls()).map((c) => c.id));
+  const asked = async () => (await controls()).filter((c) => !before.has(c.id));
+
+  await page.goto("/t/shop");
+  // Beside Stop and Pause, and nothing happens until the dialog is confirmed.
+  await head.getByRole("button", { name: "Stop and interrupt…" }).click();
+  await expect(dialog.getByText(/every member at work and the planner's current turn are interrupted at once, instead of finishing/)).toBeVisible();
+  await expect(dialog.getByText(/What a member hadn't committed is left in its worktree/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await asked()).toEqual([]);
+
+  await head.getByRole("button", { name: "Stop and interrupt…" }).click();
+  await dialog.getByLabel("Note (optional, for the record)").fill("A member is deleting fixtures");
+  await dialog.getByRole("button", { name: "Stop and interrupt", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Stopped. Within a minute its Mac interrupts every member at work and the planner's turn");
+  // Stopped from the moment it's asked: a pause now, then the ask to interrupt, for its Mac to run in one pass.
+  const [pause, interrupt] = await asked();
+  expect(pause).toMatchObject({ kind: "pause", scope: "now", note: "A member is deleting fixtures", by: expect.stringMatching(/^web:s\d+$/) });
+  expect(interrupt).toMatchObject({ kind: "action", action: "interrupt", note: "A member is deleting fixtures" });
+  await expect(head.getByRole("button", { name: "Resume" })).toBeVisible();
+  await expect(head.getByText("interrupting…")).toBeVisible();
+  await expect(head.getByRole("button", { name: /interrupt…/i })).toHaveCount(0);
+  await expect.poll(() => accounts.collection("audit").findOne({ team: "shop", action: "team.interrupt", outcome: "ok" })).toBeTruthy();
+
+  // Its Mac's word on it, as the watchdog's pass writes it: what it stopped, on the overview. Stopped already, the
+  // team offers to interrupt what's still finishing its turn.
+  const word = actedControl("shop", "attic", {
+    of: interrupt?.id ?? "",
+    outcome: "done",
+    said: "Interrupted the planner's turn and 1 member (the builder on #4). The team stays stopped; when you resume it, the planner starts that work again from its last commit.",
+  });
+  await graph.collection("controls").insertOne({ _id: "shop:k960" as never, ...word, id: "k960", version: 1 });
+  await page.reload();
+  await expect(panel).toContainText("Asked to stop the team and interrupt its work");
+  await expect(panel).toContainText("Interrupted the planner's turn and 1 member (the builder on #4).");
+  await head.getByRole("button", { name: "Interrupt…" }).click();
+  await expect(page.getByRole("dialog", { name: "Interrupt Shop's work" }).getByText(/members still finishing their turn run on/)).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await head.getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByRole("status")).toContainText("Asked to resume");
+  await graph.collection("controls").deleteOne({ _id: "shop:k960" as never });
+  await report({ state: "active", hold: null });
+});
+
+test("the admin allows a commit that checks less from Waiting on you, its reason started from the team's", async () => {
+  const { page } = admin;
+  const { graph, accounts } = await databases();
+  const shop = storeOver({ db: () => graph, close: async () => {} } as unknown as MongoClientLike, {
+    name: "shop",
+    tasks: { store: "mongo", database: state().a6gDatabase, lead: null },
+  });
+  // The planner raised a branch the merge queue held, with its commit (a6g task status … blocked --allow-commit).
+  const sha = "3f9c2e1d0aa1b2c3d4e5f60718293a4b5c6d7e8f";
+  const held = await shop.tasks.create(newTask({ team: "shop", title: "Drop the old checkout test", kind: "test", status: "approved", by: "planner" }));
+  await update(shop.tasks, held.id, (t) =>
+    withEvent(
+      {
+        ...t,
+        status: "blocked",
+        ask: {
+          reason: "Only you can let the tests check less than they did, and this branch would. The old spec is replaced by the new flow's.",
+          recommendation: "Allow it: the new flow's test covers checkout",
+          headline: "Let the old checkout test go?",
+          by: "planner",
+          at: new Date().toISOString(),
+          allow: { branch: `a6g/t-${held.id}-drop`, sha },
+        },
+      },
+      "planner",
+      "approved → blocked: the merge queue held it for checking less",
+      { from: "approved", to: "blocked" }
+    )
+  );
+  const item = page.locator(`#task-${held.id}`);
+  const dialog = page.getByRole("dialog", { name: `Allow #${held.id}'s commit to check less` });
+  try {
+    await page.goto("/t/shop/inbox");
+    // One more answer, beside the usual ones, naming the commit.
+    await expect(item.locator(".allow-commit")).toContainText(`lets a6g/t-${held.id}-drop at 3f9c2e1d0 merge as it is; an answer alone doesn't`);
+    await item.getByRole("button", { name: "Allow this commit…" }).click();
+    const why = dialog.getByLabel("Why it may check less (kept with the allowance)");
+    await expect(why).toHaveValue("The new flow's test covers checkout");
+    await why.fill("The new flow's test covers checkout; the old one tested a page that's gone");
+    await dialog.getByLabel("Code from your authenticator").fill(await freshCode(page, state().admin.totpURI));
+    await dialog.getByRole("button", { name: "Allow this commit", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText(`Asked to allow a6g/t-${held.id}-drop at 3f9c2e1d0.`);
+    const control = await graph.collection("controls").findOne({ team: "shop", kind: "action", action: "allow" });
+    expect(control).toMatchObject({
+      by: expect.stringMatching(/^web:s\d+$/),
+      allow: { task: held.id, branch: `a6g/t-${held.id}-drop`, sha, why: "The new flow's test covers checkout; the old one tested a page that's gone" },
+    });
+    // Asked once: a second press is refused until its Mac has said how it went.
+    await item.getByRole("button", { name: "Allow this commit…" }).click();
+    await dialog.getByLabel("Code from your authenticator").fill(await freshCode(page, state().admin.totpURI));
+    await dialog.getByRole("button", { name: "Allow this commit", exact: true }).click();
+    await expect(page.locator(".toast.error")).toContainText("That was asked already");
+    await page.keyboard.press("Escape");
+    await expect
+      .poll(async () => (await accounts.collection("audit").find({ team: "shop", action: "team.allow" }).toArray()).map((e) => e.outcome).sort())
+      .toEqual(["ok", "refused"]);
+    // And on the task's page.
+    await page.goto(`/t/shop/tasks/${held.id}`);
+    await expect(page.getByRole("button", { name: "Allow this commit…" })).toBeVisible();
+  } finally {
+    await update(shop.tasks, held.id, (t) =>
+      withEvent({ ...t, status: "rejected", ask: null }, "operator", "blocked → rejected", { from: "blocked", to: "rejected" })
+    );
+    await graph.collection("controls").deleteMany({ team: "shop", kind: "action", action: "allow" });
+  }
+});
+
 test("pages fit a phone's width without scrolling sideways", async ({ browser }) => {
   const { context, page } = await newPage(browser, { storageState: await admin.context.storageState() });
   await page.setViewportSize({ width: 360, height: 740 });
@@ -3454,6 +3839,10 @@ test("pages fit a phone's width without scrolling sideways", async ({ browser })
   const tops = await keys.evaluateAll((all) => all.map((key) => Math.round(key.getBoundingClientRect().top)));
   expect(new Set(tops).size, tops.join(" ")).toBe(1);
   await expect(page.getByText("Switch team")).toHaveCount(1);
+  // The emergency key is first under ⋯ here, not beside Stop and Pause.
+  await expect(page.locator(".team-head").getByRole("button", { name: /interrupt…/i })).toHaveCount(0);
+  await page.locator("summary[aria-label='More for Blog']").click();
+  await expect(page.locator(".menu-items").getByRole("button", { name: /interrupt…/i })).toBeVisible();
   await context.close();
 });
 

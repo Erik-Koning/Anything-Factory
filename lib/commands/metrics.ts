@@ -1,4 +1,4 @@
-// a6g metrics [--quality] [--since <ISO time>] [--until …] [--team <name>] [--json]
+// a6g metrics [--quality | --spend] [--since <ISO time>] [--until …] [--team <name>] [--json]
 //
 // What a team has cost, per role: agents (T3 threads), runs (T3 turns: one wake of the planner, one task of a
 // member), model requests and tool calls (from the Claude transcripts), tokens and wall time. Two sources that
@@ -6,8 +6,12 @@
 //
 // --quality: how the merged work went instead (lib/quality.ts), from the team's tasks, the suite's recorded runs and
 // its usage by day. It reads no T3 database, so it works before the team is registered and on any of its machines.
+//
+// --spend: where the team's dollars went (lib/tasks/spend.ts spendBreakdown), every machine's, from the store: by role,
+// each role's by the task or the reason it was for; the costliest tasks by role; and what had no task, by reason.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { REASON_WORDS } from "../attribution.ts";
 import { roleForInstance, roleOfAgent } from "../config.ts";
 import { readRegistry } from "../paths.ts";
 import { describeQuality, quality } from "../quality.ts";
@@ -15,6 +19,7 @@ import { teamSession } from "../session.ts";
 import { loginDirs } from "../subscriptions.ts";
 import { isLead } from "../tasks/machines.ts";
 import { openTeamStore } from "../tasks/ops.ts";
+import { dollars, spendBreakdown } from "../tasks/spend.ts";
 import { transcriptDirsByAccount } from "../usage.ts";
 import { turns as t3Turns, worktreesDir } from "../t3.ts";
 import { suiteHistory } from "./e2e.ts";
@@ -96,12 +101,90 @@ async function qualityOf(option: (flag: string) => string | undefined, given: (f
   return 0;
 }
 
+// Where the team's dollars went, for a period of days (both ends YYYY-MM-DD, and open when not given).
+async function spendWhere(option: (flag: string) => string | undefined, given: (flag: string) => boolean, json: boolean): Promise<number> {
+  const period: { from: string | null; to: string | null } = { from: null, to: null };
+  for (const [flag, key] of [
+    ["since", "from"],
+    ["until", "to"],
+  ] as const) {
+    if (!given(`--${flag}`)) continue;
+    const day = option(`--${flag}`) ?? "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+      console.error(`metrics: --spend counts whole days: --${flag} takes a day like 2026-12-01, not "${day}"`);
+      return 2;
+    }
+    period[key] = day;
+  }
+  const { home, team, run: runDir } = teamSession({ team: option("--team") });
+  const store = await openTeamStore(team, runDir, home);
+  let breakdown;
+  let titles = new Map<string, string>();
+  try {
+    breakdown = spendBreakdown(await store.usage.since(period.from ?? "0000-00-00"), period);
+    if (team.board.type === "tasks") titles = new Map((await store.tasks.all()).map((t) => [t.id, t.title]));
+  } finally {
+    await store.close();
+  }
+  if (json) {
+    console.info(
+      JSON.stringify({ team: team.name, ...breakdown, tasks: breakdown.tasks.map((t) => ({ ...t, title: titles.get(t.id) ?? null })) }, null, 2)
+    );
+    return 0;
+  }
+  if (!breakdown.total) {
+    console.info(`Team ${team.name} has nothing counted${period.from || period.to ? " in that period" : ""} yet.`);
+    return 0;
+  }
+  const share = (cost: number) => `${Math.round((cost / breakdown.total) * 100)}%`;
+  const members = (n: number | null) => (n === null ? "" : `${n} ${n === 1 ? "member" : "members"}`);
+  console.info(
+    `Where team ${team.name}'s ${dollars(breakdown.total)} went, ${breakdown.from === breakdown.to ? `on ${breakdown.from}` : `${breakdown.from} to ${breakdown.to}`} (API-equivalent dollars, every machine's):`
+  );
+  console.info("\nBy member:");
+  for (const role of breakdown.roles) {
+    console.info(`  ${role.role.padEnd(18)} ${dollars(role.cost).padStart(9)}  ${share(role.cost).padStart(4)}  ${members(role.members)}`.trimEnd());
+    const onTasks = role.parts.filter((p) => p.task);
+    const said = [
+      onTasks.length ? `on ${onTasks.length} ${onTasks.length === 1 ? "task" : "tasks"} ${dollars(onTasks.reduce((sum, p) => sum + p.cost, 0))}` : null,
+      ...role.parts
+        .filter((p) => !p.task)
+        .map((p) => `${p.reason ? REASON_WORDS[p.reason].label.toLowerCase() : "counted before 0.8.35, no task"} ${dollars(p.cost)}`),
+    ].filter(Boolean);
+    console.info(`      ${said.join(" · ")}`);
+  }
+  console.info("\nThe costliest tasks:");
+  for (const task of breakdown.tasks.slice(0, 15)) {
+    const title = titles.get(task.id);
+    console.info(`  #${task.id.padEnd(6)} ${dollars(task.cost).padStart(8)}  ${task.roles.map((r) => `${r.role} ${dollars(r.cost)}`).join(" · ")}`);
+    if (title) console.info(`          ${title.length > 100 ? `${title.slice(0, 99)}…` : title}`);
+  }
+  if (breakdown.tasks.length > 15) console.info(`  and ${breakdown.tasks.length - 15} more (--json lists every one)`);
+  if (breakdown.reasons.length) {
+    console.info("\nWith no task, by reason:");
+    for (const reason of breakdown.reasons) {
+      const words = REASON_WORDS[reason.reason];
+      console.info(
+        `  ${words.label.padEnd(24)} ${dollars(reason.cost).padStart(8)}  ${reason.roles.map((r) => `${r.role} ${dollars(r.cost)}`).join(" · ")}`
+      );
+      console.info(`      ${words.means}`);
+    }
+  }
+  if (breakdown.unattributed.cost)
+    console.info(
+      `\nCounted before 0.8.35, on no task's branch: ${dollars(breakdown.unattributed.cost)} (${breakdown.unattributed.roles.map((r) => `${r.role} ${dollars(r.cost)}`).join(" · ")}). Those days were counted before each request said what it was for.`
+    );
+  if (breakdown.unpriced) console.info(`\n${breakdown.unpriced} requests used a model with no price yet, so they aren't in these figures.`);
+  return 0;
+}
+
 export function run(args: string[]): number | Promise<number> {
   const option = (flag: string): string | undefined => {
     const at = args.indexOf(flag);
     return at >= 0 ? args[at + 1] : undefined;
   };
   if (args.includes("--quality")) return qualityOf(option, (flag) => args.includes(flag), args.includes("--json"));
+  if (args.includes("--spend")) return spendWhere(option, (flag) => args.includes(flag), args.includes("--json"));
   const { home, team } = teamSession({ team: option("--team") });
   const project = option("--project") ?? readRegistry(team.name)?.project ?? team.raw.t3ProjectId;
   const since = option("--since") ?? "1970-01-01T00:00:00Z";

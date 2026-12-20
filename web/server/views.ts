@@ -179,6 +179,8 @@ export function controlSaid(c: Control): string {
   if (c.kind === "starting") return "Said how far the team's start had got";
   if (c.kind === "retire") return "Took the team off the site";
   if (c.kind === "restore") return "Put the team back on the site";
+  if (c.kind === "warning") return "Warned about the budget";
+  if (c.kind === "secret") return `Set the secret #${c.secret?.task ?? "?"} waits on`;
   const until = c.until === "reset" ? ", until its usage limit resets" : "";
   return c.scope === "now" || !c.scope
     ? `Asked to pause now${until}`
@@ -188,14 +190,20 @@ export function controlSaid(c: Control): string {
 // Whether a person has the team paused or stopped and hasn't resumed it since (in the terminal or here, or a start set
 // up to wait): what waits on such a team isn't counted as waiting on you. Read from the controls, as claims read them,
 // so it holds from the moment it's asked, with or without a Mac to apply it. A pause the budget made isn't a person's
-// (the team starts again by itself), nor is the watchdog's record of one settling. Controls oldest first.
+// (the team starts again by itself), nor is one for spending that went nowhere (the operator's to look into, so what
+// waits still shows), nor the watchdog's record of one settling. Controls oldest first.
 export const operatorPaused = (controls: Control[]): boolean =>
   controls
     .slice(controls.findLastIndex((c) => c.kind === "resume") + 1)
-    .some((c) => c.kind === "pause" && Boolean(c.scope) && c.by !== "budget" && c.by !== "watchdog");
+    .some((c) => c.kind === "pause" && Boolean(c.scope) && c.by !== "budget" && c.by !== "loops" && c.by !== "watchdog");
 
-// What an action asked for, as a line of a list begins (lib/tasks/controls.ts ACTION_WORDS).
-export const actionSaid = (c: Control): string => (isTeamAction(c.action) ? ACTION_WORDS[c.action].asked : "Asked the team's Mac to do something");
+// What an action asked for, as a line of a list begins (lib/tasks/controls.ts ACTION_WORDS); allowing a commit names it.
+export const actionSaid = (c: Control): string =>
+  c.action === "allow" && c.allow
+    ? `Asked to allow ${c.allow.branch} at ${c.allow.sha.slice(0, 9)} to check less (#${c.allow.task})`
+    : isTeamAction(c.action)
+      ? ACTION_WORDS[c.action].asked
+      : "Asked the team's Mac to do something";
 
 // When no Mac runs the team now: its lead reports its state on every full watchdog run (about every five minutes), so
 // none for ONLINE_MIN minutes, or none at all that long after it was published, means none does. `last` is when it was
@@ -218,15 +226,17 @@ export const offSite = (team: { status: { at: string } | null }, retired: Contro
 export const askedBy = (by: string): string =>
   by === "budget"
     ? "the budget"
-    : by === "watchdog"
-      ? "the team's Mac, as the pause settled"
-      : by === "reset"
-        ? "the team's Mac, as the pause asked"
-        : by.startsWith("web:")
-          ? "an admin, here"
-          : by.startsWith("machine:")
-            ? `the Mac ${by.slice("machine:".length)}`
-            : "the operator, in the terminal";
+    : by === "loops"
+      ? "the team's Mac, for spending that went nowhere"
+      : by === "watchdog"
+        ? "the team's Mac, as the pause settled"
+        : by === "reset"
+          ? "the team's Mac, as the pause asked"
+          : by.startsWith("web:")
+            ? "an admin, here"
+            : by.startsWith("machine:")
+              ? `the Mac ${by.slice("machine:".length)}`
+              : "the operator, in the terminal";
 
 // Spend each day for the `n` days ending `last` (the lead's day, YYYY-MM-DD), every machine's added up; a day with
 // nothing counted is $0.

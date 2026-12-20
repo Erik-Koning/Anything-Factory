@@ -1116,6 +1116,9 @@ export function check(input: HookInput): void {
           `the team doesn't use T3 Code's ${name}: members start through delegate_task, within the team's limits, and nothing is scheduled, reconfigured or asked of the operator outside the factory's rules (Articles 2, 6 and 7).`
         );
       if (tool === TOOLS.delegate) checkDelegate();
+      // A message to a member starts its turn again: one the operator's stop interrupted stays stopped until they resume.
+      if (name === "t3_thread_send" && paused())
+        refuse("the operator paused the team: a message to a member would start it again, so send none until a6g resume. Finish your turn.");
       return;
     }
     const allowed = setup ? [] : (lane?.mcp ?? []);

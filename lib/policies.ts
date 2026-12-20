@@ -331,6 +331,84 @@ export function quietStore(command: ShellCommand): boolean {
   return true;
 }
 
+// --- A secret the operator sets -------------------------------------------------------------------------------------
+
+// Where a key only the operator holds goes, as the planner names it when it raises the block (a6g task status <id>
+// blocked --secret "…"): one of the store forms above with its set verb, the secret's name and what it's for (a stage,
+// an environment, a project), and nothing else: no value, no option that could carry one, no shell. The operator sets
+// it from the web app, and the team's lead runs exactly these words, with no shell between, the value on standard input
+// (lib/secret-set.ts), after reading them here again. Unlike a member's quiet store, a destination may be for
+// production: the operator is the one setting it.
+export interface SecretDestination {
+  // The command's words, as the lead runs them.
+  words: string[];
+  tool: string;
+  name: string;
+}
+// What each store's destination may carry besides its name: the options that say what it's for, each with a plain
+// value, and flags that take none. doppler needs --silent (or it prints the value back) and gcloud --data-file=- (or it
+// doesn't read standard input).
+const DESTINATION_OPTIONS: Record<string, { where: string[]; flags: string[]; needs: string[] }> = {
+  sst: { where: ["--stage"], flags: ["--fallback"], needs: [] },
+  vercel: { where: ["--environment", "--git-branch"], flags: ["--sensitive", "--force", "--yes", "-y"], needs: [] },
+  gh: { where: ["-e", "--env", "-a", "--app"], flags: [], needs: [] },
+  doppler: { where: ["-p", "--project", "-c", "--config"], flags: ["--silent", "--no-interactive"], needs: ["--silent"] },
+  gcloud: { where: ["--project", "--data-file"], flags: ["--quiet", "-q"], needs: ["--data-file"] },
+};
+// Nothing may stand in front of the store: a package runner (npx sst, pnpm sst) runs what the team's checkout has under
+// that name first, a script of its package.json or its node_modules, and the team wrote those. The lead runs its own
+// install of the store instead (lib/secret-set.ts storeTool).
+const IN_FRONT = new Set(["npx", "pnpx", "pnpm", "yarn", "bunx", "bun", "npm", "node", "env", "sh", "bash", "zsh", "exec", "sudo"]);
+// Letters, digits and the few marks names and stages use; never a quote, a variable, a glob or a separator.
+const DESTINATION_TEXT = /^[A-Za-z0-9 _.:/=-]+$/;
+const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
+const WHERE_VALUE = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}$/;
+
+// The destination in `command`, or why it isn't one, in words for the planner.
+export function secretDestination(command: string): SecretDestination | { problem: string } {
+  const forms = `a store's set command with the secret's name and what it's for, and no value: ${Object.values(STORES)
+    .filter((form, i, all) => all.indexOf(form) === i)
+    .map((form) => form.usage)
+    .join("; ")}`;
+  const text = command.trim();
+  if (!text) return { problem: `say where the secret goes: ${forms}` };
+  if (text.length > 300) return { problem: "a destination is one short command: the store, the secret's name and what it's for" };
+  if (!DESTINATION_TEXT.test(text))
+    return { problem: "a destination is plain words: no quotes, variables, pipes, redirections or other shell characters, and no value" };
+  const words = text.split(/\s+/);
+  if (IN_FRONT.has(words[0] ?? ""))
+    return {
+      problem: `name the store itself, with nothing in front (${words.slice(1).join(" ") || "sst secret set …"}): the lead runs its own install of it, never one a package runner finds in the team's checkout`,
+    };
+  const tool = words[0] ?? "";
+  if (!Object.hasOwn(STORES, tool) || !Object.hasOwn(DESTINATION_OPTIONS, tool === "vc" ? "vercel" : tool))
+    return { problem: `${tool || "that"} isn't a secret store the factory knows: ${forms}` };
+  const own = words;
+  const store = storeIn(own);
+  const form = STORES[tool] as StoreForm;
+  if (!store) return { problem: `that isn't ${tool}'s command that stores a secret: ${form.usage}` };
+  if (store.shown) return { problem: `that carries a value: the operator types the value, never the command. ${form.usage}` };
+  if (store.loud) return { problem: `doppler prints the value back without --silent: ${form.usage}` };
+  const allowed = DESTINATION_OPTIONS[tool === "vc" ? "vercel" : tool] as (typeof DESTINATION_OPTIONS)[string];
+  const { operands, given } = argsOf(own.slice(1), form.valued);
+  for (const [option, value] of given) {
+    if (allowed.where.includes(option)) {
+      if (option === "--data-file" ? value !== "-" : !value || !WHERE_VALUE.test(value))
+        return { problem: option === "--data-file" ? "gcloud reads the value from standard input with --data-file=-" : `${option} takes a plain name` };
+    } else if (!allowed.flags.includes(option) || value !== null)
+      return { problem: `${option} isn't one a destination takes: only the secret's name and what it's for. ${form.usage}` };
+  }
+  for (const needed of allowed.needs)
+    if (!given.some(([option]) => option === needed))
+      return { problem: `${tool} needs ${needed === "--data-file" ? "--data-file=-" : needed} here: ${form.usage}` };
+  if (!store.plain) return { problem: `that has more than ${tool}'s safe form takes: ${form.usage}` };
+  const verb = form.verbs.find((names) => names.every((name, i) => operands[i] === name)) ?? [];
+  const [name = "", ...targets] = operands.slice(verb.length);
+  if (!SECRET_NAME.test(name)) return { problem: "the secret's name is letters, digits and _ . - (StripeKey, STRIPE_KEY)" };
+  if (targets.some((target) => !WHERE_VALUE.test(target))) return { problem: "what it's for is a plain name (production, preview)" };
+  return { words, tool, name };
+}
+
 // Why a store wasn't taken for the quiet form, said before the reason of the policy that then refuses it.
 const notQuiet = (store: SecretStore): string =>
   store.production

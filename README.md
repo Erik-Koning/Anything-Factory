@@ -53,12 +53,42 @@ a6g teams                  # every team on this Mac, its version, and whether it
 a6g status                 # each team: planner, members running, its environment, what it spent, what's drained
 a6g metrics --team my-app  # agents, runs, model requests, tokens and time per role
 a6g metrics --quality --team my-app --since 2026-03-01   # how the merged work went (below)
+a6g metrics --spend --team my-app --since 2026-12-01     # where every dollar went: by member, task and reason
 a6g pause my-app           # and a6g resume my-app; a6g rotate my-app for a fresh planner
 ```
 
 What a team spends is counted from its agents' Claude transcripts each watchdog run: tokens by day, role, model and
-task, priced at the API-equivalent rate (`lib/prices.ts`; on a subscription, how fast it uses your limits). `a6g status`
-shows today, this week and in all; the web app adds each day and the costliest journeys and tasks.
+what they were for, priced at the API-equivalent rate (`lib/prices.ts`; on a subscription, how fast it uses your
+limits). `a6g status` shows today, this week and in all; the web app adds each day and the costliest journeys and tasks.
+
+Every dollar is a member's (its role) and a task's or, when it had none, a reason's (`lib/attribution.ts`). A builder
+or tester on a task's branch works for that task. The rest work in the team's checkout on the integration branch,
+where the branch says nothing, so the message that opened each turn says it: the planner's tick, a member's report
+on its task, the merge queue's word on a branch, a reviewer's "Review task 142 on branch …", the approver's
+proposals. The planner and the approver also go from task to task within a turn, so the task each turns to with a
+command (`a6g task approve 142`, `git diff …a6g/b142-…`) is the one the requests from there are for; any other role
+works for what its turn opened with, so a reviewer reading a related task still reviews its own. With no task, the
+reason: routine check-ins, starting up, catching up after a context filled, minding members, your messages, idea
+passes, page audits, the environment, and so on. `a6g metrics --spend [--since <day>] [--until <day>] [--json]` shows
+it by member (each member's dollars by task and reason), the costliest tasks by member, and what had no task by
+reason; the web app's **Where it went** page shows the same. Days counted before 0.8.35 are counted again from the
+transcripts on the first run after the upgrade, for the 27 days Claude Code still keeps them all; older days keep
+their rows, which say only the role and the branch's task.
+
+**Spending that goes nowhere is stopped** (`lib/loops.ts`). Work that costs and moves forward is the budget's to
+limit, however much it costs; work that costs without moving is a loop (a member failing the same way each time, a
+review sent back on the same point, agents talking past each other). The watchdog stops approved work (a task
+approved, being built or in review) that has spent $25 since it last moved forward (a new commit handed in, a review
+passed, a move to a later status; counted from the hour after it, so nothing spent before the step counts) while its
+history
+shows a loop: sent back, let go by its member and taken up again, handed in again at a commit it was handed in at
+before, or notes going back and forth between two members; or $50 with nothing in its history at all (one member
+spinning). It's raised to you as a question, its claim let go so no member keeps it, the planner told to leave it:
+"try it again" approves it back to work as it is, "drop it" rejects it, and an answer in your own words goes to the
+planner. The team is paused after $60 with nothing moving anywhere (no task moved forward, none added, nothing raised
+to you), counted from your last resume at the earliest. Journeys, direction proposals, what isn't approved yet (the
+approver's and the council's to weigh), finished work and what already waits on you are never stopped. The limits go with the budget: `a6g budget my-app --loop-task 35 --loop-team 100` (dollars), `off`
+turns one off and `default` gives it back to the factory's.
 
 How the merged work went is `a6g metrics --quality [--since <time>] [--until <time>] [--json]`, read from what the
 factory records anyway (each task's history, what the check after merges filed, the suite's recorded runs, the spend
@@ -74,8 +104,9 @@ on each task's branch), so no agent reports any of it:
 - **Journeys proven:** of the team's journeys, those whose tagged tests all passed in the newest recorded run of the
   suite.
 - **Flaky tests:** the tests that passed only on a retry in the period's recorded runs (the last 20 runs are kept).
-- **Cost per merged task:** what ran on the merged tasks' branches, on any day, at the API-equivalent rate and as the
-  watchdog last counted it, beside all the team spent in the period.
+- **Cost per merged task:** what was spent on the merged tasks, on any day (their branches, and since 0.8.35 their
+  reviews and the planner's and approver's turns on them too), at the API-equivalent rate and as the watchdog last
+  counted it, beside all the team spent in the period.
 - **Claimed to merged:** the median time from a task's first claim to its merge.
 
 A number that can't be known says so, and why, rather than read 0: the suite's runs are kept on the team's lead
@@ -229,6 +260,14 @@ It stays paused until `a6g resume my-app --note "…"`, whose note goes to the p
 team page does the same for admins (Stop, Pause… and Resume beside the team's name), at once; the watchdog applies it
 within a minute. Under ⋯ there: restart the planner or the environment, upgrade the factory, wake the team, or delete it
 (its name typed and an authenticator code): its lead's watchdog runs each as a job of its own (`a6g act`).
+
+A stop lets members already at work finish their turn. For an emergency, `a6g pause my-app --interrupt` (the web app's
+Stop and interrupt…, after a dialog) doesn't wait: the team stops, and every member at work and the planner's current
+turn are interrupted at once, as T3 Code's own Stop button does, through its server. Only the team's own threads: its
+members, its planner, and on a worker machine its builders (that Mac's watchdog interrupts them within a few minutes);
+never your own sessions or another team's. Nothing starts again until you resume the team. What a member hadn't
+committed is left in its worktree; the planner hears with the resume what was interrupted, and starts that work again
+from its last commit. The web app's Controls say what it stopped.
 
 A pause of yours stays until you resume the team, even one you made because its subscription had run out. To have it
 start again by itself then, pause it with `--until-reset` (a tick in the web app's Pause dialog; for a team stopped
@@ -531,7 +570,9 @@ stays done.
   asked for nothing. [docs/team.md](docs/team.md) has the paths.
 - **Checking less is your call.** A branch that removes a page or the suite from the manifest, takes a state out of a
   page's `refuses`, skips, filters or retries a test, or leaves fewer tests merges only once you allow that exact
-  commit: `a6g harness allow <branch> --sha <commit> --why "…"`.
+  commit. The planner raises it to you with the commit, and Waiting on you offers **Allow this commit…** beside your
+  answers (with your reason, which goes with the allowance); the team's Mac allows it within a minute and the planner
+  queues the merge again. At the terminal: `a6g harness allow <branch> --sha <commit> --why "…"`.
 - **One environment, used one run at a time.** Runs against the team's app (`a6g pages`, `a6g e2e`, and a member's own
   `a6g env use -- <command>`) hold its lock, so a merge doesn't restart it under them. `a6g env use` waits
   `--wait-min` minutes for it (8 unless said), and ends a command that holds it past `--max-min` (30 unless said, 120
@@ -610,7 +651,24 @@ journey, columns by dependency) to open with `npx @mosphere/better-diagrams`.
   it as it's written; `--drops <letter>`: don't build it; the team is asked for them whenever a question has
   options, and `a6g task show` says them beside each option). An answer that takes the building option approves the
   task there and then, as your approval, so a builder can start without anyone's turn between; one that takes the
-  dropping option rejects it. People choose there what they're emailed about, at once or in a daily digest.
+  dropping option rejects it. People choose there what they're emailed about, at once or in a daily digest: what
+  the teams do, and a Mac gone quiet, a project that didn't start, or a budget nearly spent.
+- **A key only you hold, set from the web app.** A block raised for one names where it goes, as the store command with
+  no value: `a6g task status <id> blocked` with `--headline`, `--recommend`, `--reason` and
+  `--secret "sst secret set StripeKey --stage production"`. That's a store's set command (`sst`, `vercel env add`,
+  `gh secret set`, `doppler secrets set --silent`, `gcloud secrets … --data-file=-`), the secret's name and what it's
+  for, and nothing else, read with the guard's store forms as it's raised. On Waiting on you and the task's page an
+  admin sees where it goes and on which Mac, types the secret into a field no form carries, and sets it with a code
+  from their authenticator. The browser seals it to the team's lead (ECDH P-256, HKDF-SHA-256, AES-256-GCM, bound to
+  the team, the task, the destination and the time), so the server and its database only ever hold ciphertext, for at
+  most an hour. The lead's private key is made on the Mac the first time it reports leading a team on the web app, and
+  kept only in its Keychain; `a6g connect` shows its id, and the page shows the same beside the form. Within a minute
+  the lead opens it, reads the destination again against what the task asks now, runs exactly those words in the
+  team's checkout with the value on standard input (never in the command, the environment, a log or what it reports),
+  deletes the ciphertext, and passes it on to the planner as your answer. The page says set, waiting for the Mac, then
+  set, or why not; the audit log says where it went and to which key, never the value. It's sealed only to the one Mac
+  that says it leads the team, and only when that Mac is linked to an admin's account; a lead on an older factory
+  version has no key, and the page says to install a newer one there.
 - **Feature requests.** `a6g request add` takes a stakeholder's request; `a6g serve` gives each a form. Agents see a
   stakeholder's id and role, never a name or address. The planner researches each request and promotes it into tasks
   (`a6g task add --request`) or rejects it with a reason.
@@ -677,9 +735,16 @@ the end of every full watchdog run it reports every team registered on it, those
 worker, where the team stands, who's at work, and its checkout (as `~/…` under your home folder); and its Claude
 subscriptions, by name, with their limits as last read and what each used there by hour and day (never a login's
 folder or account id: a hash of the login, so one login on two Macs shows once, and the address it signs in with,
-which names it on the page). **Machines** on the
+which names it on the page); and how it is: T3 Code's and Claude Code's versions against what the factory supports,
+since when T3 Code hasn't answered (it reports then too), whether the watchdog is installed, whether each team's
+Docker engine is up, and what `a6g doctor` last found there (the watchdog runs doctor hourly in the background for it,
+and your own runs count). **Machines** on the
 web app shows you your machines, and an admin every machine and whose it is; a team's card on **Teams** names the
-machines its members and admins run it on. A machine not heard from for 15 minutes shows as not reporting. Admins and
+machines its members and admins run it on. A machine not heard from for 15 minutes shows as not reporting. One with a
+problem says it at the top of its card, with what to do folded under each line; one that's well says nothing more.
+A Mac that runs a team and goes quiet for half an hour (or whose T3 Code hasn't answered that long) is emailed to its
+person and to admins, once, and again when it's back; so are a project that didn't start, to the admin who asked,
+and the budget's warnings and pauses, to admins, each a choice in their notification settings. Admins and
 the members of a team link machines, ten each. Unlink one from its card or with `a6g disconnect app`; one that reports
 nothing for 30 days, or whose person is banned or no longer on a team as a member, is unlinked too. Linking a Mac
 again replaces its old link only because the CLI shows the old token: a machine someone else names after yours is a
@@ -857,6 +922,12 @@ To make a release:
   command left behind: a stage exported before the store (`export SST_STAGE=production`), or a value typed into a
   variable first and piped in by name. Production secrets are safest where the constitution's Part IV puts them: off
   the machine, behind credentials the team doesn't hold.
+- **A secret set from the web app trusts the web app for the key.** The browser seals it to the key the site says
+  the team's lead reported, so someone who controls the site or its database could swap in a key of their own for
+  the next secret set there (one already sealed stays sealed). The key's id beside the form is what to compare with
+  `a6g connect` on the Mac before setting a payment key. Anyone who can write the database can also have the lead
+  store a value of their own in a destination the planner named; they can't read one. Once stored, the secret is the
+  team's app's, as any secret in its store is.
 - **The security checks go by what can be named.** Who a page refuses is measured by where the page ends: an app
   that refuses in place, with a 200 at the same address, can't be told from one that serves the page, so that page's
   rule is proved by a test tagged `@access` instead. The security reviewer is asked for by a branch's paths, or by a
@@ -865,7 +936,21 @@ To make a release:
   seen. The package audit reads npm and pnpm lockfiles; a repository on another package manager gets a log line.
 - **Platform:** macOS only for now. The watchdog is a launchd job, notifications use `osascript`, and the email
   key is kept in the Keychain.
-- **No interrupt:** T3 Code 0.1.x has no command to interrupt a thread, so the watchdog notifies you instead.
+- **A pause doesn't interrupt, unless you ask:** members already running finish their turn before the team stops.
+  `a6g pause --interrupt` (the web app's Stop and interrupt) stops them at once instead, through T3 Code's server,
+  which T3's CLI can't do: it needs `t3 auth session issue` (T3 Code 0.1.7 has it) and T3's server running, and says
+  so when it can't. A worker machine's builders are interrupted by that Mac's watchdog at its next full run, not at
+  once. The planner interrupts a member stuck waiting on a question or a command's approval (`t3_thread_interrupt`),
+  when the watchdog tells it to.
+- **The asks only the operator may make are signed; the others aren't yet.** The web app signs an ask to allow a
+  commit or store a secret (Ed25519, its key derived from its auth secret), and the lead acts on one only with that
+  signature, checked with the key the web app's answer to its first report gave it (kept until `a6g connect app` links
+  it again). A pause, a budget, a restart or taking a team off its Mac aren't signed yet: whoever can write the task
+  graph's database (a member's worker Mac holds its credentials, and teams share a database by default) could still
+  ask those. A sealed secret is opened with a key in the lead's Keychain, which a program running as you there, the
+  team's own code included, could reach: the site and its database can't open it, but that Mac is trusted as much as
+  what runs on it. The lead stores it with its own install of the store, never one from the team's checkout, but the
+  checkout still says which project or stage it goes to (an `sst.config.ts`, a `.vercel` link, the git remote).
 - **One shared environment per team:** runs, rebuilds and the checks after merges take turns under locks; they aren't
   isolated. A branch that changes the database's schema can't be tried against it before it merges (prove it with
   tests on an in-memory database); the check after its merge tries it.

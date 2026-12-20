@@ -5,8 +5,9 @@
 // message. What needs the operator also goes through every channel they've connected (a6g connect,
 // lib/channels.ts), and their replies go to the planner. Run from a terminal (a6g watchdog run, a6g start) it also
 // clears finished worktrees. A run of every team ends by taking the web app's asks to start a project, if this machine
-// starts them (a6g connect app --projects, lib/orders.ts), reporting this machine and its teams to the web app, if it's
-// linked (a6g connect app, lib/fleet.ts), and pinging the heartbeat, if one is connected (lib/heartbeat.ts).
+// starts them (a6g connect app --projects, lib/orders.ts), reporting this machine, its teams and how it is to the web
+// app, if it's linked (a6g connect app, lib/fleet.ts, lib/machine-health.ts), and pinging the heartbeat, if one is
+// connected (lib/heartbeat.ts). While T3 Code doesn't answer, a run goes no further than the report, which says so.
 //
 // Per team, in its run folder: watchdog.log, planner-thread, heartbeat/, outbox/, replies/, paused, hold.json,
 // budget.json, controls-applied, complete, subscription.json (lib/steer.ts).
@@ -17,7 +18,9 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realp
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { answerCheckInByReply, relayAnswers } from "../answers.ts";
-import { applyActions } from "../actions.ts";
+import { applyActions, interruptOnWorker, interruptTasks } from "../actions.ts";
+import { applySecrets } from "../secret-set.ts";
+import { machineSealKey } from "../seal-key.ts";
 import { loadTeam } from "../config.ts";
 import { applyReviews } from "../reviews.ts";
 import { appSettings, cleaned, forgetLink, hasAppLink, readAppLink, sendReport } from "../app.ts";
@@ -25,7 +28,9 @@ import { type Channel, channels, failingSend, outboxMessage, recordSend, type Re
 import { type Contact, contactInForce, DEFAULT_CONTACT, type MessageKind, messageKind, nextAllowed, recordSent, registeredContact } from "../contact.ts";
 import { answers as dockerAnswers, DOCKER_APPS, startEngine } from "../docker.ts";
 import { HEARTBEAT_FILE, heartbeatSettings, hostOf, ping } from "../heartbeat.ts";
+import { doctorDue, machineHealth, noteT3, startDoctor } from "../machine-health.ts";
 import { budgetCheck } from "../budget.ts";
+import { findLoops, HELD, lastStep, loopLimitsOf, stopWords, type TaskLoop, teamStopWords, type TeamLoop } from "../loops.ts";
 import {
   applyControls,
   clearNotes,
@@ -50,8 +55,19 @@ import { operatorOnly } from "../session.ts";
 import { type MachineReport, type MachineSubscription, type MachineTeam, REPORT_LIMITS } from "../fleet.ts";
 import { plain } from "../untrusted.ts";
 import { machineName } from "../machine.ts";
-import { type Control, describeHold, endsAtReset, holdOf, limitsOf, RESET, resumeControl, settledControl } from "../tasks/controls.ts";
-import { claimRefusal, FOUNDATION, journeyDue, OPERATOR, type Task, waitsOnlyOnOperator } from "../tasks/model.ts";
+import {
+  type Control,
+  describeHold,
+  endsAtReset,
+  holdOf,
+  limitsOf,
+  pauseControl,
+  RESET,
+  resumeControl,
+  settledControl,
+  warningControl,
+} from "../tasks/controls.ts";
+import { claimRefusal, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, waitsOnlyOnOperator, withEvent } from "../tasks/model.ts";
 import { blendedWeek, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
 import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
 import {
@@ -69,7 +85,7 @@ import {
 } from "../subscriptions.ts";
 import { collectUsage, transcriptDirsByAccount } from "../usage.ts";
 import { expireClaims } from "../tasks/ops.ts";
-import { openStore } from "../tasks/store.ts";
+import { openStore, type Store, update } from "../tasks/store.ts";
 import type { TeamState } from "../tasks/teams.ts";
 import * as t3 from "../t3.ts";
 import { answers, die, hash, readJson, which, writeFileAtomic, writeJson } from "../util.ts";
@@ -356,8 +372,11 @@ async function t3Answers(glog: (text: string) => void, reach: Channel[]): Promis
   const unanswered = join(A6G_HOME, ".stamp-t3-unanswered");
   if (await t3.serverUp()) {
     rmSync(unanswered, { force: true });
+    noteT3(true);
     return true;
   }
+  // Since when it hasn't, for the web app (lib/machine-health.ts): no team on this machine runs meanwhile.
+  noteT3(false);
   const since = minutesSince(unanswered);
   if (since < 1) return false;
   if (since > 15) {
@@ -371,6 +390,7 @@ async function t3Answers(glog: (text: string) => void, reach: Channel[]): Promis
     await new Promise((done) => setTimeout(done, 2000));
     if (await t3.serverUp()) {
       rmSync(unanswered, { force: true });
+      noteT3(true);
       return true;
     }
   }
@@ -396,7 +416,11 @@ export async function watchOnce(only?: string, before?: (entry: RegistryEntry) =
   } catch (error) {
     glog(`couldn't read how the operator is connected: ${(error as Error).message}`);
   }
-  if (!(await t3Answers(glog, reach))) return "T3 Code isn't answering (see ~/.a6g/watchdog.log)";
+  if (!(await t3Answers(glog, reach))) {
+    // The web app hears of it all the same: a machine that went quiet would say nothing of why.
+    if (!only) await reportThisMachine(glog);
+    return "T3 Code isn't answering (see ~/.a6g/watchdog.log)";
+  }
   // The subscriptions' usage, every quarter hour, or every five minutes while one is near a limit (lib/subscriptions.ts):
   // what a budget in shares of one is measured by, and what keeps each team's roles on an open one (lib/steer.ts).
   const subscriptionsRead = join(A6G_HOME, ".stamp-subscriptions");
@@ -531,10 +555,13 @@ async function takeAsksHeld(reach: Channel[], glog: (text: string) => void): Pro
   }
 }
 
-// This machine and every team registered on it (lib/fleet.ts), as a full run sees them. A title goes as one plain line
-// the app takes (team.json's has no limit): one that's too long or holds a newline mustn't stop the whole report.
+// This machine, every team registered on it and how it is (lib/fleet.ts), as a full run sees them. A title goes as one
+// plain line the app takes (team.json's has no limit): one that's too long or holds a newline mustn't stop the whole
+// report.
 export function machineReport(): MachineReport {
   const teams: MachineTeam[] = [];
+  // The teams whose Docker engine matters now: those not paused or finished.
+  const working: RegistryEntry[] = [];
   // The roles of each team led here, by the subscription each runs on now (none: this Mac's own login).
   const on: Record<string, MachineSubscription["teams"]> = {};
   const own = accounts().find((a) => a.configDir === null)?.name ?? null;
@@ -550,6 +577,7 @@ export function machineReport(): MachineReport {
   }
   for (const entry of registered()) {
     const { state, planner, members } = teamState(entry, entry.run);
+    if (state !== "paused" && state !== "complete") working.push(entry);
     const title = plain(entry.title).replace(/\s+/g, " ").trim();
     teams.push({
       name: entry.name,
@@ -574,7 +602,28 @@ export function machineReport(): MachineReport {
   try {
     subscriptions = subscriptionsReport(on);
   } catch {}
-  return { name: machineName(), factory: PACKAGE.version, teams, projects, subscriptions };
+  // How it is (lib/machine-health.ts): a report that can't say still goes, without it.
+  let health: MachineReport["health"];
+  try {
+    health = machineHealth({ teams: working, watchdog: { installed: watchdogLoaded(), lastRun: lastFullRun() } });
+  } catch {}
+  // The key the app seals the operator's secrets to (lib/seal-key.ts), on a Mac that leads a team the app shows: made
+  // in the Keychain the first time.
+  let sealKey: MachineReport["sealKey"] = null;
+  if (teams.some((t) => t.part === "lead" && t.store === "mongo"))
+    try {
+      sealKey = machineSealKey();
+    } catch {}
+  return { name: machineName(), factory: PACKAGE.version, teams, projects, subscriptions, sealKey, ...(health ? { health } : {}) };
+}
+
+// When the watchdog's last full run began, or null when it hasn't run one.
+function lastFullRun(): string | null {
+  try {
+    return new Date(statSync(FULL_RUN).mtimeMs).toISOString();
+  } catch {
+    return null;
+  }
 }
 
 const registered = (): RegistryEntry[] =>
@@ -586,7 +635,8 @@ const registered = (): RegistryEntry[] =>
 
 // The report, when this machine is linked to the web app (lib/app.ts). A failing report is logged at most hourly; one
 // the app refuses because it no longer knows the token (unlinked there, or quiet too long) ends the link here too. A
-// new token the app answers with is kept before anything else.
+// new token the app answers with is kept before anything else. Doctor, when it's due its hourly look, is started first,
+// as a process of its own: the report carries what it found last (lib/machine-health.ts).
 async function reportThisMachine(glog: (text: string) => void): Promise<void> {
   const mark = join(A6G_HOME, ".stamp-machine-unreported");
   const failed = (text: string): void => {
@@ -598,8 +648,18 @@ async function reportThisMachine(glog: (text: string) => void): Promise<void> {
     if (!appSettings() && !hasAppLink()) return;
     const link = readAppLink();
     if (!link) return failed("this machine's link to the web app isn't in the Keychain any more: a6g connect app links it again");
+    try {
+      if (doctorDue()) startDoctor();
+    } catch (error) {
+      // At most hourly: it's marked started before it starts.
+      glog(`couldn't start a6g doctor for the web app: ${cleaned((error as Error).message)}`);
+    }
     const sent = await sendReport(link, machineReport());
-    if (sent.ok) return rmSync(mark, { force: true });
+    if (sent.ok) {
+      if (sent.note) failed(sent.note);
+      else rmSync(mark, { force: true });
+      return;
+    }
     if (!sent.unlinked) return failed(`couldn't report this machine to the web app: ${sent.problem}`);
     forgetLink();
     glog("the web app no longer knows this machine (unlinked there, or quiet too long), so it stops reporting: a6g connect app links it again");
@@ -662,6 +722,9 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
   const spend = await trackUsage(entry, (text) => oncePer("usage-untracked", 60) && log(text), log);
   // The budget, against it (lib/budget.ts): a warning, a pause, or a new day's resume, applied at once.
   if (spend) await enforceBudget(entry, spend, log, alert);
+  // Spending that goes nowhere (lib/loops.ts): a task that costs without moving forward is stopped and raised to the
+  // operator; a team that spends with nothing moving is paused.
+  if (spend) await stopLoops(entry, log, alert);
   // Each role on an open subscription (lib/steer.ts): members move at once, the planner once it's free, and a role
   // none is open to waits.
   let plannerMoved = false;
@@ -731,8 +794,14 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
       if (oncePer("tasks-unreadable", 60)) log(`couldn't read the task graph: ${(error as Error).message}`);
     }
 
-  // A worker machine has no planner: the watchdog starts its builders while approved work is free.
+  // A worker machine has no planner: the watchdog starts its builders while approved work is free. A stop that
+  // interrupts the team's work reaches the builders here too (lib/actions.ts).
   if (entry.worker) {
+    try {
+      await interruptWorkers(entry, log);
+    } catch (error) {
+      if (oncePer("worker-interrupt-failed", 60)) log(`couldn't interrupt this machine's builders: ${(error as Error).message}`);
+    }
     try {
       await fillWorkerSlots(entry, log);
     } catch (error) {
@@ -1046,6 +1115,12 @@ export async function applyTeamControls(entry: RegistryEntry, log: (text: string
       } catch (error) {
         problem(`couldn't start the operator's actions: ${(error as Error).message.split("\n")[0]}`);
       }
+      // The secrets they set on the web app, each stored by a job of its own (lib/secret-set.ts).
+      try {
+        acted.push(...(await applySecrets(entry, store, controls, machineName())));
+      } catch (error) {
+        problem(`couldn't start storing the secrets the operator set: ${(error as Error).message.split("\n")[0]}`);
+      }
     } finally {
       await store.close();
     }
@@ -1238,16 +1313,125 @@ async function enforceBudget(
     log(`couldn't check the budget: ${(error as Error).message.split("\n")[0]}`);
     return;
   }
+  // Each warning once: on this Mac and through its channels, and in the team's store, where the web app emails it to
+  // those who chose to hear of the budget (lib/tasks/controls.ts warningControl).
+  const fresh: { key: string; text: string }[] = [];
   for (const { key, text } of move.warn) {
     const mark = join(entry.run, `.${key.replace(/[^\w-]/g, "-")}`);
     if (existsSync(mark)) continue;
     writeFileSync(mark, "");
     log(text);
     await alert(key, text);
+    fresh.push({ key, text });
   }
+  if (fresh.length)
+    try {
+      const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
+      try {
+        for (const { key, text } of fresh) await store.controls.create(warningControl(entry.name, text, key));
+      } finally {
+        await store.close();
+      }
+    } catch (error) {
+      log(`couldn't record the budget's warning for the web app: ${(error as Error).message.split("\n")[0]}`);
+    }
   if (made && move.why) {
     await applyTeamControls(entry, log, log);
     await alert(`budget-${made.id}`, move.why);
+  }
+}
+
+// How far back what a task spent since it last moved forward is read: a task that last moved before then is held to what
+// it spent since, which only makes a stop later, never sooner.
+const LOOP_DAYS = 7;
+
+// One task stopped for spending that went nowhere: raised to the operator as a question by "watchdog", its claim let go.
+// Resolves to the checkout it was claimed in (null for none), or undefined when it moved on, or was raised, between the
+// read and now (a new hand-in, a review passed): then there's nothing to stop.
+async function stopTask(store: Store, loop: TaskLoop): Promise<string | null | undefined> {
+  const words = stopWords(loop);
+  let worktree: string | null | undefined;
+  await update(store.tasks, loop.task, (t) => {
+    if (!HELD.has(t.status) || lastStep(t).at !== loop.since) return t;
+    worktree = t.claim?.worktree ?? null;
+    const at = nowIso();
+    return withEvent(
+      {
+        ...t,
+        status: "question",
+        claim: null,
+        wait: null,
+        ask: { ...words, builds: "a", drops: "b", by: "watchdog", at },
+        notes: [...t.notes, { at, by: "watchdog", text: `${t.status} → question: ${words.reason}` }],
+      },
+      "watchdog",
+      `${t.status} → question: stopped, ${loop.spent.toFixed(2)} dollars without moving forward`,
+      { from: t.status, to: "question" }
+    );
+  });
+  return worktree;
+}
+
+// Spending that goes nowhere, stopped (lib/loops.ts), on the lead of a team that isn't paused: each task found is raised
+// to the operator as a question by "watchdog", its claim let go so no member keeps it, the planner told to leave it.
+// Their answer that tries it again approves it back to work at once, the one that drops it rejects it (answer.ts). A team
+// found is paused now by "loops". The operator is told either way.
+async function stopLoops(entry: RegistryEntry, log: (text: string) => void, alert: (kind: string, text: string) => Promise<void>): Promise<void> {
+  if (!entry.tasks || entry.worker || existsSync(join(entry.run, "paused"))) return;
+  const limits = loopLimitsOf(readLimits(entry.run));
+  if (limits.task === null && limits.team === null) return;
+  const stopped: TaskLoop[] = [];
+  // The checkout each stopped task was claimed in, so its member there is interrupted.
+  const claimed = new Map<string, string | null>();
+  let team: TeamLoop | null = null;
+  let paused: Control | null = null;
+  try {
+    const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
+    try {
+      const [tasks, days, controls] = await Promise.all([
+        store.tasks.all(),
+        store.usage.since(dayOf(new Date(Date.now() - LOOP_DAYS * 86_400_000))),
+        store.controls.all(),
+      ]);
+      const resumedAt = controls.findLast((c) => c.kind === "resume")?.at ?? null;
+      const found = findLoops({ tasks, days, limits, resumedAt });
+      for (const loop of found.tasks) {
+        const worktree = await stopTask(store, loop);
+        if (worktree === undefined) continue;
+        stopped.push(loop);
+        claimed.set(loop.task, worktree);
+      }
+      // A team's stall is the operator's to look into once: none while a task it just stopped is theirs to answer.
+      if (found.team && !stopped.length) {
+        team = found.team;
+        paused = await store.controls.create(pauseControl(tasks, entry.name, { scope: "now", by: "loops", note: teamStopWords(found.team) }));
+      }
+    } finally {
+      await store.close();
+    }
+  } catch (error) {
+    log(`couldn't check for spending that goes nowhere: ${(error as Error).message.split("\n")[0]}`);
+    return;
+  }
+  // Whoever is still at work on a stopped task is interrupted now, rather than let it finish a turn that goes nowhere.
+  const interrupted = await interruptTasks(
+    entry,
+    stopped.map((loop) => ({ id: loop.task, worktree: claimed.get(loop.task) ?? null })),
+    "The watchdog stopped this task: it kept costing without moving forward."
+  ).catch((error: Error) => `couldn't interrupt a stopped task's member: ${error.message.split("\n")[0]}`);
+  if (interrupted) log(interrupted);
+  for (const loop of stopped) {
+    const { headline } = stopWords(loop);
+    log(`stopped #${loop.task}: $${loop.spent.toFixed(2)} since it last moved forward (${loop.signs.join(", ")})`);
+    queueNote(
+      entry.run,
+      `The watchdog stopped #${loop.task}: it cost $${loop.spent.toFixed(2)} since it last moved forward, and was ${loop.signs.join(", ")}. It's raised to the operator as a question; start no member on it and don't move it until they answer (trying it again sends it back to approved by itself). A member at work on it was interrupted; its claim is gone, so nothing it did can be handed in.`
+    );
+    await alert(`loop-${loop.task}-${loop.since}`, headline);
+  }
+  if (paused && team) {
+    await applyTeamControls(entry, log, log);
+    await alert(`loops-${paused.id}`, teamStopWords(team));
   }
 }
 
@@ -1344,6 +1528,19 @@ export const WORKER_PROMPT =
 const WORKER_WINDOW_MIN = 30;
 type WorkerThreads = Record<string, { id: string; at: string }[]>;
 const workerBusy = t3.threadAtWork;
+async function interruptWorkers(entry: RegistryEntry, log: (text: string) => void): Promise<void> {
+  if (!entry.tasks) return;
+  const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
+  let controls: Control[];
+  try {
+    controls = await store.controls.all();
+  } finally {
+    await store.close();
+  }
+  const said = await interruptOnWorker(entry, controls);
+  if (said) log(said);
+}
+
 async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void): Promise<void> {
   if (!entry.tasks || !entry.limits) return;
   const file = join(entry.run, "worker-threads.json");

@@ -261,16 +261,24 @@ describe("a6g budget and the watchdog", () => {
       assert.equal((await w.a6g("budget", "fixture", "--daily", "5")).code, 0);
       transcript(w.root, w.home, 5.25);
       assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
-      const pause = (await store.controls.all()).at(-1);
+      const controls = await store.controls.all();
+      const pause = controls.find((c) => c.kind === "pause");
       assert.deepEqual([pause?.kind, pause?.by, pause?.scope, pause?.tasks], ["pause", "budget", "tasks", ["7"]]);
+      // Its warning goes in the team's store too, as the Mac gives it, for the web app to email (web/server/events.ts).
+      const warned = controls.filter((c) => c.kind === "warning");
+      assert.deepEqual(
+        warned.map((c) => [c.by, c.note]),
+        [["budget", "The team has spent $5.25 of the $5.00 a day budget (API-equivalent)."]]
+      );
+      assert.match(warned[0]?.trigger ?? "", /^budget-daily:\d{4}-\d{2}-\d{2}-5$/);
       assert.equal(readHold(w.run)?.scope, "tasks");
       assert.ok(!existsSync(join(w.run, "paused")), "graceful: the work under way finishes first");
       const log = readFileSync(join(w.run, "watchdog.log"), "utf8");
       assert.match(log, /the budget paused the team after the work under way \(#7\) \(\$5\.25 of the \$5\.00 a day budget is spent\)/);
       assert.ok(w.calls().some((c) => /The team's budget \(\$5\.25 of the \$5\.00 a day budget is spent\) is pausing the team/.test(c)));
-      // A second run asks for nothing more.
+      // A second run asks for nothing more, and warns of nothing again.
       assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
-      assert.equal((await store.controls.all()).length, 2);
+      assert.equal((await store.controls.all()).length, 3);
       // #7 merges: the team pauses, and the report has the spend.
       const t = await store.tasks.get("7");
       if (t) await store.tasks.replace({ ...t, status: "done" });

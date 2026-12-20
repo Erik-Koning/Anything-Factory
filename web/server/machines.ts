@@ -27,6 +27,7 @@ import {
   type LinkError,
   MACHINE_TOKEN,
   MAX_MACHINES,
+  type MachineHealth,
   type MachineProjects,
   type MachineReport,
   type MachineSubscription,
@@ -37,6 +38,7 @@ import {
   USER_CODE_LENGTH,
   USER_CODE_LETTERS,
 } from "../../lib/fleet.ts";
+import type { SealKey } from "../../lib/tasks/sealed.ts";
 import { mayLinkMachines, type TeamRole } from "./access.ts";
 import { audit } from "./audit.ts";
 import { takeCodeAttempt } from "./code-attempts.ts";
@@ -102,6 +104,11 @@ interface MachineDoc {
   // Its Claude subscriptions as its last report said (lib/fleet.ts), for the Subscriptions page only: absent or null
   // from a factory version that doesn't report them.
   subscriptions?: MachineSubscription[] | null;
+  // How it was at its last report (lib/fleet.ts): absent or null from a factory version that doesn't say.
+  health?: MachineHealth | null;
+  // The public half of its key for secrets set on the web app (lib/tasks/sealed.ts), as its last report said: absent
+  // or null from a factory version that can't take them, or a Mac that leads no team here.
+  sealKey?: SealKey | null;
   // When it last reported; null until its first report.
   at: Date | null;
 }
@@ -119,6 +126,10 @@ export interface Machine {
   // whether its factory version could (its operator says so at its terminal, a6g connect app --projects).
   projects: MachineProjects | null;
   canStart: boolean;
+  // How it was at its last report, or null from a factory version that doesn't say (server/machine-health.ts reads it).
+  health: MachineHealth | null;
+  // Its key for secrets set here, or null (server/secrets.ts).
+  sealKey: SealKey | null;
   at: string | null;
 }
 
@@ -172,6 +183,8 @@ const view = (doc: Omit<MachineDoc, "tokenHash" | "previousHash"> & Partial<Mach
   teams: doc.teams,
   projects: doc.projects ?? null,
   canStart: doc.projectsKnown === true || Boolean(doc.projects),
+  health: doc.health ?? null,
+  sealKey: doc.sealKey ?? null,
   at: doc.at ? doc.at.toISOString() : null,
 });
 const idleSince = (now: Date): Date => new Date(now.getTime() - IDLE_DAYS * 86_400_000);
@@ -455,6 +468,8 @@ export async function recordReport(
     projects: report.projects ?? null,
     projectsKnown: report.projects !== undefined,
     subscriptions: report.subscriptions ?? null,
+    health: report.health ?? null,
+    sealKey: report.sealKey ?? null,
     at: now,
     lastSeenAt: now,
     lastIp: ip,

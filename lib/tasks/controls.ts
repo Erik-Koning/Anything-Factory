@@ -11,8 +11,13 @@
 // where the team stands; work stays stopped until the operator resumes it. Or, when they asked for that with the pause
 // (`until` "reset"), until the usage limit the team waits on resets: its lead's watchdog resumes it then (lib/holds.ts
 // keepReset), for a team paused because its subscription was used up.
+//
+// One kind is no ask but the budget's word to the operator: a `warning` that four fifths of a limit is spent (or that
+// the budget can't be checked yet), recorded by the lead's watchdog as it warns them on the machine, so the web app
+// emails it too (web/server/events.ts). Nothing applies it.
 import { type Agreement, DEFAULT_AGREEMENT, normalised } from "./agreement.ts";
 import { designOpen, FOUNDATION, journeyDue, nowIso, Refused, type Doc, type Task } from "./model.ts";
+import type { SecretAsk } from "./sealed.ts";
 import { START_EXPIRES_HOURS, type StartAsk, type StartProgress, type StartStep } from "./start.ts";
 
 export const HOLD_SCOPES = ["now", "tasks", "journeys"] as const;
@@ -34,6 +39,10 @@ export interface Limits {
   autoResume: boolean;
   unit?: "usd" | "subscription";
   accounts?: Record<string, AccountLimits>;
+  // When spending that goes nowhere is stopped (lib/loops.ts): a task, and the team, after so many API-equivalent dollars
+  // with nothing moving forward; null turns one off, and one left out is the factory's (LOOP_DEFAULTS). A budget with
+  // no limit of its own may carry only these.
+  loops?: { task?: number | null; team?: number | null };
 }
 export interface AccountLimits {
   daily: number | null;
@@ -67,9 +76,22 @@ export interface SubscriptionsAsk {
 //   wake        the watchdog run for it now (a6g start), not at its next run; a paused team stays paused
 //   unregister  the team taken off its lead (a6g unregister: its T3 instances and registry entry; its checkout, run
 //               folder and history stay, and a6g register brings it back), and off the web app with it (retiredOf)
-export const TEAM_ACTIONS = ["rotate", "env", "upgrade", "wake", "unregister"] as const;
+//   interrupt   every member at work and the planner's turn stopped at once (lib/actions.ts interruptTeam), on a team
+//               paused now: the web app's Stop and interrupt, and a6g pause --interrupt, ask for the pause with it
+//   allow       one commit of a branch that checks less allowed to merge (a6g harness allow), as the operator answers a
+//               question that carries it (Ask.allow): `allow` says which, and why
+export const TEAM_ACTIONS = ["rotate", "env", "upgrade", "wake", "unregister", "interrupt", "allow"] as const;
 export type TeamAction = (typeof TEAM_ACTIONS)[number];
 export const isTeamAction = (value: unknown): value is TeamAction => typeof value === "string" && (TEAM_ACTIONS as readonly string[]).includes(value);
+
+// What an ask to allow a commit allows: the task whose question carried it, the branch, its exact commit, and the
+// operator's reason, which goes with the allowance as a6g harness allow --why does.
+export interface AllowAsk {
+  task: string;
+  branch: string;
+  sha: string;
+  why: string;
+}
 
 // The lead's word on an action: a job runs it (started), it can't yet and why (waiting), or what came of it (done,
 // failed), with what the job said.
@@ -86,8 +108,24 @@ export interface Control extends Doc {
   // `start` and `starting` come before the team does: an ask to start it, and the machine's word on each step
   // (start.ts). The watchdog of the team they made passes over them. `retire` and `restore` take the team off the web
   // app and put it back (retiredOf); only the app reads them. `action` asks the team's lead to do something at once
-  // (TEAM_ACTIONS), and `acted` is the lead's word on it.
-  kind: "pause" | "resume" | "budget" | "agreement" | "review" | "subscriptions" | "start" | "starting" | "retire" | "restore" | "action" | "acted";
+  // (TEAM_ACTIONS), and `acted` is the lead's word on it. `warning` is the budget's word to the operator (its note).
+  // `secret` asks the lead to store a secret the operator sealed to it (sealed.ts); the lead's word on it is an `acted`
+  // too.
+  kind:
+    | "pause"
+    | "resume"
+    | "budget"
+    | "agreement"
+    | "review"
+    | "subscriptions"
+    | "start"
+    | "starting"
+    | "retire"
+    | "restore"
+    | "action"
+    | "acted"
+    | "warning"
+    | "secret";
   // "operator" (the CLI), "web:<stakeholder id>" (an admin on the web app), "budget" (the watchdog, at a limit),
   // "reset" (the watchdog, ending a pause asked to end at the usage limit's reset), or "machine:<name>" (a machine's
   // word on an ask to start a team).
@@ -105,7 +143,8 @@ export interface Control extends Doc {
   // A budget: the limits from now on (null: none).
   limits: Limits | null;
   // A pause or resume the budget made: which limit, for which period ("daily:2026-11-04", "weekly:2026-11-02",
-  // "total:2026-10-02"), and ":hard" for the pause past the limit's last tenth. Null for the operator's.
+  // "total:2026-10-02"), and ":hard" for the pause past the limit's last tenth. Null for the operator's. A warning: the
+  // limit, period and amount it warns of (lib/budget.ts BudgetMove's key).
   trigger?: string | null;
   // An agreement: the working agreement from now on, whole (lib/tasks/agreement.ts).
   agreement?: Agreement | null;
@@ -117,10 +156,15 @@ export interface Control extends Doc {
   start?: StartAsk | null;
   // Starting: where the machine has got with an ask.
   starting?: StartProgress | null;
-  // An action: what the lead is asked to do.
+  // An action: what the lead is asked to do, and for allow, the commit.
   action?: TeamAction | null;
+  allow?: AllowAsk | null;
   // Acted: the lead's word on an action.
   acted?: Acted | null;
+  // A secret: for which task, where it goes and to which Mac's key; never the value.
+  secret?: SecretAsk | null;
+  // The web app's signature over an ask only the operator may make (signed.ts): allowing a commit, storing a secret.
+  sig?: string;
 }
 
 // The pause in force, from the latest pause or resume.
@@ -211,6 +255,17 @@ export const resumeControl = (team: string, by: string, note = "", at = nowIso()
   by,
   at,
   note: note.trim(),
+});
+
+// The budget's warning to the operator, in its words (`note`), for the limit and period `trigger` names: once each.
+export const warningControl = (team: string, text: string, trigger: string, at = nowIso()): Omit<Control, "id" | "version"> => ({
+  ...blank,
+  team,
+  kind: "warning",
+  by: "budget",
+  at,
+  note: text,
+  trigger,
 });
 
 export const budgetControl = (team: string, by: string, limits: Limits | null, at = nowIso()): Omit<Control, "id" | "version"> => ({
@@ -356,8 +411,16 @@ export const retiredOf = (controls: readonly Control[]): Control | null => {
   return last && last.kind !== "restore" ? last : null;
 };
 
-// An ask for the team's lead to do something at once (TEAM_ACTIONS); `note` is the operator's, for the record.
-export const actionControl = (team: string, by: string, action: TeamAction, note = "", at = nowIso()): Omit<Control, "id" | "version"> => ({
+// An ask for the team's lead to do something at once (TEAM_ACTIONS); `note` is the operator's, for the record. An ask
+// to allow a commit says which (`allow`).
+export const actionControl = (
+  team: string,
+  by: string,
+  action: TeamAction,
+  note = "",
+  at = nowIso(),
+  allow: AllowAsk | null = null
+): Omit<Control, "id" | "version"> => ({
   ...blank,
   team,
   kind: "action",
@@ -365,6 +428,7 @@ export const actionControl = (team: string, by: string, action: TeamAction, note
   at,
   note: note.trim(),
   action,
+  ...(action === "allow" && allow ? { allow } : {}),
 });
 
 // The lead's word on an action: what came of it, or how far it has got.
@@ -410,7 +474,15 @@ export const ACTION_WORDS: Record<TeamAction, { button: string; asked: string }>
   upgrade: { button: "Upgrade the factory", asked: "Asked to upgrade the factory" },
   wake: { button: "Wake it now", asked: "Asked to wake the team now" },
   unregister: { button: "Delete the team", asked: "Asked to delete the team" },
+  interrupt: { button: "Stop and interrupt", asked: "Asked to stop the team and interrupt its work" },
+  allow: { button: "Allow this commit", asked: "Asked to allow a commit that checks less" },
 };
+
+// Whether an action is still on its way: asked, started or waiting. One of the same kind (for allow, the same task's)
+// isn't asked again meanwhile.
+export const actionOpen = (s: Pick<ActionState, "outcome">): boolean => s.outcome === "asked" || s.outcome === "started" || s.outcome === "waiting";
+export const sameAction = (s: Pick<ActionState, "action" | "control">, action: TeamAction, task: string | null = null): boolean =>
+  s.action === action && (action !== "allow" || s.control.allow?.task === task);
 
 // Where an ask to start a team stands: the newest ask under its name and the machine's newest word on it ("waiting"
 // until it has said anything; "expired" once nothing picked it up in START_EXPIRES_HOURS). Null when there's no ask, or

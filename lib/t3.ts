@@ -1,8 +1,9 @@
 // Everything Anything Factory knows about T3 Code lives here: where its data is, the tables and columns it reads, the CLI
-// commands it runs, the settings it writes and the tools the planner calls. T3 Code is a dependency, not a fork;
-// when it updates, this is the one file to adjust. `a6g doctor` runs contract() against the installed T3 and
-// refuses a version outside package.json's "a6g.t3code" range.
+// commands it runs, the commands it sends its server, the settings it writes and the tools the planner calls. T3 Code
+// is a dependency, not a fork; when it updates, this is the one file to adjust. `a6g doctor` runs contract() against
+// the installed T3 and refuses a version outside package.json's "a6g.t3code" range.
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -271,6 +272,157 @@ export const finishedWorktrees = (
       `select json_extract(t.payload_json, '$.worktreePath') as path from orchestration_v2_projection_threads t left join orchestration_v2_projection_subagents s on s.child_thread_id = t.thread_id left join orchestration_v2_projection_runs r on r.thread_id = t.thread_id and r.ordinal = (select max(x.ordinal) from orchestration_v2_projection_runs x where x.thread_id = t.thread_id) where t.project_id = '${q(project)}' and json_extract(t.payload_json, '$.worktreePath') is not null and (s.child_thread_id is not null or t.provider_instance_id like 'a6g-${q(team)}-%') group by 1 having sum(case when coalesce(s.status, r.status) = 'completed' and t.updated_at < ${ago(completedAfterMin)} then 0 when coalesce(s.status, r.status) in ${STOPPED} and t.updated_at < ${ago(stoppedAfterMin)} then 0 else 1 end) = 0`
     ) ?? []
   ).map((row) => row.path);
+
+// A thread of the team at work: on one of its instances in its project, its latest run busy with a turn or with a
+// message about to start one (a message T3 holds after a stop doesn't count). A member names the thread that started
+// it (`parent`) and that thread's instance, so the planner's thread can be stopped with every member under it.
+export interface ThreadAtWork {
+  thread: string;
+  title: string;
+  instance: string;
+  status: string;
+  worktreePath: string | null;
+  parent: string | null;
+  parentInstance: string | null;
+}
+const AT_WORK = "('queued','preparing','starting','running','waiting')";
+const HELD = "json_extract(x.payload_json, '$.queueHeld') is 1";
+// null when the database can't be read.
+export function threadsAtWork(project: string, instances: string[]): ThreadAtWork[] | null {
+  if (!instances.length) return [];
+  return (
+    query<{ [K in keyof ThreadAtWork]: string | null }>(
+      `select t.thread_id as thread, t.title as title, t.provider_instance_id as instance, r.status as status, json_extract(t.payload_json, '$.worktreePath') as worktreePath, s.thread_id as parent, p.provider_instance_id as parentInstance from orchestration_v2_projection_threads t join orchestration_v2_projection_runs r on r.thread_id = t.thread_id and r.ordinal = (select max(x.ordinal) from orchestration_v2_projection_runs x where x.thread_id = t.thread_id and not (x.status = 'queued' and ${HELD})) left join orchestration_v2_projection_subagents s on s.child_thread_id = t.thread_id left join orchestration_v2_projection_threads p on p.thread_id = s.thread_id where t.project_id = '${q(project)}' and t.provider_instance_id in (${instances.map((id) => `'${q(id)}'`).join(",")}) and t.archived_at is null and t.deleted_at is null and r.status in ${AT_WORK} group by t.thread_id order by t.created_at`
+    )?.map((row) => ({
+      thread: String(row.thread),
+      title: String(row.title ?? row.thread),
+      instance: String(row.instance),
+      status: String(row.status),
+      worktreePath: row.worktreePath ?? null,
+      parent: row.parent ?? null,
+      parentInstance: row.parentInstance ?? null,
+    })) ?? null
+  );
+}
+
+// Stops threads as T3 Code's own Stop does (its web client sends the same command): the turn under way is
+// interrupted, a message waiting behind it is held rather than started, and every task the thread delegated (a
+// planner's members) is stopped with it, their reports to it dropped, so nothing wakes it. A stopped thread starts
+// again only when it's sent a message. T3's CLI can't stop a thread, so this talks to its server the way its web client
+// does: a bearer session issued for the moment (`t3 auth session issue`, orchestration scopes, five minutes), a
+// WebSocket ticket for it, and one orchestration command per thread over the WebSocket (Effect RPC, JSON); the session
+// is revoked as soon as the commands are answered. Resolves to each thread's outcome; `error` says why one wasn't.
+export interface Stopped {
+  thread: string;
+  ok: boolean;
+  error?: string;
+}
+export async function stopThreads(threads: string[], { reason, timeoutMs = 15_000 }: { reason: string; timeoutMs?: number }): Promise<Stopped[]> {
+  if (!threads.length) return [];
+  const all = (error: string): Stopped[] => threads.map((thread) => ({ thread, ok: false, error }));
+  const issued = t3([
+    "auth",
+    "session",
+    "issue",
+    "--scope",
+    "orchestration:read",
+    "--scope",
+    "orchestration:operate",
+    "--ttl",
+    "5m",
+    "--label",
+    "a6g: stop a team",
+    "--json",
+  ]);
+  let session: { sessionId?: unknown; token?: unknown } = {};
+  try {
+    session = JSON.parse(issued.out) as typeof session;
+  } catch {}
+  const { sessionId, token } = session;
+  // What it printed may hold the token: only its errors are ever said.
+  const revoke = (id: unknown) => typeof id === "string" && t3(["auth", "session", "revoke", id], { timeoutMs: 15_000 });
+  if (!issued.ok || typeof sessionId !== "string" || typeof token !== "string") {
+    revoke(sessionId);
+    return all(`T3 Code issued no session to stop it with (${issued.err.trim().split("\n")[0] || "t3 auth session issue failed"})`);
+  }
+  try {
+    const origin = serverUrl();
+    // The token goes only to a server on this Mac.
+    if (!/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/$/.test(origin))
+      return all(`T3 Code's server isn't on this Mac (${origin}), so nothing was sent to it`);
+    const response = await fetch(new URL("api/auth/websocket-ticket/rpc", origin), {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(timeoutMs),
+    }).catch((error: Error) => error);
+    if (response instanceof Error) return all(`T3 Code's server didn't answer at ${origin} (${response.message})`);
+    const ticket = response.ok ? ((await response.json().catch(() => ({}))) as { ticket?: unknown }).ticket : undefined;
+    if (typeof ticket !== "string") return all(`T3 Code's server gave no WebSocket ticket (HTTP ${response.status})`);
+    const url = new URL("ws", origin);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("orchestrationProtocol", "2");
+    url.searchParams.set("wsTicket", ticket);
+    return await overSocket(url.href, threads, reason, timeoutMs);
+  } finally {
+    revoke(sessionId);
+  }
+}
+
+// The commands over one WebSocket: each request is answered by an Exit with its id, and a Ping by a Pong.
+function overSocket(url: string, threads: string[], reason: string, timeoutMs: number): Promise<Stopped[]> {
+  return new Promise((resolve) => {
+    const results = new Map<string, Stopped>();
+    let done = false;
+    const finish = (error?: string): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        socket.close();
+      } catch {}
+      resolve(threads.map((thread) => results.get(thread) ?? { thread, ok: false, error: error ?? "T3 Code didn't answer" }));
+    };
+    const timer = setTimeout(() => finish(`T3 Code didn't answer within ${Math.round(timeoutMs / 1000)} s`), timeoutMs);
+    const socket = new WebSocket(url);
+    socket.onerror = () => finish("T3 Code's server refused the WebSocket");
+    socket.onclose = () => finish("T3 Code's server closed the WebSocket");
+    socket.onopen = () => {
+      threads.forEach((threadId, i) =>
+        socket.send(
+          JSON.stringify({
+            _tag: "Request",
+            id: String(i + 1),
+            tag: "orchestration.dispatchCommand",
+            payload: { type: "thread.stop", commandId: randomUUID(), threadId, reason },
+            headers: [],
+          })
+        )
+      );
+    };
+    socket.onmessage = (event) => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(typeof event.data === "string" ? event.data : Buffer.from(event.data as ArrayBuffer).toString("utf8"));
+      } catch {
+        return;
+      }
+      const messages = (Array.isArray(parsed) ? parsed : [parsed]) as { _tag?: string; requestId?: string; exit?: { _tag?: string; cause?: unknown } }[];
+      for (const message of messages) {
+        if (message._tag === "Ping") socket.send(JSON.stringify({ _tag: "Pong" }));
+        if (message._tag !== "Exit") continue;
+        const thread = threads[Number(message.requestId) - 1];
+        if (thread === undefined) continue;
+        results.set(
+          thread,
+          message.exit?._tag === "Success"
+            ? { thread, ok: true }
+            : { thread, ok: false, error: `T3 Code refused it: ${JSON.stringify(message.exit?.cause ?? message.exit ?? null).slice(0, 200)}` }
+        );
+      }
+      if (results.size === threads.length) finish();
+    };
+  });
+}
 
 // One row per turn (a planner wake or a child's task) with T3's token counts.
 export interface Turn {

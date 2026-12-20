@@ -21,7 +21,8 @@ import { newTask, type Task, withEvent } from "../lib/tasks/model.ts";
 import { decide } from "../lib/tasks/decide.ts";
 import { keyHash } from "../lib/tasks/requests.ts";
 import { repoOfRemote, settingsOf } from "../lib/tasks/teams.ts";
-import { machinesRunning, online } from "../lib/fleet.ts";
+import { machinesRunning, online, parseReport } from "../lib/fleet.ts";
+import { PACKAGE } from "../lib/paths.ts";
 import { machineReport } from "../lib/commands/watchdog.ts";
 import { markMoved, migrate } from "../lib/tasks/migrate.ts";
 import { openStore, update } from "../lib/tasks/store.ts";
@@ -341,7 +342,20 @@ describe("the machines the web app lists", () => {
         ]
       );
       assert.equal(report.teams[1]?.planner, null, "a worker runs no planner");
-      assert.deepEqual(Object.keys(report).sort(), ["factory", "name", "projects", "subscriptions", "teams"], "nothing about whose it is");
+      assert.deepEqual(
+        Object.keys(report).sort(),
+        ["factory", "health", "name", "projects", "sealKey", "subscriptions", "teams"],
+        "nothing about whose it is"
+      );
+      // How it is: T3 Code against the range this version supports, the watchdog, no team that needs Docker, and no run
+      // of doctor yet; all of it as the web app takes it.
+      assert.deepEqual(
+        { t3: report.health?.t3, watchdog: report.health?.watchdog.installed, docker: report.health?.docker, doctor: report.health?.doctor },
+        { t3: { version: "0.1.4", range: PACKAGE.a6g.t3code, down: null }, watchdog: true, docker: [], doctor: null }
+      );
+      assert.deepEqual(parseReport(JSON.parse(JSON.stringify(report)))?.health, report.health);
+      // It leads no team the web app shows, so it makes no key for secrets set there.
+      assert.equal(report.sealKey, null);
       // Its subscriptions by name, never a login's folder: this Mac's own login, not read yet.
       assert.deepEqual(
         report.subscriptions?.map((s) => [s.name, s.login, s.weekly, s.days.length]),

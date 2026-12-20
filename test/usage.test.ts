@@ -7,7 +7,7 @@ import { costOf, modelKey } from "../lib/prices.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { newTask, type Task } from "../lib/tasks/model.ts";
 import { dayOf, spendByWork, spendOf, type UsageDay, weekOf } from "../lib/tasks/spend.ts";
-import { collectUsage, countedDays, encodePath, transcriptDirs } from "../lib/usage.ts";
+import { collectUsage, countedDays, encodePath, READ, transcriptDirs } from "../lib/usage.ts";
 
 const close = (actual: number | null, expected: number) => assert.ok(actual !== null && Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
 const none = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
@@ -91,11 +91,15 @@ describe("counting what a team used", () => {
     const builder = rows.find((r) => r.role === "builder");
     assert.equal(rows.length, 2, JSON.stringify(rows));
     assert.deepEqual(
-      { ...planner, cost: undefined },
+      { ...planner, cost: undefined, hours: undefined },
       {
         role: "planner",
         model: "claude-opus-5-5",
         task: null,
+        // No message opened the planner's turn here, so nothing says what it was for.
+        reason: "other",
+        sessions: ["planner"],
+        hours: undefined,
         requests: 1,
         input: 1000,
         output: 2000,
@@ -106,7 +110,11 @@ describe("counting what a team used", () => {
       }
     );
     close(planner?.cost ?? null, (1000 * 4 + 2000 * 20 + 10_000 * 0.2 + 4000 * 5) / 1e6);
+    // Its dollars by the UTC hour they were spent in.
+    assert.deepEqual(Object.keys(planner?.hours ?? {}), [new Date(at("2026-11-02")).toISOString().slice(0, 13)]);
+    close(Object.values(planner?.hours ?? {})[0] ?? null, planner?.cost ?? 0);
     assert.equal(builder?.task, "12");
+    assert.equal(builder?.reason, undefined, "a task's row has no reason");
     close(builder?.cost ?? null, (1000 * 2 + 2000 * 10 + 10_000 * 0.1 + 1000 * 2.5 + 3000 * 4) / 1e6);
 
     // Nothing new: nothing changes. A request whose lines straddle two reads counts once; a half-written line waits.
@@ -122,6 +130,39 @@ describe("counting what a team used", () => {
       later.map((d) => [d.day, d.rows.map((r) => `${r.role} ${r.requests}`)]),
       [["2026-11-03", ["planner 1"]]]
     );
+  });
+
+  test("a transcript is read a chunk at a time, whole lines only; a line past the longest is passed over", () => {
+    const was = { ...READ };
+    // Chunks smaller than a line, and a longest line smaller than a tool's result here.
+    Object.assign(READ, { chunk: 64, longest: 512 });
+    try {
+      const w = world();
+      const dirs = transcriptDirs(w.home, w.worktrees, w.projects);
+      const usage = { input_tokens: 1_000_000, output_tokens: 0 };
+      const result = JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: "x".repeat(2000) }] } });
+      const file = join(w.ours, "p.jsonl");
+      writeFileSync(
+        file,
+        [
+          agent("a6g:planner"),
+          said("m1", at("2026-11-02"), "claude-opus-5-5", "a6g/next", usage),
+          result,
+          said("m2", at("2026-11-02"), "claude-opus-5-5", "a6g/next", usage),
+          "",
+        ].join("\n")
+      );
+      const [day] = collectUsage({ run: w.run, team: "app", machine: "studio", dirs });
+      assert.equal(day?.rows[0]?.requests, 2, "both requests, either side of the line passed over");
+      // A line still being written waits for the next read, then counts once.
+      const third = said("m3", at("2026-11-02"), "claude-opus-5-5", "a6g/next", usage);
+      appendFileSync(file, third.slice(0, 100));
+      assert.deepEqual(collectUsage({ run: w.run, team: "app", machine: "studio", dirs }), []);
+      appendFileSync(file, `${third.slice(100)}\n`);
+      assert.equal(collectUsage({ run: w.run, team: "app", machine: "studio", dirs })[0]?.rows[0]?.requests, 3);
+    } finally {
+      Object.assign(READ, was);
+    }
   });
 
   test("every day counted can be published again whole, for a store the team moved to", () => {

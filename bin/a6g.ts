@@ -23,11 +23,13 @@ Set up and run a team (the operator)
                                       --worker on a machine other than a Mongo team's lead: builders and testers only
                                       --docker <context>: the Docker engine its containers run on, from then on
   a6g start <team>                    run the watchdog now (it starts the planner); a paused team stays paused
-  a6g pause <team> [--after tasks | --after journeys [--journeys 3,7]] [--until-reset] [--note "…"]
+  a6g pause <team> [--after tasks | --after journeys [--journeys 3,7]] [--until-reset] [--interrupt] [--note "…"]
                                       stop a team now, or once the work (or journeys) under way is merged;
-                                      --until-reset: it starts again by itself when its usage limit resets
+                                      --until-reset: it starts again by itself when its usage limit resets;
+                                      --interrupt: stop now and interrupt every member at work and the planner's turn
   a6g resume <team> [--note "…"]      start it again; the note goes to the planner
   a6g budget <team> [--account <sub>] [--daily <$|%>] [--weekly <$|%>] [--total <$|%>] [--auto-resume] [--restart] [--clear]
+                                      [--loop-task <$|off>] [--loop-team <$|off>]
                                       its spending limits, in API-equivalent $ or % of a subscription's week
                                       (60%; over 100% for more than one): warned at 80%, paused at 100%;
                                       --account: its limits on one subscription, which it moves off at 100%
@@ -49,6 +51,9 @@ Set up and run a team (the operator)
   a6g metrics [--team <t>] [--since]  agents, runs, requests, tokens and time per role
   a6g metrics --quality [--since] [--until] [--json]
                                       how the merged work went: first-time reviews, found after merge, cost per task
+  a6g metrics --spend [--since <day>] [--until <day>] [--json]
+                                      where every dollar went: by member, each member's by task or reason; the
+                                      costliest tasks by member; what had no task, by reason
   a6g prompt <team> <role>            the text a role works under
   a6g upgrade <team> [<version>] [--force] [--docker <context>]   move a team to another installed factory version
   a6g unregister <team>               remove its T3 instances and registry entry (keeps its files), and take it off
@@ -179,7 +184,7 @@ function handOver(): void {
 
 // Each command resolves to its exit code (or nothing, for 0).
 const COMMANDS: Record<string, () => Promise<number | void>> = {
-  doctor: () => import("../lib/commands/doctor.ts").then((m) => m.doctor()),
+  doctor: () => import("../lib/commands/doctor.ts").then((m) => m.doctor(args)),
   init: () => import("../lib/commands/init.ts").then((m) => m.init(args)),
   check: () => import("../lib/commands/check.ts").then((m) => m.check(args)),
   register: () => import("../lib/commands/team.ts").then((m) => m.register(args)),

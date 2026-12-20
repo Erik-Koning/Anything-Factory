@@ -5,6 +5,7 @@
 import type { Team } from "../config.ts";
 import type { Kept } from "./kept.ts";
 import type { Doc, Task } from "./model.ts";
+import type { SealedSecret, SealedStore } from "./sealed.ts";
 import type { Collection, Store } from "./store.ts";
 import type { UsageDay } from "./spend.ts";
 import type { TeamDoc } from "./teams.ts";
@@ -32,7 +33,8 @@ export interface MongoCollectionLike {
     options: { upsert: boolean; returnDocument: "after" }
   ): Promise<Record<string, unknown> | null>;
   updateOne(filter: Record<string, unknown>, update: Record<string, unknown>, options?: { upsert: boolean }): Promise<unknown>;
-  createIndex(keys: Record<string, number>): Promise<unknown>;
+  deleteOne(filter: Record<string, unknown>): Promise<{ deletedCount: number }>;
+  createIndex(keys: Record<string, number>, options?: { expireAfterSeconds: number }): Promise<unknown>;
 }
 export interface MongoClientLike {
   db(name: string): { collection(name: string): MongoCollectionLike };
@@ -146,6 +148,28 @@ function collection<T extends Doc>(db: ReturnType<MongoClientLike["db"]>, team: 
   };
 }
 
+// The secrets the operator set on the web app, sealed to the team's lead (sealed.ts): one document each in "sealed",
+// under the control that asked for it, until the lead stores it and deletes it, or MongoDB drops it at its expiry (an
+// index on expiresAt; the lead deletes one it finds expired too, for a database whose user can't make indexes).
+function sealedOver(db: ReturnType<MongoClientLike["db"]>, team: string): SealedStore {
+  const docs = db.collection("sealed");
+  void docs.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }).catch(() => {});
+  const key = (control: string) => `${team}:${control}`;
+  const out = (row: Record<string, unknown> | null): SealedSecret | null => {
+    if (!row) return null;
+    const { _id: _ignored, expiresAt: _expires, ...doc } = row;
+    return doc as unknown as SealedSecret;
+  };
+  return {
+    put: async (secret) => {
+      await docs.insertOne({ _id: key(secret.control), ...secret, team, expiresAt: new Date(secret.expires) });
+    },
+    get: async (control) => out(await docs.findOne({ _id: key(control) })),
+    remove: async (control) => (await docs.deleteOne({ _id: key(control) })).deletedCount === 1,
+    all: async () => (await docs.find({ team }).toArray()).flatMap((row) => out(row) ?? []),
+  };
+}
+
 // The store over a connected client (tests pass a fake one). `kept`: the team's tasks as this machine last read them
 // (kept.ts), so a whole read of them brings only what changed; without it every read is whole (the web app keeps its
 // own, web/server/task-cache.ts).
@@ -164,13 +188,19 @@ export function storeOver(client: MongoClientLike, team: Pick<Team, "name" | "ta
     cycles: collection(db, team.name, "cycles"),
     controls: collection(db, team.name, "controls"),
     decisions: collection(db, team.name, "decisions"),
+    sealed: sealedOver(db, team.name),
     // One document per team, day and machine in "usage", replaced whole: publishing again never counts twice.
     usage: {
       publish: async (days) => {
         for (const day of days) await db.collection("usage").updateOne({ _id: `${team.name}:${day.day}:${day.machine}` }, { $set: day }, { upsert: true });
       },
       since: async (from) =>
-        (await db.collection("usage").find({ team: team.name }).toArray())
+        (
+          await db
+            .collection("usage")
+            .find({ team: team.name, day: { $gte: from } })
+            .toArray()
+        )
           .map(({ _id: _ignored, ...doc }) => doc as unknown as UsageDay)
           .filter((day) => day.day >= from)
           .sort((a, b) => a.day.localeCompare(b.day) || a.machine.localeCompare(b.machine)),

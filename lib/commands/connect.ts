@@ -77,6 +77,8 @@ import {
 } from "../whatsapp.ts";
 import { teamNames } from "./team.ts";
 import { machineReport } from "./watchdog.ts";
+import { keychainVault, keyIdOf, machineSealKey } from "../seal-key.ts";
+import { shownKeyId } from "../tasks/sealed.ts";
 
 const TEST_SUBJECT = "[Anything Factory] Email is connected";
 const testText = (replies: boolean): string => `This is Anything Factory on ${hostname()}. From now on the watchdog emails you here when a team needs you:
@@ -430,7 +432,7 @@ function appStatus(): void {
   const settings = appSettings();
   if (!settings) console.info("app  not linked: a6g connect app (shows you this machine and its teams on the web app)");
   else if (!readAppLink()) console.info(`app  ${settings.url}, but this machine's link isn't in the Keychain any more: a6g connect app`);
-  else
+  else {
     console.info(
       `app  ${settings.url}, as the machine ${settings.machine.name}, since ${localTime(new Date(settings.linkedAt))} (a6g connect app --test reports it now); ${
         settings.projects
@@ -438,6 +440,10 @@ function appStatus(): void {
           : "starts no projects for it (a6g connect app --projects <dir>)"
       }`
     );
+    // What the web app shows beside a secret it seals to this Mac, to compare (lib/seal-key.ts).
+    const key = machineSealKey(keychainVault, { make: false });
+    if (key) console.info(`     secrets set on the web app are sealed to this Mac's key ${shownKeyId(keyIdOf(key))}; only this Mac can open them`);
+  }
 }
 
 // The folder this machine starts projects in, as given: one that exists, by its real path, and never the whole home
@@ -561,6 +567,10 @@ Approve it only if you started this, here, just now. The code works for ${minute
   const linked = readAppLink();
   const sent = linked ? await sendReport(linked, machineReport()) : null;
   if (sent && !sent.ok) console.error(`a6g: its first report didn't go through: ${sent.problem}. The watchdog tries again in five minutes.`);
+  // Made with that report on a Mac that leads a team the app shows (lib/seal-key.ts): the web app shows the same id.
+  const key = machineSealKey(keychainVault, { make: false });
+  if (key)
+    console.info(`  Secrets you set on the web app for its teams are sealed to this Mac's key ${shownKeyId(keyIdOf(key))}: only this Mac opens them.`);
   return 0;
 }
 

@@ -62,7 +62,12 @@ request (Article 8).
 - `/machines` Machines: your linked machines (an admin's: every one, with its owner), those reporting first, each with
   its last report and the address it came from, when it was linked, whether it starts projects (and in which folder),
   and the teams registered on it: lead or worker, state, planner, members at work and checkout (a team whose tasks
-  are in files is named, with no pages here); and Unlink. `/machines/link`: where `a6g connect app` sends you to look
+  are in files is named, with no pages here); and Unlink. A machine with a problem says it at the top of its card,
+  worst first, lit at its left edge (red when its teams can't run, amber otherwise), each line opening on what to do:
+  stopped reporting while it runs a team, T3 Code not answering, its watchdog not installed or not running, a team's
+  Docker engine down, T3 Code or Claude Code outside the range its factory supports, and what `a6g doctor` found
+  (`server/machine-health.ts`, from the report's `health`). A machine that's well, or whose factory doesn't say, shows
+  nothing more. `/machines/link`: where `a6g connect app` sends you to look
   up its code, check it, and approve or refuse it.
 - `/subscriptions` Subscriptions: the Claude subscriptions on the machines you see (an admin, every linked one's), one
   per login however many Macs report it, named by the address it signs in with (its names in a6g beside it, and said
@@ -97,9 +102,13 @@ request (Article 8).
   of each action; and what was asked lately. Each control goes in the audit log; the lead's watchdog applies it within
   a minute (until then the panel says it's waiting for the team's Mac). Then **Spend**: what its tokens would cost on
   the Claude API today, this week and in all (against the budget, when there is one), each of the last 14 days, and
-  the journeys and tasks that cost the most, with a way to the budget on Settings. Once the subscription is measured
+  the journeys and tasks that cost the most, with a way to **Where it went** and to the budget on Settings. Once the subscription is measured
   (`a6g subscriptions`), every figure also shows its share of a subscription's week, and the panel what the
   subscription's own usage report says.
+- `/t/<team>/spend` Where it went (admins), from the overview's Spend: every dollar the team spent in the last 7 or 30
+  days, or ever, by the member that spent it (its role, with its share and how many members, each a thread, where
+  that's known), each folded to the tasks and reasons it was for; the costliest tasks, each with who spent on it; what
+  had no task, by reason, in words; and the tasks the watchdog stopped for spending without moving forward.
 - `/t/<team>/settings` Settings (admins), from the ⚙ key beside the team's name or its tab: how the team runs, in one
   place. **Budget**: what it has spent today, this week and in all against the budget, how far its subscriptions are
   through their week, and the budget itself (a day, a week, in all, and whether a new day or week resumes a team it
@@ -146,7 +155,10 @@ request (Article 8).
   planner within a minute, which records it in its decisions and moves the task on; until then it's under "Answered,
   with the planner" (marked when the planner hasn't acted for 15 minutes), and once it has, under "Settled this week".
   "Or decide it yourself" approves (scored work only, never a research question) or rejects, as on Decisions, and
-  comes back here. Under a team no Mac runs (no report for 15 minutes): an answer waits until one does.
+  comes back here. Under a team no Mac runs (no report for 15 minutes): an answer waits until one does. A block raised
+  for a key only the operator holds says where it goes and on which Mac ("Goes to:
+  `sst secret set StripeKey --stage production`, on studio"), and offers the secret's field and a code from the
+  authenticator (see [Setting a secret](#setting-a-secret)).
 - `/t/<team>/board` Board (members and admins): a lane per step of a task's way through the team, left to right:
   Triage, Proposed (escalated and researching marked), Approved (in claim order, with what each waits for), Building
   (which role on which machine, and the lease left or run out), Review (branch, commit, rounds of changes), Blocked
@@ -181,8 +193,8 @@ request (Article 8).
   own proposal for the approver or the operator).
 - `/t/<team>/tasks/<id>` (members and admins): one task, as `a6g task show` prints it: where it stands, its journey and
   dependencies, who holds it, who it came from, its gate and score, notes and history (people in it said as you may
-  read them). For an admin, a proposal or a task in triage has a Decide button. The board, journeys, merges, the
-  Decisions page and a request's page link here.
+  read them). For an admin, a proposal or a task in triage has a Decide button, and a task blocked on a secret the
+  same form as Waiting on you. The board, journeys, merges, the Decisions page and a request's page link here.
 - **Switch team**, beside each team's name: the other teams you follow and their state, keeping the page you're on.
 - `/t/<team>/requests` and `/t/<team>/requests/<id>`: the form, the list, and each request with its status, the tasks
   it became and theirs, notes and the reason when it's turned down. Contributors see their own.
@@ -239,11 +251,11 @@ request (Article 8).
 - `/admin/audit` (admins): the audit log, newest first, filtered by what, how it went, who and IP address.
 - `/account/notifications`: what the person is emailed about, for each kind of event they could see in the app
   (questions for them, what the team decided for them and flagged, blocked work, journeys done, a team pausing or
-  finishing, work merged, their requests): at once, in a daily digest at the hour and time zone they choose (the
+  finishing, work merged, their requests, a Mac going quiet, a project that didn't start, the budget's warnings): at once, in a daily digest at the hour and time zone they choose (the
   browser's until they save one), or not at all; the teams they hear about; for admins, whether the digest also
   lists what still waits on them and how many of the team's flagged calls they haven't reviewed. Until they save,
-  their role's defaults apply (an admin hears of questions at once, and of blocked work and flagged calls in the
-  digest); a kind of event added after they saved has their role's default until they choose. It shows the last
+  their role's defaults apply (an admin hears of questions, a Mac gone quiet, a project that didn't start and the
+  budget at once, and of blocked work and flagged calls in the digest; a member, of a Mac of theirs gone quiet); a kind of event added after they saved has their role's default until they choose. It shows the last
   email sent and what's waiting to go, and sends a test email (three an hour).
 - `/account`: passkeys; the authenticator (on for admins; anyone else turns it on, and once on it stays on) and
   backup codes; where you're signed in, with each session's address, and **Keep this device signed in**; the IP
@@ -281,7 +293,7 @@ handles the machine's token. Admins and the members of a team link machines, at 
    unlink it.
 4. The watchdog reports with it (`POST /api/machines/report`, `Authorization: Bearer …`): the report is rebuilt from
    the fields it may have (`lib/fleet.ts parseReport`: no control or format characters, checkouts as absolute or
-   `~/` paths) and refused whole otherwise (400; wrong subscriptions only are dropped, the rest kept), over 768 KB
+   `~/` paths) and refused whole otherwise (400; wrong subscriptions or health only are dropped, the rest kept), over 768 KB
    (413), or sooner than 20 seconds after the last (429). It
    doesn't rename the machine. When the token is a week old, the answer carries the next one (200); the old one keeps
    working for a day, for a CLI that missed it, until the new one is used, and if it's used after that, the link ends
@@ -630,6 +642,47 @@ Things to know:
 and nothing outside `web/` is traced into the standalone server. Passkeys are bound to `BETTER_AUTH_URL`'s host:
 changing the domain means adding passkeys again.
 
+## Setting a secret
+
+When a team is blocked on a key only the operator holds, the planner raises the block with where it goes, as the
+store command with no value (`a6g task status <id> blocked … --secret "sst secret set StripeKey --stage production"`,
+read with `lib/policies.ts secretDestination` as it's raised: a store's set verb, the name, what it's for, no value,
+no shell). An admin sets it here, and this server never holds the value:
+
+1. **The key.** The team's lead makes an ECDH P-256 key pair the first time it reports leading a team whose tasks are
+   in MongoDB (`lib/seal-key.ts`): its private half only in the Mac's Keychain, its public half in every report
+   (`lib/fleet.ts`, checked as strictly as the rest: exactly a P-256 public key, or dropped). The page seals only to
+   the one machine whose report says it leads the team, and only when that machine is linked to an admin's account
+   (`server/secrets.ts`): a member's Mac can say it leads a team, and a member of a team on several machines can read
+   its database. Two Macs that both say so, a lead linked to a member, and a lead on a factory version without a key
+   (it says to run `a6g self-install` there) each say why and offer no form. Beside the form, folded, is the key's id
+   (its JWK thumbprint's first ten bytes), which `a6g connect` on the Mac shows too.
+2. **The browser seals it** (`components/secret-form.tsx`, `lib/tasks/sealed.ts`, WebCrypto): the field has no name,
+   so no form carries it, not even one posted without scripts. On Set the page makes a one-off key pair, derives a key
+   with the lead's (ECDH, then HKDF-SHA-256 salted with the one-off public key), and encrypts with AES-256-GCM, the
+   team, the task, the destination, the moment and the lead's key id as its associated data: moved onto another task
+   or destination, or opened with another key, it doesn't open. Only that, the key id, the moment and the code are
+   posted (`app/t/[team]/secret-actions.ts`), as an admin (`team:control`) with a code from the authenticator.
+3. **The server keeps ciphertext.** It checks the task still waits on that destination, the lead and its key are the
+   ones the page sealed to, the moment is within a quarter of an hour, and no earlier ask for the task still waits.
+   It records the ask in the team's controls (kind `secret`: the task, the destination, the Mac and its key id) and
+   the ciphertext beside it in `sealed`, which MongoDB drops after an hour (`expiresAt`, and the lead drops any it
+   finds past it). The audit log (`secret.set`) says where it goes and to which key, never the value.
+4. **The Mac applies it** (`lib/secret-set.ts`). Its watchdog starts a job for the ask within a minute (`a6g act`),
+   which opens it with the Keychain's key, checks what it's bound to and reads the destination again against what
+   the task asks now, runs exactly those words in the team's checkout with no shell and the value on standard input,
+   and deletes the ciphertext, whatever came of it. It says what came of it as an `acted` control: done, or why not
+   (a store's own words, a line or two with every stretch of the value taken out). Once it's stored the planner hears
+   so as the operator's answer on the task.
+
+The page says set, waiting for the Mac; then the Mac storing it; then set, or why not, with the form to set it again;
+and expired, if no Mac took it within the hour. Never the value: once it's sent the field is emptied.
+
+What it doesn't cover: the page trusts this site for the lead's key, so whoever controls the site or the database
+could swap in a key of their own for the next secret set here (compare the key's id with `a6g connect` on the Mac
+before setting one that matters); whoever can write the database can have the lead store a value of their own in a
+destination the planner named (never read one); and a secret, once stored, is the team's app's, as any in its store.
+
 ## The code
 
 - `server/access.ts`: who may see and do what (pure).
@@ -650,12 +703,17 @@ changing the domain means adding passkeys again.
   rules themselves (the levels' tables, what a review may follow, what makes a hint) are the factory's, in
   `../lib/tasks/agreement.ts` and `decisions.ts`.
 - `server/events.ts`, `server/notifications.ts`, `server/notifier.ts`, `instrumentation.ts`: notifications. The events
-  are worked out from each team's history and its decision log, never stored (pure); a person's settings and the emails' words; and the
+  are worked out from each team's history, its decision log and its controls (the budget's warnings, pauses and new
+  starts, which the lead's watchdog records), the asks to start a project, and the linked machines' latest reports,
+  never stored (pure); a person's settings and the emails' words; and the
   notifier, which the server starts (`instrumentation.ts`) and which runs every `NOTIFY_EVERY_SECONDS` under a lease in
   the accounts database, so one container sends. It queues an email per person and event (`notification_queue`, its id
   the person and the event, so each goes once, kept 30 days), sends what goes at once in one email per person a run,
-  and each digest once its hour has come. A team it sees for the first time has no news; a person hears only of what
-  they could open in the app (`access.ts`), and of a request only when it's theirs.
+  and each digest once its hour has come. A team or a machine it sees for the first time has no news; a person hears
+  only of what they could open in the app (`access.ts`), of a request only when it's theirs, of a project's start only
+  when they asked for it, and of a machine only when they see it on Machines. As nothing comes from a machine that's
+  off, the notifier is also what notices one gone quiet (`server/machine-health.ts` `QUIET_MIN`, 30 minutes): it keeps
+  each machine's state in `notifier`, so a silence is emailed once and its end once.
 - `server/origin.ts`: who a task came from, as the person looking may read it, the same on every page.
 - `server/auth-indexes.ts`: the indexes Better Auth's MongoDB adapter doesn't make (sessions by token, people by
   address, passkeys by credential, rate limits by key) and expiry for old sessions and verifications.
@@ -674,6 +732,8 @@ changing the domain means adding passkeys again.
   account that has one; `server/totp.ts`: an authenticator's codes, made and checked.
 - `components/level-graph.tsx`: the graph by level in BetterDiagrams' editor, in the browser only, with the journey and
   no-journey kinds registered and the level kept in the address.
+- `server/secrets.ts`: the Mac a team's secrets are sealed to, where each ask stands, and the ask itself;
+  `components/secret-panel.tsx` and `components/secret-form.tsx` draw it, and seal the value in the browser.
 - `server/machines.ts`: linked machines, their codes and reports; `server/machine-api.ts`: what the machines'
   endpoints (`app/api/machines/`) share: no caching, OAuth's errors, bodies read up to a size, the bearer's machine.
 - `app/`: the pages; `app/t/[team]/actions.ts`, `app/admin/people/actions.ts`, `app/account/actions.ts`,
@@ -682,7 +742,7 @@ changing the domain means adding passkeys again.
   session cookie off to sign in.
 - `sst.config.ts`, `Dockerfile`: the deployment (Lightsail behind CloudFront); `tsconfig.infra.json` checks it.
 
-The app imports only `model`, `store` (for `update`), `mongo`, `requests`, `decide`, `answer`, `add`, `teams`, `graph`
-and `controls` from `lib/tasks`, and `lib/fleet.ts` (machines' reports and the link's protocol); never the file store,
+The app imports only `model`, `store` (for `update`), `mongo`, `requests`, `decide`, `answer`, `add`, `teams`, `graph`,
+`controls` and `sealed` from `lib/tasks`, and `lib/fleet.ts` (machines' reports and the link's protocol); never the file store,
 the Keychain, migrations or `lib/tasks/machines.ts`, and it never calls `openStore`
 (`tests/unit/boundaries.test.ts` keeps it so).

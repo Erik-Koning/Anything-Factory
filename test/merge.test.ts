@@ -271,6 +271,13 @@ describe("merge queue", { concurrency: true }, () => {
     result = await merge(home, "a6g/s2-drop");
     assert.equal(result.code, 2, result.out);
     assert.match(record(home, "a6g/s2-drop").message, /checks less than a6g\/next: page admin is no longer checked\. That's the operator's call/);
+    // It says how to put it to them: a block on the branch's task with this commit, which they allow from the web app.
+    assert.match(
+      record(home, "a6g/s2-drop").message,
+      new RegExp(
+        `raise it to them on its task with this commit \\(a6g task status 2 blocked --allow-commit a6g/s2-drop@${fewer.slice(0, 9)} .*they allow it from Waiting on you, or with a6g harness allow a6g/s2-drop --sha ${fewer.slice(0, 9)}`
+      )
+    );
     branch(home, "a6g/s3-skip", { "e2e/a.spec.ts": spec("test.skip('a', () => {});") });
     await approve(home, "a6g/s3-skip");
     result = await merge(home, "a6g/s3-skip");

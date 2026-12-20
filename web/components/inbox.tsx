@@ -12,6 +12,7 @@ import Link from "next/link";
 import { phaseOf } from "../../lib/tasks/council.ts";
 import { OPERATOR, type Task } from "../../lib/tasks/model.ts";
 import { type Inbox, type Settled, shownAs, type Waiting } from "../server/inbox.ts";
+import { AllowCommit } from "./allow-commit.tsx";
 import { AnswerForm } from "./answer-form.tsx";
 import { opening, pointsOf, sentencesOf, unlabelled, unlettered, whyLead, yesOf } from "./ask-text.ts";
 import { CouncilDialog, councilDialogId, CouncilIcon, OptionBreakdown } from "./council.tsx";
@@ -19,6 +20,8 @@ import { DirectionCard } from "./direction-card.tsx";
 import { WhyYou } from "./gist.tsx";
 import { LeavingItem } from "./leaving.tsx";
 import { LinkedText } from "./linked-text.tsx";
+import { SecretPanel } from "./secret-panel.tsx";
+import type { SecretView } from "../server/secrets.ts";
 import { Ago, Chip, clip } from "./ui.tsx";
 import { Verdict } from "./verdict.tsx";
 
@@ -29,7 +32,8 @@ const approvable = (t: Task): boolean => t.kind !== "research" && Boolean(t.scor
 // `agreement`: the viewer may open the team's working agreement, so a question that says why it was asked links to it.
 // `waits`: no Mac runs the team now (server/views.ts quietSince), so an answer waits for one instead of reaching the
 // planner within a minute. `answered`: the answered items follow, folded (Waiting on you across teams gathers them at
-// the foot of the page instead).
+// the foot of the page instead). `secrets`: blocked work that waits on a secret, by task, with where it goes and the
+// Mac it's sealed to (server/secrets.ts), for an admin to set it here.
 export function TeamInbox({
   team,
   box,
@@ -38,6 +42,7 @@ export function TeamInbox({
   agreement = false,
   waits = false,
   answered = true,
+  secrets,
 }: {
   team: string;
   box: Inbox;
@@ -46,6 +51,7 @@ export function TeamInbox({
   agreement?: boolean;
   waits?: boolean;
   answered?: boolean;
+  secrets?: ReadonlyMap<string, SecretView>;
 }) {
   const base = `/t/${team}`;
   const open = box.questions.length + box.blocked.length;
@@ -98,6 +104,7 @@ export function TeamInbox({
               titles={titles}
               agreement={agreement}
               waits={waits}
+              secret={secrets?.get(w.task.id) ?? null}
             />
           ))}
         </ol>
@@ -196,6 +203,7 @@ function WaitingItem({
   titles,
   agreement,
   waits,
+  secret,
 }: {
   team: string;
   base: string;
@@ -206,6 +214,8 @@ function WaitingItem({
   titles: ReadonlyMap<string, string>;
   agreement: boolean;
   waits: boolean;
+  // The secret it waits on, to set here (TeamInbox).
+  secret: SecretView | null;
 }) {
   const t = w.task;
   const fromNote = w.question.by !== null;
@@ -357,6 +367,8 @@ function WaitingItem({
           here once it has finished. You can answer before it does.
         </p>
       ) : null}
+      {/* A key only the operator holds: set here, before any answer in words. */}
+      {secret ? <SecretPanel team={team} id={t.id} view={secret} /> : null}
       <AnswerForm
         team={team}
         id={t.id}
@@ -370,6 +382,8 @@ function WaitingItem({
         asks={asks}
         because={proposes ? undefined : (said ?? undefined)}
       />
+      {/* A branch held for checking less: allowing its commit is one more answer, next to the usual ones. */}
+      <AllowCommit team={team} task={t} />
       <details className="layer">
         <summary>
           <span className="shut">More detail</span>

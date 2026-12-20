@@ -348,9 +348,13 @@ describe("the guard audit's findings stay fixed", { concurrency: true }, () => {
     const home = makeRepo();
     const run = tmp("a6g-run-");
     writeFileSync(join(run, "paused"), new Date().toISOString());
+    const send = "mcp__t3-code__t3_thread_send";
     return holds([
       tool(home, "planner", delegate, builderInstance, "refuse", { run }),
       bash(home, "planner", "a6g merge a6g/b1-x --queue", "refuse", { run }),
+      // Nor wakes a member a stop interrupted: a message would start its turn again.
+      tool(home, "planner", send, { threadId: "mcp:member", message: "carry on" }, "refuse", { run }),
+      tool(home, "planner", send, { threadId: "mcp:member", message: "carry on" }, "allow"),
     ]);
   });
 

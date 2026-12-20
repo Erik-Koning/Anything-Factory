@@ -6,7 +6,8 @@
 // Sign-ups, sign-ins, sign-outs, second factors, new IP addresses, passkeys and authenticators are recorded from Better
 // Auth's hooks (auth.ts), a password set from an emailed link where it is set (password-reset.ts); people, tasks, decisions, requests, pauses, resumes, budgets, the working agreement, reviews
 // of what a team decided, linked machines and a person's own choices (the IP check, the authenticator put off) from
-// the server actions and endpoints that make them.
+// the server actions and endpoints that make them. A secret set for a team is recorded with where it goes and the Mac
+// it was sealed to, never its value, which this server never has.
 import type { Db } from "mongodb";
 import { config } from "./config.ts";
 import { authDb } from "./db.ts";
@@ -59,7 +60,10 @@ export const AUDIT_ACTIONS = [
   "team.upgrade",
   "team.wake",
   "team.unregister",
+  "team.interrupt",
+  "team.allow",
   "team.action",
+  "secret.set",
   "project.asked",
   "project.withdrawn",
   "decision.reviewed",
@@ -226,7 +230,10 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   "team.upgrade": "Factory upgraded",
   "team.wake": "Team woken",
   "team.unregister": "Team deleted",
+  "team.interrupt": "Team stopped and its work interrupted",
+  "team.allow": "Commit allowed to check less",
   "team.action": "Action on the team",
+  "secret.set": "Secret set for a team (sealed to its Mac)",
   "project.asked": "Project asked for",
   "project.withdrawn": "Project withdrawn",
   "decision.reviewed": "Decision reviewed",

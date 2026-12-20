@@ -4,7 +4,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DecisionRecord } from "../../../lib/tasks/decisions.ts";
 import { type FeatureRequest, MERGE, newTask, OPERATOR, type Status, type Task, withEvent } from "../../../lib/tasks/model.ts";
-import { AUDIENCE, EVENT_KINDS, eventsOf, stateEvent, type TeamEvent } from "../../server/events.ts";
+import {
+  budgetControl,
+  type Control,
+  pauseControl,
+  resumeControl,
+  startControl,
+  startingControl,
+  startOf,
+  warningControl,
+} from "../../../lib/tasks/controls.ts";
+import type { StartAsk } from "../../../lib/tasks/start.ts";
+import { AUDIENCE, budgetEvents, EVENT_KINDS, eventsOf, startEvent, stateEvent, type TeamEvent } from "../../server/events.ts";
 import {
   digestMail,
   digestMoment,
@@ -259,7 +270,7 @@ test("eventsOf: a call the team made for the operator and flagged is news once, 
   assert.doesNotMatch(eventsOf("shop", [], [], "2000-01-01T00:00:00.000Z", [decision({ undo: "" })])[0]?.detail ?? "", /To undo it/);
   assert.deepEqual(eventsOf("shop", [], [], "2000-01-01T00:00:00.000Z"), []);
   assert.equal(AUDIENCE.decided, "proposals:decide");
-  assert.deepEqual([...EVENT_KINDS], ["question", "decided", "blocked", "journey", "team", "merged", "request"]);
+  assert.deepEqual([...EVENT_KINDS], ["question", "decided", "blocked", "journey", "team", "merged", "request", "machine", "start", "budget"]);
 });
 
 test("a flagged call goes in an admin's digest by default and to nobody else; choices saved before the kind existed fall back to the role's", () => {
@@ -325,4 +336,173 @@ test("nowMail and digestMail: a flagged call says how to settle it, and the dige
 test("saving keeps the mutes of teams the form didn't show (one off the site), and sets those it did", () => {
   assert.deepEqual(mutedAfter(["trial", "shop"], ["shop", "blog"], new Set(["shop"])), ["blog", "trial"]);
   assert.deepEqual(mutedAfter([], ["shop"], new Set(["shop"])), []);
+});
+
+// Controls as a store lists them: numbered, oldest first.
+const numbered = (list: Omit<Control, "id" | "version">[]): Control[] => list.map((c, i) => ({ ...c, id: `k${i + 1}`, version: 1 }));
+
+test("budgetEvents: each warning, pause and new start the budget made, from its controls; nothing of the operator's", () => {
+  const limits = { daily: 5, weekly: null, total: null, since: "2026-12-01T00:00:00.000Z", autoResume: true };
+  const controls = numbered([
+    budgetControl("shop", "operator", limits, "2026-12-18T09:00:00.000Z"),
+    warningControl(
+      "shop",
+      "The team has spent $4.10 of the $5.00 a day budget (API-equivalent).",
+      "budget-daily:2026-12-18-5",
+      "2026-12-18T15:00:00.000Z"
+    ),
+    {
+      ...pauseControl([], "shop", { scope: "tasks", by: "budget", note: "$5.02 of the $5.00 a day budget is spent" }, "2026-12-18T17:00:00.000Z"),
+      trigger: "daily:2026-12-18",
+    },
+    { ...resumeControl("shop", "budget", "a new day: the daily budget starts again", "2026-12-19T00:01:00.000Z"), trigger: "daily:2026-12-19" },
+    pauseControl([], "shop", { scope: "now", by: "web:s1" }, "2026-12-19T08:00:00.000Z"),
+    {
+      ...pauseControl(
+        [],
+        "shop",
+        { scope: "now", by: "budget", note: "$800.00 of the $500 in all budget is spent, and more" },
+        "2026-12-19T09:00:00.000Z"
+      ),
+      trigger: "total:2026-12-01:hard",
+    },
+  ]);
+  const events = budgetEvents("shop", "Shop", controls, "2026-12-18T00:00:00.000Z");
+  // A pause for spending that went nowhere goes with them, and says where to look.
+  const [nowhere] = budgetEvents(
+    "shop",
+    "Shop",
+    numbered([
+      pauseControl(
+        [],
+        "shop",
+        { scope: "now", by: "loops", note: "Paused: the team spent $61.00 since 2026-12-18 10:00 UTC" },
+        "2026-12-18T12:00:00.000Z"
+      ),
+    ]),
+    "2026-12-18T00:00:00.000Z"
+  );
+  assert.deepEqual(
+    [nowhere?.title, nowhere?.path, nowhere?.detail],
+    [
+      "Spending that went nowhere: Shop is paused now",
+      "/t/shop/spend",
+      "Paused: the team spent $61.00 since 2026-12-18 10:00 UTC. Where it went is on its page; it stays paused until you resume it.",
+    ]
+  );
+  assert.deepEqual(
+    events.map((e) => [e.id, e.kind, e.title]),
+    [
+      ["budget:shop:k2", "budget", "Budget: the team has spent $4.10 of the $5.00 a day budget (API-equivalent)"],
+      ["budget:shop:k3", "budget", "Budget: Shop pauses once the work under way is merged"],
+      ["budget:shop:k4", "budget", "Budget: Shop starts again"],
+      ["budget:shop:k6", "budget", "Budget: Shop is paused now"],
+    ]
+  );
+  assert.equal(events[1]?.detail, "$5.02 of the $5.00 a day budget is spent. With auto-resume, it starts again tomorrow, or when you resume it.");
+  assert.equal(events[2]?.detail, "A new day: the daily budget starts again.");
+  assert.equal(events[3]?.detail, "$800.00 of the $500 in all budget is spent, and more. It stays paused until you resume it, or change its budget.");
+  assert.equal(events[0]?.path, "/t/shop/settings#budget");
+  assert.match(events[0]?.detail ?? "", /^At a limit the team pauses once the work under way is merged/);
+  // A limit on one subscription moves the team on, rather than pausing it.
+  const [moving] = budgetEvents(
+    "shop",
+    "Shop",
+    numbered([
+      warningControl(
+        "shop",
+        "The team has spent 41% of the 50% a day budget (shares of a subscription's week) on default (API-equivalent).",
+        "budget-daily:2026-12-18@default-50pct",
+        "2026-12-18T15:00:00.000Z"
+      ),
+    ]),
+    "2026-12-18T00:00:00.000Z"
+  );
+  assert.match(moving?.detail ?? "", /^At that limit the team moves to its next subscription, and roles with none left wait\./);
+  // Since a time: only what came after it.
+  assert.deepEqual(
+    budgetEvents("shop", "Shop", controls, "2026-12-19T00:00:00.000Z").map((e) => e.id),
+    ["budget:shop:k4", "budget:shop:k6"]
+  );
+  // Emailed to those who set the budget, at once by default for an admin, and to nobody else unless they choose.
+  assert.equal(AUDIENCE.budget, "team:control");
+  assert.deepEqual([modeFor(null, "budget", "admin"), modeFor(null, "budget", "member"), modeFor(null, "budget", "contributor")], ["now", "off", "off"]);
+  const mail = nowMail([events[0] as TeamEvent], titles, BASE);
+  assert.equal(mail.subject, "[Shop] Budget: the team has spent $4.10 of the $5.00 a day budget (API-equivalent)");
+  assert.match(mail.text, /See the budget: https:\/\/a6g\.example\.com\/t\/shop\/settings#budget/);
+});
+
+const ask: StartAsk = {
+  machine: "m0123456789abcdef01234567",
+  machineName: "studio",
+  title: "Shop redesign",
+  repo: { create: "shop-redesign" },
+  goal: "A new shop.",
+  technical: true,
+  limits: null,
+  use: [],
+};
+
+test("startEvent: an ask that stopped, was refused or was never picked up, for the admin who asked; nothing while it's under way", () => {
+  const asked = startControl("shop-redesign", "web:s3", ask, "2026-12-19T09:00:00.000Z");
+  const step = (progress: Parameters<typeof startingControl>[2], at: string) => startingControl("shop-redesign", "studio", progress, at);
+  const under = numbered([asked, step({ of: "k1", step: "setup", problem: null }, "2026-12-19T09:05:00.000Z")]);
+  const since = "2026-12-19T09:00:00.000Z";
+  const at = Date.parse("2026-12-19T10:00:00.000Z");
+  assert.equal(startEvent("shop-redesign", startOf(under, at)!, since), null);
+  const failed = numbered([
+    asked,
+    step(
+      {
+        of: "k1",
+        step: "failed",
+        stoppedAt: "check",
+        problem: "the setup's check failed",
+        said: "npm ERR! missing script: test",
+        fix: "fix the check in the repository, then finish it",
+        command: "a6g projects finish shop-redesign",
+      },
+      "2026-12-19T09:40:00.000Z"
+    ),
+  ]);
+  const event = startEvent("shop-redesign", startOf(failed, at)!, since);
+  assert.deepEqual(
+    [event?.id, event?.kind, event?.title, event?.to, event?.path],
+    ["start:shop-redesign:k1:failed", "start", "Couldn't start Shop redesign", "s3", "/#start-shop-redesign"]
+  );
+  assert.equal(
+    event?.detail,
+    "The setup's check failed.\n\nIt said: npm ERR! missing script: test\n\nFix the check in the repository, then finish it. On studio: a6g projects finish shop-redesign\n\nAsk again from its card on the Teams page: the form opens as you left it."
+  );
+  assert.equal(startEvent("shop-redesign", startOf(failed, at)!, "2026-12-19T09:50:00.000Z"), null, "before `since`");
+  const refused = numbered([asked, step({ of: "k1", step: "refused", problem: "shop-redesign isn't in ~/code" }, "2026-12-19T09:01:00.000Z")]);
+  assert.equal(startEvent("shop-redesign", startOf(refused, at)!, since)?.title, "studio refused to start Shop redesign");
+  // Never picked up: news a day after it was asked.
+  const dropped = startOf(numbered([asked]), Date.parse("2026-12-20T09:30:00.000Z"))!;
+  const expired = startEvent("shop-redesign", dropped, "2026-12-20T08:30:00.000Z");
+  assert.deepEqual([expired?.title, expired?.at], ["Shop redesign wasn't started: studio didn't pick it up", "2026-12-20T09:00:00.000Z"]);
+  assert.match(expired?.detail ?? "", /on it, a6g projects\.$/);
+  // Only an admin asks, and only the one who asked hears of it.
+  assert.equal(AUDIENCE.start, "projects:start");
+  assert.deepEqual([modeFor(null, "start", "admin"), modeFor(null, "start", "member")], ["now", "off"]);
+  assert.equal(nowMail([event as TeamEvent], titles, BASE).subject, "[shop-redesign] Couldn't start Shop redesign");
+});
+
+test("a Mac going quiet reaches its member at once by default, and a contributor not at all; the kinds say what they are", () => {
+  assert.deepEqual(
+    [modeFor(null, "machine", "admin"), modeFor(null, "machine", "member"), modeFor(null, "machine", "contributor")],
+    ["now", "now", "off"]
+  );
+  assert.equal(AUDIENCE.machine, "team:board");
+  assert.deepEqual(
+    (["machine", "start", "budget"] as const).map((kind) => KIND_TEXT[kind].label),
+    ["A Mac goes quiet", "A project doesn't start", "Budget warnings"]
+  );
+  // A Mac's news and a team's in one digest: each under its own heading.
+  const quiet = event({ id: "machine:m1:down:1", kind: "machine", team: "", machine: "studio", title: "studio went quiet", path: "/machines#m1" });
+  const mail = digestMail([event({}), quiet], [], titles, BASE, "Saturday, December 19");
+  assert.match(
+    mail.text,
+    /Shop:\n- Question for you: #39 Q: the consent words\n.*\n\nMacs:\n- studio went quiet\n {2}https:\/\/a6g\.example\.com\/machines#m1/
+  );
 });

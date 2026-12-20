@@ -1,13 +1,24 @@
 // a6g act <team> <control>: one action the operator asked for on the web app (lib/tasks/controls.ts TEAM_ACTIONS),
 // run on the team's lead, and what came of it written to the team's store for the app to show. The lead's watchdog
-// starts it as a job of its own (lib/actions.ts); a person can run it again by hand with the control's id.
+// starts it as a job of its own (lib/actions.ts); a person can run it again by hand with the control's id. A secret
+// the operator set there is stored the same way (lib/secret-set.ts). An ask to interrupt the team's work is the
+// exception: the watchdog runs it in its own pass, and by hand it runs the same here.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { interruptAndKeep } from "../actions.ts";
+import { queueNote } from "../holds.ts";
 import { machineName } from "../machine.ts";
 import { entryOf, FACTORY_ROOT, PACKAGE, type RegistryEntry, teamFile } from "../paths.ts";
 import { operatorOnly } from "../session.ts";
-import { actedControl, type ActedOutcome, isTeamAction, type TeamAction } from "../tasks/controls.ts";
+import { ACTION_EXPIRES_MIN } from "../actions.ts";
+import { controlKey } from "../app.ts";
+import { firstUse } from "../holds.ts";
+import { actSecret } from "../secret-set.ts";
+import { answer, waitsOnOperator } from "../tasks/answer.ts";
+import { actedControl, type ActedOutcome, type Control, isTeamAction } from "../tasks/controls.ts";
+import { OPERATOR, Refused } from "../tasks/model.ts";
+import { signatureMark, signedBy } from "../tasks/signed.ts";
 import { openStore } from "../tasks/store.ts";
 import { die } from "../util.ts";
 import { entryFor, rotateTeam, unregister } from "./team.ts";
@@ -53,8 +64,20 @@ const changed = (entry: RegistryEntry, path: string): boolean =>
 // Runs one action. Resolves to what came of it, in the words the app shows.
 export async function runAction(
   entry: RegistryEntry,
-  action: TeamAction
+  control: Pick<Control, "team" | "kind" | "by" | "at" | "action" | "allow" | "secret" | "sig">
 ): Promise<{ outcome: Exclude<ActedOutcome, "started" | "waiting">; said: string }> {
+  const action = control.action;
+  if (action === "allow") return allowCommit(entry, control);
+  if (action === "interrupt") {
+    const tasks = entry.tasks;
+    const store = tasks ? await openStore({ name: entry.name, tasks }, entry.run) : null;
+    try {
+      const { outcome, said } = await interruptAndKeep(entry, async () => (store ? store.tasks.all() : []));
+      return { outcome, said };
+    } finally {
+      await store?.close();
+    }
+  }
   if (action === "rotate") {
     const { refused, now } = await rotateTeam(entry);
     return refused
@@ -101,6 +124,61 @@ export async function runAction(
     : { outcome: "failed", said: `It wasn't taken off its Mac (exit ${status}).` };
 }
 
+// Allows the commit a question carried, as the operator would at the terminal (a6g harness allow), then answers the
+// question with it, which the planner hears within a minute (lib/answers.ts) and queues the merge again. One that no
+// longer waits on the operator (the planner moved it on) is told to the planner directly.
+async function allowCommit(
+  entry: RegistryEntry,
+  control: Pick<Control, "team" | "kind" | "by" | "at" | "action" | "allow" | "secret" | "sig">
+): Promise<{ outcome: Exclude<ActedOutcome, "started" | "waiting">; said: string }> {
+  const allow = control.allow;
+  if (!allow) return { outcome: "failed", said: "It didn't say which commit to allow." };
+  // Only the operator may allow it: an ask the web app didn't sign isn't the operator's (lib/tasks/signed.ts).
+  if (!signedBy(control, controlKey()))
+    return {
+      outcome: "failed",
+      said: controlKey()
+        ? "It isn't signed by the web app this Mac is linked to, so the commit wasn't allowed. Allow it there again, or here with a6g harness allow."
+        : "This Mac hasn't the web app's key for the operator's asks yet (its next report to the web app fetches it), so the commit wasn't allowed. Allow it again in a few minutes, or here with a6g harness allow.",
+    };
+  // Once, and only while it's fresh, by when the web app signed it: a copy, or one kept back, isn't acted on.
+  if (Date.now() - Date.parse(control.at) > ACTION_EXPIRES_MIN * 60_000)
+    return { outcome: "failed", said: `It was asked more than ${ACTION_EXPIRES_MIN} minutes ago, so the commit wasn't allowed. Allow it again.` };
+  if (control.sig && !firstUse(entry.run, signatureMark(control.sig)))
+    return { outcome: "failed", said: "That ask was acted on once already: a copy of it isn't, so the commit wasn't allowed again." };
+  // And only as the question asks it: the same branch and commit, still waiting on the operator.
+  if (entry.tasks) {
+    const read = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
+    let task: Awaited<ReturnType<typeof read.tasks.get>> = null;
+    try {
+      task = await read.tasks.get(allow.task);
+    } finally {
+      await read.close();
+    }
+    const asks = task?.ask?.allow;
+    if (!task || !waitsOnOperator(task) || asks?.branch !== allow.branch || asks.sha !== allow.sha)
+      return { outcome: "failed", said: `#${allow.task} doesn't wait on that commit any more, so it wasn't allowed.` };
+  }
+  const short = allow.sha.slice(0, 9);
+  const allowed = a6g(entry, ["harness", "allow", allow.branch, "--sha", allow.sha, "--why", allow.why]);
+  if (allowed.status !== 0) return { outcome: "failed", said: `The commit wasn't allowed:\n${tail(allowed.out) || `exit ${allowed.status}`}` };
+  const why = allow.why.trim().replace(/([^.!?])$/, "$1.");
+  const words = `Allowed this commit to check less: ${allow.branch} at ${short}, because: ${why} The allowance is recorded (a6g harness allow); queue its merge again.`;
+  let told = "the planner hears it with the answer, and queues its merge again";
+  if (entry.tasks) {
+    const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
+    try {
+      await answer(store, allow.task, { who: OPERATOR, text: words });
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error;
+      // Moved on since: the planner is told all the same, at its next chance.
+      queueNote(entry.run, `The operator allowed a commit from the web app (#${allow.task}): ${words}`);
+      told = `#${allow.task} had moved on, so the planner is told directly`;
+    }
+  }
+  return { outcome: "done", said: `Allowed ${allow.branch} at ${short} to check less; ${told}.` };
+}
+
 export async function act(argv: string[]): Promise<number> {
   operatorOnly("act");
   const [name, id] = argv;
@@ -108,19 +186,20 @@ export async function act(argv: string[]): Promise<number> {
   const entry = entryFor(name);
   const tasks = entry.tasks ?? die(`${name} keeps its tickets on a GitHub board, which has no actions`);
   const read = await openStore({ name, tasks }, entry.run);
-  let action: TeamAction;
+  let control: Control | undefined;
   try {
-    const control = (await read.controls.all()).find((c) => c.id === id);
-    if (control?.kind !== "action" || !isTeamAction(control.action)) die(`act: ${id} isn't an action on ${name}`);
-    action = control.action;
+    control = (await read.controls.all()).find((c) => c.id === id);
   } finally {
     await read.close();
   }
+  if (control?.kind === "secret") return actSecret(entry, control);
+  if (control?.kind !== "action" || !isTeamAction(control.action)) die(`act: ${id} isn't an action on ${name}`);
+  const action = control.action as NonNullable<Control["action"]>;
   const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
   console.info(`${stamp()} ${name}: ${action} (${id})`);
   let result: Awaited<ReturnType<typeof runAction>>;
   try {
-    result = await runAction(entry, action);
+    result = await runAction(entry, control);
   } catch (error) {
     result = { outcome: "failed", said: `It stopped: ${(error as Error).message.split("\n")[0]}` };
   }
