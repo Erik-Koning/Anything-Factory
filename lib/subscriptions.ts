@@ -270,20 +270,63 @@ export function parseUsageReport(output: string): Pick<Reading, "percent" | "res
 }
 
 // Asks the account's Claude Code for its usage report, from a folder of the factory's own (its transcript there costs
-// nothing, and belongs to no team). Null when it can't say.
-export function readUsage(account: Account): Pick<Reading, "percent" | "resetsAt" | "scoped" | "session" | "extra"> | null {
-  const cwd = join(SUBS, "probe");
-  mkdirSync(cwd, { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  if (account.configDir) env["CLAUDE_CONFIG_DIR"] = account.configDir;
+// nothing, and belongs to no team). Null when it can't say. `heard` gets the warning Claude Code gives beside it when
+// its sign-in ends soon (signInEnds).
+export function readUsage(
+  account: Account,
+  heard?: (ends: SignInEnds) => void
+): Pick<Reading, "percent" | "resetsAt" | "scoped" | "session" | "extra"> | null {
   const run = spawnSync("claude", ["-p", "/usage", "--output-format", "stream-json", "--verbose"], {
-    cwd,
-    env,
+    cwd: probeDir(),
+    env: envFor(account),
     encoding: "utf8",
     timeout: 90_000,
     stdio: ["ignore", "pipe", "pipe"],
   });
+  const ends = signInEnds(`${run.stderr ?? ""}\n${run.stdout ?? ""}`);
+  if (ends) heard?.(ends);
   return run.status === 0 ? parseUsageReport(run.stdout) : null;
+}
+const probeDir = (): string => {
+  const cwd = join(SUBS, "probe");
+  mkdirSync(cwd, { recursive: true });
+  return cwd;
+};
+const envFor = (account: Account): NodeJS.ProcessEnv =>
+  account.configDir ? { ...process.env, CLAUDE_CONFIG_DIR: account.configDir } : { ...process.env };
+
+// When a sign-in ends, as Claude Code warns of it ("this sign-in ends between 2026-12-22 and 2026-12-25"): it can't be
+// renewed in place, so its teams stop then unless it's signed in again.
+export interface SignInEnds {
+  from: string;
+  to: string;
+}
+export function signInEnds(text: string): SignInEnds | null {
+  const found = /sign-in ends between (\d{4}-\d{2}-\d{2}) and (\d{4}-\d{2}-\d{2})/i.exec(text);
+  return found ? { from: found[1] ?? "", to: found[2] ?? "" } : null;
+}
+
+// Whether the account's Claude Code says it's signed out (claude auth status), asked only once its usage report has
+// failed. False when it can't say: a login made another way (a key) isn't taken for none.
+export function signedOut(account: Account): boolean {
+  const run = spawnSync("claude", ["auth", "status"], {
+    cwd: probeDir(),
+    env: envFor(account),
+    encoding: "utf8",
+    timeout: 30_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  try {
+    return (JSON.parse(run.stdout ?? "") as { loggedIn?: unknown }).loggedIn === false;
+  } catch {
+    return false;
+  }
+}
+
+// What the operator must do about a subscription's sign-in, each said to them once (the watchdog sends them).
+export interface SignInAlert {
+  key: string;
+  text: string;
 }
 
 const median = (values: number[]): number | null => {
@@ -337,7 +380,7 @@ export function sameLogins(list: Account[], login = loginOf): string[][] {
 
 // Reads every account's usage and folds it in (the watchdog, every quarter hour, or five minutes near a limit), holds
 // each one signed in to another account than its own, and keeps each one's own account. Resolves to lines for its log.
-export function observeSubscriptions(now = new Date()): string[] {
+export function observeSubscriptions(now = new Date(), alerts?: SignInAlert[]): string[] {
   let state = subscriptionState();
   const said: string[] = [];
   const list = accounts();
@@ -363,8 +406,22 @@ export function observeSubscriptions(now = new Date()): string[] {
     }
     if (was) said.push(`${account.name} is signed in to its own account again: its teams run on it`);
     const hours = collectHours(join(SUBS, `${account.name}.hours.json`), allTranscriptDirs(configDir), now);
-    const report = readUsage(account);
+    const report = readUsage(account, (ends) => {
+      // Within a week of when it ends: the operator signs it in again before then.
+      if (Date.parse(`${ends.from}T00:00:00Z`) - now.getTime() > 7 * 86_400_000) return;
+      const text = `the ${account.name} subscription's sign-in ends between ${ends.from} and ${ends.to}, and can't be renewed in place: sign it in again before then (a6g subscriptions signin ${account.name}), or the teams on it stop`;
+      said.push(text);
+      alerts?.push({ key: `signin-ends-${account.name}-${ends.from}`, text });
+    });
     if (!report) {
+      // Signed out: its teams can't run on it, and the operator is told what signs it in.
+      if (signedOut(account)) {
+        held[account.name] = was ?? now.toISOString();
+        const text = `the ${account.name} subscription is signed out of Claude: its teams don't run on it until it's signed in again (a6g subscriptions signin ${account.name})`;
+        said.push(text);
+        alerts?.push({ key: `signed-out-${account.name}-${held[account.name]}`, text });
+        continue;
+      }
       said.push(`couldn't read the ${account.name} subscription's usage (claude -p /usage gave no usage report)`);
       continue;
     }

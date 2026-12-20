@@ -98,7 +98,7 @@ describe("prompts", () => {
     const innovator = compile(withIdeas, "innovator");
     assert.match(innovator, /`a6g task add "<the outcome, in a few words>" --kind feature --body-file <file>/);
     assert.match(innovator, /`a6g request list --all`, `a6g request show <id>`/);
-    assert.match(innovator, /`WebSearch` and `WebFetch`/);
+    assert.match(innovator, /`WebSearch`: .*To read a page, ask the Agent tool with `subagent_type: "web-fetch"`/);
     assert.match(innovator, /You file ideas, not work to build/);
     assert.match(innovator, /works to a finish line, so an idea beyond the documents is a change of scope/);
     assert.doesNotMatch(compile(team, "planner"), /Ideas: keep at least/, "no ideas line without an innovator");

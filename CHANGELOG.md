@@ -17,6 +17,17 @@
     that moves it there. `a6g doctor`'s word on a planner with too little room says so.
   - On the busiest team, the builders', reviewers' and testers' rules go from 171,000 characters to 34,000, the
     planner's from 196,000 to 72,000.
+- **A machine too busy to start members says so before the planner tries.** The guard starts no member while this Mac's
+  load is past twice its cores, and the planner went on trying role after role, tick after tick: on the busiest team
+  about 3,500 refusals in a month, each a planner request. Now the tick says the Mac is busy and to start none this
+  wake, no routine tick is sent while the team's own members are at work (their reports wake the planner), and the
+  guard's refusal says to start no member of any role this wake.
+- **A subscription signed out, or whose sign-in ends within the week, reaches you.** The watchdog said only that it
+  couldn't read the subscription's usage. Now one that's signed out holds its teams, which couldn't run on it anyway,
+  and you're told once, here and through your channels, with what signs it in (`a6g subscriptions signin <name>`);
+  and when Claude Code warns that a sign-in ends soon (it can't be renewed in place), you're told before then.
+- **The innovator and the business lead read pages the way Claude Code does now,** through its `web-fetch` agent:
+  their rules named a `WebFetch` of their own, which Claude Code no longer gives them.
 
 ## 0.8.35: Where every dollar goes, spending that goes nowhere stopped, and the operator's asks from the web app
 

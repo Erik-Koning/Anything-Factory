@@ -49,7 +49,7 @@ describe("the business lead", () => {
     assert.match(lead, /what it's for, never how it's built\. Nothing waits for it\./);
     assert.doesNotMatch(lead, /doubt|reshape/, "no vote that holds work back");
     assert.match(lead, /`a6g task add "<the outcome, in a few words>" --kind feature --body-file <file>/);
-    assert.match(lead, /`WebSearch` and `WebFetch`/);
+    assert.match(lead, /`WebSearch`: .*To read a page, ask the Agent tool with `subagent_type: "web-fetch"`/);
     assert.match(lead, /## Scoring\n\nEvery proposal is scored 0 to 3/);
     assert.match(lead, /You read and file, and build nothing/);
     assert.match(lead, /a growth idea beyond the documents is welcome when it follows the direction/);
