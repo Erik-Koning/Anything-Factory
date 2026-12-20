@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.36: What every member carries stays short, a busy machine says so, and a signed-out subscription reaches you
 
 - **What every member carries on every request stays short.** A role's rules are in its context on every request it
   makes, and they carried the team's whole decision log and lessons, which grow as long as it works: on the busiest
@@ -28,6 +28,11 @@
   and when Claude Code warns that a sign-in ends soon (it can't be renewed in place), you're told before then.
 - **The innovator and the business lead read pages the way Claude Code does now,** through its `web-fetch` agent:
   their rules named a `WebFetch` of their own, which Claude Code no longer gives them.
+- **Upgrading.** The factory's alone: no web deploy. `a6g upgrade <team>`: each role's rules are compiled again at
+  its next session, shorter where the team's decisions, lessons or CLAUDE.md are long, and a planner whose lessons or
+  CLAUDE.md are past their limits is asked to condense or move them. The planner's window is fitted again to what it
+  now carries (`a6g doctor` says when it's too small). A subscription that's signed out is held from the watchdog's
+  next reading, and you're told what signs it in.
 
 ## 0.8.35: Where every dollar goes, spending that goes nowhere stopped, and the operator's asks from the web app
 
