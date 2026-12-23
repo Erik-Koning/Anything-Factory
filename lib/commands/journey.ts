@@ -13,9 +13,11 @@ import {
   type JourneyVerdict,
   type JourneyWhole,
   mergedUnder,
+  mergeOf,
   newWhole,
   notReady,
   openGaps,
+  outdated,
   PANEL,
   panelStands,
   readersOf,
@@ -36,8 +38,8 @@ import {
   WALKER,
   wholeLine,
 } from "../tasks/journey.ts";
-import { journeyDue, nowIso, OPERATOR, type Task, withEvent } from "../tasks/model.ts";
-import { openTeamStore } from "../tasks/ops.ts";
+import { journeyDue, move, nowIso, OPERATOR, type Task, withEvent } from "../tasks/model.ts";
+import { inStep, openTeamStore } from "../tasks/ops.ts";
 import { Refused, type Store, update } from "../tasks/store.ts";
 import { list, type Options, parseArgs, text as optionText } from "../util.ts";
 import { sawWords, type Walk, walksOf } from "../walk.ts";
@@ -151,7 +153,9 @@ const record: Handler = async ({ home, store, who, seats }, [id], options) => {
       `the record has ${read.problems.length} problem${read.problems.length === 1 ? "" : "s"}:\n${read.problems.map((p) => `- ${p}`).join("\n")}`
     );
   const why = optionText(options["why"])?.trim();
+  const all = await store.tasks.all();
   let changed: string[] = [];
+  let reopened = false;
   const moved = await update(store.tasks, task.id, (t) => {
     const before = t.journey ?? newWhole(seats);
     changed = shapeChange(before.shape, read);
@@ -160,15 +164,21 @@ const record: Handler = async ({ home, store, who, seats }, [id], options) => {
         `journey ${t.id} was ready, and this changes who or what is in it: ${changed.slice(0, 6).join("; ")}. Say what changed about the journey (--why "…"): it's read again by everyone with a seat, and walked again`
       );
     const { shape: _shape, ...rest } = before;
+    const at = nowIso();
     const next: JourneyWhole = changed.length
-      ? { ...rest, edition: before.edition + 1, ...(why ? { why } : {}), record: read, seats }
-      : { ...before, record: read, seats };
-    return withEvent(
+      ? { ...rest, edition: before.edition + 1, ...(why ? { why } : {}), since: at, savedAt: at, record: read, seats }
+      : // Sharper words in a finished one ask nobody to look again, a role that joined since included.
+        { ...before, savedAt: at, record: read, seats: t.status === "done" ? before.seats : seats };
+    const saved = withEvent(
       { ...t, journey: settledShape(next) },
       who,
       changed.length ? `changed the journey (edition ${next.edition}): ${why}` : "wrote the journey's record"
     );
+    // A finished journey that's now more than its panel passed is under way again: read, built, walked and closed anew.
+    reopened = saved.status === "done" && (notReady(saved.journey as JourneyWhole) !== null || outdated(saved, all));
+    return reopened ? move(saved, "proposed", "status", who, { all }, { why: "its record says more than its panel has passed" }) : saved;
   });
+  if (reopened) console.info(`journey ${task.id} was done, and is open again: it closes once it's read, built and passed as it is now`);
   const whole = moved.journey as JourneyWhole;
   const missing = recordGaps(read);
   console.info(
@@ -237,6 +247,10 @@ const settle: Handler = async ({ store, who, seats }, [id, gap, how], options) =
             .join(", ") || "none"
         })`
       );
+    if (how === "taken" && (whole.savedAt ?? "") <= found.at)
+      throw new Refused(
+        `the record hasn't changed since ${found.id} was added: put it in first (a6g journey record ${t.id} --file …), then settle it as taken`
+      );
     const next: JourneyWhole = { ...whole, seats, gaps: whole.gaps.map((g) => (g.id === found.id ? { ...g, state: how, ...(why ? { why } : {}) } : g)) };
     return withEvent(
       { ...t, journey: settledShape(next) },
@@ -255,11 +269,28 @@ const contains = (home: string, ancestor: string, commit: string): boolean =>
 // it came to; without one, nothing says it finished.
 export function walkRefusal(
   walk: Walk | undefined,
-  { verdict, saw, journey, person }: { verdict: SeatVerdict; saw: string | undefined; journey: string; person: string }
+  {
+    verdict,
+    saw,
+    journey,
+    person,
+    since = "",
+    last = "",
+  }: {
+    verdict: SeatVerdict;
+    saw: string | undefined;
+    journey: string;
+    person: string;
+    // When the journey became what it is now, and when this seat last gave its word: an older walk is of something else.
+    since?: string | undefined;
+    last?: string | undefined;
+  }
 ): string | null {
-  if (!walk || walk.steps.length < 2)
-    return `there's no walk of journey ${journey} as ${person} to stand behind this: a6g walk start ${journey} --as ${person}, and use it`;
+  const again = `a6g walk start ${journey} --as ${person}, and use it`;
+  if (!walk || walk.steps.length < 2) return `there's no walk of journey ${journey} as ${person} to stand behind this: ${again}`;
+  if (walk.startedAt < since) return `walk ${walk.id} is from before this changed: ${again}`;
   if (verdict !== "pass") return null;
+  if (walk.startedAt < last) return `walk ${walk.id} is from before your last word on it: ${again}`;
   if (!saw) return 'say how you knew you were done: --saw "<the words on the screen that told you>"';
   return sawWords(walk, saw) ? null : `"${saw}" wasn't on any screen walk ${walk.id} came to: quote the screen that told you it was done, as it said it`;
 }
@@ -288,7 +319,11 @@ const verdict: Handler = async ({ home, team, store, who, seats }, [id, value], 
         .at(-1)
     : undefined;
   if (as) {
-    const refusal = walkRefusal(walk, { verdict: value as SeatVerdict, saw, journey: task.id, person: as });
+    // A walker is told nothing of what's missing: only that it isn't its to judge yet.
+    if (notReady(task.journey, seats) || !mergedUnder(task, all).length)
+      throw new Refused("this can't be judged yet. That's nothing you can fix: stop here, and say so in your report");
+    const last = task.journey.verdicts.filter((v) => v.seat === seat).at(-1)?.at;
+    const refusal = walkRefusal(walk, { verdict: value as SeatVerdict, saw, journey: task.id, person: as, since: task.journey.since, last });
     if (refusal) throw new Refused(refusal);
   }
   // The commit they judged: a walk's own, a given one, or what the team's app runs now.
@@ -302,7 +337,9 @@ const verdict: Handler = async ({ home, team, store, who, seats }, [id, value], 
     throw new Refused(`${sha.slice(0, 9)} isn't on ${team.branch}: a journey is judged as it's merged`);
   const covers = mergedUnder(task, all)
     .filter((t) => contains(home, t.sha as string, sha))
-    .map((t) => t.id);
+    .map(mergeOf);
+  if (as && covers.length < mergedUnder(task, all).length)
+    throw new Refused(`what you walked has changed since: a6g walk start ${task.id} --as ${as}, and use it as it is now`);
   const refusal = verdictRefusal(task, all, { seat, verdict: value as SeatVerdict, did, found, covers, tried }, seats);
   if (refusal) throw new Refused(refusal);
   const moved = await update(store.tasks, task.id, (t) => {
@@ -338,6 +375,8 @@ const verdict: Handler = async ({ home, team, store, who, seats }, [id, value], 
   return 0;
 };
 
+// The seats a journey is judged by: the team's as it is now, or, once it's done, those that passed it.
+const seatsFor = (task: Task & { journey: JourneyWhole }, seats: string[]): string[] => (task.status === "done" ? task.journey.seats : seats);
 const standing = (task: Task & { journey: JourneyWhole }, all: Task[], seats: string[]): string => {
   const stands = panelStands(task, all, seats);
   const next = seatsNext(stands);
@@ -358,6 +397,8 @@ export function journeyText(task: Task & { journey: JourneyWhole }, all: Task[],
   parts.push(recordText(whole.record));
   const missing = recordGaps(whole.record);
   if (missing.length) parts.push(`Missing:\n${missing.map((gap) => `- ${gap}`).join("\n")}`);
+  const merged = mergedUnder(task, all);
+  if (merged.length) parts.push(`Merged for it:\n${merged.map((t) => `- #${t.id} ${t.title} (${t.kind}, ${(t.sha as string).slice(0, 9)})`).join("\n")}`);
   const reads = readersOf(seats).map((role) => {
     const mine = whole.reads.filter((r) => r.role === role && r.edition === whole.edition);
     return `- ${role}: ${mine.length ? mine.map((r) => (r.gaps.length ? `added ${r.gaps.join(", ")}` : `nothing missing (${r.checked ?? ""})`)).join("; ") : "hasn't read it"}`;
@@ -400,11 +441,11 @@ const show: Handler = async ({ home, team, store, who, seats }, [id], options) =
     return 0;
   }
   const all = await store.tasks.all();
-  console.info(journeyText(task, all, seats, specsProofFor(home, team)(task, all), who === OPERATOR ? undefined : who));
+  console.info(journeyText(task, all, seatsFor(task, seats), specsProofFor(home, team)(task, all), who === OPERATOR ? undefined : who));
   return 0;
 };
 
-const status: Handler = async ({ home, team, store, who, seats }, [id]) => {
+const status: Handler = async ({ home, team, store, who, seats: today }, [id]) => {
   notWalker(who);
   const all = await store.tasks.all();
   const chosen = id ? [await getJourney(store, id)] : all.filter((t) => t.kind === "journey" && t.status !== "rejected");
@@ -416,6 +457,7 @@ const status: Handler = async ({ home, team, store, who, seats }, [id]) => {
       `#${task.id} ${task.status.padEnd(9)} ${task.title}\n     ${said ?? "from before journeys had records: it closes on its tests, until a feature is added to it"}`
     );
     if (!isWhole(task) || !task.journey.record) continue;
+    const seats = seatsFor(task, today);
     if (!notReady(task.journey, seats)) {
       const proof = specs(task, all);
       if (proof) console.info(`     tests: ${proof}`);
@@ -461,6 +503,7 @@ export async function journey(argv: string[]): Promise<number> {
     wholeTeam(team);
     const store = await openTeamStore(team, run, home);
     try {
+      await inStep(store, team);
       return await handler({ home, team, store, who: actor(), seats: seatsOf(Object.keys(team.roles)) }, rest, options);
     } finally {
       await store.close();

@@ -28,6 +28,9 @@ export interface TeamSettings {
   // past hands-off publishes none, and reads an agreement set to one of them as its default level, which asks more,
   // not less. So the web app offers those two only where this says they'll be read.
   levels?: number;
+  // Whether its journeys keep a record and close on their panel (team.json journeys.whole), so a journey added on the
+  // web app is marked as one added by a member is. Missing from a version before them.
+  whole?: boolean;
   publishedAt: string;
 }
 // A repository as the web app shows it: owner/name on GitHub, or a remote's host and path elsewhere; and its page, when
@@ -89,6 +92,7 @@ export const settingsOf = (team: Team, factory: string, remote: string | null = 
   repo: repoOfRemote(remote),
   minQueue: team.roles["innovator"] ? (team.roles["innovator"].minQueue ?? DEFAULT_MIN_QUEUE) : null,
   levels: LEVELS.length,
+  whole: team.journeys.whole,
   publishedAt: new Date().toISOString(),
 });
 

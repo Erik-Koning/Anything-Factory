@@ -5,6 +5,7 @@ import { AllowCommit } from "../../../../../components/allow-commit.tsx";
 import { CouncilDialog, CouncilOpen } from "../../../../../components/council.tsx";
 import { LocalDay } from "../../../../../components/local-moment.tsx";
 import { opening, pointsOf } from "../../../../../components/ask-text.ts";
+import { CaseFacts, hasCaseFacts } from "../../../../../components/case-facts.tsx";
 import { JourneyRecord } from "../../../../../components/journey-record.tsx";
 import { ScoreBars } from "../../../../../components/score-bars.tsx";
 import { SecretPanel } from "../../../../../components/secret-panel.tsx";
@@ -317,7 +318,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
         </section>
 
         {/* The case, once the planner has made some of it; until then a line in Where it stands says so. */}
-        {task.gate || task.score ? (
+        {task.gate || task.score || hasCaseFacts(task) ? (
           <section className="panel" aria-labelledby="case">
             <h2 id="case">The case for it</h2>
             {task.gate?.headline ? (
@@ -333,9 +334,17 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
                 <dd>{task.gate.simplify}</dd>
                 <dt>Simplest version</dt>
                 <dd>{task.gate.simplest}</dd>
+                <CaseFacts task={task} />
               </dl>
             ) : (
-              <p className="small muted">Who asked for it, what could be dropped or made simpler, and its simplest version aren&apos;t written yet.</p>
+              <>
+                <p className="small muted">Who asked for it, what could be dropped or made simpler, and its simplest version aren&apos;t written yet.</p>
+                {hasCaseFacts(task) ? (
+                  <dl className="facts small">
+                    <CaseFacts task={task} />
+                  </dl>
+                ) : null}
+              </>
             )}
             {task.score ? (
               <>

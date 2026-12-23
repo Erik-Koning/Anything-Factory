@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { journeyView } from "../../server/journey-view.ts";
-import { type JourneyWhole, newWhole, recordFrom, type JourneyRecord } from "../../../lib/tasks/journey.ts";
+import { type JourneyWhole, mergeOf, newWhole, recordFrom, type JourneyRecord } from "../../../lib/tasks/journey.ts";
 import { newTask, type Task } from "../../../lib/tasks/model.ts";
 
 const cell = { sees: "the total, with shipping", next: "pay, or go back to the list", told: "the page says it" };
@@ -58,7 +58,7 @@ test("people across, states down; what's missing first, then the panel, then who
     found: [],
     ...(seat === "tester" ? { tried: ["how-many"] } : {}),
     sha: "a".repeat(40),
-    covers: ["2"],
+    covers: [mergeOf(built)],
     edition: 1,
     round: 1,
     at: "2026-12-02T00:00:00Z",

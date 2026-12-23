@@ -190,8 +190,8 @@ something. The innovator researches users' problems, feedback, the market and co
 improvements. It files its best ideas, at most five a pass, each with its evidence and a suggested score on the
 team's matrix in the description. The planner checks the evidence and records the score that counts.
 
-A team can finish whole journeys, not only tasks (`a6g init --whole-journeys`, or `"journeys": {"whole": true}`; off unless you ask). Each
-journey keeps a record of who is in it, every state it can be in, and what each person sees, can do next and is told.
+A team can finish whole journeys, not only tasks (`a6g init --whole-journeys`, or `"journeys": {"whole": true}`; off
+unless you ask). Each journey keeps a record of who is in it, every state it can be in, and what each person sees, can do next and is told.
 Every member reads it once before it's built. Once it is, a **walker** told only who they are and what they want uses it
 in a real browser, and then the rest of the panel does, each with one question, before it counts as done. An
 **architect** says what new work builds on before anyone starts it. [How it works](docs/team.md#whole-journeys).

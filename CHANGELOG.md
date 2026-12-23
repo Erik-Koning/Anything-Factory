@@ -7,7 +7,8 @@
   who is in it, every state it can be in, what each person sees, can do next and is told, and what varies from one time
   to the next (how many, the least and the most, a second try). Each member with a seat
   reads it once before its features can be claimed, every state asks for a test, and it closes once its panel has used
-  the finished thing (`a6g journey`).
+  the finished thing (`a6g journey`). A finished journey whose record changes, or whose tasks are built again, is open
+  until its panel has seen it as it is. Turned off again, or a role taken away, it holds nothing up.
 - **Walkers.** A new role that knows only who it is and what it wants, uses the product in the factory's own browser
   (`a6g walk`), and is kept from the code, the plan and the task graph by the guard. Its pass quotes a screen its walk
   came to. A control keeps its number for the whole walk, so an old number never presses something else.
@@ -16,10 +17,11 @@
 - **An order of work, and bets.** What's begun, then what people asked for, then the rest, then new ideas; a new idea
   names its number, its goal and the day the team looks (`a6g task bet`).
 - **Releases.** `a6g release status` says what waits to be promoted and what stops it, production's missing settings by
-  name among them; `release.maxTasks` holds new ideas until you promote.
+  name among them, and says where it can't tell; `release.maxTasks` holds new ideas until you promote, a squashed
+  promotion counted.
 - **`a6g benchmark`** scores what a panel found against the defects known to have been in a version.
-- **Upgrading.** Nothing changes for a team without the setting. The web app shows a journey's record and panel, which
-  needs a deploy.
+- **Upgrading.** Nothing changes for a team without the setting. The web app shows a journey's record and panel, and a
+  proposal's bet, and gives a journey added there its record; that needs a deploy.
 
 ## 0.8.38: A factory file spelled another way is refused
 

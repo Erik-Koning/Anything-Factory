@@ -236,26 +236,41 @@ With `"journeys": { "whole": true }`, the team finishes journeys, not only tasks
    at a time: `a6g journey show <id> --as <person>` or `--state <ids>`.
 2. **One read each.** Every member with a seat reads it once, from its own ground, and adds what's missing. The planner
    takes or leaves each addition. Until then nobody claims the journey's features; its bugs, tests and chores go ahead.
-3. **A test for each state,** tagged `@journey-<id>` and `@state-<state>`.
+   A finished journey whose record changes is open again until its panel has passed what it says now.
+3. **A test for each state,** tagged `@journey-<id>` and `@state-<state>`. So the team needs an end-to-end suite, and
+   closes no journey before it has one. With `"harness": { "journeys": "optional" }` it does without, and nothing but
+   the panel stands behind a state.
 4. **A panel,** once the work is merged. Walkers sit first: each is told only who they are and what they want, and uses
    the product in a browser of the factory's (`a6g walk`), kept from the code, the plan and the task graph by the guard.
    To pass, a walker quotes the screen that told it it was done, and the command checks the walk came to it. Then the
    tester, the UX specialist, the security reviewer, the scaffolder, the architect and the business lead, whichever the
-   team has, each answer one question; the tester passes it only once it has tried each value of what varies. Any of them holds the journey with a blocker or a major, and looks again once it's
-   fixed. Later work makes due again only the seats it bears on.
+   team has, each answer one question; the tester passes it only once it has tried each value of what varies. Any of them
+   holds the journey with a blocker or a major, and looks again once it's fixed. Later work, a task built again included,
+   makes due again only the seats it bears on. Once every seat has passed it, the planner closes it.
 5. **Extending it** waits for the architect's note (`a6g task structure`): what to build on, what's refactored first, and
    how a change to stored data is undone. The merge queue refuses a branch that drops or renames stored data until its
    task says how.
 6. **An order.** What finishes a journey under way goes first, then what people asked for or met in use, then the rest,
    then new ideas. A new idea is a bet: it names a number, a goal and a day, and comes back on that day to be kept,
-   changed or dropped (`a6g task bet`).
+   changed or dropped (`a6g task bet`). A day that comes before anybody has the thing is moved, with why
+   (`a6g task bet <id> later --until <date>`).
 
-`a6g release status` says what's merged and not promoted, whether its journeys are whole, and which settings the code
+`a6g release status` says what's merged and not promoted, whether its journeys are finished, and which settings the code
 reads that production hasn't set, once you've given the names (never the values): `a6g release settings --file
-<names.txt>`. Promoting stays yours.
+<names.txt>`, or `--none` when it has none yet. It keeps one list for the repository, so for several apps give the names
+of all of them. It finds names by reading the code: where the code hands on its whole environment (a schema's parse), it
+says where, and those names are yours to check. Past `release.maxTasks`, ideas in a journey already begun still go
+ahead, since it's promoted whole. Promoting stays yours.
 
 Two optional roles come with it: `"walker": {"limit": 2}` and `"architect": {"limit": 1}`. Journeys from before the
-setting close as they did, until a feature is added to one. It costs a few more sessions for each journey, and the team
+setting close as they did, until a feature is added to one.
+
+You can turn it on or off for a team that's running: change `journeys.whole` in its `team.json` and run `a6g register`.
+Off, no journey waits for a record, a panel or an architect's note any more, and each closes on its tests as before; the
+records are kept for if you turn it on again. Take a role away and no journey still open waits for its seat; add one, and
+every open journey is read and judged by it too. A journey that's done stays done either way.
+
+It costs a few more sessions for each journey, and the team
 merges fewer features; what it saves is finding the same defects later, one by one
 ([the plan](plans/whole-journeys.md)).
 

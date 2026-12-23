@@ -105,7 +105,8 @@ export interface JourneyVerdict {
   // What varies in the journey (JourneyRecord.varies, by id) that they tried each value of.
   tried?: string[];
   sha: string;
-  // The journey's finished tasks in the commit they judged: what merges after is what they haven't seen.
+  // The journey's finished tasks in the commit they judged, each as it was merged (mergeOf): what merges after, one of
+  // them built again included, is what they haven't seen.
   covers: string[];
   edition: number;
   round: number;
@@ -115,6 +116,13 @@ export interface JourneyWhole {
   // How many times what the journey is has changed since it was first ready: each is read and walked again.
   edition: number;
   why?: string;
+  // When this edition began, and when the record was last saved: a walk from before the one, or a gap "taken" since
+  // the other, stands for nothing.
+  since?: string;
+  savedAt?: string;
+  // The team stopped keeping records (team.json journeys.whole turned off): the journey is a title over its tasks
+  // again, until it's turned back on (ops.ts inStep).
+  off?: boolean;
   record: JourneyRecord | null;
   // The people and states it had once it was ready: what a later record is compared with (shapeChange).
   shape?: Shape;
@@ -134,8 +142,9 @@ export interface Shape {
 }
 
 export const newWhole = (seats: string[]): JourneyWhole => ({ edition: 1, record: null, seats, reads: [], gaps: [], verdicts: [] });
-// Whether a journey works this way: it carries the mark.
-export const isWhole = (t: Pick<Task, "kind" | "journey">): t is Task & { journey: JourneyWhole } => t.kind === "journey" && Boolean(t.journey);
+// Whether a journey works this way: it carries the mark, and the team still keeps records.
+export const isWhole = (t: Pick<Task, "kind" | "journey">): t is Task & { journey: JourneyWhole } =>
+  t.kind === "journey" && Boolean(t.journey) && !t.journey?.off;
 
 // --- The seats ----------------------------------------------------------------------------------------------------
 
@@ -492,6 +501,8 @@ export const settledShape = (whole: JourneyWhole): JourneyWhole =>
 // The journey's tasks whose work is merged: what a verdict covers. One folded into another has no merge of its own.
 export const mergedUnder = (journey: Pick<Task, "id">, all: Task[]): Task[] =>
   all.filter((t) => t.parent === journey.id && t.status === "done" && Boolean(t.sha));
+// A finished task as it was merged: built again, it's another.
+export const mergeOf = (t: Pick<Task, "id" | "sha">): string => `${t.id}@${t.sha}`;
 const isOpen = (t: Task): boolean => t.status !== "done" && t.status !== "rejected";
 const serious = (t: Task): boolean => t.severity === "blocker" || t.severity === "major";
 
@@ -529,7 +540,7 @@ export function panelStands(journey: Task & { journey: JourneyWhole }, all: Task
       return { ...base, state: "again", why: "the journey has changed since it passed" };
     const untried = role === TESTER ? notTried(whole.record, last.tried) : [];
     if (untried.length) return { ...base, state: "again", why: `it hasn't tried what varies: ${some(untried)}` };
-    const since = merged.filter((t) => !last.covers.includes(t.id) && PANEL[role]?.renews(t));
+    const since = merged.filter((t) => !last.covers.includes(mergeOf(t)) && PANEL[role]?.renews(t));
     if (since.length)
       return {
         ...base,
@@ -585,7 +596,7 @@ export function verdictRefusal(
   const open = all.filter((t) => t.parent === journey.id && isOpen(t));
   const merged = mergedUnder(journey, all);
   if (!merged.length) return `nothing built for journey ${journey.id} is merged yet`;
-  const unseen = merged.filter((t) => !covers.includes(t.id));
+  const unseen = merged.filter((t) => !covers.includes(mergeOf(t)));
   if (unseen.length)
     return `the commit you judged doesn't hold ${some(
       unseen.map((t) => `#${t.id}`),
@@ -602,14 +613,22 @@ export function verdictRefusal(
   if (unknown.length) return `--tried: nothing called ${unknown.join(", ")} varies in journey ${journey.id} (what does: ${varies.join(", ")})`;
   const role = seatRole(seat);
   if (verdict === "issues") {
-    if (!found.some((id) => serious(byId.get(id) as Task)))
-      return `issues holds the journey for a blocker or a major: name one with --found <ids>. With only minor findings, it's a pass`;
+    if (!found.some((id) => serious(byId.get(id) as Task) && isOpen(byId.get(id) as Task)))
+      return `issues holds the journey for a blocker or a major that's still open: name one with --found <ids>. With only minor findings, it's a pass`;
     return null;
   }
+  const unbuilt = open.filter((t) => t.kind === "feature");
+  if (unbuilt.length)
+    return `it isn't finished: ${some(
+      unbuilt.map((t) => `#${t.id}`),
+      5
+    )} ${unbuilt.length === 1 ? "is" : "are"} still to be built. What you found so far can be filed, or held with issues; a pass is for the whole of it`;
   const untried = role === TESTER ? notTried(journey.journey.record, tried) : [];
   if (untried.length)
     return `to pass it, try each value of what varies, to the end, and say so: --tried ${varies.join(",")} (not yet: ${untried.join(", ")}). One you can't reach is a test-infra finding`;
-  const held = open.filter((t) => serious(t) && (t.by === role || found.includes(t.id)));
+  // Every walker files as the walker: one another walker named in its verdict is that one's to hold.
+  const others = role === WALKER ? journey.journey.verdicts.filter((v) => v.seat !== seat).flatMap((v) => v.found) : [];
+  const held = open.filter((t) => serious(t) && (found.includes(t.id) || (t.by === role && !others.includes(t.id))));
   return held.length
     ? `you can't pass it while what you found is open: ${some(
         held.map((t) => `#${t.id}`),

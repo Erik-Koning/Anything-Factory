@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CaseFacts } from "../../../../components/case-facts.tsx";
 import { LeavingItem } from "../../../../components/leaving.tsx";
 import { ScoreBars } from "../../../../components/score-bars.tsx";
 import { Chip, clip, Notice, type SearchParams } from "../../../../components/ui.tsx";
@@ -143,6 +144,7 @@ function Proposal({ team, task: t, origin }: { team: string; task: Task; origin:
                   <dd>{t.gate.simplify}</dd>
                   <dt>Simplest version</dt>
                   <dd>{t.gate.simplest}</dd>
+                  <CaseFacts task={t} />
                 </dl>
               ) : null}
               {t.body ? <p className="text small">{clip(t.body, 900)}</p> : null}

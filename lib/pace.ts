@@ -30,6 +30,8 @@ export interface PaceInput {
   // The team's limit for each role that claims tasks.
   slots: Record<string, number>;
   hold?: Hold | null;
+  // What no claim takes for now, though it's approved: new ideas, past what waits to be promoted (release.ts ideasHeld).
+  skip?: ((t: Task) => boolean) | undefined;
   now?: Date;
 }
 export interface Start {
@@ -119,7 +121,7 @@ const ids = (starts: Start[]): string => starts.map((s) => `#${s.id}`).join(", "
 // A task going back to its branch is named in the brief: an unnamed claim takes the next in order.
 const est = (s: Start): string => `#${s.id} (${s.size}, ${s.cost ? `about ${dollars(s.cost)}` : "back to its branch: name it in the brief"})`;
 
-export function pace({ all, days, spend, limits, running, slots, hold = null, now = new Date() }: PaceInput): Pace {
+export function pace({ all, days, spend, limits, running, slots, hold = null, skip = () => false, now = new Date() }: PaceInput): Pace {
   const { unitCost, basis } = unitCostOf(all, days);
   const costOf = (t: Task): number => unitCost * SIZES[sizeOf(t)];
   const used = new Map<string, number>();
@@ -143,7 +145,9 @@ export function pace({ all, days, spend, limits, running, slots, hold = null, no
     const next = roles
       .filter((role) => (free[role] ?? 0) > 0)
       .flatMap((role) => {
-        const t = graph.filter((x) => (!waiting || sentBack(x)) && claimRefusal(x, role, graph, hold) === null).sort(claimRankFor(role, graph))[0];
+        const t = graph
+          .filter((x) => (!waiting || sentBack(x)) && !skip(x) && claimRefusal(x, role, graph, hold) === null)
+          .sort(claimRankFor(role, graph))[0];
         return t ? [{ t, role }] : [];
       })
       .sort((x, y) => rank(x.t, y.t))[0];

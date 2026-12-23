@@ -9,7 +9,8 @@ import { join } from "node:path";
 import type { Team } from "./config.ts";
 import { stateDir } from "./paths.ts";
 import { isWhole, type JourneyRecord } from "./tasks/journey.ts";
-import { type Task } from "./tasks/model.ts";
+import { journeysUnderWay } from "./tasks/controls.ts";
+import { isIdea, type Task } from "./tasks/model.ts";
 import { readJson, writeJson } from "./util.ts";
 
 const gitOut = (home: string, ...args: string[]): string | null => {
@@ -26,6 +27,28 @@ export function promotedRef(home: string, team: Pick<Team, "base" | "push">): st
     if (gitOut(home, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`)) return ref;
   return null;
 }
+// The team's branch as this checkout knows it: its own, or the remote's where that's ahead, as on a worker machine.
+export function integrationRef(home: string, team: Pick<Team, "push" | "branch">): string {
+  const [own, theirs] = [`refs/heads/${team.branch}`, `refs/remotes/${team.push?.remote ?? "origin"}/${team.branch}`];
+  return gitOut(home, "merge-base", "--is-ancestor", own, theirs) === null ? own : theirs;
+}
+// Reads the remote's copy of that branch again, at most every ten minutes, for what was promoted there since. False when
+// there's no remote, it was read a moment ago, or it can't be reached: what this checkout knows then stands.
+export function freshen(home: string, team: Pick<Team, "base" | "push">, now = Date.now()): boolean {
+  const remote = team.push?.remote ?? "origin";
+  const into = team.push?.pullRequest ?? team.base;
+  if (gitOut(home, "remote", "get-url", remote) === null) return false;
+  const file = join(stateDir(home), "promoted-read.json");
+  if (now - (readJson<{ at: number } | null>(file, null)?.at ?? 0) < 10 * 60_000) return false;
+  writeJson(file, { at: now });
+  const fetched = spawnSync("git", ["fetch", "--quiet", "--no-tags", remote, `+refs/heads/${into}:refs/remotes/${remote}/${into}`], {
+    cwd: home,
+    timeout: 10_000,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  });
+  return fetched.status === 0;
+}
+
 export interface Unreleased {
   ref: string;
   // The last commit both have, and when it was made.
@@ -37,13 +60,24 @@ export interface Unreleased {
 export function unreleased(home: string, team: Pick<Team, "base" | "push" | "branch">, all: Task[]): Unreleased | null {
   const ref = promotedRef(home, team);
   if (!ref) return null;
-  const list = gitOut(home, "rev-list", `${ref}..refs/heads/${team.branch}`);
+  const branch = integrationRef(home, team);
+  const base = gitOut(home, "merge-base", ref, branch)?.trim();
+  // A promotion squashed into one commit shares no commit with the team's branch, but holds the same files as the
+  // commit it was made from: what's in that one is promoted.
+  const trees = new Set((base ? (gitOut(home, "log", "--format=%T", `${base}..${ref}`) ?? "") : "").split("\n").filter(Boolean));
+  const squashed = trees.size
+    ? (gitOut(home, "log", "--first-parent", "--format=%H %T", `${ref}..${branch}`) ?? "")
+        .split("\n")
+        .find((line) => trees.has(line.split(" ")[1] ?? ""))
+        ?.split(" ")[0]
+    : undefined;
+  const list = gitOut(home, "rev-list", branch, `^${ref}`, ...(squashed ? [`^${squashed}`] : []));
   if (list === null) return null;
   const waiting = new Set(list.split("\n").filter(Boolean));
-  const base = gitOut(home, "merge-base", ref, `refs/heads/${team.branch}`)?.trim();
+  const last = squashed ?? base;
   return {
     ref,
-    since: base ? (gitOut(home, "log", "-1", "--format=%cI", base)?.trim() ?? null) : null,
+    since: last ? (gitOut(home, "log", "-1", "--format=%cI", last)?.trim() ?? null) : null,
     tasks: all.filter((t) => t.status === "done" && t.sha !== null && waiting.has(fullSha(home, t.sha, waiting))),
   };
 }
@@ -59,8 +93,24 @@ export function tooMuchWaits(
 ): { waiting: number; most: number } | null {
   const most = team.release.maxTasks;
   if (most === null) return null;
-  const waiting = unreleased(home, team, all)?.tasks.length ?? 0;
+  const count = (): number => unreleased(home, team, all)?.tasks.length ?? 0;
+  let waiting = count();
+  // What was promoted on the remote since this checkout last looked waits no more: it looks before it holds anything.
+  if (waiting >= most && freshen(home, team)) waiting = count();
   return waiting >= most ? { waiting, most } : null;
+}
+// The same, with what it holds: new ideas not begun, but for those in a journey under way, which has to be finished to
+// be promoted.
+export function ideasHeld(
+  home: string,
+  team: Pick<Team, "base" | "push" | "branch" | "release">,
+  all: Task[]
+): { waiting: number; most: number; holds: (t: Task) => boolean } | null {
+  if (team.release.maxTasks === null || !all.some((t) => isIdea(t) && t.status === "approved")) return null;
+  const waits = tooMuchWaits(home, team, all);
+  if (!waits) return null;
+  const underWay = new Set(journeysUnderWay(all).map((j) => j.id));
+  return { ...waits, holds: (t) => isIdea(t) && t.branch === null && !(t.parent && underWay.has(t.parent)) };
 }
 
 // --- Settings, by name -----------------------------------------------------------------------------------------------
@@ -107,6 +157,10 @@ const GIVEN =
   /^(NODE_ENV|CI|PORT|HOST|HOSTNAME|HOME|PATH|PWD|TZ|USER|TMPDIR|DEV|PROD|MODE|SSR|BASE_URL|npm_\w+|NEXT_RUNTIME|NEXT_PHASE|VERCEL(_\w+)?|AWS_(REGION|EXECUTION_ENV|LAMBDA_\w+)|A6G_\w+|PLAYWRIGHT_\w+)$/;
 const NOT_SHIPPED =
   /(^|\/)(tests?|__tests__|e2e|specs?|fixtures|mocks?|scripts?|docs?|examples?|\.github|\.a6g|node_modules)\/|\.(test|spec|stories)\.[a-z]+$|\.(md|mdx|txt|lock)$|(^|\/)(playwright|vitest|jest|eslint|drizzle)\.config\.[a-z]+$/i;
+// `const { A, B: b, C = "d" } = process.env`, over several lines too.
+const TAKEN_APART = /\{([^{}]*)\}\s*(?::[^=\n]+)?=\s*(?:process\.env|import\.meta\.env|Bun\.env)\b(?!\s*[.[])/g;
+// The whole environment handed on (a schema's parse, a helper): the names read from it are out of sight here.
+const HANDED_ON = /(?:[(,:=]\s*|\.\.\.)(?:process\.env|import\.meta\.env|Bun\.env|os\.environ)\s*(?:[),;}]|$)/;
 export interface SettingRead {
   name: string;
   // file:line, the first few.
@@ -128,6 +182,19 @@ export function settingsRead(home: string, ref = "HEAD"): SettingRead[] {
       "--"
     ) ?? "";
   const by = new Map<string, SettingRead>();
+  const keep = (name: string, at: string, fallback: boolean): void => {
+    if (GIVEN.test(name)) return;
+    const known = by.get(name) ?? { name, at: [], hasDefault: true };
+    by.set(name, { name, at: known.at.length < 4 ? [...known.at, at] : known.at, hasDefault: known.hasDefault && fallback });
+  };
+  for (const file of filesReading(home, ref)) {
+    const code = gitOut(home, "show", `${ref}:${file}`) ?? "";
+    for (const match of code.matchAll(TAKEN_APART))
+      for (const part of (match[1] ?? "").split(",")) {
+        const [, name, fallback] = /^\s*([A-Za-z_]\w*)\s*(?::\s*\w+\s*)?(=[\s\S]*)?$/.exec(part.replace(/\/\/.*$/gm, "")) ?? [];
+        if (name) keep(name, `${file}:${code.slice(0, match.index).split("\n").length}`, Boolean(fallback));
+      }
+  }
   for (const line of found.split("\n")) {
     const match = /^[^:]+:(.+?):(\d+):(.*)$/.exec(line);
     if (!match || NOT_SHIPPED.test(match[1] as string)) continue;
@@ -135,15 +202,28 @@ export function settingsRead(home: string, ref = "HEAD"): SettingRead[] {
     if (/^\s*(\/\/|#|\*)/.test(code)) continue;
     for (const pattern of READS)
       for (const read of code.matchAll(new RegExp(pattern, "g"))) {
-        const name = read[1] as string;
-        if (GIVEN.test(name)) continue;
         const after = code.slice((read.index ?? 0) + read[0].length);
         const fallback = /^["'\])]*\s*(\?\?|\|\|)\s*(?!(undefined|null|throw)\b)\S/.test(after) || /^\s*,\s*\S/.test(after);
-        const known = by.get(name) ?? { name, at: [], hasDefault: true };
-        by.set(name, { name, at: known.at.length < 4 ? [...known.at, `${file}:${n}`] : known.at, hasDefault: known.hasDefault && fallback });
+        keep(read[1] as string, `${file}:${n}`, fallback);
       }
   }
   return [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// The shipped files that take the environment apart, or hand all of it on.
+const filesReading = (home: string, ref: string): string[] =>
+  (gitOut(home, "grep", "-l", "-I", "-E", String.raw`process\.env|import\.meta\.env|Bun\.env`, ref, "--") ?? "")
+    .split("\n")
+    .flatMap((line) => /^[^:]+:(.+)$/.exec(line)?.[1] ?? [])
+    .filter((file) => !NOT_SHIPPED.test(file));
+// Where the shipped code hands the whole environment on, so which names it reads can't be told from here: file:line.
+export function envHandedOn(home: string, ref = "HEAD"): string[] {
+  const found = gitOut(home, "grep", "-n", "-I", "-E", String.raw`process\.env|import\.meta\.env|Bun\.env|os\.environ`, ref, "--") ?? "";
+  return found.split("\n").flatMap((line) => {
+    const [, file, n, code] = /^[^:]+:(.+?):(\d+):(.*)$/.exec(line) ?? [];
+    if (!file || !code || NOT_SHIPPED.test(file) || /^\s*(\/\/|#|\*)/.test(code)) return [];
+    return HANDED_ON.test(code) && !/\}\s*(:[^=]+)?=\s*(process|import\.meta|Bun)\.env/.test(code) ? [`${file}:${n}`] : [];
+  });
 }
 
 export interface SettingGap extends SettingRead {

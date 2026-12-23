@@ -56,7 +56,7 @@ const journey: JourneyWhole = {
       did: "Went from the home page to the pay page on a phone, twice",
       found: ["941"],
       sha,
-      covers: ["941"],
+      covers: [`941@${sha}`],
       edition: 1,
       round: 1,
       at: new Date().toISOString(),
@@ -93,4 +93,47 @@ test("a journey shows who is in it, what each meets in every state, what's missi
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await panel.screenshot({ path: test.info().outputPath("phone.png") });
+});
+
+test("a journey added here keeps a record where the team's do, and a proposal shows its bet and what it builds on", async ({ page }) => {
+  const { graph } = await databases();
+  const shop = { _id: "shop" as never };
+  const before = await graph.collection("teams").findOne(shop);
+  const add = async (title: string): Promise<void> => {
+    await page.goto("/t/shop/add");
+    await page.getByLabel("Title").fill(title);
+    await page.getByLabel("Kind").selectOption("journey");
+    await page.getByRole("button", { name: "Add the task" }).click();
+    await expect(page.getByRole("status")).toContainText("added");
+  };
+  await signInAsAdmin(page);
+  await add("Give without a record");
+  expect((await graph.collection("tasks").findOne({ team: "shop", title: "Give without a record" }))?.journey ?? null).toBeNull();
+  await graph.collection("teams").updateOne(shop, { $set: { whole: true, roles: ["planner", "builder", "walker", "tester"] } });
+  try {
+    await add("Give every month");
+    const added = await graph.collection("tasks").findOne({ team: "shop", title: "Give every month" });
+    expect(added?.journey).toMatchObject({ edition: 1, record: null, seats: ["walker", "tester"] });
+    await expect(page.getByRole("region", { name: "The whole journey" })).toContainText("Not ready to build");
+  } finally {
+    await graph.collection("teams").updateOne(shop, { $set: { roles: before?.roles }, $unset: { whole: "" } });
+  }
+
+  const task = {
+    ...newTask({ team: "shop", title: "Remind people a week before", kind: "feature", status: "proposed", by: "innovator" }),
+    id: "942",
+    version: 1,
+    gate: { asked: "nobody yet", simplify: "none", simplest: "one message", alone: "it's about every journey at once" },
+    bet: { measure: "second gifts, on the admin page", goal: "one in ten", until: "2099-01-01" },
+    structure: { state: "wanted", by: "planner", at: new Date().toISOString() },
+  };
+  await graph.collection("tasks").insertOne({ _id: "shop:942", ...task } as never);
+  const told = ["second gifts, on the admin page. Worth keeping at: one in ten. The team looks on 2099-01-01.", "it's about every journey at once"];
+  await page.goto("/t/shop/tasks/942");
+  const facts = page.getByRole("region", { name: "The case for it" });
+  for (const words of [...told, "waits for the architect's note"]) await expect(facts).toContainText(words);
+  await page.goto("/t/shop/proposals");
+  const proposal = page.getByRole("listitem").filter({ hasText: "Remind people a week before" }).first();
+  await proposal.getByText("Show the case").click();
+  for (const words of told) await expect(proposal).toContainText(words);
 });

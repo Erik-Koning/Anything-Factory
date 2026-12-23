@@ -16,8 +16,10 @@ import { DEFAULT_MIN_QUEUE, instancesOf, ROLES } from "../../lib/config.ts";
 import { contactInForce, contactStatus } from "../../lib/contact.ts";
 import { stateDir } from "../../lib/paths.ts";
 import { promptFile, promptStale, writePrompt } from "../../lib/prompts.ts";
+import { ideasHeld, unreleased } from "../../lib/release.ts";
 import { type HookInput, inTeam, teamSession } from "../../lib/session.ts";
 import { seatsOf } from "../../lib/tasks/journey.ts";
+import { betsDue } from "../../lib/tasks/model.ts";
 import { lastFinished, runningByInstance } from "../../lib/t3.ts";
 import { localTime, teamEnv } from "../../lib/util.ts";
 
@@ -78,7 +80,7 @@ async function graph(): Promise<string | null> {
       let pace: Awaited<ReturnType<typeof measurePace>> | null = null;
       let paceText: string;
       try {
-        pace = await measurePace(team, run, store, { all, counts });
+        pace = await measurePace(team, run, store, { all, counts, skip: ideasHeld(home, team, all)?.holds });
         writePace(run, pace, pace.started);
         paceText = pace.text;
       } catch (error) {
@@ -96,6 +98,7 @@ async function graph(): Promise<string | null> {
         : undefined;
       const business = team.roles["business-lead"] ? { running: counts ? atWork("business-lead") : null } : undefined;
       const seats = team.journeys.whole ? seatsOf(Object.keys(team.roles)) : undefined;
+      const unpromoted = betsDue(all).length ? new Set(unreleased(home, team, all)?.tasks.map((t) => t.id)) : undefined;
       const council = team.roles["councillor"] ? { running: counts ? atWork("councillor") : null } : undefined;
       // Where the product goes next: what's due, the proposal under way, and one the operator accepted (in force now).
       const { directionContext } = await import("../../lib/tasks/direction.ts");
@@ -115,7 +118,7 @@ async function graph(): Promise<string | null> {
         { principles: principlesInForce(all, decisions, controls) }
       );
       return [
-        clip(summary(all, { approval: team.approval.mode, requests: await store.requests.all(), ideas, business, council, seats }), 2500),
+        clip(summary(all, { approval: team.approval.mode, requests: await store.requests.all(), ideas, business, council, seats, unpromoted }), seats ? 3300 : 2500),
         direction ? clip(direction, 1200) : null,
         paceText,
         clip(checkIns, 2800),

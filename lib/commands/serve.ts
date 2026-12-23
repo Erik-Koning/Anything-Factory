@@ -468,7 +468,13 @@ function proposalsSection(proposals: Task[]): string {
     const score = t.score
       ? `<p class="why"><b>Score:</b> ${esc(t.score.why)} <span class="muted">(confidence ${esc(t.score.confidence)}, size ${esc(t.score.size)})</span></p>`
       : `<p class="why muted">Not scored yet.</p>`;
-    const gate = t.gate ? `<p class="why"><b>Asked:</b> ${esc(t.gate.asked)} · <b>Simplest:</b> ${esc(t.gate.simplest)}</p>` : "";
+    const gate = t.gate
+      ? `<p class="why"><b>Asked:</b> ${esc(t.gate.asked)} · <b>Simplest:</b> ${esc(t.gate.simplest)}</p>${
+          t.bet
+            ? `<p class="why"><b>A bet on:</b> ${esc(t.bet.measure)} · <b>Worth keeping at:</b> ${esc(t.bet.goal)}, looked at on ${esc(t.bet.until)}</p>`
+            : ""
+        }${t.gate.alone ? `<p class="why"><b>Part of no journey:</b> ${esc(t.gate.alone)}</p>` : ""}`
+      : "";
     const lastNote = t.notes.at(-1);
     // A question put to the operator, or a block raised to them: what was asked and what the team would do, whole, and
     // a box for the answer.

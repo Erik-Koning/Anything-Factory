@@ -883,6 +883,8 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
     ["tester", "so nobody writes the test each state of a journey needs"],
   ] as const)
     if (wholeJourneys && !roles[id]) warnings.push(`journeys.whole: the team has no ${id}, ${what} (add "${id}": {} to roles, then a6g register)`);
+  if (wholeJourneys && harnessJourneys === "optional")
+    warnings.push('journeys.whole: harness.journeys is "optional", so a journey closes without the test each of its states is meant to have');
   for (const id of ["walker", "architect"])
     if (!wholeJourneys && roles[id]) warnings.push(`roles.${id}: works only where journeys are whole: set "journeys": { "whole": true }`);
   const releaseIn = object(input.release, "release", ["maxTasks"]) ?? {};

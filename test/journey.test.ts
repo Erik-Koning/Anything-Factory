@@ -17,12 +17,16 @@ import { loadTeam, normalize, type RawTeam } from "../lib/config.ts";
 import { detect, draftTeam } from "../lib/detect.ts";
 import { compile } from "../lib/prompts.ts";
 import { describeQuality, quality } from "../lib/quality.ts";
-import { cantUndo, namesFrom, settingGaps, settingsRead } from "../lib/release.ts";
+import { walkRefusal } from "../lib/commands/journey.ts";
+import { pace } from "../lib/pace.ts";
+import { cantUndo, envHandedOn, ideasHeld, namesFrom, settingGaps, settingsRead, unreleased } from "../lib/release.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import {
   type JourneyRecord,
   type JourneyVerdict,
   type JourneyWhole,
+  isWhole,
+  mergeOf,
   newWhole,
   notReady,
   notWhole,
@@ -41,9 +45,11 @@ import {
   verdictRefusal,
   walkerBrief,
 } from "../lib/tasks/journey.ts";
-import { betsDue, claimRank, claimRefusal, isIdea, newTask, stageOf, type Task } from "../lib/tasks/model.ts";
-import { summary, wholeContext } from "../lib/tasks/ops.ts";
+import { cardKind, LEVEL_KINDS, queuedView, standingOf } from "../lib/tasks/graph.ts";
+import { betsDue, claimRank, claimRefusal, isIdea, newTask, nextClaim, stageOf, type Task } from "../lib/tasks/model.ts";
+import { steppedTo, summary, wholeContext } from "../lib/tasks/ops.ts";
 import { update } from "../lib/tasks/store.ts";
+import { settleTeamWaits } from "../lib/waits.ts";
 import { numbering, sameTop, sawWords, type Walk } from "../lib/walk.ts";
 
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(userInfo().homedir, "Library", "Caches", "ms-playwright");
@@ -123,6 +129,8 @@ const ready = (change: Partial<JourneyWhole> = {}): JourneyWhole => ({
 });
 const journey = (whole: JourneyWhole = ready(), fields: Partial<Task> = {}) =>
   task({ id: "1", kind: "journey", title: "Give one thing", journey: whole, ...fields }) as Task & { journey: JourneyWhole };
+// Task 2 as the pure tests merge it.
+const TWO = `2@${"b".repeat(40)}`;
 const verdict = (seat: string, covers: string[], fields: Partial<JourneyVerdict> = {}): JourneyVerdict => ({
   seat,
   verdict: "pass",
@@ -246,14 +254,14 @@ describe("whether a journey is ready, and who judges it", () => {
       seatsNext(stands).map((s) => s.seat),
       ["walker:donor"]
     );
-    const passed = journey(ready({ verdicts: [verdict("walker:donor", ["2"])] }));
+    const passed = journey(ready({ verdicts: [verdict("walker:donor", [TWO])] }));
     assert.deepEqual(
       seatsNext(panelStands(passed, [passed, built])).map((s) => s.seat),
       ["tester", "architect"]
     );
   });
   test("one more thing that varies sends the tester back, and nobody else; one dropped is a change to the journey", () => {
-    const passed = panelOf(ready()).map((seat) => verdict(seat, ["2"]));
+    const passed = panelOf(ready()).map((seat) => verdict(seat, [TWO]));
     const built = task({ id: "2", parent: "1", status: "done", sha: "b".repeat(40) });
     const more = read((r) => void r.varies.push({ id: "amount", what: "what it costs", values: ["the least", "the most"] }));
     const j = journey(ready({ record: more, verdicts: passed }));
@@ -276,7 +284,7 @@ describe("whether a journey is ready, and who judges it", () => {
     assert.doesNotMatch(recordPart(read(), { person: "donor" }), /Varies|Services|Measure/);
   });
   test("later work makes due again only the seats it bears on; a fix, only the one who found it", () => {
-    const covers = ["2"];
+    const covers = [TWO];
     const whole = ready({ verdicts: panelOf(ready()).map((seat) => verdict(seat, covers)) });
     const j = journey(whole, { status: "done" });
     const built = task({ id: "2", parent: "1", status: "done", sha: "b".repeat(40) });
@@ -311,7 +319,7 @@ describe("whether a journey is ready, and who judges it", () => {
       verdict: "pass" as const,
       did: "put it in each state and read every word shown to each person",
       found: [],
-      covers: ["2"],
+      covers: [TWO],
       tried: ["how-many", "again"],
     };
     const why = (change: object, all: Task[] = [j, built]): string | null => verdictRefusal(j, all, { ...said, ...change });
@@ -328,6 +336,92 @@ describe("whether a journey is ready, and who judges it", () => {
     assert.match(why({ tried: ["how-many", "colour"] }) ?? "", /nothing called colour varies/);
     assert.equal(why({ seat: "architect", tried: [] }), null, "it's the tester's to try");
     assert.equal(why({ verdict: "issues", found: ["4"], tried: [] }, [j, built, major]), null, "what holds it can be said at once");
+  });
+});
+
+describe("what a verdict stands on", () => {
+  const built = task({ id: "2", parent: "1", status: "done", sha: "b".repeat(40) });
+  const whole = ready({ verdicts: panelOf(ready()).map((seat) => verdict(seat, [TWO])) });
+  const said = { verdict: "pass" as const, did: "chose one thing, paid for it and read what each screen said", found: [], covers: [TWO] };
+
+  test("a task built again is new to everyone who passed it as it was", () => {
+    assert.equal(mergeOf(built), TWO);
+    const again = { ...built, sha: "c".repeat(40) };
+    const done = journey(whole, { status: "done" });
+    assert.equal(outdated(done, [done, built]), false);
+    assert.equal(outdated(done, [done, again]), true);
+    assert.match(verdictRefusal(journey(), [journey(), again], { ...said, seat: "architect" }) ?? "", /doesn't hold #2/);
+  });
+  test("a pass is for the whole of it, so none while a feature is still to be built", () => {
+    const next = task({ id: "5", parent: "1", kind: "feature", status: "approved" });
+    assert.match(verdictRefusal(journey(), [journey(), built, next], { ...said, seat: "architect" }) ?? "", /#5 is still to be built/);
+    const chore = { ...next, kind: "chore" as const };
+    assert.equal(verdictRefusal(journey(), [journey(), built, chore], { ...said, seat: "architect" }), null);
+  });
+  test("one walker's finding is that walker's to hold; one nobody has named holds them all", () => {
+    const bug = task({ id: "6", parent: "1", kind: "bug", severity: "major", status: "approved", by: "walker" });
+    const two = read((r) => void ((r.people[1] as { walks?: boolean }).walks = true));
+    const j = (verdicts: JourneyVerdict[]) => journey(ready({ record: two, verdicts }));
+    const pass = (whose: ReturnType<typeof j>) => verdictRefusal(whose, [whose, built, bug], { ...said, seat: "walker:receiver" });
+    assert.match(pass(j([])) ?? "", /can't pass it while what you found is open: #6/);
+    assert.equal(pass(j([verdict("walker:donor", [TWO], { verdict: "issues", found: ["6"] })])), null);
+    assert.match(pass(j([verdict("walker:receiver", [TWO], { verdict: "issues", found: ["6"] })])) ?? "", /#6/);
+  });
+  test("issues names something that's still open", () => {
+    const fixed = task({ id: "4", parent: "1", kind: "bug", severity: "major", status: "done", sha: "d".repeat(40), by: "tester" });
+    const covers = [TWO, mergeOf(fixed)];
+    assert.match(
+      verdictRefusal(journey(), [journey(), built, fixed], { ...said, seat: "tester", verdict: "issues", found: ["4"], covers }) ?? "",
+      /still open/
+    );
+  });
+  test("a walk from before the journey changed, or before the walker's last word, backs nothing new", () => {
+    const steps = ["What's needed", "Order 71 is placed"].map((text) => ({ text }));
+    const walk = { id: "1", startedAt: "2026-12-02T00:00:00.000Z", steps } as unknown as Walk;
+    const why = (more: object) => walkRefusal(walk, { verdict: "pass", saw: "Order 71 is placed", journey: "1", person: "donor", ...more });
+    assert.match(why({ since: "2026-12-03T00:00:00.000Z" }) ?? "", /walk 1 is from before this changed/);
+    assert.match(why({ last: "2026-12-03T00:00:00.000Z" }) ?? "", /from before your last word/);
+    assert.equal(why({ since: "2026-12-01T00:00:00.000Z", last: "2026-12-01T00:00:00.000Z" }), null);
+  });
+});
+
+describe("a team that changes its settings", () => {
+  const on = { seats: SEATS, architect: true };
+  test("turned off, journeys hold nothing and keep their record; turned on again, they pick it up", () => {
+    const j = journey(newWhole(SEATS));
+    const feature = task({ parent: "1", files: ["a.ts"] });
+    const off = steppedTo(j, { seats: null, architect: false });
+    assert.equal(isWhole(off), false);
+    assert.equal(claimRefusal(feature, "builder", [off, feature], null), null);
+    assert.equal(steppedTo(off, { seats: null, architect: false }), off, "said once");
+    const back = steppedTo(off, on);
+    assert.ok(isWhole(back));
+    assert.match(claimRefusal(feature, "builder", [back, feature], null) ?? "", /waits for journey 1/);
+  });
+  test("a role gone leaves no empty seat, nor a note nobody can write; a finished journey keeps the panel that passed it", () => {
+    const j = journey(ready({ reads: [{ role: "tester", edition: 1, at: "", checked: "every state", gaps: [] }] }));
+    assert.match(notReady(j.journey) ?? "", /architect/);
+    const without = steppedTo(j, { seats: ["walker", "tester"], architect: false });
+    assert.equal(notReady(without.journey as JourneyWhole), null);
+    const wanted = task({ structure: { state: "wanted", by: "planner", at: "" } });
+    assert.equal(steppedTo(wanted, on), wanted);
+    assert.equal(steppedTo(wanted, { seats: ["walker"], architect: false }).structure, null);
+    const done = journey(ready(), { status: "done" });
+    assert.equal(steppedTo(done, { seats: [...SEATS, "business-lead"], architect: true }), done);
+  });
+  test("the graph says what held work waits for, and doesn't offer it next", () => {
+    const j = journey(newWhole(SEATS));
+    const held = task({ id: "7", parent: "1", kind: "feature", priority: 9 });
+    const free = task({ id: "8", kind: "feature", priority: 1 });
+    const noted = task({ id: "9", kind: "feature", structure: { state: "wanted", by: "planner", at: "" } });
+    const all = [j, held, free, noted];
+    const byId = new Map(all.map((t) => [t.id, t]));
+    assert.equal(standingOf(held, byId), "waits for journey #1's record");
+    assert.equal(standingOf(noted, byId), "waits for the architect's note");
+    assert.equal(standingOf(free, byId), "ready to build");
+    assert.equal(cardKind(held, byId), LEVEL_KINDS.waiting);
+    assert.notEqual(cardKind(free, byId), LEVEL_KINDS.waiting);
+    assert.equal(queuedView(all).next, "8");
   });
 });
 
@@ -353,6 +447,34 @@ describe("the order of work, and bets", () => {
     );
     assert.deepEqual(betsDue([{ ...built, status: "building" }], "2026-12-20"), []);
     assert.deepEqual(betsDue([{ ...built, bet: { ...bet, outcome: { result: "kept", said: "61%", by: "planner", at: "" } } }], "2026-12-20"), []);
+  });
+  test("one the planner calls a bet is a new idea; what isn't in front of people yet can't be read", () => {
+    const bet = { measure: "gifts finished", goal: "half of them", until: "2026-12-10" };
+    assert.ok(isIdea(task({ bet })));
+    assert.ok(!isIdea(task({ bet, request: "r1" })), "somebody asked for it");
+    const built = task({ id: "2", status: "done", sha: "f".repeat(40), bet });
+    assert.match(wholeContext([built], SEATS, "2026-12-10").join("\n"), /day has come.*#2/);
+    const early = wholeContext([built], SEATS, "2026-12-10", new Set(["2"])).join("\n");
+    assert.match(early, /before anybody has them \(merged, not promoted\): #2\. Move the day/);
+    assert.equal(early.match(/#2/g)?.length, 1, "asked once, not both ways");
+  });
+  test("ideas held for a release are passed over, and the rest is claimed and paced", () => {
+    const idea = task({ id: "20", by: "innovator", priority: 99, files: ["i.ts"] });
+    const fix = task({ id: "21", kind: "bug", severity: "minor", priority: 1, files: ["f.ts"] });
+    const skip = (t: Task): boolean => isIdea(t);
+    assert.equal(nextClaim([idea, fix], "builder")?.id, "20");
+    assert.equal(nextClaim([idea, fix], "builder", undefined, null, skip)?.id, "21");
+    const starts = pace({ all: [idea, fix], days: [], spend: null, limits: null, running: { builder: 0 }, slots: { builder: 2 }, skip }).starts;
+    assert.deepEqual(
+      starts.map((s) => s.id),
+      ["21"]
+    );
+  });
+  test("a journey its panel has passed is the planner's to close", () => {
+    const built = task({ id: "2", parent: "1", status: "done", sha: "b".repeat(40) });
+    const passed = journey(ready({ verdicts: panelOf(ready()).map((seat) => verdict(seat, [TWO])) }));
+    assert.match(wholeContext([passed, built], SEATS, "2026-12-10").join("\n"), /Passed by the whole of their panel, and yours to close.*#1/);
+    assert.doesNotMatch(wholeContext([journey(), built], SEATS, "2026-12-10").join("\n"), /yours to close/);
   });
   test("the planner's context says what's next, and holds new ideas while a journey is unfinished", () => {
     const j = journey(ready({ reads: [] }));
@@ -395,6 +517,42 @@ describe("releases and the benchmark", () => {
       ["GIFT_EMAIL", "MAIL_FROM", "MAIL_NAME"]
     );
     assert.equal(gaps[0]?.without, "nobody is told a gift was made");
+  });
+  test("settings taken apart from the environment are read, and one that hands it all on is named", () => {
+    const home = makeRepo(baseTeam(), {
+      "src/env.ts": 'const { MAIL_FROM, PAY_KEY: key, // the card\'s\n  REGION = "ca" } = process.env;\nexport { MAIL_FROM, key, REGION };\n',
+      "src/schema.ts": "export const env = schema.parse(process.env);\n",
+      "src/one.ts": "export const debug = isOn(process.env.DEBUG_MAIL);\n",
+      "src/env.test.ts": "const { ONLY_TESTS } = process.env;\n",
+    });
+    assert.deepEqual(
+      settingsRead(home).map((r) => [r.name, r.hasDefault]),
+      [
+        ["DEBUG_MAIL", false],
+        ["MAIL_FROM", false],
+        ["PAY_KEY", false],
+        ["REGION", true],
+      ]
+    );
+    assert.deepEqual(envHandedOn(home), ["src/schema.ts:1"]);
+  });
+  test("a promotion squashed into one commit is a promotion, and only ideas that begin something are held", () => {
+    const home = makeRepo(wholeRaw({ base: "main", release: { maxTasks: 1 } }));
+    const team = loadTeam(home);
+    const one = task({ id: "2", parent: "1", status: "done", sha: commit(home, { "src/pay.ts": "export const pay = 1;\n" }) });
+    const waits = (all: Task[]): string[] | undefined => unreleased(home, team, all)?.tasks.map((t) => t.id);
+    assert.deepEqual(waits([one]), ["2"]);
+    git(home, "checkout", "-q", "main");
+    git(home, "merge", "-q", "--squash", "a6g/next");
+    git(home, "commit", "-q", "-m", "Release");
+    git(home, "checkout", "-q", "a6g/next");
+    assert.deepEqual(waits([one]), []);
+    const two = task({ id: "3", parent: "1", status: "done", sha: commit(home, { "src/pay.ts": "export const pay = 2;\n" }) });
+    assert.deepEqual(waits([one, two]), ["3"]);
+    const fresh = task({ id: "20", by: "innovator" });
+    const inside = task({ id: "21", by: "innovator", parent: "1" });
+    const held = ideasHeld(home, team, [journey(), one, two, fresh, inside]);
+    assert.deepEqual([held?.waiting, held?.most, held?.holds(fresh), held?.holds(inside)], [1, 1, true, false]);
   });
   test("changes to stored data that a revert wouldn't restore, only where a database is changed", () => {
     const diff = (file: string, line: string): string => `+++ b/${file}\n+${line}\n`;
@@ -577,7 +735,8 @@ describe("the commands, from a journey's record to its close", { skip: noBrowser
   });
 
   test("a journey is recorded, read, built, walked, judged and closed, and refused at each step it should be", async () => {
-    const home = makeRepo(wholeRaw({ pages: { routes: [{ id: "home", path: "/" }], appUrl: base } as never }));
+    // With no suite of its own here, it closes on its panel (harness.journeys "optional").
+    const home = makeRepo(wholeRaw({ pages: { routes: [{ id: "home", path: "/" }], appUrl: base } as never, harness: { journeys: "optional" } }));
     const run = tmp("a6g-run-");
     const as = (role: string | null) => ({
       cwd: home,
@@ -660,6 +819,7 @@ describe("the commands, from a journey's record to its close", { skip: noBrowser
     await says("tester", ["journey", "read", "1", "--gap", "a second press of Pay, for the donor, once it's given"], /g1/, 0);
     assert.match((await claimable()).out, /no tasks/);
     await says("planner", ["journey", "settle", "1", "g1", "left"], /say why/, 2);
+    await says("planner", ["journey", "settle", "1", "g1", "taken"], /record hasn't changed since g1 was added/, 2);
     await says("planner", ["journey", "settle", "1", "g1", "left", "--why", "the button goes grey"], /It's ready/, 0);
     assert.match((await claimable()).out, /#2/);
 
@@ -669,7 +829,7 @@ describe("the commands, from a journey's record to its close", { skip: noBrowser
 
     // Built and merged; not whole.
     const sha = commit(home, { "src/pay.ts": "export const pay = 4;\n" });
-    await says("walker", ["journey", "verdict", "1", "pass", "--as", "donor", "--did", "x"], /nothing built|no walk/, 2);
+    await says("walker", ["journey", "verdict", "1", "pass", "--as", "donor", "--did", "x"], /can't be judged yet/, 2);
     await update(store.tasks, "2", (t) => ({ ...t, status: "done" as const, sha }));
     await says("planner", ["task", "status", "1", "done"], /waits for 3 of its panel/, 2);
 
@@ -726,6 +886,108 @@ describe("the commands, from a journey's record to its close", { skip: noBrowser
     await says("planner", ["journey", "status"], /whole/, 0);
     await says("planner", ["task", "status", "1", "done"], /done/, 0);
     assert.equal((await store.tasks.get("1"))?.status, "done");
+    await says("planner", ["journey", "show", "1"], /Merged for it:\n- #2 Choose and pay \(feature, /, 0);
+
+    // Sharper words leave it done; another state is more than its panel passed.
+    saveRecord((r) => void (r.goal = "Somebody gives one thing, and both of them know where it is"));
+    await says("planner", ["journey", "record", "1", "--file", file], /./, 0);
+    assert.equal((await store.tasks.get("1"))?.status, "done");
+    saveRecord((r) => void r.states.push({ ...(r.states[2] as (typeof r.states)[0]), id: "stolen", what: "the card is reported stolen" }));
+    await says("planner", ["journey", "record", "1", "--file", file, "--why", "a donor met it"], /was done, and is open again/, 0);
+    const open = (await store.tasks.get("1")) as Task;
+    assert.equal(open.status, "proposed");
+    assert.match(notReady(open.journey as JourneyWhole) ?? "", /read by the tester, the architect/);
+    await says("walker", ["journey", "verdict", "1", "pass", "--as", "donor", "--did", did, "--saw", "order 71 is placed"], /can't be judged yet/, 2);
+  });
+
+  test("a setting turned off, or a role gone, stops holding work at the next claim, watch or register", async () => {
+    const home = makeRepo(wholeRaw());
+    const run = `${home}-run`;
+    const env = (role: string, cwd = home) => ({ cwd, env: { A6G_HOME_DIR: home, A6G_TEAM: "fixture", A6G_ROLE: role, A6G_RUN: run } });
+    const store = fileStore(run, "fixture");
+    const settings = (change: (raw: RawTeam) => void): void => {
+      const raw = JSON.parse(readFileSync(join(home, ".a6g/team.json"), "utf8")) as RawTeam;
+      change(raw);
+      writeFileSync(join(home, ".a6g/team.json"), JSON.stringify(raw, null, 2));
+    };
+    const add = (title: string, file: string) => a6g(["task", "add", title, "--kind", "feature", "--parent", "1", "--files", file], env("planner"));
+    await a6g(["task", "add", "Give one thing", "--kind", "journey"], env("planner"));
+    await update(store.tasks, "1", (t) => ({ ...t, journey: ready({ reads: [ready().reads[0] as JourneyWhole["reads"][0]] }) }));
+    await add("Pay", "src/pay.ts");
+    await add("Thank", "src/thank.ts");
+    for (const id of ["2", "3"]) await update(store.tasks, id, (t) => ({ ...t, status: "approved" as const }));
+    git(home, "worktree", "add", "-q", "--detach", `${home}-b`);
+    assert.match((await a6g(["task", "claim"], env("builder", `${home}-b`))).out, /nothing to claim/);
+
+    // The architect was the one it waited for: with none on the team, its features can be claimed.
+    settings((raw) => void delete raw.roles?.["architect"]);
+    const claimed = await a6g(["task", "claim", "2"], env("builder", `${home}-b`));
+    assert.equal(claimed.code, 0, claimed.out);
+    assert.deepEqual((await store.tasks.get("1"))?.journey?.seats, ["walker", "tester"]);
+
+    // Off, and seen by the watchdog's look at what waits.
+    settings((raw) => void (raw.journeys = { whole: false }));
+    const lines: string[] = [];
+    await settleTeamWaits(
+      { name: "fixture", home, run, tasks: { store: "files" } } as never,
+      (line) => void lines.push(line),
+      (line) => void lines.push(line)
+    );
+    assert.match(lines.join("\n"), /#1: in step with the team's settings for whole journeys/);
+    const off = (await store.tasks.get("1")) as Task;
+    assert.equal(isWhole(off), false);
+    assert.ok(off.journey?.record, "its record is kept");
+    assert.match((await a6g(["journey", "status"], env("planner"))).out, /journeys/);
+
+    // On again: it's whole again, with its record.
+    settings((raw) => void (raw.journeys = { whole: true }));
+    assert.equal((await a6g(["journey", "status", "1"], env("planner"))).code, 0);
+    assert.equal(isWhole((await store.tasks.get("1")) as Task), true);
+  });
+
+  test("a scored feature moved to another journey, or out of one, is asked what scoring it would have", async () => {
+    const home = makeRepo(wholeRaw());
+    const run = tmp("a6g-run-");
+    const env = (role: string) => ({ cwd: home, env: { A6G_HOME_DIR: home, A6G_TEAM: "fixture", A6G_ROLE: role, A6G_RUN: run } });
+    const store = fileStore(run, "fixture");
+    for (const title of ["Give one thing", "Give every month", "An old one"]) await a6g(["task", "add", title, "--kind", "journey"], env("planner"));
+    await update(store.tasks, "1", (t) => ({ ...t, journey: ready() }));
+    await update(store.tasks, "2", (t) => ({ ...t, journey: ready() }));
+    await update(store.tasks, "3", ({ journey: _journey, ...t }) => t as Task);
+    await a6g(["task", "add", "Pay", "--kind", "feature", "--parent", "2"], env("planner"));
+    await update(store.tasks, "4", (t) => ({ ...t, status: "done" as const, sha: git(home, "rev-parse", "HEAD") }));
+    await a6g(["task", "add", "Pay by bank", "--kind", "feature", "--parent", "1"], env("planner"));
+    const gate = { asked: "donors", simplify: "none", simplest: "one box" };
+    const score = { pain: 1, reach: 1, revenue: 1, wow: 1, distribution: 1, leverage: 1, urgency: 1, risk: 1, confidence: "hunch", size: "M", why: "x" };
+    await update(store.tasks, "5", (t) => ({ ...t, status: "proposed" as const, gate, score: score as never }));
+    const edit = (...args: string[]) => a6g(["task", "edit", "5", ...args], env("planner"));
+    assert.match((await edit("--parent", "none")).out, /which journey is this part of/);
+    assert.match((await edit("--parent", "3")).out, /from before journeys kept records/);
+    assert.equal((await store.tasks.get("5"))?.parent, "1", "refused, and nothing changed");
+    const out = await edit("--parent", "none", "--alone", "it changes how the desk is told, in every journey");
+    assert.equal(out.code, 0, out.out);
+    assert.equal((await store.tasks.get("5"))?.gate?.alone, "it changes how the desk is told, in every journey");
+    const into = await edit("--parent", "2");
+    assert.equal(into.code, 0, into.out);
+    const moved = (await store.tasks.get("5")) as Task;
+    assert.deepEqual([moved.parent, moved.gate?.alone, moved.structure?.state], ["2", undefined, "wanted"], "it adds to what's built there");
+  });
+
+  test("a bet's day is moved with why, and only the planner's to", async () => {
+    const home = makeRepo(wholeRaw());
+    const run = tmp("a6g-run-");
+    const env = (role: string) => ({ cwd: home, env: { A6G_HOME_DIR: home, A6G_TEAM: "fixture", A6G_ROLE: role, A6G_RUN: run } });
+    const store = fileStore(run, "fixture");
+    await a6g(["task", "add", "Give monthly", "--kind", "feature"], env("planner"));
+    const bet = { measure: "monthly gifts", goal: "20", until: "2026-12-01" };
+    await update(store.tasks, "1", (t) => ({ ...t, status: "done" as const, bet }));
+    const later = (role: string, ...args: string[]) => a6g(["task", "bet", "1", "later", ...args], env(role));
+    assert.equal((await later("builder", "--until", "2099-01-01", "it isn't promoted yet")).code, 2);
+    assert.match((await later("planner", "--until", "2020-01-01", "it isn't promoted yet")).out, /still to come/);
+    assert.match((await later("planner", "--until", "2099-01-01")).out, /say why/);
+    const moved = await later("planner", "--until", "2099-01-01", "it isn't promoted yet");
+    assert.equal(moved.code, 0, moved.out);
+    assert.equal((await store.tasks.get("1"))?.bet?.until, "2099-01-01");
   });
 
   test("extending it waits for the architect, and a new idea names its bet", async () => {
@@ -931,13 +1193,14 @@ describe("the merge queue, the suite and the release, on a team whose journeys a
     const first = await a6g(["release", "status"], env(home, "planner"));
     assert.equal(first.code, 1, first.out);
     assert.match(first.out, /into main: 1 merged task \(1 feature\).*no new idea is started past 1/);
-    assert.match(first.out, /journey #1 isn't whole: panel 0\/3/);
+    assert.match(first.out, /journey #1 isn't finished: panel 0\/3/);
     assert.match(first.out, /names production has set aren't known/);
     const names = join(tmp("a6g-names-"), "names.txt");
     writeFileSync(names, "GIFT_EMAIL\n");
     assert.match((await a6g(["release", "settings", "--file", names], env(home, "planner"))).out, /operator's to give/);
     const alone = { cwd: home, env: { A6G_RUN: `${home}-run` } };
     assert.match((await a6g(["release", "settings", "--file", names], alone)).out, /kept the 1 names/);
+    assert.match((await a6g(["release", "settings", "--none"], env(home, "planner"))).out, /operator's to give/);
     const second = await a6g(["release", "status"], env(home, "planner"));
     assert.match(second.out, /production lacks MAIL_FROM, read at src\/mail.ts:1/);
     assert.doesNotMatch(second.out, /GIFT_EMAIL/);

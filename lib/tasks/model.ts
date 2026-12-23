@@ -975,7 +975,9 @@ const IDEAS_FROM = ["innovator", "business-lead"];
 const askedFor = (t: Pick<Task, "request" | "from" | "by">): boolean =>
   Boolean(t.request) || Boolean(t.from) || t.by === OPERATOR || t.by === "stakeholder";
 // A new idea: a feature one of the team thought of and nobody asked for. It's scored as a bet (Bet).
-export const isIdea = (t: Pick<Task, "kind" | "request" | "from" | "by">): boolean => t.kind === "feature" && IDEAS_FROM.includes(t.by) && !askedFor(t);
+// One the planner filed is an idea too once it's scored as one.
+export const isIdea = (t: Pick<Task, "kind" | "request" | "from" | "by" | "bet">): boolean =>
+  t.kind === "feature" && (IDEAS_FROM.includes(t.by) || Boolean(t.bet)) && !askedFor(t);
 // Whether a feature adds to a journey that has finished features already.
 export const extendsJourney = (t: Pick<Task, "id" | "kind" | "parent">, all: Task[]): boolean =>
   t.kind === "feature" &&
@@ -1042,8 +1044,11 @@ export function claimRank(all: Task[]): (a: Task, b: Task) => number {
 const QUEUED: Status[] = ["triage", "proposed", "researching", "question", "approved"];
 export const ideasQueued = (all: Task[]): Task[] => all.filter((t) => t.kind === "feature" && QUEUED.includes(t.status) && t.branch === null);
 
+// A day where the team is, as YYYY-MM-DD.
+export const localDay = (at = new Date()): string =>
+  `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
 // Bets whose day has come: built, and nobody has said yet what the number said.
-export const betsDue = (all: Task[], today = nowIso().slice(0, 10)): Task[] =>
+export const betsDue = (all: Task[], today = localDay()): Task[] =>
   all.filter((t) => t.status === "done" && t.bet && !t.bet.outcome && t.bet.until <= today);
 
 // Two path prefixes overlap when either contains the other ("src/a/" and "src/a/b.ts").
@@ -1060,6 +1065,19 @@ export function conflictOf(task: Task, building: Task[]): Task | null {
 
 // Why `task` can't be claimed by `role` now, or null when it can; `hold` is the operator's pause in force, if any
 // (controls.ts), which lets only the work it finishes be claimed.
+// What keeps a feature from being begun on a team whose journeys are whole, or null: its journey's record, until it's
+// complete, read and settled; and, for one that extends what's there, the architect's note on what it builds on. Work
+// already begun goes on.
+export function heldForWhole(task: Task, byId: Map<string, Task>): { on: "record" | "note"; why: string } | null {
+  if (task.branch) return null;
+  const journey = task.kind === "feature" && task.parent ? byId.get(task.parent) : undefined;
+  const early = journey && isWhole(journey) ? notReady(journey.journey) : null;
+  if (early) return { on: "record", why: `waits for journey ${journey?.id}: ${early} (a6g journey show ${journey?.id})` };
+  return task.structure?.state === "wanted"
+    ? { on: "note", why: `extends what's there, and waits for the architect's note on what it builds on (a6g task structure ${task.id} …)` }
+    : null;
+}
+
 export function claimRefusal(task: Task, role: string, all: Task[], hold: Hold | null = null): string | null {
   const kinds = CLAIMS[role];
   if (!kinds) return `the ${role} doesn't claim tasks; builders, testers and the scaffolder do`;
@@ -1072,13 +1090,8 @@ export function claimRefusal(task: Task, role: string, all: Task[], hold: Hold |
     return `task ${task.id} waits for its thinking stream (${
       task.stream?.state === "concept" ? "its concept is in, for the planner to judge" : "wanted, and not run yet"
     }): nobody builds it until the planner settles what's built`;
-  // On a team whose journeys are whole: a feature waits until its journey's record is complete, read and settled, and
-  // one that extends what's there until the architect has said what it builds on. Work already begun goes on.
-  const journey = task.kind === "feature" && !task.branch && task.parent ? byId.get(task.parent) : undefined;
-  const early = journey && isWhole(journey) ? notReady(journey.journey) : null;
-  if (early) return `task ${task.id} waits for journey ${journey?.id}: ${early} (a6g journey show ${journey?.id})`;
-  if (task.structure?.state === "wanted" && !task.branch)
-    return `task ${task.id} extends what's there, and waits for the architect's note on what it builds on (a6g task structure ${task.id} …)`;
+  const held = heldForWhole(task, byId);
+  if (held) return `task ${task.id} ${held.why}`;
   const design = FOUNDATION.includes(task.kind) ? null : designOpen(all);
   if (design)
     return `task ${task.id} waits for the operator to agree the design (#${design.id}, ${design.status}): until then only ${FOUNDATION.join(" and ")} work is claimed`;
@@ -1098,9 +1111,13 @@ export function claimRankFor(role: string, all: Task[]): (a: Task, b: Task) => n
   return (a, b) => first(a) - first(b) || rank(a, b);
 }
 
-// The task `role` should claim next, of those it may: the first in its claim order (claimRankFor).
-export function nextClaim(all: Task[], role: string, kind?: Kind, hold: Hold | null = null): Task | null {
-  return all.filter((t) => (kind === undefined || t.kind === kind) && claimRefusal(t, role, all, hold) === null).sort(claimRankFor(role, all))[0] ?? null;
+// The task `role` should claim next, of those it may: the first in its claim order (claimRankFor). `skip` passes over
+// some for now (release.ts ideasHeld).
+export function nextClaim(all: Task[], role: string, kind?: Kind, hold: Hold | null = null, skip: (t: Task) => boolean = () => false): Task | null {
+  return (
+    all.filter((t) => (kind === undefined || t.kind === kind) && !skip(t) && claimRefusal(t, role, all, hold) === null).sort(claimRankFor(role, all))[0] ??
+    null
+  );
 }
 
 // The branch name a claimant uses, matching its role's pattern (a6g/b142-resume-a-recording, a6g/t-142-…, a6g/s142-…).

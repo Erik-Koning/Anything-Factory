@@ -6,6 +6,9 @@ import { resolve } from "node:path";
 import type { LoadedTeam } from "../config.ts";
 import {
   cantUndo,
+  envHandedOn,
+  freshen,
+  integrationRef,
   keepNames,
   namesFrom,
   productionNames,
@@ -18,7 +21,7 @@ import {
 } from "../release.ts";
 import { asOperator, teamSession } from "../session.ts";
 import { isWhole, wholeLine } from "../tasks/journey.ts";
-import type { Task } from "../tasks/model.ts";
+import { journeyDue, type Task } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { Refused } from "../tasks/store.ts";
 import { parseArgs, text as optionText } from "../util.ts";
@@ -26,9 +29,9 @@ import { parseArgs, text as optionText } from "../util.ts";
 export const USAGE = `usage: a6g release status [--json]
          what's merged and not promoted, whether its journeys are whole, which settings the code reads that production
          hasn't set, and the changes to stored data that can't be undone
-       a6g release settings --file <names.txt>
+       a6g release settings --file <names.txt> | --none
          (the operator) the names production has set, one a line, never a value: such as the list of keys your host or
-         secret manager prints`;
+         secret manager prints. One list for all of the repository's apps; --none: it has none set yet`;
 
 export interface ReleaseState {
   waiting: Unreleased | null;
@@ -38,6 +41,8 @@ export interface ReleaseState {
   // What production lacks, null until the operator has given its names.
   settings: SettingGap[] | null;
   read: number;
+  // Where the code hands its whole environment on, so the names read there can't be seen.
+  unseen: string[];
   data: string[];
   // What stops it, each in a line; empty when it's ready.
   stops: string[];
@@ -45,18 +50,20 @@ export interface ReleaseState {
 
 export function releaseState(home: string, team: LoadedTeam, all: Task[]): ReleaseState {
   const waiting = unreleased(home, team, all);
-  const read = settingsRead(home, `refs/heads/${team.branch}`);
+  const branch = integrationRef(home, team);
+  const read = settingsRead(home, branch);
   const names = productionNames(home);
+  const needed = read.length > 0 || recordsOf(all).some(({ record }) => record.needs.settings.length > 0);
   const settings = names ? settingGaps(read, names.names, recordsOf(all)) : null;
   // A setting with a default in the code, that no journey says it needs, works without being set.
   const lacking = (settings ?? []).filter((s) => !s.hasDefault || s.journeys.length > 0);
   // The journeys with work in what waits: those are what a promotion would give people.
   const touched = new Set((waiting?.tasks ?? []).map((t) => t.parent).filter(Boolean));
   const journeys = all
-    .filter((j) => isWhole(j) && touched.has(j.id) && j.status !== "rejected")
-    .map((j) => ({ id: j.id, title: j.title, stands: j.status === "done" ? "whole" : (wholeLine(j, all) ?? "") }));
+    .filter((j) => j.kind === "journey" && touched.has(j.id) && j.status !== "rejected")
+    .map((j) => ({ id: j.id, title: j.title, stands: standsAt(j, all) }));
   const diff = waiting
-    ? (spawnSync("git", ["diff", "--no-renames", "--no-color", `${waiting.ref}...refs/heads/${team.branch}`], {
+    ? (spawnSync("git", ["diff", "--no-renames", "--no-color", `${waiting.ref}...${branch}`], {
         cwd: home,
         encoding: "utf8",
         maxBuffer: 256 * 1024 * 1024,
@@ -64,7 +71,7 @@ export function releaseState(home: string, team: LoadedTeam, all: Task[]): Relea
     : "";
   const data = cantUndo(diff);
   const serious = all.filter((t) => t.status !== "done" && t.status !== "rejected" && (t.severity === "blocker" || t.severity === "major"));
-  const unfinished = journeys.filter((j) => j.stands !== "whole");
+  const unfinished = journeys.filter((j) => j.stands !== "whole" && j.stands !== "done");
   return {
     waiting,
     most: team.release.maxTasks,
@@ -72,6 +79,7 @@ export function releaseState(home: string, team: LoadedTeam, all: Task[]): Relea
     names: names ? { at: names.at, count: names.names.length } : null,
     settings: settings ? lacking : null,
     read: read.length,
+    unseen: envHandedOn(home, branch),
     data,
     stops: [
       ...(waiting
@@ -79,7 +87,7 @@ export function releaseState(home: string, team: LoadedTeam, all: Task[]): Relea
         : [
             `there's no copy of the branch you promote into (${team.push?.pullRequest ?? team.base}) in the team's checkout, so what's waiting can't be told`,
           ]),
-      ...unfinished.map((j) => `journey #${j.id} isn't whole: ${j.stands}`),
+      ...unfinished.map((j) => `journey #${j.id} isn't finished: ${j.stands}`),
       ...(serious.length
         ? [
             `${serious.length} blocker or major task${serious.length === 1 ? " is" : "s are"} open: ${serious
@@ -88,7 +96,9 @@ export function releaseState(home: string, team: LoadedTeam, all: Task[]): Relea
               .join(", ")}`,
           ]
         : []),
-      ...(settings === null ? ["the names production has set aren't known: the operator gives them (a6g release settings --file <names.txt>)"] : []),
+      ...(settings === null && needed
+        ? ["the names production has set aren't known: the operator gives them (a6g release settings --file <names.txt>, or --none)"]
+        : []),
       ...lacking
         .slice(0, 12)
         .map(
@@ -98,6 +108,17 @@ export function releaseState(home: string, team: LoadedTeam, all: Task[]): Relea
       ...(lacking.length > 12 ? [`production lacks ${lacking.length - 12} more settings (a6g release status --json lists them)`] : []),
     ],
   };
+}
+
+// Where a journey with work in the release stands: whole, or what it lacks; and one that keeps no record, by its tasks.
+function standsAt(j: Task, all: Task[]): string {
+  const whole = isWhole(j) ? wholeLine(j, all) : null;
+  if (whole && whole !== "whole") return whole;
+  if (j.status === "done") return whole ?? "done";
+  if (whole) return "passed by its panel, and not closed yet";
+  if (journeyDue(j, all)) return "due its verification";
+  const open = all.filter((t) => t.parent === j.id && t.status !== "done" && t.status !== "rejected").length;
+  return `${open} of its tasks ${open === 1 ? "is" : "are"} open`;
 }
 
 export function releaseText(s: ReleaseState, now = Date.now()): string {
@@ -110,6 +131,9 @@ export function releaseText(s: ReleaseState, now = Date.now()): string {
       : null,
     s.journeys.length ? `Journeys in it: ${s.journeys.map((j) => `#${j.id} ${j.title} (${j.stands})`).join("; ")}.` : null,
     s.names ? `Settings: the code reads ${s.read}; production had ${s.names.count} set on ${s.names.at.slice(0, 10)}.` : null,
+    s.unseen.length
+      ? `The code hands on its whole environment at ${s.unseen.slice(0, 4).join(", ")}${s.unseen.length > 4 ? ` and ${s.unseen.length - 4} more places` : ""}: the names read there aren't in this, so check them yourself.`
+      : null,
     s.data.length
       ? `Can't be undone by a revert:\n${s.data
           .slice(0, 12)
@@ -118,14 +142,16 @@ export function releaseText(s: ReleaseState, now = Date.now()): string {
       : null,
     s.stops.length
       ? `Not ready:\n${s.stops.map((stop) => `- ${stop}`).join("\n")}`
-      : "Ready: every journey in it is whole, nothing serious is open, and production has what the code reads.",
+      : n === 0
+        ? "Nothing waits to be promoted."
+        : `Ready: every journey in it is finished, nothing serious is open, and production has every setting ${s.unseen.length ? "seen in the code (but see above)" : "the code reads"}.`,
   ]
     .filter(Boolean)
     .join("\n");
 }
 
 export async function release(argv: string[]): Promise<number> {
-  const { positional, options } = parseArgs(argv, { booleans: ["json", "help"] });
+  const { positional, options } = parseArgs(argv, { booleans: ["json", "help", "none"] });
   const [command = "status"] = positional;
   if (command === "help" || options["help"]) {
     console.info(USAGE);
@@ -136,6 +162,11 @@ export async function release(argv: string[]): Promise<number> {
     if (command === "settings") {
       if (!asOperator()) throw new Refused("the names production has set are the operator's to give");
       const file = optionText(options["file"]);
+      if (options["none"] && !file) {
+        keepNames(home, []);
+        console.info("release: kept that production has no settings yet");
+        return 0;
+      }
       if (!file) throw new Refused(`give a file of names, one a line: --file <names.txt>\n${USAGE}`);
       const { names, refused } = namesFrom(readFileSync(resolve(file), "utf8"));
       if (refused)
@@ -147,6 +178,7 @@ export async function release(argv: string[]): Promise<number> {
     }
     if (command !== "status") throw new Refused(`no command ${command}\n${USAGE}`);
     if (team.board.type !== "tasks") throw new Refused("this team's board is GitHub issues, so what's waiting can't be told");
+    freshen(home, team);
     const store = await openTeamStore(team, run, home);
     try {
       const state = releaseState(home, team, await store.tasks.all());

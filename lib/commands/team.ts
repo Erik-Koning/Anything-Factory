@@ -69,7 +69,7 @@ import { fileDesignCheckIn } from "../tasks/design.ts";
 import { designOpen, nowIso, OPERATOR, Refused } from "../tasks/model.ts";
 import { openStore, type Store } from "../tasks/store.ts";
 import { repoOfRemote, settingsOf } from "../tasks/teams.ts";
-import { openTeamStore } from "../tasks/ops.ts";
+import { inStep, openTeamStore } from "../tasks/ops.ts";
 import { checkDue, fileGaps, readVerifyLog } from "../verify.ts";
 
 const quote = (text: string): string => (/[\s"']/.test(text) ? `"${text.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : text);
@@ -191,10 +191,13 @@ async function fileAtRegister(home: string): Promise<void> {
   const team = loadTeam(home);
   const run = readRegistry(team.name)?.run;
   const gaps = Boolean(team.roles["scaffolder"]);
-  if (team.board.type !== "tasks" || !run || (!gaps && !team.operator.designCheckIn)) return;
+  if (team.board.type !== "tasks" || !run) return;
   try {
     const store = await openTeamStore(team, run, home);
     try {
+      const changed = await inStep(store, team);
+      if (changed.length) console.info(`  in step with the team's settings for whole journeys: ${changed.map((id) => `#${id}`).join(", ")}`);
+      if (!gaps && !team.operator.designCheckIn) return;
       const design = await fileDesignCheckIn(store, team);
       if (design) console.info(`  the design check-in is #${design}: the team builds the foundation, then asks you; features wait until you've agreed it`);
       // The setting turned off doesn't end a check-in already filed: the task holds the features, not the setting.
