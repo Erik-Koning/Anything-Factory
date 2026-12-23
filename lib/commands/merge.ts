@@ -20,7 +20,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { join, posix } from "node:path";
-import { FACTORY_PATH, factoryWrite, laneAllows, roleForBranch, type Team } from "../config.ts";
+import { factoryPath, factoryWrite, laneAllows, roleForBranch, type Team } from "../config.ts";
 import { HARNESS_FILE, readHarness } from "../harness.ts";
 import { acquire, TIMED_OUT, withLock } from "../lock.ts";
 import { entryOf, FACTORY_ROOT, readRegistry, stateDir, workDir } from "../paths.ts";
@@ -32,7 +32,7 @@ import { branchRef, integrationDiverged, isLead, pushIntegration } from "../task
 import { ticketOf, type Task } from "../tasks/model.ts";
 import { closeMerged, openTeamStore, sendBackToRebase } from "../tasks/ops.ts";
 import { threadSend } from "../t3.ts";
-import { list, localTime, parseArgs, readJson, text as optionText, writeJson } from "../util.ts";
+import { list, localTime, onDisk, parseArgs, readJson, text as optionText, writeJson } from "../util.ts";
 import { clearQueued, markQueued, pendingDir, verifyAfterMerge } from "../verify.ts";
 import { journeyProofFor } from "./e2e.ts";
 import {
@@ -146,12 +146,29 @@ export function removedLines(diff: string): string[] {
   return removed;
 }
 
+// A name a branch adds that a Mac's disk takes for one that's there under another spelling, a file or a folder on the
+// way to it, or null: a checkout there would write the one over the other. `now`: what the integration branch has, but
+// for what this one takes away.
+export function sameOnDisk(added: string[], now: string[]): { path: string; other: string } | null {
+  const names = (path: string): string[] => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+  const there = new Map<string, string>();
+  for (const path of now) for (const name of names(path)) there.set(onDisk(name), name);
+  for (const path of added)
+    for (const name of names(path)) {
+      const key = onDisk(name);
+      const other = there.get(key);
+      if (other !== undefined && other !== name) return { path: name, other };
+      there.set(key, name);
+    }
+  return null;
+}
+
 // Why a symlink a branch adds or changes can't merge, or null. Members' branches merge none: a link can point a
 // path the lane allows at the factory's files, or anywhere outside the checkout.
 export function symlinkProblem(team: Team, role: string, path: string, target: string): string | null {
   const resolved = posix.normalize(posix.join(posix.dirname(path), target));
   if (role !== "planner") return `${path} is a symlink (to ${target}); branches from the ${role} don't merge symlinks`;
-  if (FACTORY_PATH.test(path) || FACTORY_PATH.test(resolved) || factoryWrite(team, role, resolved))
+  if (factoryPath(path) || factoryPath(resolved) || factoryWrite(team, role, resolved))
     return `${path} is a symlink into the factory's own files (${target})`;
   if (posix.isAbsolute(target) || resolved === ".." || resolved.startsWith("../")) return `${path} is a symlink outside the checkout (${target})`;
   return null;
@@ -480,6 +497,13 @@ async function mergeLocked({
   const changed = paths(`${integration}...${tip}`);
   const outside = outsideLane(team, role, changed);
   if (outside.length) return fail(2, "refused", `${branch} (${role}) changes files outside its lane: ${outside.join(" ")}`);
+  const tracked = (ref: string): string[] => raw("ls-tree", "-r", "--name-only", "-z", ref).split("\0").filter(Boolean);
+  const [brings, there] = [new Set(tracked(tip)), new Set(tracked(integration))];
+  const clash = sameOnDisk(
+    changed.filter((path) => brings.has(path) && !there.has(path)),
+    [...there].filter((path) => brings.has(path) || !changed.includes(path))
+  );
+  if (clash) return fail(2, "refused", `${branch} (${role}) adds ${clash.path} beside ${clash.other}: on a Mac's disk they're one name`);
   // Each file's new mode: 120000 is a symlink, which the paths alone don't show.
   const entries = raw("diff", "--raw", "--no-renames", "-z", "--no-abbrev", `${integration}...${tip}`).split("\0");
   for (let i = 0; i + 1 < entries.length; i += 2) {

@@ -1,7 +1,7 @@
 import { baseTeam, bash, type GuardCase, type GuardOptions, git, guardAsync, holds, makeRepo, ROOT, tmp, tool, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -381,6 +381,26 @@ describe("guard", () => {
       tool(mono, "builder", "Grep", { pattern: "useState", glob: "*.tsx" }, "allow", { cwd: b }),
       tool(mono, "builder", "Grep", { pattern: "DATABASE_URL", path: join(b, "packages"), glob: "**/*" }, "allow", { cwd: b }),
       tool(mono, "builder", "Read", { file_path: join(b, ".env.example") }, "allow", { cwd: b }),
+    ]);
+  });
+
+  test("a factory path is refused however it's spelled: a Mac's disk has one file for .A6G/team.json and .a6g/team.json", () => {
+    const cased = makeRepo(baseTeam(), { "e2e/a.spec.ts": "1\n" });
+    return holds([
+      ...[".A6G/team.json", ".a6g/Release.json", ".Claude/settings.json", ".MCP.json", ".GIT/hooks/pre-commit"].flatMap((path) => [
+        writes(home, "builder", path, "refuse"),
+        bash(home, "builder", `echo x > ${path}`, "refuse"),
+      ]),
+      ...["reviewer", "planner"].flatMap((role) => [
+        bash(home, role, "echo '{}' > .A6g/run/state/releases/r1.json", "refuse"),
+        bash(home, role, "echo '{}' > .a6g/run/State/releases/r1.json", "refuse"),
+      ]),
+      bash(home, "planner", `node -e "require('fs').writeFileSync('.A6G/run/state/x.json', '{}')"`, "refuse"),
+      tool(home, "builder", "Read", { file_path: join(home, ".ENV.local") }, "refuse"),
+      bash(home, "builder", "grep -n item.Key src/app.ts", "allow"),
+      writes(home, "builder", "src/A6G.ts", "allow"),
+      // A lane's own rules go by the name the disk has, where it takes both for one.
+      ...(existsSync(join(cased, "E2E")) ? [writes(cased, "builder", "E2E/a.spec.ts", "refuse")] : []),
     ]);
   });
 

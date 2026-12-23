@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import type { Team } from "./config.ts";
+import { onDisk } from "./util.ts";
 import { lines, NAMES_ONLY, parseShell, type ShellCommand, SUBSTITUTED, unwrap, withoutExcludes } from "./shell.ts";
 
 // What a team may not do. Two kinds:
@@ -937,11 +938,12 @@ export const SECRET_FILES = [
   /(^|\/)secrets?\.(json|ya?ml|env|txt)$/,
 ];
 export const SECRET_OK = /(^|\/)\.env[^/]*\.(example|sample|template)$/;
-export const isSecretFile = (path: string): boolean => SECRET_FILES.some((rule) => rule.test(path)) && !SECRET_OK.test(path);
+export const isSecretFile = (path: string): boolean =>
+  [path, onDisk(path)].some((name) => SECRET_FILES.some((rule) => rule.test(name)) && !SECRET_OK.test(name));
 // A shell word that names a secret file. A name that's a secret only by its extension (server.key) counts when it
 // has a directory or the file exists: in grep -n item.key src/ it's a property.
 export const isSecretWord = (word: string, exists: (word: string) => boolean): boolean =>
-  isSecretFile(word) && (!/\.(pem|p12|key)$/.test(word) || word.includes("/") || exists(word));
+  isSecretFile(word) && (!/\.(pem|p12|key)$/.test(onDisk(word)) || word.includes("/") || exists(word));
 
 export function policyStates(team: Pick<Team, "policies">): (Policy & { state: PolicyState })[] {
   return POLICIES.map((policy) => ({ ...policy, state: team.policies?.[policy.id] ?? policy.default }));
