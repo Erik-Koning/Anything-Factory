@@ -241,9 +241,7 @@ export function suiteGaps(home: string, journeys: Task[], { whole = false }: { w
 // journeys needn't be.
 export const wholeGaps = (team: Team, all: Task[]): string[] =>
   team.journeys.whole
-    ? all
-        .filter((t) => isWhole(t) && t.status !== "rejected")
-        .flatMap((t) => (isWhole(t) && notWhole(t, all, seatsFor(t, seatsOf(Object.keys(team.roles))))) || [])
+    ? all.flatMap((t) => (isWhole(t) && t.status !== "rejected" && notWhole(t, all, seatsFor(t, seatsOf(Object.keys(team.roles))))) || [])
     : [];
 
 async function tasksOfTeam(team: LoadedTeam, run: string, home: string): Promise<Task[]> {

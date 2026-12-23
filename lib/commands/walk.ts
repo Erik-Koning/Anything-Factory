@@ -2,7 +2,7 @@
 // is told only who it is and what it wants; any other seat of the journey's panel may walk as anyone in it, to see what
 // they see. Every step is recorded, and a walker's pass quotes a screen its walk reached (a6g journey verdict).
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, openSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { browserProblem } from "../browser.ts";
 import type { LoadedTeam } from "../config.ts";
@@ -100,9 +100,12 @@ async function start(positional: string[], options: ReturnType<typeof parseArgs>
   const signIn = person.as;
   // Under the app's lock, signed in or not: while a merge restarts the app, the commit checked out isn't the one it runs.
   const { storage, commit } = await holdingApp(home, "walk", async () => ({
-    // Made anew for each walk: whoever walked before may have signed out, or the app ended it.
+    // Made anew for each walk: whoever walked before may have signed out, or the app ended it. Read while the lock is
+    // held, since the next walk makes the file again.
     storage: signIn
-      ? await signInFile(home, team, appUrl, signIn, { anew: true, quiet: role === WALKER }).catch((error: unknown) => cantSignIn(error, role))
+      ? await signInFile(home, team, appUrl, signIn, { anew: true, quiet: role === WALKER })
+          .then((file) => JSON.parse(readFileSync(file, "utf8")) as WalkStart["storage"])
+          .catch((error: unknown) => cantSignIn(error, role))
       : null,
     commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: home, encoding: "utf8" }).trim(),
   }));
@@ -130,7 +133,8 @@ async function start(positional: string[], options: ReturnType<typeof parseArgs>
     env: { ...process.env, A6G_HANDED_OVER: "1" },
   }).unref();
   closeSync(log);
-  const first = await firstScreen(home, n);
+  // The sign-in in it doesn't stay behind if the walk never read it.
+  const first = await firstScreen(home, n).finally(() => rmSync(startFile(dir), { force: true }));
   console.info(
     `This is walk ${n}. Put its number first in each command: a6g walk ${n} see, a6g walk ${n} press <control>, … (a6g walk help).\n\n${walkerBrief({ ...person, device }, appUrl)}\n\n${first}`
   );

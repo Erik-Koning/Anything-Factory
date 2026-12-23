@@ -1,11 +1,11 @@
 // A walk's browser (lib/walk.ts) against pages that real products have and a simple reader trips on: choices drawn by
 // their labels, lists that redraw under a press, questions asked late, parts from one address, pages that never finish.
 // And where a walk may go: the app, and nothing else on this machine.
-import { a6g, makeRepo } from "./helpers.ts";
-import { ready, wholeRaw } from "./journey-record.ts";
+import { a6g, makeRepo, ROOT } from "./helpers.ts";
+import { read, ready, wholeRaw } from "./journey-record.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { userInfo } from "node:os";
@@ -56,10 +56,33 @@ const PAGES: Record<string, string> = {
   "/stuck": "<h1>Stuck</h1><button onclick='for(;;);'>Think</button>",
 };
 
+// A harness whose sign-in needs no browser: the app gives it a session, or, once there's a file named refused, none.
+const HARNESS = {
+  ".a6g/harness.json": {
+    e2e: { config: "playwright.config.mjs", timeoutMin: 3 },
+    auth: { project: "setup", states: { member: "e2e/.auth/member.json" } },
+  },
+  "playwright.config.mjs": "export default { testDir: 'e2e', projects: [{ name: 'setup', testMatch: /auth\\.setup\\.mjs/ }] };\n",
+  "e2e/auth.setup.mjs": `import { test } from "playwright/test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+test("signs in as the member", async () => {
+  if (existsSync("refused")) throw new Error("the app refused the password");
+  const at = process.env.PLAYWRIGHT_BASE_URL;
+  const value = await (await fetch(at + "/sign-in")).text();
+  const cookie = { name: "sid", value, domain: new URL(at).hostname, path: "/", expires: -1, httpOnly: false, secure: false, sameSite: "Lax" };
+  mkdirSync("e2e/.auth", { recursive: true });
+  writeFileSync("e2e/.auth/member.json", JSON.stringify({ cookies: [cookie], origins: [] }));
+});
+`,
+  ".gitignore": "node_modules\ne2e/.auth\nrefused\n",
+};
+
 describe("a walk's browser", { skip: noBrowser ?? false, concurrency: 3 }, () => {
   let app: Server;
   let elsewhere: Server;
   let base = "";
+  let session = "";
+  let signIns = 0;
   const open: ServerResponse[] = [];
   before(async () => {
     const listen = async (server: Server): Promise<string> => {
@@ -70,6 +93,11 @@ describe("a walk's browser", { skip: noBrowser ?? false, concurrency: 3 }, () =>
     const bank = await listen(elsewhere);
     app = createServer((request, response) => {
       const at = new URL(request.url ?? "/", "http://x").pathname;
+      // Who's signed in, as an app keeps it: signing out ends the session, whatever cookie a browser still has.
+      if (at === "/sign-in") return void response.end((session = `s${++signIns}`));
+      if (at === "/sign-out") session = "";
+      if (at === "/" && session && request.headers.cookie?.includes(`sid=${session}`))
+        return void response.writeHead(200, { "content-type": "text/html" }).end("<h1>Hello, member</h1><a href='/sign-out'>Sign out</a>");
       if (at === "/never") return void open.push(response);
       if (at === "/leaves") return void response.writeHead(303, { location: `${bank}/pay` }).end();
       if (at === "/receipt")
@@ -92,11 +120,18 @@ describe("a walk's browser", { skip: noBrowser ?? false, concurrency: 3 }, () =>
   });
   const at = (screen: string, words: string): string => new RegExp(`\\[(\\d+)\\] [\\w]+ "${words}`).exec(screen)?.[1] ?? `nothing called ${words}`;
   // A walk as the donor (on a phone), begun, with what runs its commands.
-  const begin = async (): Promise<{ home: string; first: string; walk: (...args: string[]) => Promise<string> }> => {
-    const home = makeRepo(wholeRaw({ pages: { routes: [{ id: "home", path: "/" }], appUrl: base } as never }), { ".env": "KEY=walkers-see-this\n" });
+  const begin = async (as?: string): Promise<{ home: string; first: string; walk: (...args: string[]) => Promise<string> }> => {
+    const home = makeRepo(wholeRaw({ pages: { appUrl: base } as never }), { ".env": "KEY=walkers-see-this\n", ...(as ? HARNESS : {}) });
+    if (as) {
+      // The repository's own Playwright: the factory's copy, linked in.
+      mkdirSync(join(home, "node_modules"), { recursive: true });
+      for (const name of ["playwright", "playwright-core"]) symlinkSync(join(ROOT, "node_modules", name), join(home, "node_modules", name));
+    }
     const env = { A6G_HOME_DIR: home, A6G_TEAM: "fixture", A6G_RUN: `${home}-run` };
     await a6g(["task", "add", "Give one thing", "--kind", "journey"], { cwd: home, env: { ...env, A6G_ROLE: "planner" } });
-    await update(fileStore(`${home}-run`, "fixture").tasks, "1", (t) => ({ ...t, journey: ready() }));
+    const record = read();
+    if (as) record.people = record.people.map((person) => (person.id === "donor" ? { ...person, as } : person));
+    await update(fileStore(`${home}-run`, "fixture").tasks, "1", (t) => ({ ...t, journey: ready({ record }) }));
     const walk = async (...args: string[]): Promise<string> => (await a6g(["walk", ...args], { cwd: home, env: { ...env, A6G_ROLE: "walker" } })).out;
     return { home, first: await walk("start", "1", "--as", "donor"), walk };
   };
@@ -118,8 +153,29 @@ describe("a walk's browser", { skip: noBrowser ?? false, concurrency: 3 }, () =>
     assert.match(saved, /a file downloaded: receipt\.pdf/);
     assert.doesNotMatch(saved, /leads out|new tab/);
     assert.match(await walk("1", "see"), /# Away/, "and the page it was on is still there");
+    assert.match(await walk("1", "open", "/receipt"), /You typed the address .*a file downloaded: receipt\.pdf[\s\S]*\/away/);
     assert.match(await walk("1", "open", "/"), /# Home/, "and the app still opens");
     await walk("1", "stop");
+  });
+
+  test("is signed in afresh each time, and a walker whose sign-in fails is told only that", async () => {
+    const { home, first, walk } = await begin("member");
+    assert.match(first, /# Hello, member/);
+    assert.match(await walk("1", "press", at(first, "Sign out")), /# Nothing here/);
+    assert.match(await walk("1", "open", "/"), /# Home/);
+    await walk("1", "stop");
+    assert.match(await walk("start", "1", "--as", "donor"), /# Hello, member/, "though the file the last one used is a moment old");
+    await walk("2", "stop");
+    writeFileSync(join(home, "refused"), "");
+    const failed = await walk("start", "1", "--as", "donor");
+    assert.match(failed, /couldn't be signed in as this person\. That's the set-up's fault and not the product's/);
+    assert.doesNotMatch(failed, /password|auth|playwright/i);
+    for (const id of ["1", "2"])
+      assert.deepEqual(
+        readdirSync(walkDir(home, id)).filter((name) => /start/.test(name)),
+        [],
+        "no sign-in is left with a walk"
+      );
   });
 
   test("lists what a person can press, however it's drawn, and presses it", async () => {
@@ -229,6 +285,9 @@ test("what the shell would take out of a walker's words is seen", () => {
   assert.equal(shellTakes(`a6g task add "it's $5"`), "$5");
   assert.equal(shellTakes('a6g task add "a `price`"'), "`");
   assert.equal(shellTakes('a6g task add "paid in $ or not"'), null);
+  assert.equal(shellTakes("a6g walk 1 type 2 *"), "*");
+  assert.equal(shellTakes("a6g walk 1 open /search?q=socks"), "?");
+  assert.equal(shellTakes('a6g walk 1 open "/search?q=socks"'), null);
 });
 
 test("an old walk keeps what it did and drops its pictures", () => {

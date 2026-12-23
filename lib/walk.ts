@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
-import type { Browser, BrowserContext, ElementHandle, FileChooser, Frame, Page } from "playwright";
+import type { Browser, BrowserContext, BrowserContextOptions, ElementHandle, FileChooser, Frame, Page } from "playwright";
 import { factoryChromium } from "./browser.ts";
 import { stateDir } from "./paths.ts";
 import { sameProcess, startOf } from "./lock.ts";
@@ -73,7 +73,8 @@ export interface WalkStart {
   opens: string;
   // The pages it may be on: the app, and the person's inbox.
   origins: string[];
-  storage: string | null;
+  // How the person is signed in: the cookies and storage the browser begins with.
+  storage: Exclude<BrowserContextOptions["storageState"], string | undefined> | null;
 }
 
 export const walksDir = (home: string): string => join(stateDir(home), "walks");
@@ -511,9 +512,9 @@ export async function serveWalk(dir: string, { idleMin = IDLE_MIN }: { idleMin?:
   let errors: string[] = [];
   // What the walker said to do if the page asks: from the press until the next command, since a page may ask late.
   let asked: Pick<Ask, "cancel" | "answer"> = {};
-  // The last address on the app, and whether the tab that's open has crashed.
+  // The last address on the app, and the tabs whose page died.
   let inside = start.opens;
-  let crashed = false;
+  const crashed = new WeakSet<Page>();
   // Where a walk may go: the app, over http, and nothing else. A browser opens this machine's files too.
   const allowed = (url: string): boolean => {
     try {
@@ -570,7 +571,7 @@ export async function serveWalk(dir: string, { idleMin = IDLE_MIN }: { idleMin?:
       void (cancel ? dialog.dismiss() : dialog.accept(typed)).catch(() => {});
     });
     page.on("filechooser", () => void notes.push(ASKS_FILE));
-    page.on("crash", () => (crashed = true));
+    page.on("crash", () => void crashed.add(page));
   };
   context.on("page", (page) => {
     watch(page);
@@ -694,7 +695,10 @@ export async function serveWalk(dir: string, { idleMin = IDLE_MIN }: { idleMin?:
       case "open": {
         const to = new URL(ask.text ?? "", now.url().startsWith("http") ? now.url() : start.opens).href;
         if (!allowed(to)) throw new Error(`${to} is outside the app`);
-        await now.goto(to, { waitUntil: "domcontentloaded" });
+        await now.goto(to, { waitUntil: "domcontentloaded" }).catch((error: unknown) => {
+          // An address that hands over a file leaves the page where it was.
+          if (!/Download is starting/.test(String(error))) throw error;
+        });
         return { did: `typed the address ${to}` };
       }
       case "inbox": {
@@ -806,7 +810,6 @@ export async function serveWalk(dir: string, { idleMin = IDLE_MIN }: { idleMin?:
   };
   // A tab whose page died, as a browser's do at times: another in its place, where the walk last was.
   const revive = async (): Promise<void> => {
-    crashed = false;
     const dead = page();
     const fresh = await context.newPage();
     await within(dead.close(), undefined);
@@ -837,7 +840,7 @@ export async function serveWalk(dir: string, { idleMin = IDLE_MIN }: { idleMin?:
   };
   const answer = async (ask: Ask): Promise<Answer> => {
     // What the page did between commands is said with the next one: notes and errors are cleared once they're kept.
-    if (crashed) await revive().catch(() => {});
+    if (crashed.has(page())) await revive().catch(() => {});
     const tabs = context.pages().length;
     const already = notes.length;
     asked = ask.do === "press" ? { cancel: ask.cancel === true, ...(ask.answer === undefined ? {} : { answer: ask.answer }) } : {};

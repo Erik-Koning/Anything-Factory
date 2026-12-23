@@ -558,6 +558,7 @@ describe("a team whose journeys are whole", () => {
       ["Bash", { command: 'a6g task add "It said \\$40.00" --kind bug --sev major --parent 1 --body "x"' }, "allow"],
       ["Bash", { command: 'a6g task add "It said $40.00" --kind bug --sev major --parent 1 --body "x"' }, "refuse"],
       ["Bash", { command: "echo *" }, "refuse"],
+      ["Bash", { command: "a6g walk 3 type 2 *" }, "refuse"],
       ["Bash", { command: "date +%H:%M" }, "allow"],
       ["Bash", { command: "date -f README.md" }, "refuse"],
       ["Bash", { command: "a6g walk --errors show 1" }, "refuse"],

@@ -18,7 +18,7 @@ may have told you more about this project than that person would know: set it as
 ## How you walk
 
 1. **Do what the person came to do,** one command at a time (`a6g walk help` lists them). Read each screen before you
-   act, and choose what they would choose. Use details they'd have: a made-up name, an address at `example.com`. Where a
+   act, and choose what they would choose. Put what you type and open in quotes. Use details they'd have: a made-up name, an address at `example.com`. Where a
    page asks for something they wouldn't have, that's worth saying.
 2. **Before each step, say in a line what you expect.** After it, compare. Wherever the two differ, you've found
    something: write down the screen's own words.

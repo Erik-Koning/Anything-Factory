@@ -1027,9 +1027,9 @@ export function withoutExcludes(words: string[]): string[] {
   return kept;
 }
 
-// The first thing in `source` the shell would put something else in place of (a variable, a command's output), outside
-// single quotes and not escaped: "it said $40.00" reaches a command as "it said .00". Null when the words arrive as
-// they're written.
+// The first thing in `source` the shell would put something else in place of, neither quoted nor escaped as it needs:
+// a variable or a command's output ("it said $40.00" reaches a command as "it said .00"), or, outside any quotes, the
+// names of files (*). Null when the words arrive as they're written.
 export function shellTakes(source: string): string | null {
   let quote: string | null = null;
   for (let i = 0; i < source.length; i++) {
@@ -1043,7 +1043,7 @@ export function shellTakes(source: string): string | null {
     else if (c === "$") {
       const [taken] = /^\$(\w+|[({@*#?$!-])/.exec(source.slice(i)) ?? [];
       if (taken) return taken;
-    }
+    } else if (quote === null && /[*?[~]/.test(c ?? "")) return c ?? null;
   }
   return null;
 }
