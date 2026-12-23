@@ -115,6 +115,8 @@ export interface RawTeam {
   progress?: string | null;
   pages?: PagesSettings;
   harness?: { journeys?: "required" | "optional"; lane?: string[] };
+  journeys?: { whole?: boolean };
+  release?: { maxTasks?: number };
   security?: { audit?: boolean; paths?: string[]; builtIn?: boolean };
   policies?: Record<string, string>;
   never?: (NeverRule | [string, string])[];
@@ -140,6 +142,8 @@ export interface RoleDefaults {
   write: string[];
   mcp?: string[];
   worktree?: boolean;
+  // Kept from everything the team knows about what it built (lib/guard.ts checkBlind).
+  blind?: boolean;
 }
 export interface Lane extends RoleDefaults {
   write: string[];
@@ -201,6 +205,12 @@ export interface Team {
   // `lane`: paths (regular expressions) that count as test and harness files for a scaffolder's test work, beyond the
   // factory's own list (lib/commands/harness.ts).
   harness: { journeys: "required" | "optional" | "auto"; lane: string[] };
+  // `whole`: a journey says who is in it and every state it can be in, each member reads that before it's built, and a
+  // panel uses the finished thing before it's done (lib/tasks/journey.ts). Off unless the team says so.
+  journeys: { whole: boolean };
+  // `maxTasks`: how many merged tasks may wait for a promotion before no new idea is claimed, or null for no limit
+  // (lib/release.ts).
+  release: { maxTasks: number | null };
   // `audit`: whether the check after merges asks the package registry about the lockfile's packages (lib/packages.ts).
   // `paths`, `builtIn`: on a team with a security reviewer, the paths whose every change it passes before the merge:
   // the team's own (regular expressions), and whether the factory's list counts too (lib/blast.ts securityFiles).
@@ -286,6 +296,24 @@ export const ROLES: Record<string, RoleDefaults> = {
     write: [],
   },
   approver: { summary: "approves or sends back the planner's proposals, within the team's approval rules", limit: 1, readOnly: true, write: [] },
+  // Optional, for a team whose journeys are whole (team.json journeys.whole). The walker uses the finished product as
+  // one person would, told only who that person is and what they want: `blind`, the guard keeps it from the
+  // repository, the task graph and the team's documents (plugin/agents/walker.md).
+  walker: {
+    summary: "walks a finished journey as one person in it, knowing only what they'd know, and says whether they could finish",
+    limit: 2,
+    readOnly: true,
+    write: [],
+    blind: true,
+  },
+  // The structure's owner once the foundation is built: what a feature should build on, what goes first, how a change to
+  // the data is undone, and whether what merged fits (plugin/agents/architect.md). It writes no code.
+  architect: {
+    summary: "says what work that extends the product builds on, what is refactored first and how data changes are undone; judges whether the result fits",
+    limit: 1,
+    readOnly: true,
+    write: [],
+  },
   // Optional: the council's members. A question the working agreement would bring to the operator is weighed first by a
   // few of them, each from one seat (lib/tasks/council.ts, plugin/agents/councillor.md). The limit is a full council.
   councillor: {
@@ -327,6 +355,8 @@ const KNOWN_KEYS = new Set([
   "progress",
   "pages",
   "harness",
+  "journeys",
+  "release",
   "security",
   "policies",
   "never",
@@ -844,6 +874,21 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
     else
       problems.push('harness.journeys: "required" (a journey is done only while its specs pass) or "optional"; left out, required once there\'s a suite');
   }
+  const journeysIn = object(input.journeys, "journeys", ["whole"]) ?? {};
+  const wholeJourneys = flag(journeysIn.whole, "journeys.whole") ?? false;
+  if (wholeJourneys && board.type !== "tasks")
+    problems.push("journeys.whole: a journey's record is kept in the factory's task graph: set board to \"tasks\"");
+  for (const [id, what] of [
+    ["walker", "so nobody walks a finished journey as the person it's for"],
+    ["tester", "so nobody writes the test each state of a journey needs"],
+  ] as const)
+    if (wholeJourneys && !roles[id]) warnings.push(`journeys.whole: the team has no ${id}, ${what} (add "${id}": {} to roles, then a6g register)`);
+  if (wholeJourneys && harnessJourneys === "optional")
+    warnings.push('journeys.whole: harness.journeys is "optional", so a journey closes without the test each of its states is meant to have');
+  for (const id of ["walker", "architect"])
+    if (!wholeJourneys && roles[id]) warnings.push(`roles.${id}: works only where journeys are whole: set "journeys": { "whole": true }`);
+  const releaseIn = object(input.release, "release", ["maxTasks"]) ?? {};
+  const maxTasks = whole(releaseIn.maxTasks, "release.maxTasks", 1) ?? null;
   const securityIn = object(input.security, "security", ["audit", "paths", "builtIn"]) ?? {};
   const securityAudit = flag(securityIn.audit, "security.audit") ?? true;
   const securityPaths = list(securityIn.paths, "security.paths", regex) ?? [];
@@ -909,6 +954,8 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
     progress: input.progress === "" ? null : (textOrNull(input.progress, "progress") ?? (finish ? finish.replace(/\bdone$/, "status") : null)),
     pages,
     harness: { journeys: harnessJourneys, lane: harnessLane },
+    journeys: { whole: wholeJourneys },
+    release: { maxTasks },
     security: { audit: securityAudit, paths: securityPaths, builtIn: securityBuiltIn },
     policies,
     never,

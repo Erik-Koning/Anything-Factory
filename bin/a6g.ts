@@ -12,6 +12,8 @@ Set up and run a team (the operator)
   a6g init [<repo>] [options]         detect, make the team's checkout and .a6g/, and interview you to finish it
                                       --name --branch --base --checkout <dir> | --in-place --owner --no-interview
                                       --non-technical (the team never asks you about the platform or the stack)
+                                      --whole-journeys (a journey is done once a panel has used it as everyone in it;
+                                      fewer features, more checking)
                                       --model <name> (the interview's; fable unless named)
                                       --store files|mongo (its tasks; mongo, where the web app shows it, on a Mac
                                       connected to MongoDB, files otherwise)
@@ -103,6 +105,13 @@ The task graph (a6g task help lists every form)
   a6g direction ask|show|list|answer    where the product goes next: when the team has capacity it proposes a bigger
                                       scope or a new direction, as one decision for you to accept, hold off or turn
                                       down (a6g direction help)
+  a6g journey record|show|read|settle|verdict|status   whole journeys (team.json journeys.whole): who is in each, every
+                                      state it can be in, what each person sees and is told, and the panel that
+                                      uses it once it's built (a6g journey help)
+  a6g walk start <journey> --as <person>   use the product as one person in a journey, every step recorded
+  a6g release status  ·  a6g release settings --file <names.txt>   what waits to be promoted and what stops it; the
+                                      names production has set are yours to give, never a value
+  a6g benchmark <file.json>           how many of the defects known to be in one version a panel found
   a6g request add|list|show|note|reject   stakeholders' feature requests (you add them; the planner promotes them)
   a6g cycle close --report-file <f> | list   a cycles team's cycles (team.json mode "cycles")
   a6g blast [<ref>] [--base <branch>] [--json]   what a change touches: importers, related files, tests, UI, critical paths
@@ -169,6 +178,9 @@ function handOver(): void {
     council: { file: "lib/commands/council.ts", lacks: "has no council" },
     direction: { file: "lib/commands/direction.ts", lacks: "has no direction proposals" },
     principle: { file: "lib/commands/principle.ts", lacks: "keeps no principles" },
+    journey: { file: "lib/commands/journey.ts", lacks: "keeps no journey records" },
+    walk: { file: "lib/commands/walk.ts", lacks: "has no walks" },
+    release: { file: "lib/commands/release.ts", lacks: "doesn't say what waits to be promoted" },
   };
   const newer = since[command];
   if (newer && !existsSync(resolve(versionDir(pin), newer.file))) {
@@ -229,6 +241,10 @@ const COMMANDS: Record<string, () => Promise<number | void>> = {
   council: () => import("../lib/commands/council.ts").then((m) => m.council(args)),
   principle: () => import("../lib/commands/principle.ts").then((m) => m.principle(args)),
   direction: () => import("../lib/commands/direction.ts").then((m) => m.direction(args)),
+  journey: () => import("../lib/commands/journey.ts").then((m) => m.journey(args)),
+  release: () => import("../lib/commands/release.ts").then((m) => m.release(args)),
+  benchmark: () => import("../lib/commands/benchmark.ts").then((m) => m.benchmark(args)),
+  walk: () => import("../lib/commands/walk.ts").then((m) => m.walk(args)),
   request: () => import("../lib/commands/request.ts").then((m) => m.request(args)),
   cycle: () => import("../lib/commands/cycle.ts").then((m) => m.cycle(args)),
   blast: () => import("../lib/commands/blast.ts").then((m) => m.blast(args)),
@@ -242,7 +258,7 @@ if (["help", "--help", "-h"].includes(command)) {
 // --help (or -h) on a command shows what the help says of it, and runs nothing: `a6g init --help` made a checkout,
 // and `a6g e2e try --help` started a run. Words after "--" are a command's own (a6g lock … -- <command> -h).
 // The commands with a usage of their own say it themselves.
-const OWN_USAGE = ["task", "decision", "council", "principle", "direction", "request", "agreement", "ditto"];
+const OWN_USAGE = ["task", "decision", "council", "principle", "direction", "request", "agreement", "ditto", "journey", "walk", "release"];
 const own = args.indexOf("--");
 if (!OWN_USAGE.includes(command) && (own === -1 ? args : args.slice(0, own)).some((arg) => arg === "--help" || arg === "-h")) {
   const lines = HELP.split("\n");

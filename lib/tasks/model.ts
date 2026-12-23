@@ -5,6 +5,7 @@ import type { Grade, Topic } from "./agreement.ts";
 import { type Hold, holdRefusal, journeysUnderWay } from "./controls.ts";
 import type { Council } from "./council.ts";
 import type { Proposal } from "./direction.ts";
+import { isWhole, type JourneyWhole, notReady, outdated } from "./journey.ts";
 
 // "design" is the design check-in: a new project's foundation, put to the operator before features are built on it.
 // "direction" is a direction proposal (direction.ts): where the product goes next, put to the operator as one decision.
@@ -48,6 +49,33 @@ export interface Gate {
   simplify: string;
   simplest: string;
   headline?: string;
+  // On a team whose journeys are whole: why a feature belongs to no journey, where it doesn't.
+  alone?: string;
+}
+// The architect's note on work that extends what's there (a6g task structure): what to build on, what goes first, and
+// how a change to the data is undone. `wanted` holds the task from claims until the note is in.
+export interface Structure {
+  state: "wanted" | "in";
+  // What there is already that the work builds on, with where it is; and the note for the builder.
+  reuse?: string;
+  note?: string;
+  // How a change to stored data is undone, or null when it changes none.
+  data?: string | null;
+  // The refactoring that goes before it, by task id (in its `after` too).
+  first?: string[];
+  by: string;
+  at: string;
+}
+// A new idea is a bet: one number, what it would have to be for the idea to be worth keeping, and the day the team
+// looks. On that day it comes back to the planner (betsDue), who keeps it, changes it or drops it on what it said.
+export const BET_OUTCOMES = ["kept", "changed", "dropped"] as const;
+export type BetOutcome = (typeof BET_OUTCOMES)[number];
+export interface Bet {
+  measure: string;
+  goal: string;
+  // YYYY-MM-DD.
+  until: string;
+  outcome?: { result: BetOutcome; said: string; by: string; at: string };
 }
 // Whether `claim` is held from this worktree on this machine (two machines can have a worktree at the same path).
 export const heldHere = (claim: Claim | null, worktree: string | null, machine: string): boolean =>
@@ -219,6 +247,12 @@ export interface Task extends Doc {
   // A direction proposal's own (kind "direction", direction.ts): what started it, its draft, the business read and the
   // operator's answer.
   proposal?: Proposal | null;
+  // A journey's own, on a team whose journeys are whole (journey.ts): its record, who read it and who passed it. Without
+  // it, a journey is a title over its tasks, as journeys from before are.
+  journey?: JourneyWhole | null;
+  // The architect's note on work that extends what's there, and a new idea's bet (above).
+  structure?: Structure | null;
+  bet?: Bet | null;
   createdAt: string;
   updatedAt: string;
   history: Event[];
@@ -584,6 +618,8 @@ const settles: Check = (t, to, _actor, { all }) => {
   if (!outcome) return t.wait ? `task ${t.id} still waits on ${t.wait.on.map((id) => `#${id}`).join(", ")}` : `task ${t.id} waits on no other task`;
   return outcome.to === to ? null : `task ${t.id} settles to ${outcome.to}, not ${to}`;
 };
+// A finished journey opens again when work its panel hasn't seen merges under it: it's walked again, whole.
+const reopens: Check = (t, _to, _actor, { all }) => (outdated(t, all) ? null : `journey ${t.id} is done, and nothing merged since its panel passed it`);
 const holder: Check = (t, _to, _actor, { machine = "", worktree = null }) =>
   heldHere(t.claim, worktree, machine)
     ? null
@@ -665,6 +701,7 @@ const RULES: Rule[] = [
   { via: "expire", by: [WATCHDOG], from: ["building"], to: ["approved"], check: leaseOut },
   // A task waiting on others closes, goes back to work or back to the planner once they're settled (settleWaits).
   { via: "settle", by: [WATCHDOG, MERGE], from: ["blocked"], to: ["done", "approved", "proposed"], check: settles },
+  { via: "settle", by: [MERGE], from: ["done"], to: ["proposed"], check: reopens },
 ];
 
 const DOES: Record<Via, string> = {
@@ -931,23 +968,49 @@ export function claimOrder(a: Task, b: Task): number {
 // Work sent back to its own branch (a rebase, or changes a review asked for): begun, so finishing it comes first.
 export const sentBack = (t: Task): boolean => t.status === "approved" && t.branch !== null;
 
+// Who files ideas rather than findings.
+const IDEAS_FROM = ["innovator", "business-lead"];
+// Whether someone outside the team's own thinking asked for it, or met it: a request, a person's suggestion, the
+// operator.
+const askedFor = (t: Pick<Task, "request" | "from" | "by">): boolean =>
+  Boolean(t.request) || Boolean(t.from) || t.by === OPERATOR || t.by === "stakeholder";
+// A new idea: a feature one of the team thought of and nobody asked for. It's scored as a bet (Bet).
+// One the planner filed is an idea too once it's scored as one.
+export const isIdea = (t: Pick<Task, "kind" | "request" | "from" | "by" | "bet">): boolean =>
+  t.kind === "feature" && (IDEAS_FROM.includes(t.by) || Boolean(t.bet)) && !askedFor(t);
+// Whether a feature adds to a journey that has finished features already.
+export const extendsJourney = (t: Pick<Task, "id" | "kind" | "parent">, all: Task[]): boolean =>
+  t.kind === "feature" &&
+  t.parent !== null &&
+  all.some((other) => other.id !== t.id && other.parent === t.parent && other.kind === "feature" && finished(other));
+// The order of work on a team whose journeys are whole, after what finishes a journey under way (claimRank): what
+// people asked for or met in use, then the rest, extensions among it, then new ideas.
+export const stageOf = (t: Task, all: Task[]): number => (askedFor(t) ? 0 : isIdea(t) && !extendsJourney(t, all) ? 2 : 1);
+
 // The order claims follow, over the whole graph, so work goes in order: blockers, then majors; within each, work sent
 // back to its own branch, since finishing comes before starting; then work in a journey already under way, before work
 // that starts another; then priority; then the oldest. A task other open tasks wait on (their `after`) takes the most
 // urgent severity, the journey under way and the highest priority of all that waits on it, so a prerequisite goes
-// before the work it unblocks, and at the same priority what others wait on goes first.
+// before the work it unblocks, and at the same priority what others wait on goes first. Where journeys are whole (any in
+// the graph has its record), stageOf comes before priority: a new idea doesn't outscore what people asked for.
 export function claimRank(all: Task[]): (a: Task, b: Task) => number {
   const open = (t: Task): boolean => t.status !== "done" && t.status !== "rejected";
   const waiters = new Map<string, Task[]>();
   for (const t of all.filter(open)) for (const id of t.after) waiters.set(id, [...(waiters.get(id) ?? []), t]);
   const underWay = new Set(journeysUnderWay(all).map((j) => j.id));
-  type Rank = { tier: number; continues: number; priority: number };
+  const staged = all.some(isWhole);
+  type Rank = { tier: number; continues: number; stage: number; priority: number };
   // Over everything that waits on `t`, however far down; a cycle (which nothing claims) stops where it closes.
   const inherited = new Map<string, Rank>();
   const inherit = (t: Task, seen: Set<string>): Rank => {
     const known = inherited.get(t.id);
     if (known) return known;
-    const own = { tier: tierOf(t), continues: t.parent !== null && underWay.has(t.parent) ? 0 : 1, priority: t.priority ?? -1 };
+    const own = {
+      tier: tierOf(t),
+      continues: t.parent !== null && underWay.has(t.parent) ? 0 : 1,
+      stage: staged ? stageOf(t, all) : 0,
+      priority: t.priority ?? -1,
+    };
     if (seen.has(t.id)) return own;
     seen.add(t.id);
     const result = (waiters.get(t.id) ?? []).reduce((best, w) => {
@@ -955,6 +1018,7 @@ export function claimRank(all: Task[]): (a: Task, b: Task) => number {
       return {
         tier: Math.min(best.tier, theirs.tier),
         continues: Math.min(best.continues, theirs.continues),
+        stage: Math.min(best.stage, theirs.stage),
         priority: Math.max(best.priority, theirs.priority),
       };
     }, own);
@@ -968,6 +1032,7 @@ export function claimRank(all: Task[]): (a: Task, b: Task) => number {
     of(a).tier - of(b).tier ||
     resumes(a) - resumes(b) ||
     of(a).continues - of(b).continues ||
+    of(a).stage - of(b).stage ||
     of(b).priority - of(a).priority ||
     waitedOn(a) - waitedOn(b) ||
     oldestFirst(a, b);
@@ -978,6 +1043,13 @@ export function claimRank(all: Task[]): (a: Task, b: Task) => number {
 // wait. An idea the approver escalated (a change of scope, say) is still queued: another pass would only add to them.
 const QUEUED: Status[] = ["triage", "proposed", "researching", "question", "approved"];
 export const ideasQueued = (all: Task[]): Task[] => all.filter((t) => t.kind === "feature" && QUEUED.includes(t.status) && t.branch === null);
+
+// A day where the team is, as YYYY-MM-DD.
+export const localDay = (at = new Date()): string =>
+  `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+// Bets whose day has come: built, and nobody has said yet what the number said.
+export const betsDue = (all: Task[], today = localDay()): Task[] =>
+  all.filter((t) => t.status === "done" && t.bet && !t.bet.outcome && t.bet.until <= today);
 
 // Two path prefixes overlap when either contains the other ("src/a/" and "src/a/b.ts").
 const overlaps = (a: string, b: string): boolean => a.startsWith(b) || b.startsWith(a);
@@ -993,6 +1065,19 @@ export function conflictOf(task: Task, building: Task[]): Task | null {
 
 // Why `task` can't be claimed by `role` now, or null when it can; `hold` is the operator's pause in force, if any
 // (controls.ts), which lets only the work it finishes be claimed.
+// What keeps a feature from being begun on a team whose journeys are whole, or null: its journey's record, until it's
+// complete, read and settled; and, for one that extends what's there, the architect's note on what it builds on. Work
+// already begun goes on.
+export function heldForWhole(task: Task, byId: Map<string, Task>): { on: "record" | "note"; why: string } | null {
+  if (task.branch) return null;
+  const journey = task.kind === "feature" && task.parent ? byId.get(task.parent) : undefined;
+  const early = journey && isWhole(journey) ? notReady(journey.journey) : null;
+  if (early) return { on: "record", why: `waits for journey ${journey?.id}: ${early} (a6g journey show ${journey?.id})` };
+  return task.structure?.state === "wanted"
+    ? { on: "note", why: `extends what's there, and waits for the architect's note on what it builds on (a6g task structure ${task.id} …)` }
+    : null;
+}
+
 export function claimRefusal(task: Task, role: string, all: Task[], hold: Hold | null = null): string | null {
   const kinds = CLAIMS[role];
   if (!kinds) return `the ${role} doesn't claim tasks; builders, testers and the scaffolder do`;
@@ -1005,6 +1090,8 @@ export function claimRefusal(task: Task, role: string, all: Task[], hold: Hold |
     return `task ${task.id} waits for its thinking stream (${
       task.stream?.state === "concept" ? "its concept is in, for the planner to judge" : "wanted, and not run yet"
     }): nobody builds it until the planner settles what's built`;
+  const held = heldForWhole(task, byId);
+  if (held) return `task ${task.id} ${held.why}`;
   const design = FOUNDATION.includes(task.kind) ? null : designOpen(all);
   if (design)
     return `task ${task.id} waits for the operator to agree the design (#${design.id}, ${design.status}): until then only ${FOUNDATION.join(" and ")} work is claimed`;
@@ -1024,9 +1111,13 @@ export function claimRankFor(role: string, all: Task[]): (a: Task, b: Task) => n
   return (a, b) => first(a) - first(b) || rank(a, b);
 }
 
-// The task `role` should claim next, of those it may: the first in its claim order (claimRankFor).
-export function nextClaim(all: Task[], role: string, kind?: Kind, hold: Hold | null = null): Task | null {
-  return all.filter((t) => (kind === undefined || t.kind === kind) && claimRefusal(t, role, all, hold) === null).sort(claimRankFor(role, all))[0] ?? null;
+// The task `role` should claim next, of those it may: the first in its claim order (claimRankFor). `skip` passes over
+// some for now (release.ts ideasHeld).
+export function nextClaim(all: Task[], role: string, kind?: Kind, hold: Hold | null = null, skip: (t: Task) => boolean = () => false): Task | null {
+  return (
+    all.filter((t) => (kind === undefined || t.kind === kind) && !skip(t) && claimRefusal(t, role, all, hold) === null).sort(claimRankFor(role, all))[0] ??
+    null
+  );
 }
 
 // The branch name a claimant uses, matching its role's pattern (a6g/b142-resume-a-recording, a6g/t-142-…, a6g/s142-…).

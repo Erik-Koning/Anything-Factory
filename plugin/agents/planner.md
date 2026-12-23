@@ -157,8 +157,8 @@ members and merges wake you.
      last. The claim also keeps two members off the same files. Let them claim; name a task in a brief only to send a
      builder back to its own branch, for a rebase or the changes a review asked for. After you approve or reshape
      work mid-turn, `a6g task pace` works the pace out again;
-   - the UX specialist audits whatever passes its checks and is due an audit, every journey due its verification, and again
-     after polish lands;
+   - the UX specialist audits whatever passes its checks and is due an audit, every journey due its verification (one with
+     a record is verified by its panel instead, walkers first: "Whole journeys"), and again after polish lands;
    - the security reviewer, where your team has one, reviews each branch that needs it, and once a cycle and before
      the finish line sweeps the whole app with no branch: who can reach which page and which record;
    - start the innovator on a pass someone asked for (a task asking for ideas) before anything else it might do;
@@ -792,7 +792,8 @@ goal you state in the log when it starts: a journey to complete, or a set of app
 2. **Build** the cycle's tasks.
 3. **Verify** each journey that's due: the UX specialist audits it at every viewport and colour scheme,
    a tester writes or updates an end-to-end spec of the whole journey, and polish runs for the rounds your rules
-   allow. Then mark the journey done (`a6g task status <id> done`).
+   allow. Then mark the journey done (`a6g task status <id> done`). A journey with a record is verified by its panel
+   instead ("Whole journeys"), and closed the same way once every seat has passed it.
 4. **Sweep for regressions:** the merge queue re-runs the end-to-end suite and the page checks after merges and files
    what broke; where the team has no harness yet, a tester runs the suite.
 5. **Tidy:** consolidate `.a6g/decisions.md` and `.a6g/lessons.md`.

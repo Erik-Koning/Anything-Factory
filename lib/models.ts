@@ -1,6 +1,6 @@
 // Which model each role runs on. A team names one per role in team.json (roles.<role>.model), or one for every role
-// that names none (model). Left out, the roles that decide what gets built (the planner, the innovator and the
-// business lead) run on Fable, and the roles that build it and check it on Opus, the scaffolder's foundation among
+// that names none (model). Left out, the roles that decide what gets built (the planner, the innovator, the
+// business lead and the architect) run on Fable, and the roles that build it and check it on Opus, the scaffolder's foundation among
 // them (the operator's word, 2026-11-28): a wrong plan costs every task after it, so the dearer model goes where a
 // mistake travels furthest. While the subscription a role runs on has used up Fable's own weekly limit, a role on Fable
 // runs on Opus until it resets (lib/subscriptions.ts fallbackFor), from the moment Claude first turns a request away
@@ -19,7 +19,7 @@ export const MODEL_ALIASES: Record<string, string> = {
 // A model id as team.json and the registry may hold it: it goes into a command line and into the planner's rules.
 export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]{0,99}$/;
 
-const DESIGNS = new Set(["planner", "innovator", "business-lead"]);
+const DESIGNS = new Set(["planner", "innovator", "business-lead", "architect"]);
 
 export const defaultModel = (role: string): string => MODEL_ALIASES[DESIGNS.has(role) ? "fable" : "opus"] as string;
 

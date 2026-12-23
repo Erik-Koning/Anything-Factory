@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { instanceId, loadTeam, MEMBER_COMMAND_MIN, modelsOf, type RawTeam, type Team } from "../config.ts";
+import { instanceId, loadTeam, MEMBER_COMMAND_MIN, modelsOf, type RawTeam, ROLES, type Team } from "../config.ts";
 import * as docker from "../docker.ts";
 import { defaultModel } from "../models.ts";
 import {
@@ -39,7 +39,7 @@ import {
 } from "../subscriptions.ts";
 import { heldFallbacks, plannerBusy, readSteering, retirePlanner, steer } from "../steer.ts";
 import { describeSpend, type Spend } from "../tasks/spend.ts";
-import { compile, promptFile, writePrompt } from "../prompts.ts";
+import { blindSettings, compile, promptFile, writePrompt } from "../prompts.ts";
 import { plannerWindow } from "../room.ts";
 import { dittoServer, hasToken, writeMcpConfig } from "../ditto.ts";
 import { operatorOnly } from "../session.ts";
@@ -69,7 +69,7 @@ import { fileDesignCheckIn } from "../tasks/design.ts";
 import { designOpen, nowIso, OPERATOR, Refused } from "../tasks/model.ts";
 import { openStore, type Store } from "../tasks/store.ts";
 import { repoOfRemote, settingsOf } from "../tasks/teams.ts";
-import { openTeamStore } from "../tasks/ops.ts";
+import { inStep, openTeamStore } from "../tasks/ops.ts";
 import { checkDue, fileGaps, readVerifyLog } from "../verify.ts";
 
 const quote = (text: string): string => (/[\s"']/.test(text) ? `"${text.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : text);
@@ -191,10 +191,13 @@ async function fileAtRegister(home: string): Promise<void> {
   const team = loadTeam(home);
   const run = readRegistry(team.name)?.run;
   const gaps = Boolean(team.roles["scaffolder"]);
-  if (team.board.type !== "tasks" || !run || (!gaps && !team.operator.designCheckIn)) return;
+  if (team.board.type !== "tasks" || !run) return;
   try {
     const store = await openTeamStore(team, run, home);
     try {
+      const changed = await inStep(store, team);
+      if (changed.length) console.info(`  in step with the team's settings for whole journeys: ${changed.map((id) => `#${id}`).join(", ")}`);
+      if (!gaps && !team.operator.designCheckIn) return;
       const design = await fileDesignCheckIn(store, team);
       if (design) console.info(`  the design check-in is #${design}: the team builds the foundation, then asks you; features wait until you've agreed it`);
       // The setting turned off doesn't end a check-in already filed: the task holds the features, not the setting.
@@ -293,6 +296,8 @@ function registerTeam(
       // The planner keeps the account's connectors for its email; everyone else gets only T3 Code's tools, and
       // Ditto's where the team's rules give the role them.
       team.isolation === "strict" && role !== "planner" ? "--strict-mcp-config" : null,
+      // A walker knows only its brief: the repository's own notes stay out of its session (the guard keeps the rest).
+      ROLES[role]?.blind ? `--settings ${quote(blindSettings(run))}` : null,
       dittoConfig && withDitto.includes(role) ? `--mcp-config ${quote(dittoConfig)}` : null,
     ].filter((flag) => flag !== null);
     instances[instanceId(team, role)] = t3.instance({

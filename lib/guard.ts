@@ -21,6 +21,7 @@ import {
   normalize as normalizeTeam,
   roleForInstance,
   type Team,
+  ROLES,
 } from "./config.ts";
 import { contactInForce, messageKind, waitReason } from "./contact.ts";
 import { LIGHT_ROLES, machineBusy } from "./load.ts";
@@ -37,6 +38,7 @@ import {
   NAMES_ONLY,
   operands,
   parseShell,
+  shellTakes,
   runsCode,
   type ShellCommand,
   stripGlob,
@@ -615,6 +617,20 @@ function ownedCommands(team: Team): [RegExp, string[], string][] {
       ["planner"],
       "the planner shapes, screens, scores and moves tasks; add a finding (a6g task add) or a note (a6g task note) instead.",
     ],
+    // Whole journeys (lib/tasks/journey.ts): the record is the planner's, each seat speaks for itself (the command
+    // checks which), and what production has set is the operator's to say.
+    [
+      a6g("journey\\s+(?:record|settle)"),
+      ["planner"],
+      "the planner writes a journey's record and settles what others add; say what's missing with a6g journey read.",
+    ],
+    [a6g("task\\s+bet"), ["planner"], "the planner settles a bet, on what its number said."],
+    [
+      a6g("task\\s+structure"),
+      ["planner", "architect"],
+      "the architect says what a task builds on; note what you know of it on the task (a6g task note).",
+    ],
+    [a6g("release\\s+settings"), [], "the names production has set are the operator's to give."],
     [a6g("task\\s+ask"), ["planner", "approver"], "the planner and the approver raise tasks to the operator, with why and what they recommend."],
     [
       a6g("decision\\s+(?:record|note)"),
@@ -1211,9 +1227,44 @@ export function check(input: HookInput): void {
     }
   }
 
+  // --- A walker ------------------------------------------------------------------------------------------------
+
+  // A blind role (lib/config.ts ROLES) meets the product as the person it plays would, so it's kept from everything the
+  // team knows: it walks, says what happened, files what stopped it, and looks at its own screenshots. A list of what it
+  // may do, not of what it may not: whatever is new stays shut.
+  const BLIND =
+    "you're somebody using the product, so all you may know is what your brief and the screen say: a6g walk, a6g journey verdict, a6g task add, and the pictures of your own walk.";
+  function checkBlind(): void {
+    if (tool === "Read") {
+      const path = canonical(resolve(start, String(args.file_path ?? "")));
+      if (inside(path, join(work, "state", "walks")) && /\.jpg$/.test(path)) return;
+      // Its own rules, which a session is told to read again when they change: they hold nothing the team knows.
+      if (run && path === canonical(join(run, "prompts", `${role}.md`))) return;
+      refuse(BLIND);
+    }
+    if (tool !== "Bash") refuse(BLIND);
+    const eaten = shellTakes(String(args.command ?? ""));
+    if (eaten)
+      refuse(
+        `the shell takes ${eaten} for itself, so your words would lose it: write \\${eaten[0]} instead of ${eaten[0]} ("it said \\$40.00"), or put the whole text in single quotes.`
+      );
+    for (const { words, redirects, reads } of parseShell(String(args.command ?? ""), start)) {
+      // As it's typed: no wrapper, no setting before it, nothing read from a file or written to one.
+      const [name, sub, verb] = words;
+      if (redirects.length || reads.length) refuse(BLIND);
+      // date reads a file, given -f.
+      if (name === "sleep" || (name === "date" && words.slice(1).every((word) => word.startsWith("+")))) continue;
+      const said = `${sub} ${verb}`;
+      if (name !== "a6g" || !(sub === "walk" || said === "journey verdict" || said === "task add")) refuse(BLIND);
+      if (sub === "walk" && verb !== undefined && (/^(show|list)$/.test(verb) || (verb.startsWith("-") && verb !== "--help"))) refuse(BLIND);
+      if (words.some((word) => word.startsWith("--body-file"))) refuse('say it in the command (--body "…"): you read and write no files.');
+    }
+  }
+
   // -------------------------------------------------------------------------------------------------------------
 
-  if (tool === "Bash" || tool === "Monitor") checkCommand(String(args.command ?? ""));
+  if (!setup && ROLES[role]?.blind) checkBlind();
+  else if (tool === "Bash" || tool === "Monitor") checkCommand(String(args.command ?? ""));
   else if (WRITE_TOOLS.includes(tool)) checkWrite(String(args.file_path ?? args.notebook_path ?? ""));
   else if (tool === "Read" || tool === "Grep") checkReads();
   else if (tool.startsWith("mcp__")) checkMcp();

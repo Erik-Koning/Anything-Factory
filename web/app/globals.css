@@ -3577,6 +3577,38 @@ table.figures td {
   font-variant-numeric: tabular-nums;
 }
 
+/* A journey's record: as many people across as it has, so it scrolls in itself, each column wide enough to read. */
+.journey-record {
+  overflow-x: auto;
+}
+.journey-record table.figures th,
+.journey-record table.figures td {
+  min-width: 200px;
+  max-width: 340px;
+  vertical-align: top;
+}
+/* Sentences, not column names: a state and a person are read, so not in small capitals. */
+.journey-record tbody th,
+.journey-record .who {
+  font-family: var(--font-text);
+  font-size: 13px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.journey-record .who {
+  display: block;
+  font-weight: 400;
+}
+@media (max-width: 640px) {
+  .journey-record table.figures tr > :first-child {
+    min-width: 112px;
+    max-width: 112px;
+  }
+}
+.journey-record td p {
+  margin: 0 0 4px;
+}
+
 /* --- Waiting on you --------------------------------------------------------------------------------------------- */
 /* How many wait on the operator, beside the header's link and the team's tab: the one fill, the solid. */
 .badge {

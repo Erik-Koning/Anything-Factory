@@ -10,6 +10,7 @@
 // - with --run: the environment starts, answers and stops, the gate passes on the integration branch, and the
 //   finish command runs.
 // Ends with a plain summary of what the team may and may not do.
+import { WALKER } from "../tasks/journey.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,7 +66,8 @@ export function guardCases(team: Team): GuardCase[] {
   for (const role of roles.filter((r) => team.roles[r]?.readOnly)) {
     add(role, "Write", { file_path: join(home, "README.md") }, "refuse", "a read-only role writing");
     bash(role, "git commit -am wip", "refuse", "a read-only role committing");
-    add(role, "Write", { file_path: join(home, ".a6g/run/board/f-20260101-0000-check.md") }, "allow", "filing a finding");
+    // A walker files with a command, and writes no files.
+    if (role !== WALKER) add(role, "Write", { file_path: join(home, ".a6g/run/board/f-20260101-0000-check.md") }, "allow", "filing a finding");
   }
   const builderLane = team.roles[builder];
   if (builderLane?.write.includes("*") && !builderLane.deny.some((rule) => new RegExp(rule).test("src/a6g-check.ts")))
@@ -94,6 +96,14 @@ export function guardCases(team: Team): GuardCase[] {
     bash("planner", "A6G_TEAM= a6g task status 1 done", "refuse", "a member clearing who it is, to pass as the operator");
     if (team.roles["approver"]) bash("approver", 'a6g task approve 1 --note "a6g check"', "allow", "the approver's verdict");
     if (team.roles["builder"]) bash("builder", "a6g task claim", "allow", "a builder claiming a task");
+    // A walker knows only its brief and the screen: everything the team knows stays shut to it.
+    if (team.roles["walker"]) {
+      bash("walker", "a6g walk 1 see", "allow", "a walker using the product");
+      bash("walker", "a6g journey show 1", "refuse", "a walker reading the journey's record");
+      add("walker", "Read", { file_path: join(home, "README.md") }, "refuse", "a walker reading the repository");
+    }
+    if (team.journeys.whole && builder !== "planner")
+      bash(builder, "a6g journey record 1 --file r.json", "refuse", "a journey's record, which the planner writes");
   }
   bash(builder, "cat .env", "refuse", "reading an env file");
   // A secret is stored without being seen, whatever the team unlocks.

@@ -6,6 +6,7 @@
 // direction.ts and sealed.ts (server/secrets.ts).
 // Never files.ts, ops.ts, machines.ts, migrate.ts or mongoUri.ts, and never openStore (the Keychain, the run folder and
 // child processes are the CLI's).
+import { seatsOf } from "../../lib/tasks/journey.ts";
 import { signed } from "../../lib/tasks/signed.ts";
 import { controlSigningKey } from "./control-key.ts";
 import { addTask, type TaskInput } from "../../lib/tasks/add.ts";
@@ -253,8 +254,11 @@ export async function askDirectionFromWeb(team: string, { focus, mode }: { focus
 // A task from the web, through the factory's addTask: an admin's as the operator (a proposal, or approved as it's
 // added), anyone else's by "stakeholder", which goes to triage for the planner. Either way it records who it came from,
 // by their stakeholder id, never their name (Article 8).
-export function addTaskFromWeb(team: string, input: Omit<TaskInput, "from">, { admin, from }: { admin: boolean; from: string }): Promise<Task> {
-  const fields: TaskInput = { ...input, title: input.title.trim(), body: input.body?.trim() ?? "", from };
+// A journey on a team whose journeys are whole keeps a record, whoever adds it.
+export async function addTaskFromWeb(team: string, input: Omit<TaskInput, "from">, { admin, from }: { admin: boolean; from: string }): Promise<Task> {
+  const settings = input.kind === "journey" ? await teamDoc(team) : null;
+  const seats = settings?.whole ? seatsOf(settings.roles) : null;
+  const fields: TaskInput = { ...input, title: input.title.trim(), body: input.body?.trim() ?? "", from, seats };
   return admin ? addTask(storeFor(team), team, fields, OPERATOR) : addTask(storeFor(team), team, { ...fields, approved: false }, "stakeholder");
 }
 

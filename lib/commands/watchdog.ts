@@ -91,6 +91,7 @@ import { openStore, type Store, update } from "../tasks/store.ts";
 import type { TeamState } from "../tasks/teams.ts";
 import * as t3 from "../t3.ts";
 import { answers, die, hash, readJson, which, writeFileAtomic, writeJson } from "../util.ts";
+import { ideasHeld } from "../release.ts";
 import { settleTeamWaits } from "../waits.ts";
 
 const LABEL = "ca.a6g.watchdog";
@@ -1587,6 +1588,13 @@ async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void
   } finally {
     await store.close();
   }
+  const skip = (() => {
+    try {
+      return ideasHeld(entry.home, loadTeam(entry.home, { strict: false }), all)?.holds;
+    } catch {
+      return undefined;
+    }
+  })();
   const waiting = readSteering(entry.run)?.waiting ?? {};
   for (const role of Object.keys(entry.limits)) {
     // No subscription open to it on this machine (lib/steer.ts): none start until one opens.
@@ -1594,7 +1602,7 @@ async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void
     const recent = (started[role] ?? []).filter(({ at }) => Date.now() - Date.parse(at) < WORKER_WINDOW_MIN * 60_000);
     const running = (started[role] ?? []).filter(({ id }) => workerBusy(id));
     const limit = entry.limits[role] ?? 0;
-    const claimable = all.filter((t) => claimRefusal(t, role, all, hold) === null).length;
+    const claimable = all.filter((t) => !skip?.(t) && claimRefusal(t, role, all, hold) === null).length;
     const n = Math.min(limit - running.length, limit - recent.length, claimable);
     const kept = [...new Map([...running, ...recent].map((thread) => [thread.id, thread])).values()];
     for (let i = 0; i < n; i++) {

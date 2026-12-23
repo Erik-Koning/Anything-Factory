@@ -263,12 +263,20 @@ export const hasApp = (found: Detected): boolean =>
 // (the design check-in). Any other draft says nothing, and the team reads as it always did.
 export function draftTeam(
   found: Detected,
-  { name, branch, owner, technical }: { name: string; branch: string; owner?: string | null | undefined; technical?: boolean | undefined }
+  {
+    name,
+    branch,
+    owner,
+    technical,
+    wholeJourneys,
+  }: { name: string; branch: string; owner?: string | null | undefined; technical?: boolean | undefined; wholeJourneys?: boolean | undefined }
 ): RawTeam {
   const policies: Record<string, string> = {};
   const app = hasApp(found);
   const operator = technical === false ? { technical: false } : found.empty && app ? { designCheckIn: true } : null;
-  const tests = found.e2eDir ? `^${found.e2eDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/` : null;
+  // Where its end-to-end tests are; or, where journeys are whole and there are none yet, where they'll go: each state of
+  // a journey has one.
+  const tests = found.e2eDir ? `^${found.e2eDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/` : wholeJourneys ? "^e2e/" : null;
   const roles: Record<string, RoleSettings> = {
     planner: {},
     builder: { limit: 2 },
@@ -280,10 +288,13 @@ export function draftTeam(
     ...(found.ui.length ? { "ux-specialist": { limit: 1 } } : {}),
     // Sign-in, payments or an API: a branch that changes one merges once a security reviewer has passed it.
     ...(found.security.length ? { "security-reviewer": { limit: 1 } } : {}),
-    ...(found.e2e.length && tests ? { tester: { limit: 1, write: [tests] } } : {}),
+    ...(tests && (found.e2e.length || wholeJourneys) ? { tester: { limit: 1, write: [tests] } } : {}),
     // Anything with an app (or nothing yet) gets the harness's owner: it sets the browser checks up where the
     // repository has none, keeps them working, and makes an empty repository's skeleton.
     ...(app ? { scaffolder: { limit: 1 } } : {}),
+    // Whole journeys (below), where the operator asked for them: someone who uses what's finished knowing only what its
+    // user would, and someone who keeps the code one thing as it grows.
+    ...(wholeJourneys ? { walker: { limit: 2 }, architect: { limit: 1 } } : {}),
   };
   if (roles["tester"] && roles["builder"] && tests) roles["builder"].deny = [tests];
   return {
@@ -305,6 +316,8 @@ export function draftTeam(
     afterMerge: app ? ".a6g/adapters/after-merge.sh" : null,
     finish: null,
     policies,
+    // A journey says who is in it and every state it can be in, and closes once its panel has used it.
+    ...(roles["walker"] ? { journeys: { whole: true } } : {}),
     never: [],
     docs: [".a6g/brief.md", ".a6g/notes.md", ...(found.ui.length ? [".a6g/rubric.md"] : [])],
     worktreeSetup: found.installCommand,

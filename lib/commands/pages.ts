@@ -189,7 +189,12 @@ const statesOf = (chosen: PageCheck[]): string[] => [
 // Makes the sign-in states needed with the repository's own Playwright (the manifest's auth project), when one is
 // missing or older than its life (maxAgeMs). Returns what went wrong, by state. A sign-in that fails fails its
 // pages: the state an earlier run left may be a session the app has since ended, so it's never used in its place.
-async function signIn(dir: string, base: string, needed: string[]): Promise<Record<string, string>> {
+async function signIn(
+  dir: string,
+  base: string,
+  needed: string[],
+  { anew = false, quiet = false }: { anew?: boolean; quiet?: boolean } = {}
+): Promise<Record<string, string>> {
   if (!needed.length) return {};
   const auth = plan.auth;
   const problems: Record<string, string> = {};
@@ -205,7 +210,7 @@ async function signIn(dir: string, base: string, needed: string[]): Promise<Reco
   for (const name of needed) {
     if (!Object.hasOwn(auth.states, name))
       problems[name] = `as "${name}" names no sign-in state (the harness manifest's auth.states has ${Object.keys(auth.states).join(", ")})`;
-    else if (Date.now() - made(name) > maxAgeMs(name)) stale.push(name);
+    else if (anew || Date.now() - made(name) > maxAgeMs(name)) stale.push(name);
   }
   if (!stale.length) return problems;
   // A second's grace: some filesystems keep a file's time to the second.
@@ -219,7 +224,7 @@ async function signIn(dir: string, base: string, needed: string[]): Promise<Reco
   });
   const missing = browserMissing(specsOf(ran.report, dir));
   const failed = ran.status === 0 ? "" : `the sign-in project ${auth.project} ${ran.timedOut ? "timed out" : (missing ?? `exited ${ran.status}`)}`;
-  if (failed) console.error(`pages: ${failed}\n${ran.tail}`);
+  if (failed && !quiet) console.error(`pages: ${failed}\n${ran.tail}`);
   for (const name of stale) {
     if (failed) problems[name] = `the sign-in ${name} failed (${failed}), so the page wasn't checked`;
     else if (made(name) < started) problems[name] = `the sign-in ${name} wasn't made (${auth.project} didn't write ${auth.states[name]})`;
@@ -1150,4 +1155,22 @@ export async function recordPages(checkout: string, loaded: LoadedTeam, ids: str
   mkdirSync(STATE, { recursive: true });
   writeFileSync(RESULTS, `${JSON.stringify(saved, null, 2)}\n`);
   return results;
+}
+
+// The sign-in `name`, made with the harness's own project when it's missing or too old, as a file of cookies and
+// storage a browser starts with: for a walk (lib/walk.ts), which signs in the way the page checks do. `anew` makes one
+// whatever its age; `quiet` keeps what the harness printed to itself.
+export async function signInFile(
+  checkout: string,
+  loaded: LoadedTeam,
+  base: string,
+  name: string,
+  how: { anew?: boolean; quiet?: boolean } = {}
+): Promise<string> {
+  home = checkout;
+  team = loaded;
+  plan = pagePlan(team, readHarness(home).harness);
+  const problem = (await signIn(home, base, [name], how))[name];
+  if (problem) throw new Error(problem);
+  return join(home, plan.auth?.states[name] ?? "");
 }

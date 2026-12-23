@@ -1026,3 +1026,24 @@ export function withoutExcludes(words: string[]): string[] {
   }
   return kept;
 }
+
+// The first thing in `source` the shell would put something else in place of, neither quoted nor escaped as it needs:
+// a variable or a command's output ("it said $40.00" reaches a command as "it said .00"), or, outside any quotes, the
+// names of files (*). Null when the words arrive as they're written.
+export function shellTakes(source: string): string | null {
+  let quote: string | null = null;
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (quote === "'") {
+      if (c === "'") quote = null;
+    } else if (c === "\\") i++;
+    else if (c === '"') quote = quote ? null : '"';
+    else if (c === "'" && quote === null) quote = "'";
+    else if (c === "`") return "`";
+    else if (c === "$") {
+      const [taken] = /^\$(\w+|[({@*#?$!-])/.exec(source.slice(i)) ?? [];
+      if (taken) return taken;
+    } else if (quote === null && /[*?[~]/.test(c ?? "")) return c ?? null;
+  }
+  return null;
+}

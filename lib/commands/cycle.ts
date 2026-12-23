@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { journeysRequired } from "../harness.ts";
 import { asOperator, teamSession } from "../session.ts";
-import { suiteGaps } from "./e2e.ts";
+import { suiteGaps, wholeGaps } from "./e2e.ts";
 import { OPERATOR } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { parseArgs, text as optionText, writeFileAtomic } from "../util.ts";
@@ -57,19 +57,23 @@ export async function cycle(argv: string[]): Promise<number> {
         ?.replace(/^#+\s*/, "")
         .slice(0, 80) ?? "";
     const draft = join(run, "outbox", `${new Date().toISOString().slice(0, 10)}-cycle-${number}.md`);
-    // How the end-to-end suite stands, in the factory's words, so a cycle's report can't leave it out.
-    const suite = journeysRequired(home, team)
-      ? suiteGaps(
-          home,
-          (await store.tasks.all()).filter((t) => t.kind === "journey")
-        )
-      : null;
-    const standing =
-      suite === null
-        ? ""
-        : suite.length
-          ? `\nThe end-to-end suite isn't done:\n${suite.map((gap) => `- ${gap}`).join("\n")}\n`
-          : "\nThe end-to-end suite passed at the head, every journey with specs that passed.\n";
+    // How the end-to-end suite stands, and the journeys, in the factory's words, so a cycle's report can't leave it out.
+    const all = await store.tasks.all();
+    const required = journeysRequired(home, team);
+    const gaps = [
+      ...(required
+        ? suiteGaps(
+            home,
+            all.filter((t) => t.kind === "journey"),
+            { whole: team.journeys.whole }
+          )
+        : []),
+      ...wholeGaps(team, all),
+    ];
+    const [undone, whole] = required
+      ? ["The end-to-end suite isn't done:", "The end-to-end suite passed at the head, every journey with specs that passed."]
+      : ["Journeys that aren't whole yet:", "Every journey is whole."];
+    const standing = !required && !team.journeys.whole ? "" : gaps.length ? `\n${undone}\n${gaps.map((gap) => `- ${gap}`).join("\n")}\n` : `\n${whole}\n`;
     writeFileAtomic(
       draft,
       `Subject: Cycle ${number}: ${firstLine}\n\n${report}\n\nDone this cycle: ${done.map((id) => `#${id}`).join(" ") || "nothing merged"}.\n${standing}`

@@ -5,12 +5,15 @@ import { AllowCommit } from "../../../../../components/allow-commit.tsx";
 import { CouncilDialog, CouncilOpen } from "../../../../../components/council.tsx";
 import { LocalDay } from "../../../../../components/local-moment.tsx";
 import { opening, pointsOf } from "../../../../../components/ask-text.ts";
+import { CaseFacts, hasCaseFacts } from "../../../../../components/case-facts.tsx";
+import { JourneyRecord } from "../../../../../components/journey-record.tsx";
 import { ScoreBars } from "../../../../../components/score-bars.tsx";
 import { SecretPanel } from "../../../../../components/secret-panel.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../../../../components/ui.tsx";
 import { awaitsStream, journeyDue, streamLabel } from "../../../../../../lib/tasks/model.ts";
 import { can, TASK_ID } from "../../../../../server/access.ts";
 import { outcomeWords } from "../../../../../server/council-view.ts";
+import { journeyView } from "../../../../../server/journey-view.ts";
 import { controlsFor, decisionsFor, storeFor, tasksFor } from "../../../../../server/factory.ts";
 import { secretViewsOf } from "../../../../../server/secrets.ts";
 import { waitsOnOperator } from "../../../../../../lib/tasks/answer.ts";
@@ -57,6 +60,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
       #{tid} {byId.get(tid)?.title ?? "(gone)"}
     </Link>
   );
+  const whole = journeyView(task, tasks);
   const children = task.kind === "journey" ? tasks.filter((t) => t.parent === task.id) : [];
   const dependents = tasks.filter((t) => t.after.includes(task.id));
   const placed = Boolean(
@@ -314,7 +318,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
         </section>
 
         {/* The case, once the planner has made some of it; until then a line in Where it stands says so. */}
-        {task.gate || task.score ? (
+        {task.gate || task.score || hasCaseFacts(task) ? (
           <section className="panel" aria-labelledby="case">
             <h2 id="case">The case for it</h2>
             {task.gate?.headline ? (
@@ -330,9 +334,17 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
                 <dd>{task.gate.simplify}</dd>
                 <dt>Simplest version</dt>
                 <dd>{task.gate.simplest}</dd>
+                <CaseFacts task={task} />
               </dl>
             ) : (
-              <p className="small muted">Who asked for it, what could be dropped or made simpler, and its simplest version aren&apos;t written yet.</p>
+              <>
+                <p className="small muted">Who asked for it, what could be dropped or made simpler, and its simplest version aren&apos;t written yet.</p>
+                {hasCaseFacts(task) ? (
+                  <dl className="facts small">
+                    <CaseFacts task={task} />
+                  </dl>
+                ) : null}
+              </>
             )}
             {task.score ? (
               <>
@@ -350,6 +362,8 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           </section>
         ) : null}
       </div>
+
+      {whole ? <JourneyRecord view={whole} /> : null}
 
       <section className="panel" aria-labelledby="notes">
         <h2 id="notes">Notes and history</h2>

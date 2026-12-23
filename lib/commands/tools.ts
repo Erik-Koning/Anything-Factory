@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { acquire, TIMED_OUT, withLock } from "../lock.ts";
 import type { LoadedTeam } from "../config.ts";
 import { journeysRequired, pagePlan, readHarness } from "../harness.ts";
-import { e2eDone, namespaceOf } from "./e2e.ts";
+import { e2eDone, namespaceOf, wholeDone } from "./e2e.ts";
 import { keepLooks } from "./pages.ts";
 import { stateDir } from "../paths.ts";
 import { inTeam, teamSession } from "../session.ts";
@@ -453,11 +453,12 @@ async function envUse(argv: string[]): Promise<number> {
 
 // The team's finish line, run from its checkout: its finish command, when it has one, and, where its journeys are
 // required (journeysRequired), the end-to-end suite done: passed at the head, every journey with specs that passed
-// (a6g e2e done). Null when the team has neither, so there's no line to hold.
+// (a6g e2e done). Where they're whole (team.json journeys.whole), each one's panel has passed it too, suite or not.
+// Null when the team has none of these, so there's no line to hold.
 async function finishLine(home: string, team: LoadedTeam, run: string): Promise<number | null> {
   const own = team.finish ? runIn(home, team.finish) : null;
-  if (!journeysRequired(home, team)) return own;
-  const suite = await e2eDone(home, team, run);
+  if (!journeysRequired(home, team) && !team.journeys.whole) return own;
+  const suite = journeysRequired(home, team) ? await e2eDone(home, team, run) : await wholeDone(home, team, run);
   return own ? own : suite;
 }
 

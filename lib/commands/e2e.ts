@@ -25,8 +25,10 @@ import {
   scrub,
   type SpecResult,
   specsOf,
+  statesOf,
   type SuiteRecord,
 } from "../suite.ts";
+import { isWhole, notWhole, seatsFor, seatsOf, statesToProve } from "../tasks/journey.ts";
 import type { Task } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { parseArgs, readJson, text as optionText, writeJson } from "../util.ts";
@@ -167,6 +169,18 @@ export function unprovenIn(record: SuiteRecord, id: string): string | null {
     .join("; ")}`;
 }
 
+// The states of a journey's record no passing test in `record` puts the product in, in a line, or null when each has
+// one: a test tagged @journey-<id> and @state-<state> that passed. Null for a journey without a record.
+export function statesUnproven(record: SuiteRecord, journey: Task): string | null {
+  if (!isWhole(journey)) return null;
+  const mine = record.specs.filter((spec) => journeysOf(spec).includes(journey.id) && ok(spec));
+  const proven = new Set(mine.flatMap(statesOf));
+  const missing = statesToProve(journey.journey.record).filter((state) => !proven.has(state));
+  return missing.length
+    ? `journey ${journey.id} has no passing test for ${missing.length} of its states at ${record.commit.slice(0, 9)}: ${missing.slice(0, 6).join(", ")}${missing.length > 6 ? ", …" : ""} (tag the test that puts the product in one @journey-${journey.id} and @state-<state>)`
+    : null;
+}
+
 // The run that speaks for a journey: the newest recorded one at a commit holding all its done tasks' merges, whether
 // or not that run got to the end. An older pass never stands in for a newer run that didn't.
 export function runFor(home: string, journey: Task, all: Task[], history = suiteHistory(home)): SuiteRecord | null {
@@ -174,9 +188,14 @@ export function runFor(home: string, journey: Task, all: Task[], history = suite
   return history.find((record) => merged.every((sha) => contains(home, sha, record.commit))) ?? null;
 }
 
-// Why `journey` isn't proven done yet, or null when it is (unprovenIn, of the run that speaks for it). Always null on
-// a team whose journeys aren't required.
+// Why `journey` isn't proven done yet, or null when it is: its specs (unprovenIn, of the run that speaks for it), one
+// for each state of its record, and then the panel that uses it (journey.ts notWhole). The specs are asked for only on
+// a team whose journeys are required, and the rest only of a journey that has a record to keep.
 export function journeyProofFor(home: string, team: Team): (journey: Task, all: Task[]) => string | null {
+  const specs = specsProofFor(home, team);
+  return (journey, all) => specs(journey, all) ?? (team.journeys.whole ? notWhole(journey, all, seatsOf(Object.keys(team.roles))) : null);
+}
+export function specsProofFor(home: string, team: Team): (journey: Task, all: Task[]) => string | null {
   return (journey, all) => {
     if (!journeysRequired(home, team)) return null;
     const { harness } = readHarness(home);
@@ -184,13 +203,13 @@ export function journeyProofFor(home: string, team: Team): (journey: Task, all: 
       return `journey ${journey.id} is done once its specs pass, and the team's harness has no suite yet (.a6g/harness.json e2e): that's a test-infra task for the scaffolder`;
     const record = runFor(home, journey, all);
     if (!record) return `no recorded run of the suite holds all of journey ${journey.id}'s merges yet: a6g e2e run, or wait for the merge queue's check`;
-    return unprovenIn(record, journey.id);
+    return unprovenIn(record, journey.id) ?? (team.journeys.whole ? statesUnproven(record, journey) : null);
   };
 }
 
 // What keeps the suite from being done, for a6g e2e done and a6g finish: nothing when it passed at the head and every
 // journey has passing specs.
-export function suiteGaps(home: string, journeys: Task[]): string[] {
+export function suiteGaps(home: string, journeys: Task[], { whole = false }: { whole?: boolean } = {}): string[] {
   try {
     suiteOf(home);
   } catch (error) {
@@ -212,31 +231,55 @@ export function suiteGaps(home: string, journeys: Task[]): string[] {
         .join("; ")}`
     );
   for (const journey of journeys.filter((t) => t.kind === "journey" && t.status !== "rejected")) {
-    const unproven = unprovenIn(latest, journey.id);
+    const unproven = unprovenIn(latest, journey.id) ?? (whole ? statesUnproven(latest, journey) : null);
     if (unproven) gaps.push(`journey ${journey.id} (${journey.title}): ${unproven}`);
   }
   return gaps;
 }
 
-async function journeysOfTeam(team: LoadedTeam, run: string, home: string): Promise<Task[]> {
+// What keeps the team's journeys from being whole, their tests aside, for the finish line: nothing on a team whose
+// journeys needn't be.
+export const wholeGaps = (team: Team, all: Task[]): string[] =>
+  team.journeys.whole
+    ? all.flatMap((t) => (isWhole(t) && t.status !== "rejected" && notWhole(t, all, seatsFor(t, seatsOf(Object.keys(team.roles))))) || [])
+    : [];
+
+async function tasksOfTeam(team: LoadedTeam, run: string, home: string): Promise<Task[]> {
   if (team.board.type !== "tasks") return [];
   const store = await openTeamStore(team, run, home);
   try {
-    return (await store.tasks.all()).filter((t) => t.kind === "journey");
+    return await store.tasks.all();
   } finally {
     await store.close();
   }
 }
+const journeysOfTeam = async (team: LoadedTeam, run: string, home: string): Promise<Task[]> =>
+  (await tasksOfTeam(team, run, home)).filter((t) => t.kind === "journey");
 
 // a6g e2e done, for a6g finish too: prints what's missing; 0 when nothing is.
 export async function e2eDone(home: string, team: LoadedTeam, run: string): Promise<number> {
-  const gaps = suiteGaps(home, await journeysOfTeam(team, run, home));
+  const all = await tasksOfTeam(team, run, home);
+  const gaps = [
+    ...suiteGaps(
+      home,
+      all.filter((t) => t.kind === "journey"),
+      { whole: team.journeys.whole }
+    ),
+    ...wholeGaps(team, all),
+  ];
   if (gaps.length) {
     console.info(`e2e: not done (${gaps.length}):\n${gaps.map((gap) => `- ${gap}`).join("\n")}`);
     return 1;
   }
-  console.info("e2e: done: the suite passed at the head, and every journey has specs that passed");
+  console.info(`e2e: done: the suite passed at the head, and every journey has specs that passed${team.journeys.whole ? ", and its panel's pass" : ""}`);
   return 0;
+}
+
+// The same for a team whose journeys are whole and whose suite isn't asked for: the panels alone.
+export async function wholeDone(home: string, team: LoadedTeam, run: string): Promise<number> {
+  const gaps = wholeGaps(team, await tasksOfTeam(team, run, home));
+  console.info(gaps.length ? `journeys: not done (${gaps.length}):\n${gaps.map((gap) => `- ${gap}`).join("\n")}` : "journeys: done: each is whole");
+  return gaps.length ? 1 : 0;
 }
 
 export async function e2e(argv: string[]): Promise<number> {

@@ -39,6 +39,8 @@
         "innovator",
         "business-lead",
         "approver",
+        "walker",
+        "architect",
         "councillor"
       ]
     },
@@ -484,6 +486,14 @@
         "approver": {
           "$ref": "#/$defs/role"
         },
+        "walker": {
+          "$ref": "#/$defs/role",
+          "description": "Walks a finished journey as one person in it, told only who they are and what they want, in the factory's own browser (a6g walk). The guard keeps it from the repository, the task graph and the team's documents. Works only where journeys.whole is true."
+        },
+        "architect": {
+          "$ref": "#/$defs/role",
+          "description": "Says what work that extends the product should build on, what is refactored first and how a change to the data is undone, before anyone claims it; and judges whether what merged for a journey fits. Writes no code. Works only where journeys.whole is true."
+        },
         "councillor": {
           "$ref": "#/$defs/role",
           "description": "The council's members: a question the working agreement would ask is weighed first by a few of them, each from one seat. One they all rank the same way is decided and flagged for the operator; the rest reach the operator with each option's score. The limit (5) is a full council."
@@ -642,7 +652,7 @@
       "properties": {
         "journeys": {
           "enum": ["required", "optional"],
-          "description": "Whether a journey is done only while its specs pass, and the finish line needs every journey's (a6g e2e done). Left out, that's exactly when the team's harness manifest has a suite."
+          "description": "Whether a journey is done only while its specs pass, and the finish line needs every journey's (a6g e2e done). Left out, that's when the team's harness manifest has a suite, and always where journeys are whole (journeys.whole), since each state of one has a test."
         },
         "lane": {
           "type": "array",
@@ -650,6 +660,27 @@
             "$ref": "#/$defs/regex"
           },
           "description": "Paths that count as test and harness files for a scaffolder's test and test-infra work, beyond the factory's own list (tests and their folders, runner configuration, lockfiles, a package.json's devDependencies and test scripts)."
+        }
+      }
+    },
+    "journeys": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "whole": {
+          "type": "boolean",
+          "description": "Whether a journey has to be whole to be done: a record of everyone in it and every state it can be in, read by each member before its features are built; a passing test for each state; and a panel that uses the finished product (walkers, then the tester, UX specialist, security reviewer, scaffolder, architect and business lead, those the team has). Default false."
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxTasks": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many merged tasks may wait to be promoted before no new idea is claimed (a6g release status counts them). Left out, there's no limit."
         }
       }
     },

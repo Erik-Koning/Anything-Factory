@@ -4,6 +4,7 @@
 // A number that can't be known (no merged task, no run of the suite) is null and says so, never a zero.
 import { unprovenIn } from "./commands/e2e.ts";
 import type { SuiteRecord } from "./suite.ts";
+import { isWhole, type JourneyWhole, recordGaps, seatRole } from "./tasks/journey.ts";
 import type { Control } from "./tasks/controls.ts";
 import { type DecisionRecord, flagged, reviewOf } from "./tasks/decisions.ts";
 import { MERGE, OPERATOR, type Kind, type Task } from "./tasks/model.ts";
@@ -37,6 +38,10 @@ export interface Quality {
   cost: { merged: number; perMerged: number | null; unpriced: number; team: number };
   // From a task's first claim to its merge, for the merged tasks that were claimed.
   claimedToMerged: { tasks: number; medianMin: number | null };
+  // Whole journeys (lib/tasks/journey.ts): how many keep a record, how many are whole now, what each seat's sittings in
+  // the period found, and what people outside the team reported wrong in the period in a journey that had been closed
+  // whole: what the panel missed. Null on a team that keeps no records.
+  whole: { recorded: number; whole: number; caught: Record<string, number>; reported: number } | null;
   // How the check-ins went (lib/tasks/decisions.ts): what the team raised to the operator in the period, what it
   // decided in their place and how many of those it flagged, and what the operator has said of them since. Null when
   // the decision log wasn't given.
@@ -161,7 +166,32 @@ export function quality(
       team: round(rows.reduce((sum, row) => sum + row.cost, 0)),
     },
     claimedToMerged: { tasks: took.length, medianMin: mid === null ? null : Math.round(mid) },
+    whole: wholeIn(tasks, period),
     checkIns: log ? checkInsIn(tasks, log.decisions, log.controls, period) : null,
+  };
+}
+
+function wholeIn(tasks: Task[], period: Period): Quality["whole"] {
+  const kept = tasks.filter((t): t is Task & { journey: JourneyWhole } => isWhole(t) && t.status !== "rejected");
+  if (!kept.length) return null;
+  const caught: Record<string, number> = {};
+  for (const j of kept)
+    for (const v of j.journey.verdicts) if (within(v.at, period)) caught[seatRole(v.seat)] = (caught[seatRole(v.seat)] ?? 0) + v.found.length;
+  const closed = new Map(
+    kept.flatMap((j) => (j.history.find((e) => e.to === "done")?.at ? [[j.id, j.history.find((e) => e.to === "done")?.at as string]] : []))
+  );
+  return {
+    recorded: kept.filter((j) => j.journey.record && !recordGaps(j.journey.record).length).length,
+    whole: kept.filter((j) => j.status === "done").length,
+    caught,
+    reported: tasks.filter(
+      (t) =>
+        t.parent &&
+        (t.kind === "bug" || t.kind === "ux") &&
+        (t.request || t.from || t.by === OPERATOR) &&
+        t.createdAt > (closed.get(t.parent) ?? "9") &&
+        within(t.createdAt, period)
+    ).length,
   };
 }
 
@@ -230,6 +260,17 @@ export function describeQuality(q: Quality): string[] {
     q.claimedToMerged.medianMin === null
       ? "Claimed to merged: no merged task was claimed"
       : `Claimed to merged: ${span(q.claimedToMerged.medianMin)} (the median of ${count(q.claimedToMerged.tasks, "task")})`,
+    ...(q.whole
+      ? [
+          `Whole journeys: ${q.whole.whole} whole, ${q.whole.recorded} with a complete record${
+            Object.keys(q.whole.caught).length
+              ? `; their panels found ${Object.entries(q.whole.caught)
+                  .map(([role, n]) => `${n} (${role})`)
+                  .join(", ")}`
+              : ""
+          }; ${count(q.whole.reported, "defect")} reported by people since in a journey that was whole`,
+        ]
+      : []),
     ...(q.checkIns
       ? [
           `Check-ins: ${count(q.checkIns.asked, "question")} raised to the operator; ${count(q.checkIns.decided, "decision")} made for them${

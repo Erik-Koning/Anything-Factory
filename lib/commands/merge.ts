@@ -20,6 +20,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { join, posix } from "node:path";
+import { cantUndo } from "../release.ts";
 import { factoryPath, factoryWrite, laneAllows, roleForBranch, type Team } from "../config.ts";
 import { HARNESS_FILE, readHarness } from "../harness.ts";
 import { acquire, TIMED_OUT, withLock } from "../lock.ts";
@@ -527,6 +528,19 @@ async function mergeLocked({
     const blob = g("cat-file", "blob", `${ref}:${path}`);
     return blob.error || blob.status !== 0 ? null : blob.stdout;
   };
+
+  // A change to stored data that running it back wouldn't restore merges only once somebody has said how it's undone:
+  // the note on its task (a6g task structure). Everything else about a branch is undone with a revert.
+  if (team.board.type === "tasks" && team.journeys.whole) {
+    const lost = cantUndo(diff);
+    const task = lost.length ? await ownTask(team, run, home, branch) : null;
+    if (lost.length && (task === null || typeof task === "string" || !task.structure?.data))
+      return fail(
+        2,
+        "refused",
+        `${branch} changes stored data in a way a revert wouldn't restore: ${lost.slice(0, 3).join("; ")}. ${team.roles["architect"] ? "The architect says" : "Say"} how it's undone, or that nothing is lost, on its task (a6g task structure ${typeof task === "object" && task ? task.id : "<id>"} --reuse … --data "…" --note "…"), then queue it again`
+      );
+  }
 
   // A scaffolder's test and test-infra work stays in test and harness files. Which kind of work a branch is comes from
   // its own task, so on a team with a task graph it has to name one.

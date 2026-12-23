@@ -230,9 +230,10 @@ export function readHarness(dir: string, ref?: string): { harness: Harness | nul
 
 // Whether the team's journeys need their specs passing: the operator's word (team.json harness.journeys), else exactly
 // when the team's checkout has a suite to prove them with. A team with no suite yet closes its journeys as it always
-// did, and the finish line asks every journey's tests once there is one.
+// did, and the finish line asks every journey's tests once there is one. Where journeys are whole, each state of one
+// has a test, so a team without a suite needs one first.
 export const journeysRequired = (home: string, team: Team): boolean =>
-  team.harness.journeys === "auto" ? Boolean(readHarness(home).harness?.e2e) : team.harness.journeys === "required";
+  team.harness.journeys === "auto" ? team.journeys.whole || Boolean(readHarness(home).harness?.e2e) : team.harness.journeys === "required";
 
 // What a branch's manifest checks less than the integration branch's: the operator's call (Article 5). Pages gone,
 // or seen at another path or signed in otherwise, or refusing fewer; the suite or its sign-ins gone, or another

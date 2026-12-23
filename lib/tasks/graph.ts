@@ -7,7 +7,7 @@
 // council's among them) is a card of its own, dated, drawn before the task it was decided on and before the work that
 // follows from it (Task.decision), so when it was made and what came after it can be read back.
 import type { DecisionRecord } from "./decisions.ts";
-import { type Claim, claimOrder, fromStakeholder, ideasQueued, journeyDue, type Kind, OPERATOR, streamLabel, type Task } from "./model.ts";
+import { type Claim, claimOrder, fromStakeholder, heldForWhole, ideasQueued, journeyDue, type Kind, OPERATOR, streamLabel, type Task } from "./model.ts";
 
 const W = 220;
 const H = 76;
@@ -116,7 +116,7 @@ export function queuedView(all: Task[]): QueuedView {
         hidden.map((id) => `after #${id}, ${byId.has(id) ? standingOf(byId.get(id)!, byId) : "gone"}`)
       );
   }
-  const next = queued.find((t) => t.status === "approved" && !unfinishedBefore(t, byId).length && !t.stream)?.id ?? null;
+  const next = queued.find((t) => t.status === "approved" && !unfinishedBefore(t, byId).length && !heldForWhole(t, byId) && !t.stream)?.id ?? null;
   return { ids, queued, active, led, next, before };
 }
 // How many tasks a journey (or NO_JOURNEY) holds in all, for a drawing of the queue to say how many of them are queued.
@@ -654,8 +654,12 @@ export function standingOf(t: Task, byId: Map<string, Task>, you = false): strin
       return "in progress";
     case "review":
       return "in review";
-    case "approved":
-      return before.length ? `waits on ${before.map((id) => `#${id}`).join(", ")}` : "ready to build";
+    case "approved": {
+      if (before.length) return `waits on ${before.map((id) => `#${id}`).join(", ")}`;
+      const held = heldForWhole(t, byId);
+      if (held) return held.on === "record" ? `waits for journey #${t.parent}'s record` : "waits for the architect's note";
+      return "ready to build";
+    }
     case "question":
       return `a question for ${you ? "you" : "the operator"}`;
     case "blocked": {
@@ -676,9 +680,11 @@ export function blockedWhy(t: Pick<Task, "wait" | "ask">): string | null {
 }
 
 // The kind of card a task is (LEVEL_KINDS, or BetterDiagrams' own `task`), the same in every drawing: approved work
-// waits while anything before it isn't done; a status this app doesn't know of can't be said to be ready.
+// waits while anything before it isn't done, or its journey's record isn't (heldForWhole); a status this app doesn't know of can't be said to be ready.
 export const cardKind = (t: Task, byId: Map<string, Task>): string =>
-  t.status === "approved" && unfinishedBefore(t, byId).length ? LEVEL_KINDS.waiting : (KIND_OF[t.status] ?? LEVEL_KINDS.waiting);
+  t.status === "approved" && (unfinishedBefore(t, byId).length || heldForWhole(t, byId))
+    ? LEVEL_KINDS.waiting
+    : (KIND_OF[t.status] ?? LEVEL_KINDS.waiting);
 
 // The graph by level as a BetterDiagrams document: a journey is a card its tasks are drilled into, saying how far it
 // has come; a task a card of its status's kind (above), done once merged, in progress while it's built and in review,
