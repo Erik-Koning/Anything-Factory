@@ -21,6 +21,18 @@
 - **Upgrading.** Nothing changes for a team without the setting. The web app shows a journey's record and panel, which
   needs a deploy.
 
+## 0.8.38: A factory file spelled another way is refused
+
+- **A branch can't replace a factory file by spelling its path another way.** A Mac's disk takes `.A6G/team.json` for
+  `.a6g/team.json`, and Git keeps the two apart: a member's branch that added the one passed the lane rules, and the
+  checkout wrote it over the team's own settings, who approves its work included. Now a path is judged as the disk
+  takes it, whatever its case and however its letters are written:
+  - The merge queue refuses such a file in any member's branch, and any file or folder added beside one that's the same
+    name there ("adds src/App.ts beside src/app.ts: on a Mac's disk they're one name").
+  - The guard refuses writing one, and reads the names of secret files (`.ENV`), git's own configuration
+    (`.GIT/config`) and the run folder's records the same way.
+- **Upgrading.** The factory's alone: no web deploy. `a6g upgrade <team>` for each team.
+
 ## 0.8.37: A sign-in's end is read from Claude Code itself, a week ahead
 
 - **When a subscription's sign-in ends is read from Claude Code (`claude auth status`),** not from a warning its usage
