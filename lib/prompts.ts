@@ -29,6 +29,8 @@ import {
   seatsFor,
   SURE,
 } from "./tasks/council.ts";
+import { journeyRules } from "./journey-rules.ts";
+import { PANEL, readersOf, seatsOf } from "./tasks/journey.ts";
 import { multiMachine } from "./tasks/machines.ts";
 import { CLAIMANTS, CONFIDENCE, DIMENSIONS, SCORE_ANCHORS, SCREEN_RISKS, SIZES } from "./tasks/model.ts";
 import { hash, localTime, writeFileAtomic } from "./util.ts";
@@ -134,6 +136,7 @@ export function sourcesHash(team: LoadedTeam, role: string): string {
     PACKAGE.version,
     // This compiler too, so a reinstalled release that renders the rules differently recompiles them.
     read(fileURLToPath(import.meta.url)),
+    read(join(FACTORY_ROOT, "lib", "journey-rules.ts")),
     read(join(FACTORY_ROOT, "CONSTITUTION.md")),
     read(team.file),
     read(roleNotesFile(team, role)),
@@ -163,6 +166,30 @@ function laneText(team: Team, role: string): string {
       `Your turn is your task: run each command in the foreground and wait for it (one may take up to ${MEMBER_COMMAND_MIN.most} minutes; give Bash a timeout that long), one at a time, since two runs at once load the machine into flaky failures. Once your turn ends nothing wakes you, and a task you still hold goes back.`
     );
   return parts.join(" ");
+}
+
+// Whole journeys (team.json journeys.whole): what each role runs for them (lib/commands/journey.ts, walk.ts).
+function journeyCommands(team: Team, role: string): string[] {
+  const seats = seatsOf(Object.keys(team.roles));
+  const lines = [
+    "`a6g journey show <id> [--as <person>] [--state <ids>]`, `a6g journey status`: a journey's record (who is in it, every state it can be in, and what each person sees, does next and is told), and where its panel stands.",
+  ];
+  if (role === "planner")
+    lines.push(
+      '`a6g journey help record`, `a6g journey record <id> --file <record.json> [--why "…"]`, `a6g journey settle <id> <gap> taken|left --why "…"`: write a journey\'s record, and settle what the members who read it add. Its features are claimed once it\'s ready.',
+      `${team.roles["architect"] ? '`a6g task structure <id> want`, `a6g task structure <id> off --reason "…"`: the architect\'s note on what a task builds on, which holds its claim. ' : ""}\`a6g task bet <id> kept|changed|dropped "<what the number said>"\`: settle a new idea on the day it named. \`a6g release status\`: what's merged and not promoted, whether it's ready, and which settings production lacks.`
+    );
+  if (role === "architect")
+    lines.push(
+      '`a6g task structure <id> --reuse "…" --data none|"…" --note "…" [--first <ids>]`: your note on what a task builds on; nobody claims it until it\'s in.'
+    );
+  if (readersOf(seats).includes(role))
+    lines.push(
+      `\`a6g journey read <id> --gap "<what's missing, for whom, in which state>" [--gap …]\`, or \`--nothing "<what you checked>"\`: your one read of a journey before it's built, for ${PANEL[role]?.reads}.`,
+      `\`a6g journey verdict <id> pass|issues --did "<what you did and saw>" [--found <ids>]${role === "tester" ? " [--tried <ids of what varies>]" : ""}\`: your seat on a finished journey's panel. Your one question: ${PANEL[role]?.asks} You find out by this: ${PANEL[role]?.how}. File what you find first, with \`--parent <journey>\`.`,
+      "`a6g walk start <id> --as <person>`, then `a6g walk <n> …` (`a6g walk help`): use the product as anyone in the journey, in a browser that signs in for you. `a6g walk show <n> [--errors]`: what a walker did, step by step."
+    );
+  return lines;
 }
 
 function commandsFor(team: Team, role: string): string {
@@ -273,6 +300,7 @@ function commandsFor(team: Team, role: string): string {
         `\`a6g blast [<sha>] [--json]\`: what a change touches (run it in the checkout of that commit): importers, related files, their tests, UI, critical paths${secured ? ", and the security paths it changes" : ""}.`
       );
   }
+  if (team.board.type === "tasks" && team.journeys.whole) lines.push(...journeyCommands(team, role));
   if (role === "reviewer")
     lines.push(
       '`a6g verdict review <branch> approve|changes --sha <the commit you reviewed> --note "<one line>"`: record your verdict on exactly that commit. An approval also takes `--risk low|medium|high`, how much the change could break (a high-risk change merges only with its tests), and `--shots "<what you looked at>"` when you looked. It\'s refused if the branch has moved past it; review what was added and record again. The merge queue merges only the commit you approved.' +
@@ -576,7 +604,31 @@ function operatorText(team: Team): string | null {
   return null;
 }
 
+// A walker's rules (lib/config.ts ROLES, blind): the articles, what it may run, and nothing the team knows of the product.
+function compileBlind(team: LoadedTeam, role: string): string {
+  const notes = read(roleNotesFile(team, role));
+  return `${[
+    `# Your team's rules`,
+    `<!-- compiled by Anything Factory ${PACKAGE.version} at ${localTime()}; sources ${sourcesHash(team, role)} -->`,
+    articles(),
+    `## This team\n\n${list([
+      `You are the **${role}**. You use what the team made; you never see how. The repository, the task graph, the plan and the documents stay shut to you, and the guard refuses them.`,
+      "If your session holds anything about this project besides your brief and the screen, set it aside: the person you are doesn't know it.",
+    ])}`,
+    `## Commands\n\n${list([
+      "`a6g walk start <journey> --as <person>`, then `a6g walk <n> see|press|type|choose|attach|key|back|open|inbox|look|scroll|wait|stop` (`a6g walk help` says how each goes): the product, as that person.",
+      '`a6g task add "<what\'s wrong>" --kind bug|ux --sev blocker|major|minor --parent <journey> --body "<…>"`: one finding; it prints the number to name in your verdict.',
+      '`a6g journey verdict <journey> pass|issues --as <person> --did "<…>" [--saw "<the screen\'s words>"] [--found <ids>]`: whether you got it done.',
+      "Read opens the pictures your own walk took. Run each command in the foreground, one at a time; once your turn ends nothing wakes you.",
+    ])}`,
+    notes ? `## The operator's notes for the ${role}\n\n${notes}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n\n")}\n`;
+}
+
 export function compile(team: LoadedTeam, role: string): string {
+  if (ROLES[role]?.blind) return compileBlind(team, role);
   const sections = [
     `# ${team.title}: your team's rules`,
     `<!-- compiled by Anything Factory ${PACKAGE.version} at ${localTime()}; sources ${sourcesHash(team, role)} -->`,
@@ -599,6 +651,9 @@ export function compile(team: LoadedTeam, role: string): string {
           : null,
         role === "planner" && team.board.type === "tasks" && team.roles["business-lead"]
           ? "Business lead: this team has one, its business, marketing and growth voice. It helps set the direction and the feature strategy, what gets built and for whom, never how: ask it to read each feature and to rank the plan, and alternate its growth passes with the innovator's (your instructions, The business lead). Nothing waits for its read; your context lists the features it hasn't read yet."
+          : null,
+        role === "planner" && team.board.type === "tasks" && team.journeys.whole
+          ? `Whole journeys: on this team a journey keeps a record, every feature belongs to one, and one closes only when its panel (${seatsOf(Object.keys(team.roles)).join(", ")}) has passed it by using it (your instructions, Whole journeys).${team.release.maxTasks === null ? "" : ` No new idea is started while ${team.release.maxTasks} merged tasks wait to be promoted.`}`
           : null,
         role === "planner" && team.board.type === "tasks" && team.roles["councillor"]
           ? "Council: this team has one. Every question the working agreement asks goes to it before the operator (your instructions and The council, below): what every seat ranks the same way is settled and flagged for them; the rest reaches them with each option's score."
@@ -631,6 +686,7 @@ export function compile(team: LoadedTeam, role: string): string {
     `## Commands\n\n${commandsFor(team, role)}`,
     `## The board\n\n${boardText(team, role)}`,
     team.board.type === "tasks" && ["planner", "approver", "innovator", "business-lead"].includes(role) ? `## Scoring\n\n${scoringText(team)}` : null,
+    team.board.type === "tasks" && team.journeys.whole && journeyRules(team, role) ? `## Whole journeys\n\n${journeyRules(team, role)}` : null,
     role === "planner" ? `## The working agreement\n\n${agreementText(team)}` : null,
     team.board.type === "tasks" && team.roles["councillor"] && (role === "planner" || role === "councillor")
       ? `## The council\n\n${councilRules(role)}`
@@ -667,6 +723,17 @@ export function compile(team: LoadedTeam, role: string): string {
     lessonsText(team, role),
   ];
   return `${sections.filter(Boolean).join("\n\n")}\n`;
+}
+
+// The settings a blind role's session starts with: Claude Code gives every session the repository's CLAUDE.md, which
+// tells how the product is built.
+export function blindSettings(runDir: string): string {
+  const file = join(runDir, "blind-settings.json");
+  writeFileAtomic(
+    file,
+    `${JSON.stringify({ claudeMdExcludes: ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/.claude/rules/**"], includeGitInstructions: false }, null, 2)}\n`
+  );
+  return file;
 }
 
 export const promptFile = (runDir: string, role: string): string => join(runDir, "prompts", `${role}.md`);

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { journeysRequired } from "../harness.ts";
 import { asOperator, teamSession } from "../session.ts";
-import { suiteGaps } from "./e2e.ts";
+import { suiteGaps, wholeGaps } from "./e2e.ts";
 import { OPERATOR } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { parseArgs, text as optionText, writeFileAtomic } from "../util.ts";
@@ -59,10 +59,14 @@ export async function cycle(argv: string[]): Promise<number> {
     const draft = join(run, "outbox", `${new Date().toISOString().slice(0, 10)}-cycle-${number}.md`);
     // How the end-to-end suite stands, in the factory's words, so a cycle's report can't leave it out.
     const suite = journeysRequired(home, team)
-      ? suiteGaps(
-          home,
-          (await store.tasks.all()).filter((t) => t.kind === "journey")
-        )
+      ? [
+          ...suiteGaps(
+            home,
+            (await store.tasks.all()).filter((t) => t.kind === "journey"),
+            { whole: team.journeys.whole }
+          ),
+          ...wholeGaps(team, await store.tasks.all()),
+        ]
       : null;
     const standing =
       suite === null

@@ -1,5 +1,5 @@
 // a6g init [<repo>] [--name <team>] [--branch <integration>] [--base <ref>] [--checkout <dir> | --in-place]
-//          [--owner <email>] [--non-technical] [--model <name>] [--no-interview]
+//          [--owner <email>] [--non-technical] [--whole-journeys] [--model <name>] [--no-interview]
 //          [--title <title>] [--store files|mongo] [--goal-file <file>]
 //          [--mode finish|cycles] [--approval operator|thresholds] [--push none|branch|pull-request]
 //
@@ -12,7 +12,8 @@
 // 3. Writes a draft .a6g/ from what it found (team.json, brief, notes, rubric, adapters). Where nothing is built yet,
 //    the draft holds a design check-in: the team builds the foundation, then asks the operator to agree it before any
 //    feature. --non-technical says the operator has no view on the platform or the stack, so the team is never to
-//    ask them about either (and there's no check-in).
+//    ask them about either (and there's no check-in). --whole-journeys drafts a team that finishes journeys for
+//    everyone in them (journeys.whole, with a walker and an architect): fewer features, each used before it's done.
 // 4. Opens the setup agent (claude --agent a6g:setup) in the team's checkout to interview the operator, finish
 //    .a6g/, prove it with a6g check --run, and register and start the team if the operator says so. Its guard lets
 //    it write only .a6g/. It runs on Fable unless --model names another (fable, opus, sonnet, haiku, or a model id):
@@ -66,7 +67,7 @@ const shellWord = (text: string): string => (/^[\w@%+=:,./-]+$/.test(text) ? tex
 
 export async function init(argv: string[]): Promise<number> {
   operatorOnly("init");
-  const { positional, options } = parseArgs(argv, { booleans: ["in-place", "no-interview", "non-technical"] });
+  const { positional, options } = parseArgs(argv, { booleans: ["in-place", "no-interview", "non-technical", "whole-journeys"] });
   const model = modelId(optionText(options["model"]) ?? "fable");
   if (!MODEL_ID.test(model)) die(`--model ${model}: a model's name (fable, opus, sonnet, haiku) or its id`);
   // Only the interview needs Claude Code; --no-interview writes the draft without it.
@@ -88,7 +89,9 @@ export async function init(argv: string[]): Promise<number> {
   const branch = optionText(options["branch"]) ?? "a6g/next";
   const base = optionText(options["base"]) ?? found.git.defaultBranch ?? "main";
   const port = 9300 + (Number.parseInt(hash(name), 16) % 90);
-  const draft = draftTeam(found, { name, branch, owner: optionText(options["owner"]), technical: !options["non-technical"] });
+  const wholeJourneys = Boolean(options["whole-journeys"]);
+  if (wholeJourneys && !hasApp(found)) die("--whole-journeys: a journey is walked in a browser, and there's no app here to open");
+  const draft = draftTeam(found, { name, branch, owner: optionText(options["owner"]), technical: !options["non-technical"], wholeJourneys });
   draft.base = base;
   // What a project started from the web app is given (lib/commands/projects.ts): its title, its tasks in MongoDB,
   // where the app reads them, and the operator's goal from the form.

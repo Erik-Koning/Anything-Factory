@@ -258,6 +258,9 @@ export const ACCESS_TAG = "@access";
 // A test's journeys, by tag: exactly @journey-<id> (so @journey-1 isn't @journey-12).
 export const journeysOf = (spec: Pick<SpecResult, "tags">): string[] => spec.tags.flatMap((tag) => /^@journey-(\d+)$/.exec(tag)?.[1] ?? []);
 
+// The states of its journey's record a test puts the product in (@state-<id>, lib/tasks/journey.ts).
+export const statesOf = (spec: Pick<SpecResult, "tags">): string[] => spec.tags.flatMap((tag) => /^@state-([a-z][a-z0-9-]*)$/.exec(tag)?.[1] ?? []);
+
 // The first lines of an error (what failed, and the locator or values it names), without colour codes, and without
 // anything that looks like a secret's value.
 export function scrub(text: string): string {

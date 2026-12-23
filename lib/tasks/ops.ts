@@ -12,6 +12,7 @@ import {
   answersOn,
   asksForIdeas,
   awaitsStream,
+  betsDue,
   CLAIMS,
   type FeatureRequest,
   heldHere,
@@ -45,6 +46,7 @@ import { runningByInstance, startedByInstance } from "../t3.ts";
 import { agreementLines } from "./agreement.ts";
 import { agreementOf, type Control, holdOf } from "./controls.ts";
 import { COUNCIL_LIMITS, councilLine } from "./council.ts";
+import { isWhole, type JourneyWhole, notReady, openGaps, outdated, panelStands, recordGaps, seatsNext, unread } from "./journey.ts";
 import { councilTightened, type DecisionRecord, overturnedOpen } from "./decisions.ts";
 import { type Principle, principleLines } from "./principles.ts";
 import type { Spend } from "./spend.ts";
@@ -80,9 +82,25 @@ export async function closeMerged(
     else closed.push(task.id);
   }
   // What waited on these closes with them, or goes back to work.
+  await reopenJourneys(store, closed);
   const settled = await settleWaits(store, MERGE, journeyProof);
   closed.push(...settled.filter((s) => s.to === "done").map((s) => s.id));
   return { closed, skipped };
+}
+
+// A whole journey that was done, with work just merged under it that its panel hasn't seen, is open again (journey.ts
+// outdated): the seats that work bears on look once more, and the walkers walk the whole of it.
+async function reopenJourneys(store: Store, closed: string[]): Promise<string[]> {
+  const all = await store.tasks.all();
+  const parents = new Set(all.filter((t) => closed.includes(t.id)).map((t) => t.parent));
+  const reopened: string[] = [];
+  for (const journey of all.filter((t) => parents.has(t.id) && outdated(t, all))) {
+    await update(store.tasks, journey.id, (t) =>
+      outdated(t, all) ? move(t, "proposed", "settle", MERGE, { all }, { why: "work its panel hasn't seen merged under it" }) : t
+    );
+    reopened.push(journey.id);
+  }
+  return reopened;
 }
 
 // The tasks waiting on others (Wait in model.ts) that can settle now, moved by `by`: the merge queue right after a
@@ -376,6 +394,61 @@ export const WAITING_ON_OPERATOR_MOST = 15;
 
 // A few lines for the planner's context: counts by status, what's due, what's claimed, the ideas queue. Kept short:
 // hook context is shown in full only under about 10,000 characters.
+// Journeys the team is still on: one blocked or waiting for an answer holds nothing else up.
+const UNFINISHED: Status[] = ["triage", "proposed", "approved", "building", "review"];
+const localDay = (at: Date): string => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+// What whole journeys (journey.ts) want of the planner now, a line each: the record to write, who reads it, what to
+// settle, who sits on which panel, the architect's notes, and the bets whose day has come.
+export function wholeContext(all: Task[], seats: string[], today: string): string[] {
+  const out: string[] = [];
+  const open = all.filter((j): j is Task & { journey: JourneyWhole } => isWhole(j) && UNFINISHED.includes(j.status));
+  const say = (items: string[], most = 4): string => `${items.slice(0, most).join("; ")}${items.length > most ? `; and ${items.length - most} more` : ""}`;
+  const write = open.filter((j) => !j.journey.record || recordGaps(j.journey.record).length);
+  if (write.length)
+    out.push(
+      `Journeys whose record is yours to finish, before their features are claimed: ${say(
+        write.map((j) => `#${j.id}`),
+        8
+      )} (a6g journey help record; a6g journey show <id> lists what's missing).`
+    );
+  const complete = open.filter((j) => !write.includes(j));
+  const reads = complete.flatMap((j) => (unread(j.journey, seats).length ? [`#${j.id} by the ${unread(j.journey, seats).join(", ")}`] : []));
+  if (reads.length) out.push(`Records to be read (start each, briefed "read journey <id>"): ${say(reads)}.`);
+  const settle = complete.flatMap((j) =>
+    openGaps(j.journey).length
+      ? [
+          `#${j.id} ${openGaps(j.journey)
+            .map((g) => g.id)
+            .join(", ")}`,
+        ]
+      : []
+  );
+  if (settle.length) out.push(`Gaps yours to settle (a6g journey settle <id> <gap> taken|left): ${say(settle)}.`);
+  const sitting = complete.filter((j) => !notReady(j.journey, seats) && journeyDue(j, all));
+  const panels = sitting.flatMap((j) => {
+    const next = seatsNext(panelStands(j, all, seats));
+    return next.length ? [`#${j.id} ${next.map((s) => s.seat.replace(":", " as ")).join(", ")}`] : [];
+  });
+  if (panels.length)
+    out.push(
+      `Panels to sit, on the app as it runs now, once the journey's tests pass (brief a walker "walk journey <id> as <person>", anyone else "sit on journey <id>'s panel"): ${say(panels)}.`
+    );
+  const wanted = all.filter((t) => t.structure?.state === "wanted" && t.status !== "done" && t.status !== "rejected");
+  if (wanted.length)
+    out.push(
+      `Held for the architect's note (start it, briefed "a structure note on ${wanted
+        .slice(0, 6)
+        .map((t) => `#${t.id}`)
+        .join(", ")}").`
+    );
+  const bets = betsDue(all, today);
+  if (bets.length)
+    out.push(
+      `Bets whose day has come (read the number, then a6g task bet <id> kept|changed|dropped "…"): ${say(bets.map((t) => `#${t.id}, ${t.bet?.measure.slice(0, 60)}`))}.`
+    );
+  return out;
+}
+
 export function summary(
   all: Task[],
   {
@@ -385,6 +458,7 @@ export function summary(
     ideas,
     business,
     council,
+    seats,
   }: {
     now?: number;
     approval: string;
@@ -392,6 +466,8 @@ export function summary(
     ideas?: IdeasState | undefined;
     business?: BusinessState | undefined;
     council?: CouncilState | undefined;
+    // On a team whose journeys are whole, the roles with a seat on a journey's panel.
+    seats?: string[] | undefined;
   }
 ): string {
   const by = (status: Status) => all.filter((t) => t.status === status);
@@ -437,7 +513,8 @@ export function summary(
     parts.push(
       `Waiting for review: ${review.map((t) => `${line(t)}${t.branch ? ` [${t.branch}]` : ""}${needsSecurity(t) ? " (needs the security reviewer)" : ""}`).join("; ")}.`
     );
-  const due = all.filter((j) => journeyDue(j, all));
+  if (seats) parts.push(...wholeContext(all, seats, localDay(new Date(now))));
+  const due = seats ? all.filter((j) => journeyDue(j, all) && !isWhole(j)) : all.filter((j) => journeyDue(j, all));
   if (due.length) parts.push(`Journeys due their verification: ${due.map(line).join("; ")}.`);
   // Work marked for a thinking stream and not settled: nobody claims it, so only the planner moves it on.
   const streams = all.filter((t) => awaitsStream(t) && t.status !== "done" && t.status !== "rejected");
@@ -562,7 +639,18 @@ export function summary(
     const pass = ideas.lastPass;
     const retry = pass ? Date.parse(pass.ended) + IDEAS_RETRY_MIN * 60_000 : 0;
     const fruitless = pass && retry > now && !all.some((t) => t.by === "innovator" && t.createdAt >= pass.started);
-    if (queued.length >= ideas.min) parts.push(`${head}; the team keeps at least ${ideas.min}.`);
+    // Where journeys are whole, what's started is finished before anything new is thought of.
+    const unfinished = seats ? all.filter((j) => isWhole(j) && UNFINISHED.includes(j.status)) : [];
+    if (unfinished.length)
+      parts.push(
+        `${head}. Finish what's begun before new ideas: ${unfinished
+          .slice(0, 6)
+          .map((j) => `#${j.id}`)
+          .join(
+            ", "
+          )}${unfinished.length > 6 ? ", …" : ""} ${unfinished.length === 1 ? "isn't" : "aren't"} whole yet, so start no innovation pass unless the operator asks.`
+      );
+    else if (queued.length >= ideas.min) parts.push(`${head}; the team keeps at least ${ideas.min}.`);
     else if (ideas.running) parts.push(`${head}${under}; an innovator is at work.`);
     else if (ideas.budgetBound) parts.push(`${head}${under}, but the budget has room only for the work under way: no innovator until it has more.`);
     else if (fruitless)

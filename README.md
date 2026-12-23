@@ -190,6 +190,12 @@ something. The innovator researches users' problems, feedback, the market and co
 improvements. It files its best ideas, at most five a pass, each with its evidence and a suggested score on the
 team's matrix in the description. The planner checks the evidence and records the score that counts.
 
+A team can finish whole journeys, not only tasks (`a6g init --whole-journeys`, or `"journeys": {"whole": true}`; off unless you ask). Each
+journey keeps a record of who is in it, every state it can be in, and what each person sees, can do next and is told.
+Every member reads it once before it's built. Once it is, a **walker** told only who they are and what they want uses it
+in a real browser, and then the rest of the panel does, each with one question, before it counts as done. An
+**architect** says what new work builds on before anyone starts it. [How it works](docs/team.md#whole-journeys).
+
 A team can also have a business lead (`"business-lead": {"limit": 1}`), its business, marketing and growth voice,
 which the planner consults for ideas, planning and each feature. It helps set the direction and the feature strategy,
 mostly what gets built and never how: on each feature it notes who it's for, how people will hear of it, the number
@@ -465,7 +471,7 @@ Without Ditto a stream works from your direction, your decisions and the rubric,
  launchd ─ watchdog (every 5 min, every team) ─── tick ───▶ PLANNER (a T3 Code thread)
             restarts T3, Docker · stuck? · prunes worktrees              │ delegate_task (the guard counts the limits)
                                                                          ▼
- builders, testers, scaffolder (own worktrees) · reviewer · security reviewer · UX specialist · innovator
+ builders, testers, scaffolder (own worktrees) · reviewer · security reviewer · UX specialist · walker · architect · innovator
                     │ a branch                     │ a6g verdict … @ the exact commit
                     ▼                              ▼
    a6g merge --queue: lane ✓ · approval of this commit ✓ · full gate on the merged result ✓

@@ -19,6 +19,7 @@ import {
   type Verdict,
   withEvent,
 } from "./model.ts";
+import { newWhole } from "./journey.ts";
 import { type Store, update } from "./store.ts";
 
 export interface TaskInput {
@@ -40,6 +41,9 @@ export interface TaskInput {
   // The planner's screen of this task itself, where it's made of a request (a6g task add --screen): what this part
   // alone would need. A request screened risky doesn't pass its verdict on: each task made of it says its own.
   screen?: { verdict: Verdict; note: string } | null;
+  // On a team whose journeys are whole, the roles with a seat on a journey's panel (journey.ts seatsOf): a journey
+  // added there keeps a record, and is held to it. Null on any other team.
+  seats?: string[] | null;
 }
 
 // Who proposes work rather than filing it for triage.
@@ -117,6 +121,7 @@ export async function addTask(store: Store, team: string, input: TaskInput, who:
     ...(input.from ? { from: input.from } : {}),
     ...(decision ? { decision } : {}),
     ...(screen ? { screen } : {}),
+    ...(input.kind === "journey" && input.seats ? { journey: newWhole(input.seats) } : {}),
   });
   if (status === "approved") fields.approval = { by: OPERATOR, at: nowIso(), note: "added approved by the operator" };
   // Who it came from, in its history too: the history is what the planner and the operator read back.

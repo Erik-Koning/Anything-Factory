@@ -5,12 +5,14 @@ import { AllowCommit } from "../../../../../components/allow-commit.tsx";
 import { CouncilDialog, CouncilOpen } from "../../../../../components/council.tsx";
 import { LocalDay } from "../../../../../components/local-moment.tsx";
 import { opening, pointsOf } from "../../../../../components/ask-text.ts";
+import { JourneyRecord } from "../../../../../components/journey-record.tsx";
 import { ScoreBars } from "../../../../../components/score-bars.tsx";
 import { SecretPanel } from "../../../../../components/secret-panel.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../../../../components/ui.tsx";
 import { awaitsStream, journeyDue, streamLabel } from "../../../../../../lib/tasks/model.ts";
 import { can, TASK_ID } from "../../../../../server/access.ts";
 import { outcomeWords } from "../../../../../server/council-view.ts";
+import { journeyView } from "../../../../../server/journey-view.ts";
 import { controlsFor, decisionsFor, storeFor, tasksFor } from "../../../../../server/factory.ts";
 import { secretViewsOf } from "../../../../../server/secrets.ts";
 import { waitsOnOperator } from "../../../../../../lib/tasks/answer.ts";
@@ -57,6 +59,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
       #{tid} {byId.get(tid)?.title ?? "(gone)"}
     </Link>
   );
+  const whole = journeyView(task, tasks);
   const children = task.kind === "journey" ? tasks.filter((t) => t.parent === task.id) : [];
   const dependents = tasks.filter((t) => t.after.includes(task.id));
   const placed = Boolean(
@@ -350,6 +353,8 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           </section>
         ) : null}
       </div>
+
+      {whole ? <JourneyRecord view={whole} /> : null}
 
       <section className="panel" aria-labelledby="notes">
         <h2 id="notes">Notes and history</h2>

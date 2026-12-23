@@ -72,6 +72,8 @@ team may leave out (`finish`, `afterMerge`, `gate.full`, `environment.script`, â
 | `tasks.database`     | `"a6g"`                                                                | The Mongo database; documents carry the team's name, so teams can share one                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `tasks.lead`         | none                                                                   | With Mongo: the always-on machine (its name from `a6g connect mongo --machine`) that runs the planner, the reviews and the merge queue; a machine name (lowercase letters, digits, dashes). It pushes the integration branch after every merge, whatever `push.every` says. Other machines register with `a6g register --worker` and run builders only. Name exactly one lead. Needs `push`: code moves through the remote. Run `a6g register` again on each machine after changing `tasks` |
 | `priorities.weights` | pain 3; reach, revenue, wow, leverage 2; distribution, urgency, risk 1 | How the planner's 0â€“3 scores are weighed into a task's priority                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `journeys.whole`     | `false` (`true` from `a6g init --whole-journeys`)                      | A journey keeps a record of who is in it and every state it can be in, and closes once its panel has used the finished thing. See [Whole journeys](#whole-journeys). Needs `board: "tasks"`                                                                                                                                                                                                                                                                                                 |
+| `release.maxTasks`   | none                                                                   | Past this many merged tasks waiting for you to promote them, no new idea is started; fixes and what people asked for still are                                                                                                                                                                                                                                                                                                                                                              |
 | `approval.mode`      | `"thresholds"`                                                         | Who approves the planner's proposals: `"operator"` (you, with `a6g task approve` or `a6g serve`), `"thresholds"` (the approver up to `maxSize`; larger work escalated to you. A journey only groups tasks, so it needs no approval of its own), `"full"` (the approver alone). Without an approver role, every approval is yours. `a6g init --approval operator\|thresholds` sets it, thresholds with an approver and `maxSize` M                                                           |
 | `approval.maxSize`   | `"M"`                                                                  | The largest size the approver approves in thresholds mode: `S`, `M`, `L` or `XL`                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `approval.findings`  | `"planner"`                                                            | Who approves the bug, UX and test findings other members file: `"planner"` (they aren't its own), or `"approver"`, with the proposals                                                                                                                                                                                                                                                                                                                                                       |
@@ -132,8 +134,8 @@ Each entry in `roles` takes:
 | `model`     | The model the role runs on: `fable`, `opus`, `sonnet` or `haiku`, or a model id. See [Models](#models)                                                                                                                                                              |
 | `minQueue`  | (innovator) The planner starts the innovator whenever fewer than this many ideas (features not yet started) are queued (default 5; 0 leaves it to the planner)                                                                                                      |
 
-The roles are planner, builder, tester, scaffolder, reviewer, security-reviewer, ux-specialist, innovator,
-business-lead, approver and councillor (the reviewer, the security reviewer, the UX specialist, the innovator, the
+The roles are planner, builder, tester, scaffolder, reviewer, security-reviewer, ux-specialist, walker, architect,
+innovator, business-lead, approver and councillor (the reviewer, the security reviewer, the UX specialist, the innovator, the
 business lead, the approver and the councillors are read-only). The councillors are optional (`"councillor": {}`,
 limit 5): they're the council, which weighs a question the working agreement would ask before it reaches you, each
 from one seat; a question every seat ranks the same way is decided and flagged, and the rest reach you with each
@@ -222,14 +224,49 @@ What the team can't do: write anything but notes, read Ditto from a worktree, or
 no lane. Without `ditto`, a thinking stream works from your direction, your decisions, the rubric and your notes, and
 says so in its record.
 
-### Models
+### Whole journeys
+
+With `"journeys": { "whole": true }`, the team finishes journeys, not only tasks:
+
+1. **A record.** The planner writes who is in the journey (those who only wait, or are only told, included), every state
+   it can be in (each way it stops, and what happens when a service it needs is down), and for each person in each state
+   what they see, can do next and are told. And what varies from one time to the next, with the ordinary values worth
+   trying: how many, the least and the most, signed in or not, a second try (`a6g journey record <id> --file
+<record.json>`; `a6g journey help record` shows the shape). Code lists every empty cell. A long record is read a part
+   at a time: `a6g journey show <id> --as <person>` or `--state <ids>`.
+2. **One read each.** Every member with a seat reads it once, from its own ground, and adds what's missing. The planner
+   takes or leaves each addition. Until then nobody claims the journey's features; its bugs, tests and chores go ahead.
+3. **A test for each state,** tagged `@journey-<id>` and `@state-<state>`.
+4. **A panel,** once the work is merged. Walkers sit first: each is told only who they are and what they want, and uses
+   the product in a browser of the factory's (`a6g walk`), kept from the code, the plan and the task graph by the guard.
+   To pass, a walker quotes the screen that told it it was done, and the command checks the walk came to it. Then the
+   tester, the UX specialist, the security reviewer, the scaffolder, the architect and the business lead, whichever the
+   team has, each answer one question; the tester passes it only once it has tried each value of what varies. Any of them holds the journey with a blocker or a major, and looks again once it's
+   fixed. Later work makes due again only the seats it bears on.
+5. **Extending it** waits for the architect's note (`a6g task structure`): what to build on, what's refactored first, and
+   how a change to stored data is undone. The merge queue refuses a branch that drops or renames stored data until its
+   task says how.
+6. **An order.** What finishes a journey under way goes first, then what people asked for or met in use, then the rest,
+   then new ideas. A new idea is a bet: it names a number, a goal and a day, and comes back on that day to be kept,
+   changed or dropped (`a6g task bet`).
+
+`a6g release status` says what's merged and not promoted, whether its journeys are whole, and which settings the code
+reads that production hasn't set, once you've given the names (never the values): `a6g release settings --file
+<names.txt>`. Promoting stays yours.
+
+Two optional roles come with it: `"walker": {"limit": 2}` and `"architect": {"limit": 1}`. Journeys from before the
+setting close as they did, until a feature is added to one. It costs a few more sessions for each journey, and the team
+merges fewer features; what it saves is finding the same defects later, one by one
+([the plan](plans/whole-journeys.md)).
+
+## Models
 
 Each role runs on one model. Left out, the roles that decide what gets built run on Fable, and the roles that build
 it and check it on Opus, the scaffolder's foundation among them:
 
 | Role                                                                                          | Default            |
 | --------------------------------------------------------------------------------------------- | ------------------ |
-| planner, innovator, business-lead                                                             | `claude-fable-5-2` |
+| planner, innovator, business-lead, architect                                                  | `claude-fable-5-2` |
 | builder, scaffolder, tester, reviewer, security-reviewer, ux-specialist, approver, councillor | `claude-opus-5-5`  |
 
 A wrong plan costs every task built on it, so the dearer model goes where a mistake travels furthest; most of a

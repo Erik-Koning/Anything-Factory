@@ -1151,3 +1151,14 @@ export async function recordPages(checkout: string, loaded: LoadedTeam, ids: str
   writeFileSync(RESULTS, `${JSON.stringify(saved, null, 2)}\n`);
   return results;
 }
+
+// The sign-in `name`, made with the harness's own project when it's missing or too old, as a file of cookies and
+// storage a browser starts with: for a walk (lib/walk.ts), which signs in the way the page checks do.
+export async function signInFile(checkout: string, loaded: LoadedTeam, base: string, name: string): Promise<string> {
+  home = checkout;
+  team = loaded;
+  plan = pagePlan(team, readHarness(home).harness);
+  const problem = (await signIn(home, base, [name]))[name];
+  if (problem) throw new Error(problem);
+  return join(home, plan.auth?.states[name] ?? "");
+}

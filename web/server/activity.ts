@@ -26,6 +26,8 @@ const KIND_OF: Record<string, WorkKind> = {
   reviewer: "reviewing",
   "security-reviewer": "reviewing",
   "ux-specialist": "reviewing",
+  walker: "reviewing",
+  architect: "reviewing",
   approver: "reviewing",
   innovator: "exploring",
   "business-lead": "exploring",

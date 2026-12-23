@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { instanceId, loadTeam, MEMBER_COMMAND_MIN, modelsOf, type RawTeam, type Team } from "../config.ts";
+import { instanceId, loadTeam, MEMBER_COMMAND_MIN, modelsOf, type RawTeam, ROLES, type Team } from "../config.ts";
 import * as docker from "../docker.ts";
 import { defaultModel } from "../models.ts";
 import {
@@ -39,7 +39,7 @@ import {
 } from "../subscriptions.ts";
 import { heldFallbacks, plannerBusy, readSteering, retirePlanner, steer } from "../steer.ts";
 import { describeSpend, type Spend } from "../tasks/spend.ts";
-import { compile, promptFile, writePrompt } from "../prompts.ts";
+import { blindSettings, compile, promptFile, writePrompt } from "../prompts.ts";
 import { plannerWindow } from "../room.ts";
 import { dittoServer, hasToken, writeMcpConfig } from "../ditto.ts";
 import { operatorOnly } from "../session.ts";
@@ -293,6 +293,8 @@ function registerTeam(
       // The planner keeps the account's connectors for its email; everyone else gets only T3 Code's tools, and
       // Ditto's where the team's rules give the role them.
       team.isolation === "strict" && role !== "planner" ? "--strict-mcp-config" : null,
+      // A walker knows only its brief: the repository's own notes stay out of its session (the guard keeps the rest).
+      ROLES[role]?.blind ? `--settings ${quote(blindSettings(run))}` : null,
       dittoConfig && withDitto.includes(role) ? `--mcp-config ${quote(dittoConfig)}` : null,
     ].filter((flag) => flag !== null);
     instances[instanceId(team, role)] = t3.instance({

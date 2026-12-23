@@ -57,6 +57,10 @@ import {
   statusRefusal,
   type Screen,
   securityLine,
+  BET_OUTCOMES,
+  type Bet,
+  extendsJourney,
+  isIdea,
   STREAM_BUILDS,
   streamLabel,
   streamLine,
@@ -69,6 +73,8 @@ import {
 } from "../tasks/model.ts";
 import { asData, quoted } from "../untrusted.ts";
 import { blastRadius } from "../blast.ts";
+import { isWhole, newWhole, notReady, seatsOf, WALKER, wholeLine } from "../tasks/journey.ts";
+import { tooMuchWaits } from "../release.ts";
 import { journeyProofFor } from "./e2e.ts";
 import { testLaneProblems } from "./harness.ts";
 import { branchRef, isLead, multiMachine, prepareBranch, pushTaskBranch, refreshCheckout, remoteOf } from "../tasks/machines.ts";
@@ -98,10 +104,17 @@ export const USAGE = `usage: a6g task <command>
       a thinking stream, for the few tasks where how it feels matters most: the planner marks one and says why, the
       innovator hands in a concept, and the planner settles which is built, the concept or its retreat. Until then
       nobody claims the task, and it's labelled wherever it shows   ·   stream <id> off --reason "…" takes the mark off
+  structure <id> --reuse "…" --data none|"…" --note "…" [--first <ids>]   ·   structure <id> want   ·   structure <id> off --reason "…"
+      (the architect, where journeys are whole) what work that extends the product builds on, what is refactored first,
+      and how a change to stored data is undone. A feature marked for one isn't claimed until it's in
+  bet <id> kept|changed|dropped "<what the number said>"   (the planner) a new idea on the day the team said it would look
   edit <id> [--title …] [--body … | --body-file f] [--kind k] [--sev s] [--area a] [--files p,q] [--parent id|none] [--after id,id|none]
            [--decision dN|none] [--headline "…"]
   score <id> --pain N --reach N --revenue N --wow N --distribution N --leverage N --urgency N --risk N
              --confidence hunch|asks|data --size S|M|L|XL --why "…" [--asked "…" --simplify "…" --simplest "…" --headline "…"]
+      where journeys are whole, a feature is part of one (edit <id> --parent) or says --alone "<why it's part of none>",
+      and an idea nobody asked for is a bet: --measure "<one number, and where it's read>" --goal "<what makes it worth
+      keeping>" --until <YYYY-MM-DD>
       --headline: the ask the operator reads first on Decisions, what approving it gets people, in a line (needed with
       a new gate; a6g task edit <id> --headline gives one to a proposal scored without)
   status <id> <status> [--reason "…"]   ·   import   ·   pace (the planner: what the budget can finish, so how many to start)
@@ -200,7 +213,8 @@ const oneOf = <T extends string>(value: string | undefined, values: readonly T[]
 const pad = (text: string, n: number) => (text.length >= n ? text : `${text}${" ".repeat(n - text.length)}`);
 export function line(t: Task, all: Task[] = []): string {
   const claim = t.claim ? ` [${t.claim.role}@${t.claim.machine}]` : "";
-  const due = journeyDue(t, all) ? " (due its verification)" : "";
+  const whole = wholeLine(t, all);
+  const due = whole ? ` (${whole.length > 60 ? `${whole.slice(0, 60)}…` : whole})` : journeyDue(t, all) ? " (due its verification)" : "";
   // A stakeholder's own title, quoted (lib/untrusted.ts).
   const title = theirWords(t) ? `${quoted(t.title)} (a stakeholder's words)` : t.title;
   // Marked for a thinking stream, and where that stands.
@@ -242,6 +256,18 @@ export function detail(t: Task): string {
   if (security) out.push(security);
   const stream = streamLine(t);
   if (stream) out.push(stream);
+  if (t.structure)
+    out.push(
+      t.structure.state === "wanted"
+        ? "waits for the architect's note on what it builds on; nobody claims it until then"
+        : `the architect: build on ${t.structure.reuse}. ${t.structure.note} Stored data: ${t.structure.data ?? "no change"}.${t.structure.first?.length ? ` After ${t.structure.first.map((n) => `#${n}`).join(", ")}.` : ""}`
+    );
+  if (t.bet)
+    out.push(
+      `a bet: ${t.bet.measure}; worth keeping at ${t.bet.goal}; looked at on ${t.bet.until}${t.bet.outcome ? `: ${t.bet.outcome.result}, ${t.bet.outcome.said}` : ""}`
+    );
+  if (t.gate?.alone) out.push(`belongs to no journey: ${t.gate.alone}`);
+  if (isWhole(t)) out.push(`record: ${t.journey.record ? (notReady(t.journey) ?? "ready") : "none yet"} (a6g journey show ${t.id})`);
   if (t.gate?.headline) out.push(`asks the operator: ${t.gate.headline}`);
   if (t.gate) out.push(`gate: asked ${t.gate.asked} · instead ${t.gate.simplify} · simplest ${t.gate.simplest}`);
   if (t.score)
@@ -321,6 +347,8 @@ const add: Handler = async ({ team, store, who }, positional, options) => {
   if (!title) throw new Refused('give the task a title: a6g task add "<what should be true>"');
   const kind =
     oneOf(optionText(options["kind"]), KINDS, "--kind") ?? (proposes(who) || who === "innovator" || who === "business-lead" ? "feature" : "bug");
+  // A walker files what stopped it, in its journey: nothing else is its to add.
+  if (who === WALKER && !["bug", "ux"].includes(kind)) throw new Refused("a walker files what went wrong for it: --kind bug, or ux where it was unclear");
   const task = await addTask(
     store,
     team.name,
@@ -337,9 +365,17 @@ const add: Handler = async ({ team, store, who }, positional, options) => {
       approved: Boolean(options["approved"]),
       decision: optionText(options["decision"]) ?? null,
       screen: screenOf(options),
+      seats: team.journeys.whole ? seatsOf(Object.keys(team.roles)) : null,
     },
     who
   );
+  if (who === WALKER) {
+    // A walker hears only that it's kept.
+    console.info(`kept as #${task.id}: name it with --found ${task.id} in your verdict`);
+    return 0;
+  }
+  if (isWhole(task))
+    console.info(`journey ${task.id} keeps a record: write it before its features (a6g journey help record), then a6g journey record ${task.id} --file …`);
   console.info(`task ${task.id} added (${task.status}${task.decision ? `, following decision ${task.decision}` : ""}): ${task.title}`);
   return 0;
 };
@@ -517,7 +553,89 @@ const stream: Handler = async ({ team, store, who }, [id, step, choice], options
   return 0;
 };
 
-const edit: Handler = async ({ store, who }, [id], options) => {
+// The architect's note on work that extends what's there (model.ts Structure): what to build on, what goes first, and
+// how a change to the data is undone. Nobody claims a task marked for one until it's in.
+const structure: Handler = async ({ team, store, who }, [id, step], options) => {
+  const task = await getTask(store, id);
+  const at = nowIso();
+  if (step === "want" || step === "off") {
+    need(who, ["planner"], step === "want" ? "asking for the architect's note" : "taking the architect's note off a task");
+    const reason = optionText(options["reason"])?.trim();
+    if (step === "want" && !team.roles["architect"]) throw new Refused("this team has no architect (team.json roles)");
+    if (step === "off" && task.structure?.state !== "wanted") throw new Refused(`task ${task.id} isn't waiting for the architect's note`);
+    if (step === "off" && !reason) throw new Refused('say why it needs none: --reason "…"');
+    if (step === "want" && task.branch) throw new Refused(`task ${task.id} is already begun: the note comes before the work`);
+    await update(store.tasks, task.id, (t) =>
+      step === "want"
+        ? withEvent({ ...t, structure: { state: "wanted", by: who, at } }, who, "asked for the architect's note")
+        : withEvent({ ...t, structure: null }, who, `took the architect's note off: ${reason}`)
+    );
+    console.info(step === "want" ? `task ${task.id}: waits for the architect's note` : `task ${task.id}: no architect's note needed`);
+    return 0;
+  }
+  need(who, [team.roles["architect"] ? "architect" : "planner"], "saying what a task builds on");
+  const reuse = optionText(options["reuse"])?.trim();
+  const note = optionText(options["note"])?.trim();
+  const data = optionText(options["data"])?.trim();
+  if (!reuse || !note || !data)
+    throw new Refused(
+      `a6g task structure ${task.id} --reuse "<what's there to build on, with where it is; or none, and what you searched for>" --data none|"<what changes in stored data, and how it's undone>" --note "<how it should fit, for the builder>" [--first <ids of the refactoring that goes before it>]`
+    );
+  if (reuse.length < 20) throw new Refused("--reuse says too little: name what to build on and its file, or what you searched for and didn't find");
+  // Once it's begun, only how a change to stored data is undone is still worth saying: the merge queue asks for it.
+  if (task.branch && /^none\.?$/i.test(data))
+    throw new Refused(`task ${task.id} is already begun (${task.branch}): note it for the builder instead (a6g task note ${task.id} "…")`);
+  if (task.status === "done" || task.status === "rejected") throw new Refused(`task ${task.id} is ${task.status}`);
+  const all = await store.tasks.all();
+  const byId = new Map(all.map((t) => [t.id, t]));
+  const firsts = commaList(options["first"]);
+  for (const dep of firsts) {
+    const other = byId.get(dep);
+    if (!other || dep === task.id) throw new Refused(`--first: no task ${dep}: file the refactoring first (a6g task add "…" --kind chore --body "…")`);
+    if (other.status === "rejected") throw new Refused(`--first: #${dep} was rejected`);
+    if (waitsFor(byId, dep, task.id)) throw new Refused(`--first ${dep} would make a loop: ${dep} already waits for ${task.id}`);
+  }
+  await update(store.tasks, task.id, (t) =>
+    withEvent(
+      {
+        ...t,
+        structure: { state: "in", reuse, note, data: /^none\.?$/i.test(data) ? null : data, ...(firsts.length ? { first: firsts } : {}), by: who, at },
+        after: [...new Set([...t.after, ...firsts])],
+      },
+      who,
+      `said what it builds on: ${reuse}${firsts.length ? `; after ${firsts.map((n) => `#${n}`).join(", ")}` : ""}`
+    )
+  );
+  console.info(`task ${task.id}: note in${firsts.length ? `; it waits for ${firsts.map((n) => `#${n}`).join(", ")}` : ""}`);
+  return 0;
+};
+// Whether `from` waits for `target`, however far down.
+const waitsFor = (byId: Map<string, Task>, from: string, target: string, seen = new Set<string>()): boolean =>
+  from === target || (!seen.has(from) && (seen.add(from), (byId.get(from)?.after ?? []).some((next) => waitsFor(byId, next, target, seen))));
+
+// What a bet's number said on its day (model.ts Bet): kept, changed (with what follows), or dropped (and taken out).
+const bet: Handler = async ({ store, who }, [id, result, ...rest], options) => {
+  need(who, ["planner"], "settling a bet");
+  const task = await getTask(store, id);
+  if (!task.bet) throw new Refused(`task ${task.id} isn't a bet: new ideas are, from when they're scored (a6g task score … --measure --goal --until)`);
+  const outcome = oneOf(result, BET_OUTCOMES, "the outcome");
+  const said = saidIn(rest, options).trim();
+  if (!outcome || said.length < 10)
+    throw new Refused(
+      `a6g task bet ${task.id} kept|changed|dropped "<what the number said>" (it was to read: ${task.bet.measure}; worth keeping at: ${task.bet.goal})`
+    );
+  if (task.status !== "done") throw new Refused(`task ${task.id} is ${task.status}: its number can't be read until it's built`);
+  const settled = { result: outcome, said, by: who, at: nowIso() };
+  await update(store.tasks, task.id, (t) =>
+    withEvent({ ...t, bet: { ...(t.bet ?? (task.bet as Bet)), outcome: settled } }, who, `bet ${outcome}: ${said}`)
+  );
+  console.info(
+    `task ${task.id}: ${outcome}.${outcome === "dropped" ? ` Take it out: a6g task add "Take out: ${task.title}" --kind chore${task.parent ? ` --parent ${task.parent}` : ""}` : outcome === "changed" ? " File what follows as a task of its own." : ""}`
+  );
+  return 0;
+};
+
+const edit: Handler = async ({ team, store, who }, [id], options) => {
   need(who, ["planner"], "editing a task");
   const task = await getTask(store, id);
   const all = await store.tasks.all();
@@ -529,6 +647,7 @@ const edit: Handler = async ({ store, who }, [id], options) => {
   if (body !== undefined) changes.body = body;
   const kind = oneOf(optionText(options["kind"]), KINDS, "--kind");
   if (kind) changes.kind = kind;
+  if (kind === "journey" && !task.journey && team.journeys.whole) changes.journey = newWhole(seatsOf(Object.keys(team.roles)));
   // The design check-in holds feature work until the operator settles it: it doesn't stop being one, or start as one, by an edit.
   if (kind && kind !== task.kind && (kind === "design" || task.kind === "design") && who !== OPERATOR)
     throw new Refused(
@@ -554,9 +673,7 @@ const edit: Handler = async ({ store, who }, [id], options) => {
     const after = optionText(options["after"]) === "none" ? [] : commaList(options["after"]);
     for (const dep of after) if (!byId.has(dep) || dep === task.id) throw new Refused(`--after: no task ${dep} (other than this one)`);
     // No loops: nothing this task must come first for may come first for it.
-    const waitsFor = (from: string, seen = new Set<string>()): boolean =>
-      from === task.id || (!seen.has(from) && (seen.add(from), (byId.get(from)?.after ?? []).some((next) => waitsFor(next, seen))));
-    const loop = after.find((dep) => waitsFor(dep));
+    const loop = after.find((dep) => waitsFor(byId, dep, task.id));
     if (loop) throw new Refused(`--after ${loop} would make a loop: ${loop} already waits for ${task.id}`);
     changes.after = after;
   }
@@ -610,6 +727,36 @@ function gateHeadline(options: Options): string | undefined {
   return headline;
 }
 
+// Where a feature belongs, on a team whose journeys are whole: a journey with a record, or none, and why.
+function placeOf(task: Task, all: Task[], options: Options): { alone?: string } {
+  const alone = optionText(options["alone"])?.trim();
+  if (task.parent) {
+    const parent = all.find((t) => t.id === task.parent);
+    if (parent && !isWhole(parent))
+      throw new Refused(
+        `journey ${parent.id} is from before journeys kept records, and this adds to it: write its record first (a6g journey help record, then a6g journey record ${parent.id} --file …)`
+      );
+    if (alone) throw new Refused(`task ${task.id} belongs to journey ${task.parent}: --alone is for a feature with none`);
+    return {};
+  }
+  if (alone ?? task.gate?.alone) return { alone: alone ?? (task.gate?.alone as string) };
+  throw new Refused(
+    `which journey is this part of? a6g task edit ${task.id} --parent <journey> (a6g journey status lists them; a new one is a6g task add "<what somebody gets done>" --kind journey), or --alone "<why it belongs to none>"`
+  );
+}
+// A new idea's bet, from --measure, --goal and --until, or the one it has.
+function betFrom(task: Task, options: Options): Bet {
+  const [measure, goal, until] = ["measure", "goal", "until"].map((key) => optionText(options[key])?.trim());
+  if (!measure && !goal && !until && task.bet) return task.bet;
+  if (!measure || !goal || !until)
+    throw new Refused(
+      `nobody asked for this one, so it's a bet: --measure "<one number, and where it's read>" --goal "<what it has to be for this to be worth keeping>" --until <YYYY-MM-DD, the day the team looks>`
+    );
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(until) || Number.isNaN(Date.parse(until))) throw new Refused("--until: a day, as YYYY-MM-DD");
+  if (until <= nowIso().slice(0, 10)) throw new Refused("--until: a day still to come, late enough for the number to mean something");
+  return { measure, goal, until };
+}
+
 const score: Handler = async ({ team, store, who }, [id], options) => {
   need(who, ["planner"], "scoring a task");
   const task = await getTask(store, id);
@@ -640,6 +787,9 @@ const score: Handler = async ({ team, store, who }, [id], options) => {
   if (!gate && headline) throw new Refused("a headline goes with the gate: --asked, --simplify and --simplest too");
   // A new gate is a new proposal, and the operator reads its ask first on Decisions: it has one from the start.
   if (fresh && !headline) throw new Refused(HEADLINE_NEEDED);
+  const placed = team.journeys.whole && task.kind === "feature" ? placeOf(task, await store.tasks.all(), options) : {};
+  const wager = team.journeys.whole && isIdea(task) ? betFrom(task, options) : null;
+  if (gate && placed.alone) gate.alone = placed.alone;
   const scored: Score = { ...values, confidence, size, why };
   const priority = priorityOf(scored, team.priorities.weights);
   // An approval is for the task as it was scored: a new score sends an approved task back for approving.
@@ -648,7 +798,16 @@ const score: Handler = async ({ team, store, who }, [id], options) => {
     // Being built or reviewed, it stays as it was approved; a new score waits until it's back.
     if (["building", "review"].includes(t.status))
       throw new Refused(`task ${t.id} is ${t.status}: score it again once it's back (a6g task note it meanwhile)`);
-    const fields = { gate, score: scored, priority, approval: null };
+    // Work that extends what's there says first what it builds on: the architect's, unless it's small.
+    const extending = team.journeys.whole && Boolean(team.roles["architect"]) && size !== "S" && !t.structure && !t.branch && extendsJourney(t, all);
+    const fields = {
+      gate,
+      score: scored,
+      priority,
+      approval: null,
+      ...(wager ? { bet: wager } : {}),
+      ...(extending ? { structure: { state: "wanted" as const, by: who, at: nowIso() } } : {}),
+    };
     const said = `scored: priority ${priority} (size ${size}, ${confidence})`;
     return t.status === "approved"
       ? move(t, "proposed", "status", who, { all }, { fields, why: `${said}, to be approved again` })
@@ -1086,6 +1245,12 @@ const claim: Handler = async ({ home, team, run, store, who }, [id], options) =>
       console.info(`nothing to claim: no approved ${CLAIMS[who]?.join(", ")} task is free.${why}${waits} Say so in your report and stop.`);
       return 3;
     }
+    // Past what the operator lets wait for a promotion, no new idea is started (team.json release.maxTasks).
+    const waits = isIdea(target) && !target.branch ? tooMuchWaits(home, team, all) : null;
+    if (waits)
+      throw new Refused(
+        `${waits.waiting} merged task${waits.waiting === 1 ? " waits" : "s wait"} to be promoted, and this team starts no new idea past ${waits.most} (team.json release.maxTasks): the planner readies a release (a6g release status). Claim a fix by its number, or stop here`
+      );
     const refusal = claimRefusal(target, who, all, hold);
     if (refusal) {
       if (id) throw new Refused(refusal);
@@ -1377,7 +1542,9 @@ const OPTIONS: Record<string, string[]> = {
   screen: ["note"],
   stream: ["why", "move", "record", "note", "reason"],
   edit: ["title", "body", "body-file", "kind", "sev", "area", "files", "parent", "after", "headline", "decision"],
-  score: [...DIMENSIONS, "confidence", "size", "why", "asked", "simplify", "simplest", "headline"],
+  score: [...DIMENSIONS, "confidence", "size", "why", "asked", "simplify", "simplest", "headline", "alone", "measure", "goal", "until"],
+  structure: ["reuse", "data", "note", "first", "reason"],
+  bet: ["text"],
   status: [
     "reason",
     "recommend",
@@ -1417,6 +1584,8 @@ const COMMANDS: Record<string, Handler> = {
   note,
   screen,
   stream,
+  structure,
+  bet,
   edit,
   score,
   status: setStatus,

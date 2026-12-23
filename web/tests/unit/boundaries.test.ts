@@ -21,6 +21,8 @@ const ALLOWED = new Set([
   "lib/tasks/agreement.ts",
   "lib/tasks/decisions.ts",
   "lib/tasks/council.ts",
+  // A journey's record and its panel: pure rules, importing nothing but the task's type.
+  "lib/tasks/journey.ts",
   "lib/tasks/principles.ts",
   "lib/tasks/spend.ts",
   "lib/tasks/start.ts",
