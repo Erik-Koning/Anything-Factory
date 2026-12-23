@@ -149,3 +149,13 @@ export async function answers(target: string, waitMs = 5000): Promise<boolean> {
     return false;
   }
 }
+
+// A path as a Mac's disk takes it, where .A6G/team.json is .a6g/team.json: one name whatever its case and however its
+// letters are written. Git keeps the two apart, so a branch may hold both, and a checkout writes one over the other.
+export const onDisk = (path: string): string =>
+  path
+    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "")
+    .normalize("NFD")
+    .toUpperCase()
+    .toLowerCase()
+    .normalize("NFC");

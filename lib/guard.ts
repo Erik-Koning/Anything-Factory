@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
-  FACTORY_PATH,
+  factoryPath,
   factoryWrite,
   instanceId,
   instancesOf,
@@ -47,7 +47,7 @@ import { fallbackOf, waitRefusal } from "./steer.ts";
 import { CLAIMANTS } from "./tasks/model.ts";
 import { accounts, untilWords } from "./subscriptions.ts";
 import { runningByInstance, startedByInstance, T3_HOME, TOOLS } from "./t3.ts";
-import { escapeRegex } from "./util.ts";
+import { escapeRegex, onDisk } from "./util.ts";
 
 // What the guard says when it refuses a call; the hook turns it into exit 2.
 export class Refusal extends Error {
@@ -107,13 +107,14 @@ const isDirectory = (path: string): boolean => {
   }
 };
 
-// A path with its symlinks and .. resolved, as far as it exists (/tmp/../x; /tmp is /private/tmp on macOS).
+// A path with its symlinks and .. resolved, as far as it exists (/tmp/../x; /tmp is /private/tmp on macOS), and named as
+// the disk names it: .A6G is .a6g on a Mac.
 function canonical(path: string): string {
   const absolute = resolve(path);
   const rest: string[] = [];
   for (let dir = absolute; ; dir = dirname(dir)) {
     try {
-      return join(realpathSync(dir), ...rest);
+      return join(realpathSync.native(dir), ...rest);
     } catch {}
     if (dirname(dir) === dir) return absolute;
     rest.unshift(basename(dir));
@@ -796,7 +797,7 @@ export function check(input: HookInput): void {
   // board's tickets to the planner; anyone may add a finding (f-*.md) or use scratch/ and shots/.
   function checkWork(absolute: string): void {
     const rel = relative(work, absolute);
-    if (/^(state|locks|merge)(\/|$)/.test(rel)) refuse(`.a6g/run/${rel} is written by the factory's commands only.`);
+    if (/^(state|locks|merge)(\/|$)/.test(onDisk(rel))) refuse(`.a6g/run/${rel} is written by the factory's commands only.`);
     // The board itself (mkdir -p .a6g/run/board) and its tickets are the planner's; anyone may add a finding.
     if (/^board(\/|$)/.test(rel)) {
       if (role === "planner" || /^board\/f-[\w.-]+\.md$/.test(rel)) return;
@@ -847,10 +848,10 @@ export function check(input: HookInput): void {
       return null;
     }
     // A folder that holds factory files (rm -rf .a6g) is one of them.
-    if (factoryWrite(team, role, rel) || (rel !== "" && !FACTORY_PATH.test(rel) && FACTORY_PATH.test(`${rel}/`)))
+    if (factoryWrite(team, role, rel) || (rel !== "" && !factoryPath(rel) && factoryPath(`${rel}/`)))
       refuse(`${rel} is the team's rules or the factory's own files, which the operator changes (Article 12).`);
     // .git/config and .git/hooks hold for the team's checkout and every worktree, like git config (checkGit).
-    if (/^\.git\/(config|hooks)(\/|$)/.test(rel)) refuse(`${rel} is git's own configuration, which the team's checkout and every worktree share.`);
+    if (/^\.git\/(config|hooks)(\/|$)/.test(onDisk(rel))) refuse(`${rel} is git's own configuration, which the team's checkout and every worktree share.`);
     // The checkout's root itself changes only by a deletion, refused above; what's written in it has its own path.
     if (rel === "") return null;
     if (laneAllows(team, role, folder || isDirectory(absolute) ? `${rel}/` : rel)) return null;
@@ -1009,7 +1010,7 @@ export function check(input: HookInput): void {
   // (.a6g/run/state), and that the work is complete (the run folder's marker). A program's own code writes a file
   // where no rule here reads a path, so a command that runs code and names one of them is refused, whatever the code
   // does with it. A seatbelt (README, Known limits): a path put together in the code gets through.
-  const PROOFS = /\.a6g\/run\/(?:state|locks|merge)(?![\w.-])/;
+  const PROOFS = /\.a6g\/run\/(?:state|locks|merge)(?![\w.-])/i;
   const marker = run ? `${basename(dirname(run))}/${basename(run)}/complete` : null;
   function checkProofs(command: ShellCommand): void {
     if (!runsCode(command.words)) return;

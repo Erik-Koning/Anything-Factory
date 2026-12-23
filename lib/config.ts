@@ -10,7 +10,7 @@ import { MACHINE_NAME } from "./machine.ts";
 import { defaultModel, MODEL_ALIASES, MODEL_ID, modelId } from "./models.ts";
 import { priced } from "./prices.ts";
 import { type ApprovalRules, DEFAULT_WEIGHTS, DIMENSIONS, type Dimension, SIZES, type Size } from "./tasks/model.ts";
-import { minutes } from "./util.ts";
+import { minutes, onDisk } from "./util.ts";
 
 // A role's settings in team.json (schema/team.schema.json, $defs.role).
 export interface RoleSettings {
@@ -996,10 +996,13 @@ export function roleForBranch(team: Team, branch: string): string | null {
 // .mcp.json: settings, hooks, agents, skills, commands), which would change how the agents themselves run.
 export const FACTORY_PATH = /^\.a6g\/|^\.claude(\/|$)|^\.mcp\.json$/;
 
+// Whether a path is one of them, as the disk takes its name.
+export const factoryPath = (path: string): boolean => FACTORY_PATH.test(onDisk(path));
+
 // Only a lane rule that names a factory path itself opens it (the planner's "^\.a6g/lessons\.md$"); a broad rule
 // that happens to match one ("\.json$") doesn't.
 const NAMES_FACTORY_PATH = /^\^\\?\.(?:a6g\/|claude\/|mcp\\?\.json)/;
 export function factoryWrite(team: Team, role: string, rel: string): boolean {
-  if (!FACTORY_PATH.test(rel)) return false;
+  if (!factoryPath(rel)) return false;
   return !(team.roles[role]?.write ?? []).some((rule) => NAMES_FACTORY_PATH.test(rule) && new RegExp(rule).test(rel));
 }

@@ -1,5 +1,6 @@
 import { baseTeam, commit, a6g, git, makeRepo, ROOT, write } from "./helpers.ts";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -71,6 +72,41 @@ describe("merge queue", { concurrency: true }, () => {
     }
     branch(home, "feature/x", { "src/x.ts": "x\n" });
     assert.equal((await merge(home, "feature/x")).code, 2, "not a team branch");
+  });
+
+  test("a branch brings no path that's another one on a Mac's disk", async () => {
+    const home = makeRepo(baseTeam(), { ".a6g/release.json": {}, "src/app.ts": "1\n", "src/old.ts": "1\n", "src/caf\u00e9.ts": "1\n" });
+    // As git keeps them, whatever this machine's disk makes of the two names.
+    const holding = (name: string, add: string[], gone: string[] = []): void => {
+      const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: home, input: `${name}\n`, encoding: "utf8" }).trim();
+      const env = { ...process.env, GIT_INDEX_FILE: join(home, ".git", `index-${name.replaceAll("/", "-")}`) };
+      const run = (...args: string[]): string =>
+        execFileSync("git", ["-c", "core.ignorecase=false", "-c", "core.precomposeunicode=false", ...args], { cwd: home, env, encoding: "utf8" }).trim();
+      run("read-tree", "a6g/next");
+      for (const path of gone) run("update-index", "--force-remove", path);
+      for (const path of add) run("update-index", "--add", "--cacheinfo", `100644,${blob},${path}`);
+      git(home, "branch", name, run("commit-tree", run("write-tree"), "-p", "a6g/next", "-m", name));
+    };
+    const cases: [string, string[], RegExp][] = [
+      ["a6g/b1-rules", [".A6G/release.json"], /outside its lane: \.A6G\/release\.json/],
+      ["a6g/b2-hooks", [".Claude/settings.json"], /outside its lane: \.Claude\/settings\.json/],
+      ["a6g/b3-file", ["src/App.ts"], /adds src\/App\.ts beside src\/app\.ts: on a Mac's disk they're one name/],
+      ["a6g/b4-folder", ["Src/new.ts"], /adds Src beside src: /],
+      ["a6g/b5-letters", ["src/cafe\u0301.ts"], /they're one name/],
+      ["a6g/b6-both", ["src/New.ts", "src/new.ts"], /adds src\/new\.ts beside src\/New\.ts/],
+    ];
+    const before = tip(home);
+    for (const [name, add, why] of cases) {
+      holding(name, add);
+      await approve(home, name);
+      assert.equal((await merge(home, name)).code, 2, name);
+      assert.match(record(home, name).message, why);
+    }
+    assert.equal(tip(home), before);
+    holding("a6g/b7-rename", ["src/Old.ts"], ["src/old.ts"]);
+    await approve(home, "a6g/b7-rename");
+    const renamed = await merge(home, "a6g/b7-rename");
+    assert.equal(renamed.code, 0, `a file given another case is one file still: ${renamed.out}`);
   });
 
   test("a failing gate merges nothing", async () => {

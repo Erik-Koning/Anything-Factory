@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
   FACTORY_PATH,
+  factoryPath,
   factoryWrite,
   instanceId,
   laneAllows,
@@ -156,6 +157,26 @@ describe("config", () => {
     ])
       assert.ok(FACTORY_PATH.test(path), path);
     for (const path of ["src/.a6g.ts", "docs/a6g.md", "CLAUDE.md", ".claudex/a"]) assert.ok(!FACTORY_PATH.test(path), path);
+  });
+
+  test("a factory path is one in any case and however its letters are written, as a Mac's disk has it", () => {
+    const { team } = norm({ roles: { planner: {}, builder: { limit: 1, write: ["*"] } } });
+    // The long s and the Kelvin sign are s and k to the disk.
+    for (const path of [
+      ".A6G/release.json",
+      ".a6G/run/state/x.json",
+      ".Claude/settings.json",
+      ".CLAUDE",
+      ".MCP.json",
+      ".mcp.j\u017fon",
+      ".mcp\u200d.json",
+    ]) {
+      assert.ok(factoryPath(path), path);
+      assert.ok(factoryWrite(team, "builder", path), path);
+    }
+    assert.ok(factoryWrite(team, "planner", ".A6G/lessons.md"), "nor does its own lane open another spelling");
+    assert.ok(!factoryWrite(team, "planner", ".a6g/lessons.md"));
+    for (const path of ["src/.A6G.ts", "docs/A6G.md", ".Claudex/a"]) assert.ok(!factoryPath(path), path);
   });
 
   test("only a lane rule that names a factory file opens it", () => {
