@@ -652,7 +652,7 @@
       "properties": {
         "journeys": {
           "enum": ["required", "optional"],
-          "description": "Whether a journey is done only while its specs pass, and the finish line needs every journey's (a6g e2e done). Left out, that's exactly when the team's harness manifest has a suite."
+          "description": "Whether a journey is done only while its specs pass, and the finish line needs every journey's (a6g e2e done). Left out, that's when the team's harness manifest has a suite, and always where journeys are whole (journeys.whole), since each state of one has a test."
         },
         "lane": {
           "type": "array",

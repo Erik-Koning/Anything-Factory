@@ -11,7 +11,8 @@
   until its panel has seen it as it is. Turned off again, or a role taken away, it holds nothing up.
 - **Walkers.** A new role that knows only who it is and what it wants, uses the product in the factory's own browser
   (`a6g walk`), and is kept from the code, the plan and the task graph by the guard. Its pass quotes a screen its walk
-  came to. A control keeps its number for the whole walk, so an old number never presses something else.
+  came to. A control keeps its number while it stays the same one, so an old number never presses something else, and the
+  browser opens the app and nothing else on the machine.
 - **An architect.** A new role that says what work extending the product builds on before anyone claims it. A branch that
   drops or renames stored data merges only once its task says how that's undone.
 - **An order of work, and bets.** What's begun, then what people asked for, then the rest, then new ideas; a new idea

@@ -118,7 +118,10 @@ async function graph(): Promise<string | null> {
         { principles: principlesInForce(all, decisions, controls) }
       );
       return [
-        clip(summary(all, { approval: team.approval.mode, requests: await store.requests.all(), ideas, business, council, seats, unpromoted }), seats ? 3300 : 2500),
+        clip(
+          summary(all, { approval: team.approval.mode, requests: await store.requests.all(), ideas, business, council, seats, unpromoted }),
+          seats ? 3300 : 2500
+        ),
         direction ? clip(direction, 1200) : null,
         paceText,
         clip(checkIns, 2800),

@@ -28,7 +28,7 @@ import {
   statesOf,
   type SuiteRecord,
 } from "../suite.ts";
-import { isWhole, notWhole, seatsOf, statesToProve } from "../tasks/journey.ts";
+import { isWhole, notWhole, seatsFor, seatsOf, statesToProve } from "../tasks/journey.ts";
 import type { Task } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { parseArgs, readJson, text as optionText, writeJson } from "../util.ts";
@@ -241,7 +241,9 @@ export function suiteGaps(home: string, journeys: Task[], { whole = false }: { w
 // journeys needn't be.
 export const wholeGaps = (team: Team, all: Task[]): string[] =>
   team.journeys.whole
-    ? all.filter((t) => t.kind === "journey" && t.status !== "rejected").flatMap((t) => notWhole(t, all, seatsOf(Object.keys(team.roles))) ?? [])
+    ? all
+        .filter((t) => isWhole(t) && t.status !== "rejected")
+        .flatMap((t) => (isWhole(t) && notWhole(t, all, seatsFor(t, seatsOf(Object.keys(team.roles))))) || [])
     : [];
 
 async function tasksOfTeam(team: LoadedTeam, run: string, home: string): Promise<Task[]> {

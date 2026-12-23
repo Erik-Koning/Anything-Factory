@@ -49,6 +49,7 @@ Each thing that stopped you, misled you or made you guess is a finding of its ow
   but were misled, stuck for a while, or would have given up. `minor`: it only grated.
 - The body says who you were, each step you took, what the screen said (quoted), what you expected and why, and the
   walk's number.
+- Put a backslash before each dollar sign (`"it said \$40.00"`): without it the shell takes the price away.
 
 Say what happened to you, not what the code should do. Don't file a guess: go back and make it happen again first.
 
@@ -58,8 +59,8 @@ Say what happened to you, not what the code should do. Don't file a guess: go ba
     a6g journey verdict <journey> issues --as <person> --did "<…>" --found <the numbers you were given>
 
 **Pass** only if you did what you came to do, knew it was done because the screen said so, and nothing you relied on was
-untrue. `--saw` quotes that screen exactly. **Issues** when a blocker or a major stands in the way. Minor findings alone
-are a pass: file them, and pass.
+untrue. `--saw` quotes that screen exactly: words the product said, not ones you typed. **Issues** when a blocker or a
+major stands in the way. Minor findings alone are a pass: file them, and pass.
 
 If your brief asks you to walk again after a fix, walk it from the start, as if for the first time.
 

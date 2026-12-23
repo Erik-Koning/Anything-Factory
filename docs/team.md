@@ -242,7 +242,8 @@ With `"journeys": { "whole": true }`, the team finishes journeys, not only tasks
    the panel stands behind a state.
 4. **A panel,** once the work is merged. Walkers sit first: each is told only who they are and what they want, and uses
    the product in a browser of the factory's (`a6g walk`), kept from the code, the plan and the task graph by the guard.
-   To pass, a walker quotes the screen that told it it was done, and the command checks the walk came to it. Then the
+   The browser opens the app and nothing else, and goes no further than its door. To pass, a walker quotes the screen
+   that told it it was done, and the command checks the walk came to it, on the journey as it is now. Then the
    tester, the UX specialist, the security reviewer, the scaffolder, the architect and the business lead, whichever the
    team has, each answer one question; the tester passes it only once it has tried each value of what varies. Any of them
    holds the journey with a blocker or a major, and looks again once it's fixed. Later work, a task built again included,
@@ -381,7 +382,8 @@ that's a set of pages, `"finish": "a6g pages done"`.
 `"harness": { "journeys": "required" }`: a journey is done only while its specs pass, and `a6g finish` (so
 `a6g complete`) needs `a6g e2e done`: the suite passed at the integration branch's head, and every journey has a test
 tagged `@journey-<id>` that passed. `"optional"` turns both off. Left out (the default), journeys are required once
-the team has a suite (the manifest's `e2e`), so a team with a tester and no harness yet closes its journeys as before.
+the team has a suite (the manifest's `e2e`), so a team with a tester and no harness yet closes its journeys as before;
+where journeys are whole they always are, since each state of one has a test.
 
 `"lane": ["^tools/e2e/", "^docker-compose\\.test\\.yml$"]`: more paths (regular expressions) that count as test and
 harness files. A scaffolder's `test` and `test-infra` branches change only those: tests and their folders (fixtures,

@@ -29,6 +29,7 @@ import {
   SEAT_VERDICTS,
   type SeatVerdict,
   seatName,
+  seatsFor,
   seatsNext,
   seatsOf,
   settledShape,
@@ -375,8 +376,6 @@ const verdict: Handler = async ({ home, team, store, who, seats }, [id, value], 
   return 0;
 };
 
-// The seats a journey is judged by: the team's as it is now, or, once it's done, those that passed it.
-const seatsFor = (task: Task & { journey: JourneyWhole }, seats: string[]): string[] => (task.status === "done" ? task.journey.seats : seats);
 const standing = (task: Task & { journey: JourneyWhole }, all: Task[], seats: string[]): string => {
   const stands = panelStands(task, all, seats);
   const next = seatsNext(stands);

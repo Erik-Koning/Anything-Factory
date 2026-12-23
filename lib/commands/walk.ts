@@ -9,7 +9,7 @@ import type { LoadedTeam } from "../config.ts";
 import { pagePlan, readHarness } from "../harness.ts";
 import { entryOf, FACTORY_ROOT } from "../paths.ts";
 import { asOperator, teamSession } from "../session.ts";
-import { DEVICES, type Device, isWhole, type JourneyPerson, notReady, WALKER, walkerBrief } from "../tasks/journey.ts";
+import { DEVICES, type Device, isWhole, type JourneyPerson, notReady, seatsOf, WALKER, walkerBrief } from "../tasks/journey.ts";
 import { OPERATOR, type Task } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { Refused } from "../tasks/store.ts";
@@ -33,11 +33,12 @@ import { holdingApp, signInFile } from "./pages.ts";
 export const USAGE = `usage: a6g walk start <journey> --as <person> [--device phone|desktop]
          begins a walk, and says its number. Then, with that number:
   a6g walk <n> see [--from <characters>]      the whole screen as it is now, its controls numbered (one keeps its
-                                             number for the whole walk)
-  a6g walk <n> press <control> [--cancel]     press a button or a link; --cancel answers Cancel if the page asks
+                                             number while it says the same)
+  a6g walk <n> press <control>                press a button, a link or a box. If the page then asks in a window of the
+                                             browser's own: --cancel says Cancel, --answer "<text>" types an answer
   a6g walk <n> type <control> "<text>"        fill in a field (what was there goes)
   a6g walk <n> choose <control> "<option>"    choose from a list
-  a6g walk <n> attach <control>               give a file field a picture
+  a6g walk <n> attach <control>               give a file field, or a button that asks for a file, a picture
   a6g walk <n> key <key>                      press a key (Enter, Tab, Escape …)
   a6g walk <n> back  ·  open <address>        go back; type an address on the app
   a6g walk <n> inbox                          the person's messages, where the journey has somewhere to read them
@@ -65,6 +66,15 @@ export function originsOf(person: Pick<JourneyPerson, "opens" | "inbox">, appUrl
   return [...new Set([appUrl, ...at.filter(local)].map((url) => new URL(url).origin))];
 }
 
+// A walker is told nothing of how it's signed in; everyone else is told what went wrong.
+function cantSignIn(error: unknown, role: string): never {
+  throw new Refused(
+    role === WALKER
+      ? "you couldn't be signed in as this person. That's the set-up's fault and not the product's: stop here, and say so first in your report"
+      : (error as Error).message
+  );
+}
+
 async function start(positional: string[], options: ReturnType<typeof parseArgs>["options"]): Promise<number> {
   const { home, team, run } = teamSession();
   const [id] = positional;
@@ -76,7 +86,7 @@ async function start(positional: string[], options: ReturnType<typeof parseArgs>
   const person = task.journey.record.people.find((p) => p.id === as);
   const walkers = task.journey.record.people.filter((p) => role !== WALKER || p.walks);
   if (!person || !walkers.includes(person)) throw new Refused(`--as: one of ${walkers.map((p) => p.id).join(", ")}`);
-  const early = role === WALKER ? notReady(task.journey) : null;
+  const early = role === WALKER ? notReady(task.journey, seatsOf(Object.keys(team.roles))) : null;
   if (early)
     throw new Refused(
       `journey ${id} isn't ready to be walked yet. That's nothing you can fix: stop here, and say so in your report, which the planner reads`
@@ -88,7 +98,14 @@ async function start(positional: string[], options: ReturnType<typeof parseArgs>
   const appUrl = pagePlan(team, readHarness(home).harness).appUrl;
   if (!appUrl) throw new Refused("team.json pages.appUrl (or environment.health) says where the team's app runs");
   const signIn = person.as;
-  const storage = signIn ? await holdingApp(home, "walk", () => signInFile(home, team, appUrl, signIn)) : null;
+  // Under the app's lock, signed in or not: while a merge restarts the app, the commit checked out isn't the one it runs.
+  const { storage, commit } = await holdingApp(home, "walk", async () => ({
+    // Made anew for each walk: whoever walked before may have signed out, or the app ended it.
+    storage: signIn
+      ? await signInFile(home, team, appUrl, signIn, { anew: true, quiet: role === WALKER }).catch((error: unknown) => cantSignIn(error, role))
+      : null,
+    commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: home, encoding: "utf8" }).trim(),
+  }));
   const n = newWalkDir(home);
   const dir = walkDir(home, n);
   writeJson(startFile(dir), {
@@ -99,7 +116,7 @@ async function start(positional: string[], options: ReturnType<typeof parseArgs>
       role,
       device,
       as: person.as,
-      commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: home, encoding: "utf8" }).trim(),
+      commit,
     },
     opens: new URL(person.opens, appUrl).href,
     origins: originsOf(person, appUrl),
@@ -150,7 +167,7 @@ export function askFrom(positional: string[], options: Record<string, unknown>, 
       const n = control();
       return n === null
         ? { problem: `${verb} which control? Its number on the screen (a6g walk <n> see)` }
-        : { do: verb, n, cancel: options["cancel"] === true };
+        : { do: verb, n, cancel: options["cancel"] === true, ...(typeof options["answer"] === "string" ? { answer: options["answer"] } : {}) };
     }
     case "type":
     case "choose": {
@@ -179,12 +196,14 @@ export async function walk(argv: string[]): Promise<number> {
   if (argv[0] === "--serve" && argv[1]) {
     // One page's trouble is written down (browser.log) and doesn't end the walk.
     process.on("unhandledRejection", (error) => console.error(error));
+    // It ends when the walk does, whatever the browser still holds open.
     try {
       await serveWalk(argv[1]);
-      return 0;
+      process.exit(0);
     } catch (error) {
+      console.error(error);
       writeFileSync(join(argv[1], "failed.txt"), `the walk couldn't begin: ${(error as Error).message.split("\n")[0]}`);
-      throw error;
+      process.exit(1);
     }
   }
   const { positional, options } = parseArgs(argv, { booleans: ["cancel", "errors", "help"] });

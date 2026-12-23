@@ -2,6 +2,7 @@
 // thing, what makes a verdict due again, the order of work and its bets; and the commands from a journey's record to its
 // close (a6g journey, a6g task score|structure|bet, a6g walk), with a walker using a real page.
 import { a6g, baseTeam, commit, git, guardAsync, makeRepo, ROOT, tmp } from "./helpers.ts";
+import { cell, read, ready, RECORD, SEATS, wholeRaw } from "./journey-record.ts";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -55,56 +56,6 @@ import { numbering, sameTop, sawWords, type Walk } from "../lib/walk.ts";
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(userInfo().homedir, "Library", "Caches", "ms-playwright");
 const noBrowser = browserProblem();
 
-const cell = (sees: string) => ({ sees, next: "Go back to the list and choose something else", told: "The page says so, and a message follows" });
-// A record with nothing missing: somebody gives, somebody else is told.
-const RECORD = {
-  goal: "Somebody gives one thing, and the person who gets it knows it's coming",
-  people: [
-    { id: "donor", who: "somebody giving for the first time", wants: "to give one thing", knows: "the address, and a card", opens: "/", device: "phone" },
-    { id: "receiver", who: "the person it's for", wants: "to know it's coming", knows: "their own page", opens: "/mine", walks: false },
-  ],
-  states: [
-    {
-      id: "choosing",
-      kind: "start",
-      what: "nothing is chosen yet",
-      cells: { donor: cell("The list of what's needed"), receiver: "not involved: nothing has been given yet" },
-    },
-    {
-      id: "given",
-      kind: "end",
-      what: "the gift is ordered",
-      cells: { donor: cell("Thank you, with the order's number"), receiver: cell("What's coming, and from whom") },
-    },
-    {
-      id: "refused",
-      kind: "stop",
-      what: "the card is refused",
-      cells: { donor: cell("That the card was refused and nothing was charged"), receiver: "not involved: nothing was promised" },
-    },
-    {
-      id: "paydown",
-      kind: "failure",
-      what: "payments don't answer",
-      cells: { donor: cell("That paying isn't working now, and to try later"), receiver: "not involved: nothing was promised" },
-      noSpec: "the stand-in can't be stopped yet",
-    },
-  ],
-  needs: { services: [{ name: "payments", down: "paydown" }], settings: [{ name: "GIFT_EMAIL", without: "nobody is told a gift was made" }] },
-  measure: { what: "gifts finished out of gifts begun", where: "the admin page's first number" },
-  varies: [
-    { id: "how-many", what: "how many are given", values: ["one", "five of the same"] },
-    { id: "again", what: "which time it is", values: ["the first", "straight after the card was refused"] },
-  ],
-  leaves: ["giving money without choosing a thing"],
-};
-const read = (change: (r: typeof RECORD) => void = () => {}): JourneyRecord => {
-  const raw = structuredClone(RECORD);
-  change(raw);
-  const got = recordFrom(raw);
-  assert.ok(!("problems" in got), JSON.stringify(got));
-  return got;
-};
 const problemsOf = (change: (r: Record<string, unknown>) => void, signIns?: string[]): string[] => {
   const raw = structuredClone(RECORD) as unknown as Record<string, unknown>;
   change(raw);
@@ -120,13 +71,6 @@ const task = (fields: Partial<Task> = {}): Task =>
     version: 1,
     ...fields,
   }) as Task;
-const SEATS = ["walker", "tester", "architect"];
-const ready = (change: Partial<JourneyWhole> = {}): JourneyWhole => ({
-  ...newWhole(SEATS),
-  record: read(),
-  reads: ["tester", "architect"].map((role) => ({ role, edition: 1, at: "2026-12-01T00:00:00.000Z", checked: "every state", gaps: [] })),
-  ...change,
-});
 const journey = (whole: JourneyWhole = ready(), fields: Partial<Task> = {}) =>
   task({ id: "1", kind: "journey", title: "Give one thing", journey: whole, ...fields }) as Task & { journey: JourneyWhole };
 // Task 2 as the pure tests merge it.
@@ -376,7 +320,7 @@ describe("what a verdict stands on", () => {
     );
   });
   test("a walk from before the journey changed, or before the walker's last word, backs nothing new", () => {
-    const steps = ["What's needed", "Order 71 is placed"].map((text) => ({ text }));
+    const steps = ["What's needed", "Order 71 is placed"].map((text) => ({ did: "", text }));
     const walk = { id: "1", startedAt: "2026-12-02T00:00:00.000Z", steps } as unknown as Walk;
     const why = (more: object) => walkRefusal(walk, { verdict: "pass", saw: "Order 71 is placed", journey: "1", person: "donor", ...more });
     assert.match(why({ since: "2026-12-03T00:00:00.000Z" }) ?? "", /walk 1 is from before this changed/);
@@ -586,15 +530,6 @@ describe("releases and the benchmark", () => {
 
 // --- The setting, the rules and the guard ---------------------------------------------------------------------------
 
-const wholeRaw = (extra: RawTeam = {}): RawTeam =>
-  baseTeam({
-    board: "tasks",
-    mode: "cycles",
-    roles: { planner: {}, builder: {}, reviewer: {}, approver: {}, innovator: {}, tester: { write: ["^e2e/"] }, walker: {}, architect: {} },
-    journeys: { whole: true },
-    ...extra,
-  });
-
 describe("a team whose journeys are whole", () => {
   test("off unless it says so, and the walker's rules hold nothing the team knows", () => {
     assert.equal(normalize(baseTeam(), "/x").team.journeys.whole, false);
@@ -619,7 +554,15 @@ describe("a team whose journeys are whole", () => {
     const walks = join(home, ".a6g/run/state/walks");
     const cases: [string, Record<string, unknown>, "allow" | "refuse"][] = [
       ["Bash", { command: "a6g walk start 1 --as donor" }, "allow"],
-      ["Bash", { command: 'a6g walk 3 type 2 "a gift for $5 > nothing"' }, "allow"],
+      ["Bash", { command: "a6g walk 3 type 2 'a gift for $5 > nothing'" }, "allow"],
+      ["Bash", { command: 'a6g task add "It said \\$40.00" --kind bug --sev major --parent 1 --body "x"' }, "allow"],
+      ["Bash", { command: 'a6g task add "It said $40.00" --kind bug --sev major --parent 1 --body "x"' }, "refuse"],
+      ["Bash", { command: "echo *" }, "refuse"],
+      ["Bash", { command: "date +%H:%M" }, "allow"],
+      ["Bash", { command: "date -f README.md" }, "refuse"],
+      ["Bash", { command: "a6g walk --errors show 1" }, "refuse"],
+      ["Read", { file_path: `${home}-run/prompts/walker.md` }, "allow"],
+      ["Read", { file_path: `${home}-run/prompts/tester.md` }, "refuse"],
       ["Bash", { command: 'a6g task add "It said paid" --kind bug --sev major --parent 1 --body "x"' }, "allow"],
       ["Bash", { command: 'a6g journey verdict 1 pass --as donor --did "x" --saw "y"' }, "allow"],
       ["Bash", { command: "a6g journey show 1" }, "refuse"],
@@ -1132,6 +1075,39 @@ describe("the merge queue, the suite and the release, on a team whose journeys a
     assert.equal((await note("the notes were copied to gifts.message in 001; restore from there")).code, 0);
     const merged = await merge();
     assert.equal(merged.code, 0, merged.out);
+  });
+
+  test("the finish line and a cycle's report say which journeys aren't whole", async () => {
+    const home = makeRepo(wholeRaw({ harness: { journeys: "optional" } }));
+    const store = fileStore(`${home}-run`, "fixture");
+    await a6g(["task", "add", "Give one thing", "--kind", "journey"], env(home, "planner"));
+    await a6g(["task", "add", "Pay", "--kind", "feature", "--parent", "1"], env(home, "planner"));
+    const sha = git(home, "rev-parse", "HEAD");
+    await update(store.tasks, "2", (t) => ({ ...t, status: "done" as const, sha }));
+    await update(store.tasks, "1", (t) => ({ ...t, journey: ready() }));
+    const report = "Built the way to give one thing, and walked it once from start to finish.";
+    const close = async (): Promise<string> => {
+      const got = await a6g(["cycle", "close", "--report", report], env(home, "planner"));
+      assert.equal(got.code, 0, got.out);
+      return readFileSync(/outbox: (.+\.md)/.exec(got.out)?.[1] ?? "", "utf8");
+    };
+    const early = await a6g(["finish"], env(home, "planner"));
+    assert.equal(early.code, 1, early.out);
+    assert.match(early.out, /not done \(1\):\n- journey 1 waits for 3 of its panel/);
+    assert.match(await close(), /Journeys that aren't whole yet:\n- journey 1 waits for/);
+
+    const verdicts = panelOf(ready()).map((seat) => verdict(seat, [`2@${sha}`]));
+    await update(store.tasks, "1", (t) => ({ ...t, status: "done" as const, journey: ready({ verdicts }) }));
+    // A business lead who joins now has never seen it: it's done all the same.
+    const file = join(home, ".a6g/team.json");
+    const raw = JSON.parse(readFileSync(file, "utf8")) as RawTeam;
+    writeFileSync(file, JSON.stringify({ ...raw, roles: { ...raw.roles, "business-lead": {} } }));
+    const done = await a6g(["finish"], env(home, "planner"));
+    assert.equal(done.code, 0, done.out);
+    assert.match(await close(), /Every journey is whole\./);
+    // Where its tests are asked for, as they are unless the operator says otherwise, there's no finish without a suite.
+    writeFileSync(file, JSON.stringify({ ...raw, harness: undefined }));
+    assert.match((await a6g(["finish"], env(home, "planner"))).out, /not done/);
   });
 
   test("each state asks for a passing test of its own", () => {

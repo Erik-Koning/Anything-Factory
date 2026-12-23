@@ -38,6 +38,7 @@ import {
   NAMES_ONLY,
   operands,
   parseShell,
+  shellTakes,
   runsCode,
   type ShellCommand,
   stripGlob,
@@ -1237,17 +1238,25 @@ export function check(input: HookInput): void {
     if (tool === "Read") {
       const path = canonical(resolve(start, String(args.file_path ?? "")));
       if (inside(path, join(work, "state", "walks")) && /\.jpg$/.test(path)) return;
+      // Its own rules, which a session is told to read again when they change: they hold nothing the team knows.
+      if (run && path === canonical(join(run, "prompts", `${role}.md`))) return;
       refuse(BLIND);
     }
     if (tool !== "Bash") refuse(BLIND);
+    const eaten = shellTakes(String(args.command ?? ""));
+    if (eaten)
+      refuse(
+        `the shell takes ${eaten} for itself, so your words would lose it: write \\${eaten[0]} instead of ${eaten[0]} ("it said \\$40.00"), or put the whole text in single quotes.`
+      );
     for (const { words, redirects, reads } of parseShell(String(args.command ?? ""), start)) {
       // As it's typed: no wrapper, no setting before it, nothing read from a file or written to one.
       const [name, sub, verb] = words;
       if (redirects.length || reads.length) refuse(BLIND);
-      if (name === "sleep" || name === "echo" || name === "date") continue;
+      // date reads a file, given -f.
+      if (name === "sleep" || (name === "date" && words.slice(1).every((word) => word.startsWith("+")))) continue;
       const said = `${sub} ${verb}`;
       if (name !== "a6g" || !(sub === "walk" || said === "journey verdict" || said === "task add")) refuse(BLIND);
-      if (sub === "walk" && (verb === "show" || verb === "list" || verb === "--serve")) refuse(BLIND);
+      if (sub === "walk" && verb !== undefined && (/^(show|list)$/.test(verb) || (verb.startsWith("-") && verb !== "--help"))) refuse(BLIND);
       if (words.some((word) => word.startsWith("--body-file"))) refuse('say it in the command (--body "…"): you read and write no files.');
     }
   }

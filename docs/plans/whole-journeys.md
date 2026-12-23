@@ -1,8 +1,9 @@
 # Plan: whole journeys
 
 Status: approved by the operator on 2026-12-23 ("make a thorough plan to build all in an md, then implement until done
-and verified"). Being built on branch `journeys`, from `main` at 6aa8270. Nothing here is released, and no running team
-has it. The boxes under Phases say what is built; "What the trial showed" says what it caught.
+and verified"). Built on branch `journeys`, from `main` at 6aa8270, then reviewed and merged into `main`. Nothing here is
+released, and no running team has it. The boxes under Phases say what is built; "What the trial showed" says what it
+caught, and "What the review found" what was wrong with it.
 
 ## Why
 
@@ -134,12 +135,14 @@ passing test for each state without `noSpec`.
 
 `a6g walk start <journey> --as <person>` prints the brief and the first screen, and starts a browser in a process of
 its own (the factory's Chromium), signed in as the harness makes it, at the person's device size. Then `see`, `press
-<n>`, `type <n> "…"`, `choose <n> "…"`, `key`, `back`, `open <path>`, `look` (a screenshot), `wait`, `stop`. Each
-answer is the page's readable text with its controls numbered. It stays on the app and the person's inbox. It ends after
+<n>`, `type <n> "…"`, `choose <n> "…"`, `attach <n>`, `key`, `back`, `open <path>`, `look` (a screenshot), `wait`,
+`stop`. Each answer is the page's readable text with its controls numbered. It opens the app and the person's inbox on
+it, over http, and nothing else on the machine; where a link leads out, it says where and goes no further. It ends after
 20 minutes idle. Steps and screens go to `.a6g/run/state/walks/`.
 
 The guard gives the walker its own short list: `a6g walk`, `a6g journey verdict` and `a6g task add`, and reading its own
-screenshots. Its session starts without the repository's `CLAUDE.md` (Claude Code's `claudeMdExcludes`). Its compiled rules leave out the direction, decisions, lessons and documents.
+screenshots. Its session starts without the repository's `CLAUDE.md` and `AGENTS.md` (Claude Code's
+`claudeMdExcludes`) and without what earlier sessions noted there (`autoMemoryEnabled`). Its compiled rules leave out the direction, decisions, lessons and documents.
 
 ### The panel
 
@@ -175,7 +178,8 @@ narrowed type). On a team with whole journeys such a branch merges only when its
 `stageOf(task)` is 0 for a fix or feature that people asked for or real use reported, 1 for the rest, extensions among
 it, and 2 for a new idea.
 
-A new idea (a feature that begins a journey, or stands alone) is scored with `--measure "<number, and where it's read>"
+A new idea (a feature nobody asked for, that begins a journey or stands alone) has to be a bet, and any other feature may
+be one. It's scored with `--measure "<number, and where it's read>"
 --goal "<what would make it worth keeping>" --until <date>`. Once it's done and the date has passed, the planner's
 context brings it back: `a6g task bet <id> kept|changed|dropped "<what the number said>"`. While a journey is unfinished
 the context doesn't ask for new ideas.
@@ -297,12 +301,37 @@ sittings at the end. What it saves is the rework of finding the same things late
 - **Promoting on its own.** It's the operator's, and stays so.
 - **Turning it on for running teams.** The operator does that, a team at a time.
 
+## What the review found (2026-12-23)
+
+Three reviewers who hadn't built it read and ran it before it went to `main`. Every check passed when they began. What
+they found that mattered, each fixed with a test:
+
+- **A walker could open any file on the machine.** `a6g walk 1 open file:///…` showed it, a team's `.env` included: only
+  web addresses were held to the app. Now the app over http is all there is, and a redirect out of it is turned back.
+- **Finished didn't always mean finished.** A panel could pass a journey while its features were unbuilt; a walk from
+  before the last merge, or before the record changed, could stand behind a pass; a task built again after the pass was
+  taken as seen; words the walker typed itself counted as the product's.
+- **Unfinished didn't always end.** One walker's finding held up another's pass; a role that joined reopened what was
+  done; turning the setting off, or taking a role away, left journeys held.
+- **The browser misread real pages.** Checkboxes and file fields drawn by their labels weren't there to press; an old
+  number could press another row's button; two parts of a page from one address shared numbers; a picture that never
+  loaded took half a minute, and a page that hung couldn't be stopped.
+- **The shell took prices out of findings.** "It said $40.00" was filed as "It said .00". The guard now says to escape it.
+- **Releases misjudged a squash.** Work promoted that way still counted as waiting, and settings read by destructuring
+  weren't seen.
+- **The web app** gave a journey added there no record, and didn't show a proposal's bet.
+
 ## Known limits
+
+- A walker can use the number of another walker's open walk. The verdict still needs a walk as its own person.
+- Somebody whose first screen already says they're done has to take a step before they can pass.
+- After a merge whose commands failed, the app may run an older commit than the one a walk records.
+- A picture that never loads costs each step about ten seconds.
 
 - Walkers run on models like the builders'. They share blind spots with them. People piloting the product still find
   things nobody here will.
 - A record can be complete and wrong. The reads and the walkers are the check on that.
-- The scan for settings reads common forms (`process.env.NAME`, `import.meta.env.NAME`, `os.environ`). A name built in
-  code gets past it.
+- The scan for settings reads common forms (`process.env.NAME`, `const { NAME } = process.env`, `import.meta.env.NAME`,
+  `os.environ`). A name built in code gets past it.
 - Work on the `dispatcher` branch (code running the planner's routine) touches some of the same files. The two will
   need merging by hand.

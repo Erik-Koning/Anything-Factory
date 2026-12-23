@@ -501,6 +501,11 @@ export const settledShape = (whole: JourneyWhole): JourneyWhole =>
 // The journey's tasks whose work is merged: what a verdict covers. One folded into another has no merge of its own.
 export const mergedUnder = (journey: Pick<Task, "id">, all: Task[]): Task[] =>
   all.filter((t) => t.parent === journey.id && t.status === "done" && Boolean(t.sha));
+// The seats a journey is judged by: the team's as it is now, or, once it's done, those that passed it. A role that joins
+// later reopens nothing.
+export const seatsFor = (t: Pick<Task, "status"> & { journey: JourneyWhole }, seats: string[]): string[] =>
+  t.status === "done" ? t.journey.seats : seats;
+
 // A finished task as it was merged: built again, it's another.
 export const mergeOf = (t: Pick<Task, "id" | "sha">): string => `${t.id}@${t.sha}`;
 const isOpen = (t: Task): boolean => t.status !== "done" && t.status !== "rejected";

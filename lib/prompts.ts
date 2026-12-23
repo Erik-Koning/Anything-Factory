@@ -725,13 +725,21 @@ export function compile(team: LoadedTeam, role: string): string {
   return `${sections.filter(Boolean).join("\n\n")}\n`;
 }
 
-// The settings a blind role's session starts with: Claude Code gives every session the repository's CLAUDE.md, which
-// tells how the product is built.
+// The settings a blind role's session starts with: Claude Code gives every session the repository's CLAUDE.md (or
+// AGENTS.md), which tells how the product is built, and what earlier sessions here noted for themselves.
 export function blindSettings(runDir: string): string {
   const file = join(runDir, "blind-settings.json");
   writeFileAtomic(
     file,
-    `${JSON.stringify({ claudeMdExcludes: ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/.claude/rules/**"], includeGitInstructions: false }, null, 2)}\n`
+    `${JSON.stringify(
+      {
+        claudeMdExcludes: ["**/CLAUDE.md", "**/CLAUDE.local.md", "**/AGENTS.md", "**/.claude/rules/**"],
+        autoMemoryEnabled: false,
+        includeGitInstructions: false,
+      },
+      null,
+      2
+    )}\n`
   );
   return file;
 }
