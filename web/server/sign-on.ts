@@ -19,7 +19,7 @@ import { Refused } from "../../lib/tasks/model.ts";
 import { hasRole, type Organisation } from "../../lib/tasks/organisation.ts";
 import { audit } from "./audit.ts";
 import { ensureSignOnIndexes } from "./auth-indexes.ts";
-import { authDb } from "./db.ts";
+import { authDb, notGranted } from "./db.ts";
 import { providerOf } from "./leftovers.ts";
 import { changeOrganisation, dropPerson, organisationsNow } from "./organisations.ts";
 import { directorySays, dropRoles, hasPartElsewhere, partElsewhere } from "./places.ts";
@@ -211,7 +211,12 @@ export async function signInsOf(person: { userId: string; email: string }): Prom
   );
 }
 
-export const anySignOn = async (): Promise<boolean> => (await collection().countDocuments({ provider: { $ne: null } }, { limit: 1 })) > 0;
+// Whether the sign-in page offers a company's own. A database user from before there were any may not read them (web/README.md,
+// Atlas): then there's none to offer, and everyone still signs in as they did.
+export const anySignOn = async (): Promise<boolean> =>
+  (await collection()
+    .countDocuments({ provider: { $ne: null } }, { limit: 1 })
+    .catch((error: unknown) => (notGranted(error) ? 0 : Promise.reject(error)))) > 0;
 
 // A session from a company's sign-in lasts a day: without a directory to say who left, that's how long someone who was
 // removed there could stay.

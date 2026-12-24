@@ -704,10 +704,10 @@ certificate and the distribution stay. `A6G_WEB_REGION` (`us-east-2`, where the 
 takes an explicit change.
 
 **Before you deploy over an app from 0.8.37 or earlier,** give its database user what's new under Atlas below. It works
-without: teams, tasks and sign-in go on as they were, and Account → API tokens says which grant is missing. But an
-organisation takes `organisations`, `trail`, `trail_heads`, `approvals`, `trail_seen`, `trail_let_go` and `trail_parts`,
-and one with its own sign-in the rest: give them before you set one up. Then `npm run create-indexes`, again, as the
-operator.
+without (`tests/integration/older-grants.test.ts`, and `E2E_OLDER_GRANTS=1 npm run test:e2e`): teams, tasks and sign-in
+go on as they were, and Account → API tokens says which grant is missing. But an organisation takes all the rest,
+whether or not it has its own sign-in, since every page then asks who must come in through theirs: without them the site
+refuses to set one up. Then `npm run create-indexes`, again, as the operator.
 
 Things to know:
 
@@ -715,6 +715,9 @@ Things to know:
   account: the connection string, the auth secret and the mailer's key included. Give that access to the operators only.
 - **Lightsail's own address** (`*.cs.amazonlightsail.com`) answers anyone, but the app refuses every request there
   without CloudFront's secret, except `/api/health` (which says `ok` and nothing else).
+- **Look at the site after each deploy**: `/sign-in`, `/api/health/deep`, and the container's log. Lightsail switches to
+  the new version once `/api/health` answers, which reads no database, so a page that fails for want of a grant shows
+  only then. The image it replaced is deleted once the new one is live: to go back, deploy the older commit.
 - **Server actions** compare the browser's Origin with the public host CloudFront passes in `x-forwarded-host`. If a
   setup in front ever drops that header, list the public host in `SERVER_ACTIONS_ORIGINS` at build (the image build
   sets it to `A6G_WEB_DOMAIN`).
@@ -737,8 +740,9 @@ Things to know:
      tasks, whoever holds this user's password could write some: the same care. The decision log needs no grant of
      its own: the app reads `decisions` under the database's `find`, and never writes there (the planner records a
      decision, and the watchdog writes a review onto it);
-   - `createIndex` on `tasks`, `requests`, `stakeholders`, `cycles` and `controls` (the store asks for its index;
-     refused, it carries on);
+   - `insert` on `sealed` (a secret set for a blocked task, as ciphertext for the team's Mac: "Setting a secret" below);
+   - `createIndex` on `tasks`, `requests`, `stakeholders`, `cycles`, `controls` and `sealed` (the store asks for its
+     index; refused, it carries on);
    - for organisations, `insert`, `update` and `createIndex` on `organisations` (its index keeps a team in one of them;
      refused, `npm run create-indexes` makes it). Without `insert` and `update` nothing else changes: setting one up is
      refused. Once this user has seen one, it must go on reading them: pages say so and stop rather than show a team by

@@ -15,6 +15,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";
 import { ORIGIN_SECRET } from "../../playwright.config.ts";
+import { asRoot, ROOT_USER, siteUser } from "../older-grants.ts";
 
 const WEB = resolve(import.meta.dirname, "../..");
 export const PORT = Number(process.env.E2E_PORT ?? 3100);
@@ -41,6 +42,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const dir = mkdtempSync(join(tmpdir(), "a6g-web-e2e-"));
   const real = cluster();
   let mongo: MongoMemoryReplSet | null = null;
+  // E2E_OLDER_GRANTS=1: the app's database user has only what it had before there were organisations (older-grants.ts).
+  // The tests of what came since fail then, and nothing else may.
+  let older: { uri: string; narrow: () => Promise<void> } | null = null;
+  const olderGrants = process.env.E2E_OLDER_GRANTS === "1" && !real;
   if (real) {
     // Empty the tests' own databases first: each run starts from the same world.
     const client = await new MongoClient(real.uri, { serverSelectionTimeoutMS: 15_000 }).connect();
@@ -52,11 +57,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     if (!existsSync(binary)) throw new Error(`no mongod at ${binary}: set MONGOMS_SYSTEM_BINARY to a cached mongod binary`);
     mongo = await MongoMemoryReplSet.create({
       binary: { systemBinary: binary, version: "8.2.6" },
-      replSet: { count: 1, storageEngine: "wiredTiger" },
+      replSet: { count: 1, storageEngine: "wiredTiger", ...(olderGrants ? { auth: { enable: true, ...ROOT_USER } } : {}) },
     });
+    if (olderGrants) older = await siteUser(mongo.getUri());
   }
   const env = {
-    MONGODB_URI: real ? real.uri : (mongo?.getUri() ?? ""),
+    MONGODB_URI: real ? real.uri : older ? `${asRoot(mongo?.getUri() ?? "")}&authSource=admin` : (mongo?.getUri() ?? ""),
     A6G_DATABASE: real ? real.a6g : "a6g",
     AUTH_DATABASE: real ? real.auth : "a6g_web",
     BETTER_AUTH_SECRET: randomBytes(32).toString("base64"),
@@ -77,12 +83,13 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const { closeMongo } = await import("../../server/db.ts");
   const world = await seed();
   await closeMongo();
+  await older?.narrow();
 
   const log = join(dir, "server.log");
   const out = openSync(log, "a");
   const server: ChildProcess = spawn(process.execPath, [join(WEB, "node_modules/next/dist/bin/next"), "start", "-p", String(PORT)], {
     cwd: WEB,
-    env: { ...process.env, ...env, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1" },
+    env: { ...process.env, ...env, ...(older ? { MONGODB_URI: older.uri } : {}), NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1" },
     stdio: ["ignore", out, out],
   });
   const state = join(dir, "state.json");

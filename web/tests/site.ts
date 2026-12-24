@@ -13,6 +13,7 @@ import { mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";
 import type { ReactNode } from "react";
+import { ROOT_USER, siteUser } from "./older-grants.ts";
 import type { ActionResult } from "../components/action-result.ts";
 import { BASE } from "./browser.ts";
 
@@ -119,13 +120,19 @@ const postbox = (reach: typeof fetch): typeof fetch =>
     return Response.json({ id: "sent" });
   };
 
-export async function site(settings: Record<string, string> = {}): Promise<Site> {
+// Leaves the site's database user what it had before there were organisations (older-grants.ts); for a `guarded` site.
+export let narrow: () => Promise<void> = () => assert.fail("start the site guarded first");
+export async function site(settings: Record<string, string> = {}, { guarded = false } = {}): Promise<Site> {
   if (loaded) return loaded;
   const binary = process.env.MONGOMS_SYSTEM_BINARY ?? join(homedir(), ".cache/mongodb-binaries/mongod-arm64-darwin-8.2.6");
   if (!existsSync(binary)) throw new Error(`no mongod at ${binary}: set MONGOMS_SYSTEM_BINARY to a cached mongod binary`);
-  database = await MongoMemoryReplSet.create({ binary: { systemBinary: binary, version: "8.2.6" }, replSet: { count: 1, storageEngine: "wiredTiger" } });
-  const uri = database.getUri();
+  database = await MongoMemoryReplSet.create({
+    binary: { systemBinary: binary, version: "8.2.6" },
+    replSet: { count: 1, storageEngine: "wiredTiger", ...(guarded ? { auth: { enable: true, ...ROOT_USER } } : {}) },
+  });
+  let uri = database.getUri();
   assert.match(uri, /^mongodb:\/\/127\.0\.0\.1:\d+\//, "these tests only ever run against the throwaway MongoDB on this machine");
+  if (guarded) ({ uri, narrow } = await siteUser(uri));
   Object.assign(process.env, {
     MONGODB_URI: uri,
     A6G_DATABASE: "a6g",
