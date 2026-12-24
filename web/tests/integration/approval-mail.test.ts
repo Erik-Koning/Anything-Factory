@@ -65,10 +65,11 @@ test("those who may agree are emailed once it waits, and whoever asked when it's
 
 test("whoever asked is emailed when nobody answers in time, and nobody when they take it back themselves", async () => {
   await budget("600");
+  // Now, not a while ago: what ended before the notifier's first look is no news.
   await s
     .authDb()
     .collection("approvals")
-    .updateOne({ state: "waiting" }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+    .updateOne({ state: "waiting" }, { $set: { expiresAt: new Date() } });
   await notifyOnce();
   assert.equal(sent().length, 1);
   assert.match(String(sent()[0]), /^ann@acme\.example,\[shop\] Ran out: set the budget/);
