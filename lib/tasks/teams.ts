@@ -1,11 +1,11 @@
 // A team as the web app sees it, in the shared MongoDB beside its task graph: its settings, which the lead publishes
 // when it registers (the app has no team.json), and its state, which the lead's watchdog refreshes every run.
 import type { MapView } from "./map.ts";
-import { DEFAULT_MIN_QUEUE, type Team } from "../config.ts";
+import type { Team } from "../config.ts";
 import { LEVELS } from "./agreement.ts";
 import type { HoldState } from "./controls.ts";
 import type { Spend } from "./spend.ts";
-import type { ApprovalRules } from "./model.ts";
+import { type ApprovalRules, DEFAULT_MIN_QUEUE } from "./model.ts";
 import { githubRepoOf } from "./start.ts";
 
 export interface TeamSettings {

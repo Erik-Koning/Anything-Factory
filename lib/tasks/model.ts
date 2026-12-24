@@ -488,6 +488,8 @@ export function securityLine(t: Pick<Task, "security" | "sha">): string | null {
 // Who's acting on a task: a team role, the operator (a person, outside any team), or the factory itself.
 export type Actor = string;
 export const OPERATOR = "operator";
+// The ideas the planner keeps queued by starting the innovator (roles.innovator.minQueue), unless the team says.
+export const DEFAULT_MIN_QUEUE = 5;
 export const MERGE = "merge-queue";
 // The commit a done task's work is in the integration branch at: where the merge queue closed it, or what it was handed
 // in at when the branch holds that (it merged, and someone closed the task by hand). Null for one folded into another or

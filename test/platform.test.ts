@@ -246,7 +246,7 @@ describe("Linux", () => {
       JSON.parse(
         store(
           m.env,
-          `console.log(JSON.stringify(platform.hold("true", { copy: "/tmp/copy", home: "/home/me", reads: ["/home/me/tools"], open: ${open} }).argv))`
+          `const { linux } = await import(${JSON.stringify(join(ROOT, "lib", "platform", "linux.ts"))});\nconsole.log(JSON.stringify(linux.hold("true", { copy: "/tmp/copy", home: "/home/me", reads: ["/home/me/tools"], open: ${open} }).argv))`
         )
       ) as string[];
     for (const open of [false, true]) {

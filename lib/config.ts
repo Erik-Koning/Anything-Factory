@@ -16,6 +16,8 @@ import { priced } from "./prices.ts";
 import { type ApprovalRules, DEFAULT_WEIGHTS, DIMENSIONS, type Dimension, SIZES, type Size } from "./tasks/model.ts";
 import { minutes, onDisk } from "./util.ts";
 
+export { DEFAULT_MIN_QUEUE } from "./tasks/model.ts";
+
 // A role's settings in team.json (schema/team.schema.json, $defs.role).
 export interface RoleSettings {
   // A role of the team's own only: what it's built on, and what it's for in a few words.
@@ -33,8 +35,6 @@ export interface RoleSettings {
   minQueue?: number;
 }
 
-// The ideas the planner keeps queued by starting the innovator (roles.innovator.minQueue), unless the team says.
-export const DEFAULT_MIN_QUEUE = 5;
 // The soonest a machine standing by takes the lead on its own (tasks.takeOverAfter): the lead is heard from each minute.
 const TAKE_OVER_LEAST_MIN = 10;
 // How many backups of a team are kept, unless it says (a6g backup).
