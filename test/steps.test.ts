@@ -53,7 +53,7 @@ describe("a step's command", { skip: held ? false : "no sandbox on this machine"
     const mark = join(outside, "made");
     const wrote = await runStep(home, step(`echo x > "${mark}"`), { sha });
     assert.ok(!existsSync(mark), wrote.out);
-    assert.match(wrote.out, /Operation not permitted|Read-only file system|Permission denied|No such file/);
+    assert.match(wrote.out, /Operation not permitted|Read-only file system|Permission denied|No such file|Directory nonexistent/);
     const read = await runStep(home, step(`cat "${person}/private-note.txt"`), { sha });
     assert.doesNotMatch(read.out, /the-persons-own-words/);
     assert.match(read.out, /Operation not permitted|No such file/);

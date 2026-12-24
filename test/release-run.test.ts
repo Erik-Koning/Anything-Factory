@@ -4,7 +4,7 @@ import { a6g, atTerminal, baseTeam, commit, fakeKeychain, git, makeRepo, tmp, wr
 import { fakeHost, hostScript } from "./fake-host.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { loadTeam } from "../lib/config.ts";
@@ -57,7 +57,7 @@ describe("the secrets its commands need", () => {
 
 describe("a command that code runs", () => {
   const home = makeRepo(baseTeam(), {
-    "scripts/look.sh": 'env; ls "$REAL_HOME" >/dev/null 2>&1 && echo "read the home"; touch "$OUTSIDE" 2>/dev/null; true\n',
+    "scripts/look.sh": 'env; cat "$REAL_HOME/private-note.txt" 2>/dev/null; touch "$OUTSIDE" 2>/dev/null; true\n',
   });
   const run = (command: string, env: Record<string, string>, values: Record<string, string>, timeLimitMin = 1) =>
     withCopy(home, { sha: git(home, "rev-parse", "HEAD"), trusted: null, programs: [] }, (copy) =>
@@ -67,6 +67,8 @@ describe("a command that code runs", () => {
   test("gets what it's given and nothing else, and what it prints of a secret isn't kept", async () => {
     process.env["OPERATORS_OWN"] = "theirs";
     process.env["A6G_TEAM"] = "leaked";
+    // On Linux a held command finds a home with nothing in it, so what counts is what it reads there.
+    writeFileSync(join(process.env.HOME ?? "/", "private-note.txt"), "read the home\n");
     const outside = join(tmp(), "written");
     const ran = await run("sh scripts/look.sh", { A6G_PLACE: "here", REAL_HOME: process.env.HOME ?? "", OUTSIDE: outside }, { MY_TOKEN: VALUE });
     delete process.env["A6G_TEAM"];
