@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SubmitButton } from "../../../components/submit-button.tsx";
 import { Ago, Notice, type SearchParams } from "../../../components/ui.tsx";
-import { can, roleIn } from "../../../server/access.ts";
+import { decides, givesSecond, hears, roleIn } from "../../../server/access.ts";
 import { config } from "../../../server/config.ts";
 import { AUDIENCE } from "../../../server/events.ts";
 import { allTeams } from "../../../server/factory.ts";
+import { organisations } from "../../../server/organisations.ts";
 import {
   hourLabel,
   KIND_TEXT,
@@ -33,12 +34,13 @@ const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 export default async function NotificationsPage({ searchParams }: { searchParams: SearchParams }) {
   const viewer = await requireViewer();
   const settings = config();
-  const teams = (await allTeams()).filter((t) => roleIn(viewer, t.name) !== null);
-  const kinds = kindsIn((kind) => teams.some((t) => can(viewer, AUDIENCE[kind], t.name)));
+  const [all, above] = await Promise.all([allTeams(), organisations()]);
+  const teams = all.filter((t) => roleIn(viewer, t.name) !== null);
+  const kinds = kindsIn((kind) => teams.some((t) => (kind === "approval" ? givesSecond(viewer, t.name, above) : hears(viewer, AUDIENCE[kind], t.name))));
   const [saved, delivery] = await Promise.all([savedPrefs(viewer.userId), deliveryOf(viewer.userId)]);
   const role = widestRole(viewer);
   const prefs = prefsOr(saved, viewer.userId, role, settings.notifyTimeZone);
-  const decides = teams.some((t) => can(viewer, "proposals:decide", t.name));
+  const settles = teams.some((t) => decides(viewer, t.name));
   const next = nextDigest(new Date(), prefs.timeZone, prefs.digestHour);
   const nextText = new Intl.DateTimeFormat("en-CA", {
     timeZone: prefs.timeZone,
@@ -58,7 +60,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
       <h1>Notifications</h1>
       <p className="lede">
         What we email you, and when. Everything also shows in the app
-        {decides ? (
+        {settles ? (
           <>
             : what needs you is under <Link href="/inbox">Waiting on you</Link>
           </>
@@ -140,7 +142,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
                 <TimeZoneSelect name="timeZone" value={prefs.timeZone} zones={timeZones()} detect={!saved} />
               </label>
             </div>
-            {decides ? (
+            {settles ? (
               <label className="check">
                 <input type="checkbox" name="reminder" defaultChecked={prefs.reminder} />
                 <span>Also list what still waits on you, and the team&apos;s calls you haven&apos;t reviewed, each day until they&apos;re settled</span>

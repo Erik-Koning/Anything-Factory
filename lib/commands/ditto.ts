@@ -9,12 +9,13 @@ import { resolve } from "node:path";
 import { loadTeam } from "../config.ts";
 import { dittoServer, forgetToken, grantName, hasToken, readToken, setDittoServer, storeToken } from "../ditto.ts";
 import { operatorOnly } from "../session.ts";
+import { platform } from "../platform/index.ts";
 import { die, parseArgs, text as optionText } from "../util.ts";
 import { entryFor } from "./team.ts";
 
 const USAGE = `usage: a6g ditto <team>                    whether the team is connected to your Ditto, and what its grant allows
        a6g ditto <team> --grant [--server <path to ditto-mcp.js>] [--categories <codes> | --all] [--sensitive]
-                                              make the team's grant in your Ditto and keep its token in the Keychain.
+                                              make the team's grant in your Ditto and keep its token in the ${platform.vault}.
                                               Without --categories it reads every category but the sensitive ones;
                                               --all reads those too. The server's path is remembered after the first time
        a6g ditto <team> --off                 revoke the grant and forget its token`;
@@ -95,11 +96,11 @@ export function ditto(argv: string[]): number {
   ]);
   const token = /Token \(shown once\): (\S+)/.exec(made.stdout ?? "")?.[1];
   if (made.status !== 0 || !token) die(`Ditto didn't make the grant: ${(made.stderr || made.stdout || "no answer").trim().split("\n")[0]}`);
-  if (!storeToken(team.name, token)) die("couldn't keep the token in the Keychain; the grant was made, so run this again (it replaces it)");
+  if (!storeToken(team.name, token)) die(`couldn't keep the token in the ${platform.vault}; the grant was made, so run this again (it replaces it)`);
   setDittoServer(server);
   // Ditto's own line about the grant: its name, categories and what it may write. The token isn't in it.
   console.info((made.stdout ?? "").split("\n")[0]);
-  console.info(`Its token is in your Keychain, and nowhere else. ${checked(server, entry.home, token)}`);
+  console.info(`Its token is in your ${platform.vault}, and nowhere else. ${checked(server, entry.home, token)}`);
   console.info(`${team.name}: ${rules}.`);
   console.info(`a6g sync ${team.name} gives new threads Ditto's tools; a6g rotate ${team.name} starts the planner on them.`);
   return 0;

@@ -8,6 +8,8 @@ import { basename, join } from "node:path";
 import { acquireSlot } from "../lock.ts";
 import { hash, localTime, readJson, writeJson } from "../util.ts";
 import {
+  awaitingBusinessRead,
+  readByBusiness,
   type Actor,
   answersOn,
   asksForIdeas,
@@ -37,18 +39,40 @@ import {
   theirWords,
   waitOutcome,
   WATCHDOG,
+  heldWords,
+  isApproved,
+  isHeld,
+  WITHHELD,
+  landedAt,
 } from "./model.ts";
 import { quoted } from "../untrusted.ts";
-import { instancesOf, type Team } from "../config.ts";
+import { instancesOf, loadTeam, type Team } from "../config.ts";
+import { loadHandoffs } from "../handoffs.ts";
 import { readLimits } from "../holds.ts";
 import { machineName } from "../machine.ts";
+import { builtWith } from "./group.ts";
+import { awaitsPrototype, handedIn, operatorPicks, pickAnswer, type Prototype, readyToPick } from "./prototype.ts";
 import { type Pace, pace } from "../pace.ts";
 import { boardDir } from "../paths.ts";
-import { runningByInstance, startedByInstance } from "../t3.ts";
+import { noteRules } from "../trail.ts";
+import { runningByInstance, startedByInstance } from "../members.ts";
 import { agreementLines } from "./agreement.ts";
 import { agreementOf, type Control, holdOf } from "./controls.ts";
 import { COUNCIL_LIMITS, councilLine } from "./council.ts";
-import { isWhole, type JourneyWhole, notReady, openGaps, outdated, panelStands, recordGaps, seatsNext, seatsOf, settledShape, unread } from "./journey.ts";
+import {
+  isWhole,
+  type JourneyWhole,
+  notReady,
+  openGaps,
+  outdated,
+  panelStands,
+  recordGaps,
+  seatsNext,
+  seatsOf,
+  settledShape,
+  unread,
+  unfinishedWhole,
+} from "./journey.ts";
 import { councilTightened, type DecisionRecord, overturnedOpen } from "./decisions.ts";
 import { isLead } from "./machines.ts";
 import { type Principle, principleLines } from "./principles.ts";
@@ -57,7 +81,11 @@ import { openStore, type Store, update } from "./store.ts";
 
 // The merge queue: each task the merge closes is done. What it doesn't close is named in `skipped`, with why (the move
 // table in model.ts): a task someone is building, a journey (done once verified), a task never approved or rejected,
-// and the branch's own task when what merged isn't what it submitted. Ids that aren't tasks are passed over.
+// and the branch's own task when what merged isn't what it submitted. Ids that aren't tasks are passed over. A group's
+// others close only where the lead does, and only those a commit of the branch names (`names`) and nobody is asking
+// something about: the rest are on their own again. The lead closes last, so a merge cut off among them leaves it open,
+// and the others are still closed with it when the merge is seen to again; closed first, it would leave them to be built
+// a second time.
 export async function closeMerged(
   store: Store,
   ids: string[],
@@ -67,16 +95,52 @@ export async function closeMerged(
     tip,
     rebasedFrom,
     journeyProof,
-  }: { branch: string; sha: string; tip?: string; rebasedFrom?: string | undefined; journeyProof?: MoveContext["journeyProof"] }
+    names = () => false,
+  }: {
+    branch: string;
+    sha: string;
+    tip?: string;
+    rebasedFrom?: string | undefined;
+    journeyProof?: MoveContext["journeyProof"];
+    names?: (id: string) => boolean;
+  }
 ): Promise<{ closed: string[]; skipped: string[] }> {
   const closed: string[] = [];
   const skipped: string[] = [];
-  for (const id of ids) {
-    if (!(await store.tasks.get(id))) continue;
+  // A group's lead takes the others with it, when it's the lead's own branch that merged (group.ts).
+  const before = ids.length ? await store.tasks.all() : [];
+  const lead = new Map(
+    ids.filter((id) => before.find((t) => t.id === id)?.branch === branch).flatMap((id) => builtWith(id, before).map((other) => [other, id]))
+  );
+  const others = (id: string): string[] => [...lead].flatMap(([other, first]) => (first === id && !ids.includes(other) ? [other] : []));
+  const with_ = { branch, ...(tip ? { tip } : {}), ...(rebasedFrom ? { rebasedFrom } : {}) };
+  for (const id of new Set(ids.flatMap((id) => [...others(id), id]))) {
+    const now = await store.tasks.get(id);
+    if (!now) continue;
+    const first = ids.includes(id) ? undefined : lead.get(id);
+    if (first !== undefined) {
+      // With its lead staying open there's nothing to say: it's held with it, as it was.
+      const all = await store.tasks.all();
+      const its = all.find((t) => t.id === first);
+      if (!its || (its.status !== "done" && moveRefusal(its, "done", "merge", MERGE, { all, ...with_ }))) continue;
+      if (!names(id)) {
+        skipped.push(`#${id} was grouped with #${first}, and no commit of ${branch} names it: it's on its own again, still to be built`);
+        continue;
+      }
+      if (now.status !== "approved" && now.status !== "done") {
+        skipped.push(`#${id} was built with #${first}, and stays ${now.status}: settle what it waits for, then close it`);
+        continue;
+      }
+    }
     const all = await store.tasks.all();
-    const ctx = { all, branch, ...(tip ? { tip } : {}), ...(rebasedFrom ? { rebasedFrom } : {}) };
+    const ctx = { all, ...with_ };
+    const whole = all.some((j) => j.id === now.parent && isWhole(j));
     let why: string | null = null;
     const task = await update(store.tasks, id, (t) => {
+      // Closed before its branch merged (with what it waited on, say), under a whole journey: this is what its panel has
+      // yet to see, so it's kept as it merged.
+      if (whole && t.status === "done" && landedAt(t, () => false) === null)
+        return withEvent({ ...t, sha }, MERGE, `merged ${branch} at ${sha}, after it was closed`, { from: "done", to: "done", sha });
       why = t.status === "done" ? null : moveRefusal(t, "done", "merge", MERGE, ctx);
       if (why || t.status === "done") return t;
       return move(t, "done", "merge", MERGE, ctx, { fields: { sha, branch: t.branch ?? branch }, why: `merged ${branch} at ${sha}`, sha });
@@ -84,6 +148,8 @@ export async function closeMerged(
     if (why) skipped.push(why);
     else closed.push(task.id);
   }
+  // Said with the lead first, as it's read.
+  closed.sort((a, b) => Number(ids.includes(b)) - Number(ids.includes(a)));
   // What waited on these closes with them, or goes back to work.
   await reopenJourneys(store, closed);
   const settled = await settleWaits(store, MERGE, journeyProof);
@@ -143,7 +209,7 @@ export function steppedTo(t: Task, { seats, architect }: WholeTeam): Task {
 }
 // Brings the graph in step with the team's settings, and gives the ids of what changed. The lead's alone: a worker's
 // copy of the settings can be behind.
-export async function inStep(store: Store, team: Pick<Team, "journeys" | "roles" | "tasks">, all?: Task[]): Promise<string[]> {
+export async function inStep(store: Store, team: Pick<Team, "name" | "journeys" | "roles" | "tasks">, all?: Task[]): Promise<string[]> {
   if (!isLead(team)) return [];
   const now = wholeOf(team);
   const changed = (all ?? (await store.tasks.all())).filter((t) => steppedTo(t, now) !== t).map((t) => t.id);
@@ -212,7 +278,8 @@ export async function sendBackToRebase(
 export async function changesRequested(
   store: Store,
   id: string,
-  { branch, note, maxRounds, by }: { branch: string; note: string; maxRounds: number; by: Actor }
+  // `by` may ask for them (model.ts RULES); `from` is who did, where that's a role of the team's own (lib/checks.ts).
+  { branch, note, maxRounds, by, from = by }: { branch: string; note: string; maxRounds: number; by: Actor; from?: string }
 ): Promise<{ task: Task | null; skipped: string | null }> {
   if (!(await store.tasks.get(id))) return { task: null, skipped: null };
   const all = await store.tasks.all();
@@ -230,8 +297,9 @@ export async function changesRequested(
       by,
       { all, branch },
       {
-        fields: { rounds, branch, notes: [...t.notes, { at: nowIso(), by, text }] },
+        fields: { rounds, branch, notes: [...t.notes, { at: nowIso(), by: from, text }] },
         why: to === "blocked" ? `more than ${maxRounds} rounds of changes; split it or decide` : text,
+        by: from,
       }
     );
   });
@@ -389,6 +457,8 @@ export async function openTeamStore(team: Pick<Team, "name" | "tasks">, run: str
   const store = await openStore(team, run);
   try {
     await importBoard(store, boardDir(home), run, team.name, "import");
+    // Its rules, if they changed since, for the audit trail of a team that keeps one.
+    noteRules(team, home, run, () => loadHandoffs(home, loadTeam(home, { strict: false })).hash);
   } catch (error) {
     await store.close();
     throw error;
@@ -410,17 +480,15 @@ export interface IdeasState {
 export interface BusinessState {
   running: number | null;
 }
-// A business lead's read of a feature: a note of its on the task (plugin/agents/business-lead.md).
-export const readByBusiness = (t: Task): boolean => t.notes.some((note) => note.by === "business-lead");
-// Features proposed that the business lead hasn't read: the planner starts it on them, and nothing waits for it.
-export const awaitingBusinessRead = (all: Task[]): Task[] => all.filter((t) => t.kind === "feature" && t.status === "proposed" && !readByBusiness(t));
+export { awaitingBusinessRead, readByBusiness };
 
 // The council, on a team with councillors: how many are at work now (null: unknown).
 export interface CouncilState {
   running: number | null;
 }
 // Questions with the operator, not yet answered, that no council has weighed: the approver's escalations, and ones from
-// before the team had a council. Not the design check-in, which the operator agrees themselves, nor a task that has
+// before the team had a council. Not the design check-in, which the operator agrees themselves, nor which prototype is
+// built, nor a task that has
 // had its councils.
 export const unweighed = (all: Task[]): Task[] =>
   all.filter(
@@ -429,6 +497,7 @@ export const unweighed = (all: Task[]): Task[] =>
       t.kind !== "design" &&
       t.kind !== "journey" &&
       t.kind !== "direction" &&
+      !operatorPicks(t) &&
       !answersOn(t).length &&
       !t.ask?.council &&
       !(t.council && !t.council.outcome) &&
@@ -443,13 +512,13 @@ export const WAITING_ON_OPERATOR_MOST = 15;
 // A few lines for the planner's context: counts by status, what's due, what's claimed, the ideas queue. Kept short:
 // hook context is shown in full only under about 10,000 characters.
 // Journeys the team is still on: one blocked or waiting for an answer holds nothing else up.
-const UNFINISHED: Status[] = ["triage", "proposed", "approved", "building", "review"];
+
 // What whole journeys (journey.ts) want of the planner now, a line each: the record to write, who reads it, what to
 // settle, who sits on which panel, the architect's notes, and the bets whose day has come.
 // `unpromoted`: the finished tasks nobody outside the team has in front of them yet, whose numbers say nothing.
 export function wholeContext(all: Task[], seats: string[], today: string, unpromoted: Set<string> = new Set()): string[] {
   const out: string[] = [];
-  const open = all.filter((j): j is Task & { journey: JourneyWhole } => isWhole(j) && UNFINISHED.includes(j.status));
+  const open = all.filter(unfinishedWhole);
   const say = (items: string[], most = 4): string => `${items.slice(0, most).join("; ")}${items.length > most ? `; and ${items.length - most} more` : ""}`;
   const write = open.filter((j) => !j.journey.record || recordGaps(j.journey.record).length);
   if (write.length)
@@ -521,6 +590,7 @@ export function summary(
     council,
     seats,
     unpromoted,
+    roles,
   }: {
     now?: number;
     approval: string;
@@ -532,6 +602,8 @@ export function summary(
     seats?: string[] | undefined;
     // The finished tasks still to be promoted, where the caller has looked (release.ts unreleased).
     unpromoted?: Set<string> | undefined;
+    // The roles the team has, to say what's meant for one that's gone.
+    roles?: readonly string[];
   }
 ): string {
   const by = (status: Status) => all.filter((t) => t.status === status);
@@ -572,6 +644,33 @@ export function summary(
         )
         .join("; ")}.`
     );
+  // Approved work whose approval doesn't stand: nobody claims it, so it's said, with what would free it.
+  const withheld = by("approved").filter((t) => t[WITHHELD]);
+  if (withheld.length)
+    parts.push(
+      `Marked approved, and not to be worked on: ${withheld
+        .slice(0, 6)
+        .map((t) => t[WITHHELD])
+        .join("; ")}. To have one approved again: a6g task status <id> proposed, and it's put to them as any proposal is.`
+    );
+  // Held out of code's hands: whatever these need, the planner sees to, so each is said with why and how it's given back.
+  const held = all.filter(isHeld);
+  if (held.length)
+    parts.push(
+      `Yours to move by hand, since code leaves them alone: ${held
+        .slice(0, 6)
+        .map((t) => `${line(t)} (${t.status}), ${heldWords(t)}`)
+        .join("; ")}${held.length > 6 ? `; and ${held.length - 6} more` : ""}.`
+    );
+  // Meant for a role that has been taken out of team.json: nobody else may claim one, so it waits for good.
+  const gone = roles ? all.filter((t) => t.role && !roles.includes(t.role) && !["building", "review", "done", "rejected"].includes(t.status)) : [];
+  if (gone.length)
+    parts.push(
+      `Meant for a role this team no longer has, so nobody can claim them: ${gone
+        .slice(0, 6)
+        .map((t) => `${line(t)} (the ${t.role})`)
+        .join("; ")}. Give each to someone else: a6g task edit <id> --role none, or a role the team has.`
+    );
   const review = by("review");
   if (review.length)
     parts.push(
@@ -584,7 +683,7 @@ export function summary(
   const streams = all.filter((t) => awaitsStream(t) && t.status !== "done" && t.status !== "rejected");
   if (streams.length) {
     const judged = streams.filter((t) => t.stream?.state === "concept");
-    const wanted = streams.filter((t) => t.stream?.state === "wanted" && t.status === "approved");
+    const wanted = streams.filter((t) => t.stream?.state === "wanted" && isApproved(t));
     const later = streams.filter((t) => t.stream?.state === "wanted" && t.status !== "approved");
     parts.push(
       `Thinking streams (held from claims until settled): ${[
@@ -598,6 +697,24 @@ export function summary(
         .join(". ")}.`
     );
   }
+  // Prototypes asked for: nobody claims the work, so the planner gets them made, and then raises them.
+  const bets = all.filter((t) => awaitsPrototype(t) && t.status !== "done" && t.status !== "rejected");
+  if (bets.length)
+    parts.push(
+      `Prototypes (held from claims until the operator picks one): ${bets
+        .map((t) => {
+          const p = t.prototype as Prototype;
+          const next = !readyToPick(p)
+            ? `${handedIn(p).length} of ${p.want} in, ${p.versions.length - handedIn(p).length} being made`
+            : pickAnswer(t)
+              ? `the operator answered: write down their pick (a6g task prototype ${t.id} pick <n>|none)`
+              : t.status === "question"
+                ? "all in, with the operator"
+                : `all in: raise it with the versions as its options (a6g task status ${t.id} question … --options "Version 1: … | Version 2: … | None of them" --builds none)`;
+          return `${line(t)}: ${next}`;
+        })
+        .join("; ")}.`
+    );
   // An approved journey with nothing left open and nothing done never comes due by itself: it needs tasks or an end.
   const OPEN: Status[] = ["triage", "proposed", "researching", "approved", "building", "review", "blocked", "question"];
   const empty = all.filter(
@@ -652,7 +769,7 @@ export function summary(
   if (blocked.length) parts.push(`Blocked: ${blocked.map(line).slice(0, 6).join("; ")}.`);
   // The claim keeps two tasks apart by their files or area; one that names neither can collide with anything.
   const claimed = Object.values(CLAIMS).flat();
-  const nowhere = by("approved").filter((t) => claimed.includes(t.kind) && !t.files.length && !t.area);
+  const nowhere = by("approved").filter((t) => isApproved(t) && claimed.includes(t.kind) && !t.files.length && !t.area);
   if (nowhere.length)
     parts.push(
       `Approved with no --files or --area, so the claim can't keep them off other work: ${nowhere
@@ -662,7 +779,7 @@ export function summary(
     );
   // Approved research no member claims: the planner's to route by what it asks, to a teammate or to itself. A pass
   // someone asked for (the ideas area) is the innovator's, and goes first, whatever the queue holds.
-  const research = by("approved").filter((t) => t.kind === "research");
+  const research = by("approved").filter((t) => isApproved(t) && t.kind === "research");
   if (research.length) {
     const asked = ideas ? research.filter(asksForIdeas) : [];
     const first = asked[0];
@@ -704,7 +821,7 @@ export function summary(
     const retry = pass ? Date.parse(pass.ended) + IDEAS_RETRY_MIN * 60_000 : 0;
     const fruitless = pass && retry > now && !all.some((t) => t.by === "innovator" && t.createdAt >= pass.started);
     // Where journeys are whole, what's started is finished before anything new is thought of.
-    const unfinished = seats ? all.filter((j) => isWhole(j) && UNFINISHED.includes(j.status)) : [];
+    const unfinished = seats ? all.filter(unfinishedWhole) : [];
     if (unfinished.length)
       parts.push(
         `${head}. Finish what's begun before new ideas: ${unfinished
@@ -781,7 +898,7 @@ export async function measurePace(
   store: Store,
   { all, counts, skip }: { all?: Task[]; counts?: Record<string, number> | null; skip?: ((t: Task) => boolean) | undefined } = {}
 ): Promise<Pace & { started: Record<string, number> | null }> {
-  const roles = Object.keys(team.roles).filter((role) => CLAIMS[role]);
+  const roles = Object.keys(team.roles).filter((role) => CLAIMS[role] || team.roles[role]?.base === "writes");
   const instances = roles.flatMap((role) => instancesOf(team, role));
   const byRole = (n: Record<string, number> | null): Record<string, number> | null =>
     n && Object.fromEntries(roles.map((role) => [role, instancesOf(team, role).reduce((sum, id) => sum + (n[id] ?? 0), 0)]));
@@ -790,10 +907,10 @@ export async function measurePace(
     days: await store.usage.since("0000-00-00"),
     spend: readJson<Spend | null>(join(run, "spend.json"), null),
     limits: readLimits(run),
-    running: byRole(counts === undefined ? runningByInstance(instances) : counts),
+    running: byRole(counts === undefined ? runningByInstance(run, instances) : counts),
     slots: Object.fromEntries(roles.map((role) => [role, team.roles[role]?.limit ?? 0])),
     hold: holdOf(await store.controls.all()),
     skip,
   });
-  return { ...measured, started: byRole(startedByInstance(instances)) };
+  return { ...measured, started: byRole(startedByInstance(run, instances)) };
 }

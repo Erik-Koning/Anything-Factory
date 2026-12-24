@@ -11,6 +11,7 @@
 import type { Db } from "mongodb";
 import { config } from "./config.ts";
 import { authDb } from "./db.ts";
+import { siteDid } from "./trail.ts";
 
 export const AUDIT_ACTIONS = [
   "sign-up",
@@ -62,6 +63,8 @@ export const AUDIT_ACTIONS = [
   "team.unregister",
   "team.interrupt",
   "team.allow",
+  "team.check",
+  "team.map",
   "team.action",
   "secret.set",
   "project.asked",
@@ -75,6 +78,31 @@ export const AUDIT_ACTIONS = [
   "machine.token",
   "machine.refused-token",
   "machine.unlinked",
+  "organisation.made",
+  "organisation.renamed",
+  "organisation.team",
+  "organisation.person",
+  "organisation.group",
+  "organisation.role",
+  "organisation.right",
+  "organisation.rule",
+  "organisation.domain",
+  "organisation.sign-on",
+  "organisation.directory",
+  "organisation.link",
+  "trail.checked",
+  "trail.exported",
+  "organisation.retention",
+  "organisation.budget",
+  "data.exported",
+  "person.erased",
+  "organisation.deleted",
+  "approval.asked",
+  "approval.given",
+  "approval.dropped",
+  "api-token.made",
+  "api-token.revoked",
+  "api-token.refused",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 export const isAuditAction = (value: unknown): value is AuditAction => typeof value === "string" && (AUDIT_ACTIONS as readonly string[]).includes(value);
@@ -92,10 +120,15 @@ export interface AuditEntry {
   userAgent: string | null;
   sessionId?: string | null;
   team?: string | null;
+  // The organisation it was done in, for what's an organisation's own and no team's.
+  organisation?: string | null;
   // What it was done to: a task's number, a person's address, a passkey's name.
   target?: string | null;
   // How, or why not: "passkey", "email link", the reason a sign-in was refused.
   detail?: string | null;
+  // The same for the audit trail (trail.ts), which outlives accounts and is copied out: ids and the factory's own words,
+  // never a person's. Not kept in this log.
+  trail?: string | null;
 }
 export interface AuditEvent extends AuditEntry {
   id: string;
@@ -129,6 +162,7 @@ export function ensureIndexes(): Promise<unknown> {
 // Records an event. A failure to record is logged, not thrown: the action it describes has already happened.
 export async function audit(entry: AuditEntry, now = new Date()): Promise<void> {
   void ensureIndexes();
+  siteDid(entry, now);
   const doc: AuditDoc = {
     action: entry.action,
     outcome: entry.outcome,
@@ -138,6 +172,7 @@ export async function audit(entry: AuditEntry, now = new Date()): Promise<void> 
     userAgent: cut(entry.userAgent, LIMITS.userAgent),
     sessionId: entry.sessionId ?? null,
     team: cut(entry.team, LIMITS.team),
+    ...(entry.organisation ? { organisation: cut(entry.organisation, LIMITS.team) } : {}),
     target: cut(entry.target, LIMITS.target),
     detail: cut(entry.detail, LIMITS.detail),
     at: now,
@@ -232,6 +267,8 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   "team.unregister": "Team deleted",
   "team.interrupt": "Team stopped and its work interrupted",
   "team.allow": "Commit allowed to check less",
+  "team.check": "A check of the team's own given",
+  "team.map": "Who does each hand-off changed",
   "team.action": "Action on the team",
   "secret.set": "Secret set for a team (sealed to its Mac)",
   "project.asked": "Project asked for",
@@ -245,4 +282,29 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   "machine.token": "Machine's token issued",
   "machine.refused-token": "A machine's token refused",
   "machine.unlinked": "Machine unlinked",
+  "organisation.made": "Organisation set up",
+  "organisation.renamed": "Organisation renamed",
+  "organisation.team": "Team moved between organisations",
+  "organisation.person": "Someone's place in an organisation",
+  "organisation.group": "Group changed",
+  "organisation.role": "Role changed",
+  "organisation.right": "Who holds a right changed",
+  "organisation.rule": "Organisation's locked rule changed",
+  "organisation.domain": "Organisation's domain changed",
+  "organisation.sign-on": "Organisation's sign-in changed",
+  "organisation.directory": "Organisation's directory changed",
+  "organisation.link": "Said whether an organisation's sign-in may open their account",
+  "trail.checked": "Audit trail checked",
+  "trail.exported": "Audit trail exported",
+  "organisation.retention": "What an organisation keeps changed",
+  "organisation.budget": "Group's budget changed",
+  "data.exported": "Copy of what's kept taken",
+  "person.erased": "Person erased",
+  "organisation.deleted": "Organisation deleted",
+  "approval.asked": "Asked for a second person's yes",
+  "approval.given": "Agreed as the second person",
+  "approval.dropped": "Refused or took back an ask for two people",
+  "api-token.made": "API token made",
+  "api-token.revoked": "API token revoked",
+  "api-token.refused": "API token refused",
 };

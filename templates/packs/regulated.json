@@ -1,0 +1,20 @@
+{
+  "title": "Regulated",
+  "for": "Health, finance and the public sector: a person agrees to risky work before it merges, and code merges nothing.",
+  "version": 1,
+  "extends": "flow",
+  "handoffs": {
+    "merge": { "by": "planner", "unless": null },
+    "rebased": { "by": "planner", "unless": null },
+    "requeue": { "by": "planner" }
+  },
+  "checks": {
+    "second-approval": {
+      "title": "You agree to a risky change",
+      "before": "merging",
+      "when": { "risk": ["high"] },
+      "do": ["ask operator"],
+      "note": "The reviewer's approval is the first; this is the second."
+    }
+  }
+}

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { emailSettings, hasKey, mailer } from "./email.ts";
 import { PLANNER_TAG } from "./labels.ts";
 import { A6G_HOME } from "./paths.ts";
+import { platform } from "./platform/index.ts";
 import { readJson, writeJson } from "./util.ts";
 import { hasToken, whatsappChannel, whatsappSettings } from "./whatsapp.ts";
 
@@ -65,7 +66,7 @@ export function reachSummary(): { working: string[]; failing: string[] } {
     summary.failing.push("email (~/.a6g/email.json doesn't read)");
   }
   if (email) {
-    const problem = hasKey() ? failingSend("email") : "its key isn't in the Keychain";
+    const problem = hasKey() ? failingSend("email") : `its key isn't in the ${platform.vault}`;
     if (problem) summary.failing.push(`email (${problem})`);
     else summary.working.push(`email to ${email.to}${email.replyDomain ? ", with replies" : ""}`);
   }
@@ -77,7 +78,7 @@ export function reachSummary(): { working: string[]; failing: string[] } {
   }
   // No phone number: the planner's context reaches its log and its tickets.
   if (whatsapp) {
-    const problem = hasToken() ? failingSend("whatsapp") : "its token isn't in the Keychain";
+    const problem = hasToken() ? failingSend("whatsapp") : `its token isn't in the ${platform.vault}`;
     if (problem) summary.failing.push(`WhatsApp (${problem})`);
     else summary.working.push("WhatsApp, one way");
   }

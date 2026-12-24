@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Erik-Koning/Anything-Factory/main/schema/release.schema.json",
+  "title": "Anything Factory release",
+  "description": "How a team's app reaches people: .a6g/release.json, the operator's. Each way out is a command of the repository's own, and one that isn't given is a thing nobody does. docs/release.md explains it; lib/release/config.ts enforces it, and also checks what needs two keys at once (a rehearsal of what isn't there, a preview given production's secrets).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["make", "remove"],
+      "description": "A branch in review, put up to be looked at. Nothing is made until team.json's policies unlock previews. Use made-up data only.",
+      "properties": {
+        "make": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Puts the commit $A6G_SHA up under the name $A6G_PLACE. Run in a throwaway copy of that commit."
+        },
+        "remove": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Takes the preview $A6G_PLACE down."
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Its address, with {preview} for its name. Left out: the last address the command prints."
+        },
+        "health": {
+          "type": "string",
+          "pattern": "^/",
+          "description": "The path asked to see that it's up: / unless said."
+        },
+        "shows": {
+          "type": "string",
+          "pattern": "^/",
+          "description": "A path whose answer holds the commit that's there."
+        },
+        "rollback": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Puts the preview $A6G_PLACE back to $A6G_TO_SHA. Only a rehearsal runs it."
+        },
+        "most": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "How many may be up at once: 3 unless said."
+        },
+        "cycle": {
+          "type": "boolean",
+          "description": "Whether each closed cycle has one too."
+        },
+        "timeLimitMin": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120,
+          "description": "How long one of its commands may take, in minutes: 15 unless said."
+        },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{1,80}$"
+          },
+          "description": "The variables its commands need, by name and never by value: from your own shell when you run it, or kept sealed with a6g release secret <NAME>. No member's environment has them."
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "description": "Ports of this machine its commands may reach, like a database of your own on 5432. On a Mac they reach nothing else that listens here; ports nothing used when they started are theirs."
+        }
+      }
+    },
+    "production": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "deploy", "health"],
+      "description": "What people use. Only you put a release there (a6g release promote).",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What people call it, its address mostly: you're asked about it by this name before a release."
+        },
+        "deploy": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Puts the commit $A6G_SHA live. Run in a fresh checkout of it."
+        },
+        "health": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An address that answers when it's well, or a command that exits 0."
+        },
+        "shows": {
+          "type": "string",
+          "pattern": "^https?://",
+          "description": "An address whose answer holds the commit that's live."
+        },
+        "rollback": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Puts production back to $A6G_TO_SHA. It's run by itself when a release fails its health check."
+        },
+        "migrations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Files that change the database, as regular expressions over their paths."
+        },
+        "watch": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "How a release is watched after it's live.",
+          "properties": {
+            "forMin": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1440,
+              "description": "For how long, in minutes: 10 unless said."
+            },
+            "everySec": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 600,
+              "description": "How often its health is asked: every 15 seconds unless said."
+            },
+            "failures": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "How many failures in a row take it back: 3 unless said. So does a third of its last looks, once there have been five times as many."
+            },
+            "online": {
+              "type": "string",
+              "pattern": "^https?://",
+              "description": "An address that isn't the app's and answers whenever this machine is online, asked when the app doesn't answer: https://api.anthropic.com unless said."
+            }
+          }
+        },
+        "timeLimitMin": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120,
+          "description": "How long one of its commands may take, in minutes: 30 unless said."
+        },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{1,80}$"
+          },
+          "description": "The variables its commands need, by name and never by value: from your own shell when you run it, or kept sealed with a6g release secret <NAME>. No member's environment has them."
+        }
+      }
+    },
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["make", "restore", "check", "remove"],
+      "description": "How the live data's backup is made, and restored for practice into a place that's taken away again.",
+      "properties": {
+        "make": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Writes a backup to the file $A6G_BACKUP."
+        },
+        "restore": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Restores $A6G_BACKUP into the throwaway place $A6G_PLACE. Never the live one."
+        },
+        "check": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Looks at what was restored in $A6G_PLACE: exits 0 when it's whole, its last line saying what's there."
+        },
+        "remove": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Takes $A6G_PLACE away."
+        },
+        "timeLimitMin": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120,
+          "description": "How long one of its commands may take, in minutes: 30 unless said."
+        },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{1,80}$"
+          },
+          "description": "The variables its commands need, by name and never by value: from your own shell when you run it, or kept sealed with a6g release secret <NAME>. No member's environment has them."
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "description": "Ports of this machine its commands may reach, like a database of your own on 5432. On a Mac they reach nothing else that listens here; ports nothing used when they started are theirs."
+        }
+      }
+    },
+    "collect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run"],
+      "description": "What comes back from the live app: errors, downtime, support messages, use.",
+      "properties": {
+        "run": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Prints what's new, one JSON object a line (docs/release.md)."
+        },
+        "every": {
+          "type": "string",
+          "pattern": "^(([1-9][0-9]{0,3})\\s*(m|h)|day|week)$",
+          "description": "How often: every 15 minutes unless said, which is the least."
+        },
+        "timeLimitMin": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120,
+          "description": "How long one of its commands may take, in minutes: 5 unless said."
+        },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{1,80}$"
+          },
+          "description": "The variables its commands need, by name and never by value: from your own shell when you run it, or kept sealed with a6g release secret <NAME>. No member's environment has them."
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "description": "Ports of this machine its commands may reach, like a database of your own on 5432. On a Mac they reach nothing else that listens here; ports nothing used when they started are theirs."
+        }
+      }
+    },
+    "rehearse": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What's tried on a schedule, so it's known to work before it's needed.",
+      "properties": {
+        "restore": {
+          "type": "string",
+          "pattern": "^(([1-9][0-9]{0,3})\\s*(m|h)|day|week)$",
+          "description": "How often a backup is restored and looked at."
+        },
+        "rollback": {
+          "type": "string",
+          "pattern": "^(([1-9][0-9]{0,3})\\s*(m|h)|day|week)$",
+          "description": "How often a preview is taken forward a version and back."
+        }
+      }
+    }
+  }
+}

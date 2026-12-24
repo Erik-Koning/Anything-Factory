@@ -6,6 +6,7 @@ import { headers } from "next/headers";
 import { refresh } from "next/cache";
 import type { ActionResult } from "../../../components/action-result.ts";
 import { invitationProblem, isTeamRole, LIMITS, TEAM_PARAM } from "../../../server/access.ts";
+import { forgetUnproven } from "../../../server/accounts.ts";
 import { auth, isAdminRole } from "../../../server/auth.ts";
 import { Refused, teamDoc } from "../../../server/factory.ts";
 import { unlinkAllOf, unlinkIfNotAllowed } from "../../../server/machines.ts";
@@ -30,6 +31,7 @@ interface Done {
   target: string;
   team?: string;
   detail?: string;
+  trail?: string;
 }
 // Each change: the admin and their second factor checked, the work done, and both kinds of outcome recorded; the page
 // refreshes where it is, and says what happened in a toast.
@@ -40,7 +42,7 @@ async function run(action: AuditAction, form: FormData, work: (admin: Person) =>
     admin = await allowed("people:manage");
     const done = await work(admin);
     notice = { ok: done.ok };
-    await record(admin, { action, outcome: "ok", target: done.target, team: done.team ?? null, detail: done.detail ?? null });
+    await record(admin, { action, outcome: "ok", target: done.target, team: done.team ?? null, detail: done.detail ?? null, trail: done.trail ?? null });
   } catch (error) {
     notice = { error: reasonOf(error) };
     await record(admin ?? (await getViewer()), {
@@ -78,11 +80,13 @@ export async function inviteAction(form: FormData): Promise<ActionResult> {
     if (!settings) throw new Refused("No such team.");
     const context = await auth().$context;
     const known = (await context.internalAdapter.findUserByEmail(email))?.user as { id: string; name: string; email: string; role?: string } | undefined;
+    if (known) await forgetUnproven(known.id);
     const user = known ?? (await auth().api.createUser({ body: { email, name, role: "user" }, headers: await headers() })).user;
     await setMembership({ userId: user.id, name: user.name, email: user.email }, team, role, label);
-    if (known) return { ok: `${known.email} is now a ${role} of ${team}.`, target: known.email, team, detail: `${role}, already had an account` };
+    if (known)
+      return { ok: `${known.email} is now a ${role} of ${team}.`, target: known.email, team, detail: `${role}, already had an account`, trail: role };
     await auth().api.signInMagicLink({ body: { email, callbackURL: `/t/${team}`, metadata: { team: settings.title || team } }, headers: await headers() });
-    return { ok: `Invited ${email} to ${team} as a ${role}; they have a sign-in link by email.`, target: email, team, detail: role };
+    return { ok: `Invited ${email} to ${team} as a ${role}; they have a sign-in link by email.`, target: email, team, detail: role, trail: role };
   });
 }
 
@@ -99,6 +103,7 @@ export async function changeRoleAction(form: FormData): Promise<ActionResult> {
       target: user.email,
       team,
       detail: `${role}${machinesEnded(unlinked)}`,
+      trail: role,
     };
   });
 }

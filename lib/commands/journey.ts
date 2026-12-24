@@ -39,7 +39,7 @@ import {
   WALKER,
   wholeLine,
 } from "../tasks/journey.ts";
-import { journeyDue, move, nowIso, OPERATOR, type Task, withEvent } from "../tasks/model.ts";
+import { journeyDue, move, nowIso, OPERATOR, type Task, withEvent, landedAt } from "../tasks/model.ts";
 import { inStep, openTeamStore } from "../tasks/ops.ts";
 import { Refused, type Store, update } from "../tasks/store.ts";
 import { list, type Options, parseArgs, text as optionText } from "../util.ts";
@@ -334,10 +334,12 @@ const verdict: Handler = async ({ home, team, store, who, seats }, [id, value], 
     encoding: "utf8",
   }).stdout?.trim();
   if (!sha) throw new Refused(`${given} isn't a commit in the team's checkout`);
-  if (!contains(home, sha, execFileSync("git", ["rev-parse", team.branch], { cwd: home, encoding: "utf8" }).trim()))
-    throw new Refused(`${sha.slice(0, 9)} isn't on ${team.branch}: a journey is judged as it's merged`);
+  const branch = execFileSync("git", ["rev-parse", team.branch], { cwd: home, encoding: "utf8" }).trim();
+  if (!contains(home, sha, branch)) throw new Refused(`${sha.slice(0, 9)} isn't on ${team.branch}: a journey is judged as it's merged`);
+  // One that never merged (folded into another, or settled with what it waited on) has nothing to be seen, so it holds
+  // nobody up. If its branch merges after all, it's another by its commit, and is looked at then (ops.ts closeMerged).
   const covers = mergedUnder(task, all)
-    .filter((t) => contains(home, t.sha as string, sha))
+    .filter((t) => contains(home, t.sha as string, sha) || landedAt(t, (own) => contains(home, own, branch)) === null)
     .map(mergeOf);
   if (as && covers.length < mergedUnder(task, all).length)
     throw new Refused(`what you walked has changed since: a6g walk start ${task.id} --as ${as}, and use it as it is now`);

@@ -9,6 +9,7 @@
 import {
   type Actor,
   answersOn,
+  type Approval,
   type ApprovalRules,
   type Ask,
   move,
@@ -20,6 +21,7 @@ import {
   type Status,
   type Task,
 } from "./model.ts";
+import { type Right, rightRefusal } from "./organisation.ts";
 import { confirmedPrinciple } from "./principles.ts";
 import { type Store, update } from "./store.ts";
 
@@ -78,9 +80,16 @@ export async function answer(
     held,
     principle,
     principleSeen,
+    approvals = [],
+    under,
   }: {
     who: Actor;
     text: string;
+    // Whose answer this is, where the team's organisation says who may give it: the web app's to know, checked here.
+    approvals?: Approval[] | undefined;
+    // What the answer comes of, when that isn't answering: the lead's word that it allowed a commit or stored a secret,
+    // which is held to who may ask for that, when they did.
+    under?: { right: Right; at: string } | undefined;
     principle?: string | true | undefined;
     // The team's principle as the operator read it (the web app's page): one the team changed since isn't confirmed unread.
     principleSeen?: string | undefined;
@@ -97,6 +106,7 @@ export async function answer(
   // In the operator's own words it's their answer, whatever it agrees with: only the recommendation as it stands is
   // counted as taken (the hints on the working agreement).
   if (own && recommended) throw new Refused("the team's recommendation is taken as it stands; to change it, say your answer in words instead");
+  const organisation = await store.organisation();
   const wanted = id.replace(/^#/, "");
   const task = read?.id === wanted ? read : await store.tasks.get(wanted);
   if (!task) throw new Refused(`no task ${id}`);
@@ -134,7 +144,13 @@ export async function answer(
         ...(recommended ? { took: "recommendation" } : {}),
         ...(t.ask?.topic ? { topic: t.ask.topic } : {}),
         ...(confirmed ? { principle: confirmed } : {}),
+        ...(approvals.length ? { people: approvals } : {}),
       };
+      // An answer that approves the work takes whatever approving it would.
+      const withheld = under
+        ? rightRefusal(organisation, under.right, approvals, under.at)
+        : rightRefusal(organisation, "proposals", approvals, at, { one: answerOutcome(t, note) !== "build" });
+      if (withheld) throw new Refused(withheld);
       const answered: Task = {
         ...t,
         notes: [...t.notes, note],
@@ -164,7 +180,14 @@ function movedBy(t: Task, answered: Task, note: Note, approval?: ApprovalRules):
   try {
     return outcome === "build"
       ? move(answered, "approved", "approve", OPERATOR, ctx, {
-          fields: { approval: { by: OPERATOR, at: nowIso(), note: clip(note.text.replace(/\s+/g, " "), 240) } },
+          fields: {
+            approval: {
+              by: OPERATOR,
+              at: nowIso(),
+              note: clip(note.text.replace(/\s+/g, " "), 240),
+              ...(note.people?.length ? { people: note.people } : {}),
+            },
+          },
           why,
         })
       : move(answered, "rejected", "reject", OPERATOR, ctx, { why });
@@ -180,9 +203,11 @@ function movedBy(t: Task, answered: Task, note: Note, approval?: ApprovalRules):
 // (lib/answers.ts). Resolves to the task as moved, or null when there was nothing to move.
 export async function settleAnswered(store: Store, id: string, approval?: ApprovalRules): Promise<Task | null> {
   try {
+    const organisation = await store.organisation();
     return await update(store.tasks, id, (t) => {
       const note = answersOn(t).at(-1);
-      const moved = note?.by === OPERATOR ? movedBy(t, t, note, approval) : null;
+      const theirs = note?.by === OPERATOR && !rightRefusal(organisation, "proposals", note.people, note.at, { one: answerOutcome(t, note) !== "build" });
+      const moved = note && theirs ? movedBy(t, t, note, approval) : null;
       if (!moved || "held" in moved) throw new Refused("nothing to move");
       return moved;
     });

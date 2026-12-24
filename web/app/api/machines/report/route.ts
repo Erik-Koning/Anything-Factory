@@ -19,5 +19,5 @@ export async function POST(request: Request): Promise<Response> {
   const kept = await recordReport(bearing, report, ipOf(request));
   if (!kept) return oauthError("slow_down", `Report at most every ${REPORT_GAP_SECONDS} seconds.`, 429, { "Retry-After": String(REPORT_GAP_SECONDS) });
   // With the key the operator's asks are signed with, which the Mac keeps the first time (lib/app.ts).
-  return answer({ ...(kept.token ? { access_token: kept.token } : {}), control_key: controlPublicKey() });
+  return answer({ ...(kept.token ? { access_token: kept.token } : {}), control_key: controlPublicKey(), signs: "all" });
 }

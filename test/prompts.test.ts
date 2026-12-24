@@ -5,6 +5,42 @@ import { describe, test } from "node:test";
 import { loadTeam } from "../lib/config.ts";
 import { articles, CARRIED, compile, newestOf, promptFile, promptStale, writePrompt } from "../lib/prompts.ts";
 
+describe("what a team's map gives its planner", () => {
+  const roles = { planner: {}, builder: {}, reviewer: {} };
+  const planner = (map?: Record<string, unknown>): string => {
+    const home = makeRepo(baseTeam({ board: "tasks", roles }), map ? { ".a6g/handoffs.json": map } : {});
+    // Without what differs between any two teams.
+    return compile(loadTeam(home), "planner")
+      .replace(/<!-- compiled by .* -->/, "")
+      .replaceAll(home, "");
+  };
+  const own = {
+    schedules: { prices: { title: "Compare the prices", every: "week", by: "planner", do: ["decide"], brief: "Look at the three shops in the brief." } },
+    handoffs: {
+      late: { title: "Look at a dropped claim", from: "building", to: "approved", on: "lease.expired", by: "code", do: ["tell planner"] },
+    },
+  };
+
+  test("is in its rules in every mode, with who says when one is due", () => {
+    for (const mode of ["off", "shadow", "half", "on"]) {
+      const text = planner({ extends: "flow", mode, ticks: "all", ...own });
+      assert.match(text, /\*\*Compare the prices\*\*, .*week.*: .*Look at the three shops in the brief\./, mode);
+      const acts = mode === "half" || mode === "on";
+      assert.match(text, acts ? /Code tells you as one on a schedule falls due/ : /Nobody tells you when one is due/, mode);
+      assert.equal(/\*\*Look at a dropped claim\*\*, when/.test(text), !acts, `${mode}: code's while it acts`);
+      assert.match(planner({ extends: "flow", mode, ticks: "quiet", ...own }), /Code tells you as one on a schedule falls due/, `${mode}, quiet ticks`);
+    }
+  });
+
+  test("and a team with no map reads what it always has", () => {
+    const without = planner();
+    assert.doesNotMatch(without, /## What code does here/);
+    // The schedules every pack has are in the planner's own instructions.
+    assert.equal(planner({ extends: "classic" }), without);
+    assert.match(planner({ extends: "classic", schedules: { tidy: { every: "week" } } }), /## What code does here/);
+  });
+});
+
 describe("prompts", () => {
   const home = makeRepo(
     baseTeam({
@@ -24,7 +60,7 @@ describe("prompts", () => {
   const team = loadTeam(home);
 
   test("every role's prompt carries the articles, its lane and its commands", () => {
-    const text = articles();
+    const text = articles(team);
     assert.match(text, /Article 1\. Mission/);
     assert.match(text, /Article 12\. Amendment/);
     for (const role of Object.keys(team.roles)) {

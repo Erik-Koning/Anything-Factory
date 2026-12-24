@@ -12,12 +12,14 @@
 //
 // Interrupting the team's work isn't a job either: it runs in the pass that applied the pause before it, under the
 // team's lock, so nothing starts between the two (interruptTeam).
+import { platform } from "./platform/index.ts";
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { applied, type InterruptedMember, keepInterrupted, markApplied, whoAsked } from "./holds.ts";
 import { entryOf, FACTORY_ROOT, type RegistryEntry } from "./paths.ts";
 import { plannerBusy, retirePlanner } from "./steer.ts";
+import { type Runner, runner, type ThreadAtWork } from "./runner.ts";
 import * as t3 from "./t3.ts";
 import { type Acted, actedControl, ACTION_WORDS, type ActedOutcome, type Control, type TeamAction } from "./tasks/controls.ts";
 import { nowIso, type Task } from "./tasks/model.ts";
@@ -36,6 +38,8 @@ const STARTED: Record<TeamAction, string> = {
   unregister: "Taking the team off its Mac.",
   interrupt: "Interrupting the team's work.",
   allow: "Allowing the commit.",
+  check: "Recording your check.",
+  map: "Reading the team's map of hand-offs.",
 };
 
 // What a stop that interrupts does on this Mac: every thread of the team at work (on the team's own T3 instances, in
@@ -54,13 +58,13 @@ export async function interruptTeam(
   entry: RegistryEntry,
   tasks: () => Promise<Task[]>,
   {
-    stop = t3.stopThreads,
-    atWork = t3.threadsAtWork,
+    stop = runner.stop,
+    atWork = runner.atWork,
     instances = () => t3.teamInstances(entry.name),
     settleMs = 2000,
   }: {
-    stop?: typeof t3.stopThreads;
-    atWork?: typeof t3.threadsAtWork;
+    stop?: Runner["stop"];
+    atWork?: Runner["atWork"];
     instances?: () => Record<string, { id: string }> | null;
     settleMs?: number;
   } = {}
@@ -142,10 +146,10 @@ export async function interruptTasks(
   tasks: { id: string; worktree: string | null }[],
   reason: string,
   {
-    stop = t3.stopThreads,
-    atWork = t3.threadsAtWork,
+    stop = runner.stop,
+    atWork = runner.atWork,
     instances = () => t3.teamInstances(entry.name),
-  }: { stop?: typeof t3.stopThreads; atWork?: typeof t3.threadsAtWork; instances?: () => Record<string, { id: string }> | null } = {}
+  }: { stop?: Runner["stop"]; atWork?: Runner["atWork"]; instances?: () => Record<string, { id: string }> | null } = {}
 ): Promise<string | null> {
   if (!tasks.length) return null;
   const roles = instances();
@@ -160,7 +164,7 @@ export async function interruptTasks(
       return path;
     }
   };
-  const taskOf = (w: t3.ThreadAtWork): string | null => {
+  const taskOf = (w: ThreadAtWork): string | null => {
     if (!roleOf.has(w.instance) || roleOf.get(w.instance) === "planner") return null;
     const path = w.worktreePath === null ? null : real(w.worktreePath);
     const titled = /^[a-z]+-?(\d+) · /.exec(w.title)?.[1] ?? null;
@@ -297,7 +301,7 @@ export async function applyActions(
       await say(
         control,
         "failed",
-        `It was asked ${minutes} minutes before this Mac picked it up, too long ago to act on now. Ask again if it's still wanted.`
+        `It was asked ${minutes} minutes before ${platform.here} picked it up, too long ago to act on now. Ask again if it's still wanted.`
       );
       log.push(`${whoAsked(control.by)} ${what} (${control.id}), ${minutes} minutes ago: too old to act on now, passed over`);
       continue;

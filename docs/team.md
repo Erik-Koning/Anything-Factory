@@ -11,6 +11,9 @@ unknown keys where the loader only warns.
 
 Durations are written `45m`, `6h`, `2d` (spaces around them are fine), or as a number of minutes. A command the
 team may leave out (`finish`, `afterMerge`, `gate.full`, `environment.script`, …) is none when it's `null` or `""`.
+`a6g config explain <setting>` says what one is on a team, which layer set it (the factory's default, a pack, your
+organisation or the team's own file) and what else it can be: `a6g config explain approval.mode`, or
+`a6g config explain handoffs.merge.by` for the map of hand-offs. `a6g config` lists what the team's own files set.
 
 ## A minimal team
 
@@ -65,35 +68,44 @@ team may leave out (`finish`, `afterMerge`, `gate.full`, `environment.script`, �
 
 **The task graph**
 
-| Key                  | Default                                                                | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| -------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mode`               | `"finish"`                                                             | `"finish"`: work until the finish line holds, then stop. `"cycles"`: keep building toward the direction, cycle after cycle (`a6g cycle close`), resting when nothing is left until a request or a task arrives. `a6g init --mode` sets it (the web app's start form does)                                                                                                                                                                                                                   |
-| `tasks.store`        | `"files"`                                                              | `"files"`: one JSON document per task in the run folder (`~/.a6g/runs/<team>/tasks/`). `"mongo"`: in MongoDB, shared by the team's machines (`a6g connect mongo` on each)                                                                                                                                                                                                                                                                                                                   |
-| `tasks.database`     | `"a6g"`                                                                | The Mongo database; documents carry the team's name, so teams can share one                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `tasks.lead`         | none                                                                   | With Mongo: the always-on machine (its name from `a6g connect mongo --machine`) that runs the planner, the reviews and the merge queue; a machine name (lowercase letters, digits, dashes). It pushes the integration branch after every merge, whatever `push.every` says. Other machines register with `a6g register --worker` and run builders only. Name exactly one lead. Needs `push`: code moves through the remote. Run `a6g register` again on each machine after changing `tasks` |
-| `priorities.weights` | pain 3; reach, revenue, wow, leverage 2; distribution, urgency, risk 1 | How the planner's 0–3 scores are weighed into a task's priority                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `journeys.whole`     | `false` (`true` from `a6g init --whole-journeys`)                      | A journey keeps a record of who is in it and every state it can be in, and closes once its panel has used the finished thing. See [Whole journeys](#whole-journeys). Needs `board: "tasks"`                                                                                                                                                                                                                                                                                                 |
-| `release.maxTasks`   | none                                                                   | Past this many merged tasks waiting for you to promote them, no new idea is started; fixes and what people asked for still are                                                                                                                                                                                                                                                                                                                                                              |
-| `approval.mode`      | `"thresholds"`                                                         | Who approves the planner's proposals: `"operator"` (you, with `a6g task approve` or `a6g serve`), `"thresholds"` (the approver up to `maxSize`; larger work escalated to you. A journey only groups tasks, so it needs no approval of its own), `"full"` (the approver alone). Without an approver role, every approval is yours. `a6g init --approval operator\|thresholds` sets it, thresholds with an approver and `maxSize` M                                                           |
-| `approval.maxSize`   | `"M"`                                                                  | The largest size the approver approves in thresholds mode: `S`, `M`, `L` or `XL`                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `approval.findings`  | `"planner"`                                                            | Who approves the bug, UX and test findings other members file: `"planner"` (they aren't its own), or `"approver"`, with the proposals                                                                                                                                                                                                                                                                                                                                                       |
-| `critical`           | `[]`                                                                   | Regexes over paths whose changes get the full review whatever their size; `a6g blast` and the task's record name the ones a change reaches                                                                                                                                                                                                                                                                                                                                                  |
+| Key                   | Default                                                                | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mode`                | `"finish"`                                                             | `"finish"`: work until the finish line holds, then stop. `"cycles"`: keep building toward the direction, cycle after cycle (`a6g cycle close`), resting when nothing is left until a request or a task arrives. `a6g init --mode` sets it (the web app's start form does)                                                                                                                                                                                                                   |
+| `tasks.store`         | `"files"`                                                              | `"files"`: one JSON document per task in the run folder (`~/.a6g/runs/<team>/tasks/`). `"mongo"`: in MongoDB, shared by the team's machines (`a6g connect mongo` on each)                                                                                                                                                                                                                                                                                                                   |
+| `tasks.database`      | `"a6g"`                                                                | The Mongo database; documents carry the team's name, so teams can share one                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `tasks.lead`          | none                                                                   | With Mongo: the always-on machine (its name from `a6g connect mongo --machine`) that runs the planner, the reviews and the merge queue; a machine name (lowercase letters, digits, dashes). It pushes the integration branch after every merge, whatever `push.every` says. Other machines register with `a6g register --worker` and run builders only. Name exactly one lead. Needs `push`: code moves through the remote. Run `a6g register` again on each machine after changing `tasks` |
+| `tasks.standby`       | none                                                                   | With a lead: the machines that may lead when it stops, by name. Each runs `a6g register` (add `--worker` and it builds meanwhile). Only one ever leads: it holds a lease in the store, and every merge and every write of the lead's asks for it at that moment, so a Mac that wakes up half way through a merge can't finish it once another took over. `a6g start <team> --take-over` on one of them makes it the lead                                                                    |
+| `tasks.takeOverAfter` | none                                                                   | How long after the lead was last heard from (its watchdog says so every minute) one of `tasks.standby` takes over by itself, and tells you: `"20m"`, at least `10m`. Left out, you're told after 15 minutes and take over by command                                                                                                                                                                                                                                                        |
+| `priorities.weights`  | pain 3; reach, revenue, wow, leverage 2; distribution, urgency, risk 1 | How the planner's 0–3 scores are weighed into a task's priority                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `journeys.whole`      | `false` (`true` from `a6g init --whole-journeys`)                      | A journey keeps a record of who is in it and every state it can be in, and closes once its panel has used the finished thing. See [Whole journeys](#whole-journeys). Needs `board: "tasks"`                                                                                                                                                                                                                                                                                                 |
+| `release.maxTasks`    | none                                                                   | Past this many merged tasks waiting for you to promote them, no new idea is started; fixes and what people asked for still are                                                                                                                                                                                                                                                                                                                                                              |
+| `approval.mode`       | `"thresholds"`                                                         | Who approves the planner's proposals: `"operator"` (you, with `a6g task approve` or `a6g serve`), `"thresholds"` (the approver up to `maxSize`; larger work escalated to you. A journey only groups tasks, so it needs no approval of its own), `"full"` (the approver alone). Without an approver role, every approval is yours. `a6g init --approval operator\|thresholds` sets it, thresholds with an approver and `maxSize` M                                                           |
+| `approval.maxSize`    | `"M"`                                                                  | The largest size the approver approves in thresholds mode: `S`, `M`, `L` or `XL`                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `approval.findings`   | `"planner"`                                                            | Who approves the bug, UX and test findings other members file: `"planner"` (they aren't its own), or `"approver"`, with the proposals                                                                                                                                                                                                                                                                                                                                                       |
+| `critical`            | `[]`                                                                   | Regexes over paths whose changes get the full review whatever their size; `a6g blast` and the task's record name the ones a change reaches                                                                                                                                                                                                                                                                                                                                                  |
+| `blast`               | left out                                                               | `"all"`: `a6g blast` follows imports in Python, Go, Ruby, Java, Kotlin, C#, PHP and Rust too, and not only in JavaScript and TypeScript                                                                                                                                                                                                                                                                                                                                                     |
 
 **Checks and environment**
 
-| Key                       | Default                       | Meaning                                                                                                                                                            |
-| ------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `gate.full`               | none                          | The checks CI runs. The merge queue runs it on every merged result                                                                                                 |
-| `gate.quick`              | `gate.full`                   | What a builder or tester must pass before it may stop. `null` is `gate.full` too; `""` is none                                                                     |
-| `gate.concurrency`        | `2`                           | How many gates run at once, across all worktrees (at least 1)                                                                                                      |
-| `environment.script`      | none                          | The team's environment (`up`, `down`, `restart`, `reset`, `status`), run by `a6g env` from the team's checkout                                                     |
-| `environment.health`      | `[]`                          | `http://` or `https://` URLs the watchdog checks; `any:<url>` accepts any HTTP answer. When one is down, it tells the planner                                      |
-| `environment.needsDocker` | `false`                       | The team runs on one Docker engine, chosen by `a6g register` (`--docker <context>`); the watchdog starts that one when it's down                                   |
-| `afterMerge`              | none                          | Run after each merge, under the app lock, with `BEFORE`, `AFTER` and `A6G_LIGHT`. Lines starting with `after:`, `journeys:` or `pages:` go into the merge's report |
-| `finish`                  | none                          | The finish line: a command that exits 0 only when the work is done                                                                                                 |
-| `progress`                | `finish` with `done`→`status` | Where the work stands, for `a6g progress`. `null` is the default too; `""` is none                                                                                 |
-| `pages`                   | none                          | For `a6g pages` (see below); required when `finish` runs `a6g pages done`                                                                                          |
-| `worktreeSetup`           | none                          | Run by T3 Code in every new member worktree (install dependencies)                                                                                                 |
+| Key                       | Default                       | Meaning                                                                                                                                                                                                                     |
+| ------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gate.full`               | none                          | The checks CI runs. The merge queue runs it on every merged result                                                                                                                                                          |
+| `gate.quick`              | `gate.full`                   | What a builder or tester must pass before it may stop. `null` is `gate.full` too; `""` is none                                                                                                                              |
+| `gate.ci`                 | `[]`                          | With `merge.through`: checks of the host's own CI, by the names it shows, that must pass on the exact commit before it lands. `{"name", "app"}` or `{"name", "status": true}` for another program's (`docs/connections.md`) |
+| `gate.ciFiles`            | `[]`                          | More files those checks are made of, such as the scripts they run (regexes): a branch that changes one needs you                                                                                                            |
+| `gate.concurrency`        | `2`                           | How many gates run at once, across all worktrees (at least 1)                                                                                                                                                               |
+| `merge.through`           | `"local"`                     | `"github"` or `"gitlab"`: work that has passed every rule here lands as a pull request there (`docs/connections.md`). `local` merges on this machine                                                                        |
+| `merge.repo`              | from the remote               | The repository's path there, `owner/name`, where the remote's address doesn't say it                                                                                                                                        |
+| `merge.wait`              | `"1h"`                        | How long a merge waits for the host's checks and rules, 5m to 24h. One lands at a time, so the others wait behind it                                                                                                        |
+| `environment.script`      | none                          | The team's environment (`up`, `down`, `restart`, `reset`, `status`), run by `a6g env` from the team's checkout                                                                                                              |
+| `environment.health`      | `[]`                          | `http://` or `https://` URLs the watchdog checks; `any:<url>` accepts any HTTP answer. When one is down, it tells the planner                                                                                               |
+| `environment.needsDocker` | `false`                       | The team runs on one Docker engine, chosen by `a6g register` (`--docker <context>`); the watchdog starts that one when it's down                                                                                            |
+| `environment.perBranch`   | none                          | An environment of a branch's own, on request, with a copy of the database and its migrations run on the copy: [branch-environments.md](branch-environments.md)                                                              |
+| `afterMerge`              | none                          | Run after each merge, under the app lock, with `BEFORE`, `AFTER` and `A6G_LIGHT`. Lines starting with `after:`, `journeys:` or `pages:` go into the merge's report                                                          |
+| `finish`                  | none                          | The finish line: a command that exits 0 only when the work is done                                                                                                                                                          |
+| `progress`                | `finish` with `done`→`status` | Where the work stands, for `a6g progress`. `null` is the default too; `""` is none                                                                                                                                          |
+| `pages`                   | none                          | For `a6g pages` (see below); required when `finish` runs `a6g pages done`                                                                                                                                                   |
+| `worktreeSetup`           | none                          | Run by T3 Code in every new member worktree (install dependencies)                                                                                                                                                          |
 
 **Rules**
 
@@ -112,6 +124,8 @@ team may leave out (`finish`, `afterMerge`, `gate.full`, `environment.script`, �
 | `context`         | `[]`                                                                                    | `{"title": "Journeys", "command": "…"}`: commands whose output the planner sees at every session start (kept short)                                                                                                                                                                                                                                                                                                                                                           |
 | `vars`            | `{}`                                                                                    | Extra environment variables for every member, as text: a number or `true`/`false` is turned into text, with a warning. `${home}` and `${run}` are replaced with the checkout and run folder. Names can't start with `A6G_`, which the factory sets, or be `CLAUDE_PROJECT_DIR`, `CLAUDE_CONFIG_DIR`, `CLAUDE_PLUGIN_ROOT` or `CLAUDE_ENV_FILE`, which say where a member runs; Claude Code's tuning variables, such as `CLAUDE_CODE_MAX_OUTPUT_TOKENS`, are the team's to set |
 | `isolation`       | `"strict"`                                                                              | `"strict"`: members load only the project's settings (`--setting-sources project`), not your personal skills, plugins or hooks, and members other than the planner see only T3 Code's tools (`--strict-mcp-config`). `"user"` loads your user settings too                                                                                                                                                                                                                    |
+| `sandbox`         | `false`                                                                                 | Each member but the planner in a Docker container of its own, reaching only `hosts` and the model: `true`, or `{"image": "node:24-bookworm", "memory": "4g", "cpus": 2, "pids": 1024, "ports": []}`. Needs the factory's own board and a login for each subscription (`a6g subscriptions token`). What it holds and doesn't: [sandbox.md](sandbox.md)                                                                                                                         |
+| `backup`          | none                                                                                    | The team in one checked file on a schedule, made by the lead's watchdog: `{"every": "1d", "keep": 14, "to": "/Volumes/Elsewhere/factory"}`. Each part may be left out. `to` is a folder outside the checkout, best on another disk (left out: `~/.a6g/backups/<team>`); one that's missing is a failed backup you're told of, never made. No key is ever in one, and it isn't encrypted. `a6g backup <team>` makes one now; `a6g restore <file> --rehearse` tries one         |
 | `watchdog`        | `{"tickEvery": "10m", "stuckAfter": "45m", "pruneAfter": "1h", "doneTickEvery": "24h"}` | How often an idle planner is ticked, when silence counts as stuck, when finished members' worktrees are removed (only clean ones of completed members; an interrupted, failed or cancelled member's are kept a week, and any with work in them stay), and the nightly tick once complete                                                                                                                                                                                      |
 | `contact`         | `{"mode": "digest", "every": "4h"}`                                                     | How often the planner's messages reach the operator. `"digest"`: at most one message per `every`, with every open question in it; a subject starting `Urgent:` goes at once, one per `every`; `Done` always goes. `"priority"`: each message goes as soon as the planner sends it. The guard holds the planner's own email to it; the watchdog holds its outbox (`a6g register` again to pass a change to the watchdog)                                                       |
 | `startPrompt`     | a standard one                                                                          | The planner's first message                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -129,14 +143,19 @@ Each entry in `roles` takes:
 | `deny`      | Regexes the role may never write, even inside `write`                                                                                                                                                                                                               |
 | `branch`    | The role's branch pattern (builders, testers and the scaffolder)                                                                                                                                                                                                    |
 | `mcp`       | Outside tools the role may call. The planner has the Gmail tools by default; the guard lets email go only to `owner`                                                                                                                                                |
-| `readOnly`  | Changes nothing in the checkout, not even its git state. The default for reviewer, security-reviewer, ux-specialist, innovator, business-lead, approver and councillor                                                                                              |
+| `readOnly`  | Changes nothing in the checkout, not even its git state. The default for reviewer, security-reviewer, ux-specialist, innovator, business-lead, approver, councillor, walker, architect, releaser and responder                                                      |
 | `compactAt` | (planner) The window T3 Code compacts the planner's context in, in tokens. Left out, it fits what the planner carries: its rules, decisions, lessons and CLAUDE.md, plus 80,000 to work in (160,000 at least). `a6g doctor` says when a registered one is too small |
 | `model`     | The model the role runs on: `fable`, `opus`, `sonnet` or `haiku`, or a model id. See [Models](#models)                                                                                                                                                              |
 | `minQueue`  | (innovator) The planner starts the innovator whenever fewer than this many ideas (features not yet started) are queued (default 5; 0 leaves it to the planner)                                                                                                      |
 
-The roles are planner, builder, tester, scaffolder, reviewer, security-reviewer, ux-specialist, walker, architect,
-innovator, business-lead, approver and councillor (the reviewer, the security reviewer, the UX specialist, the innovator, the
-business lead, the approver and the councillors are read-only). The councillors are optional (`"councillor": {}`,
+The roles are planner, builder, tester, scaffolder, reviewer, security-reviewer, ux-specialist, innovator,
+business-lead, approver, councillor, walker, architect, releaser and responder (the reviewer, the security reviewer, the UX
+specialist, the innovator, the business lead, the approver, the councillors, the walker, the architect, the releaser and the
+responder are read-only). The walker is optional (`"walker": {}`): it goes through the running app as one person, and never
+sees the code. It walks a journey as one of the people in its record where [journeys are whole](#whole-journeys), and by
+the app checklist's rules anywhere else ([Is the app finished?](ready.md)); a team has the one or the other. The architect is
+optional too, for a team whose journeys are whole. The releaser is optional (`"releaser": {}`): it words and checks each release, which
+only you put live ([Getting the app to people](release.md)). The responder is optional (`"responder": {}`): it makes what goes wrong in the live app happen again in a test. The councillors are optional (`"councillor": {}`,
 limit 5): they're the council, which weighs a question the working agreement would ask before it reaches you, each
 from one seat; a question every seat ranks the same way is decided and flagged, and the rest reach you with each
 option's score ([the plan](plans/council.md)). The business lead is optional (`"business-lead": {"limit": 1}`): the team's business,
@@ -280,10 +299,10 @@ merges fewer features; what it saves is finding the same defects later, one by o
 Each role runs on one model. Left out, the roles that decide what gets built run on Fable, and the roles that build
 it and check it on Opus, the scaffolder's foundation among them:
 
-| Role                                                                                          | Default            |
-| --------------------------------------------------------------------------------------------- | ------------------ |
-| planner, innovator, business-lead, architect                                                  | `claude-fable-5-2` |
-| builder, scaffolder, tester, reviewer, security-reviewer, ux-specialist, approver, councillor | `claude-opus-5-5`  |
+| Role                                                                                                                       | Default            |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| planner, innovator, business-lead, architect                                                                               | `claude-fable-5-2` |
+| builder, scaffolder, tester, reviewer, security-reviewer, ux-specialist, approver, councillor, walker, releaser, responder | `claude-opus-5-5`  |
 
 A wrong plan costs every task built on it, so the dearer model goes where a mistake travels furthest; most of a
 team's tokens go to building and checking, which stay on Opus. While a subscription has used up Fable's own limit, its
@@ -450,6 +469,236 @@ and once a week when it is, since advisories arrive for packages that didn't cha
   can't be read is a line in the check's log (`a6g status`), and the audit is tried again at the next check. A
   `yarn.lock` or `bun.lock` gets one line saying it isn't audited.
 
+`"audit": "all"` does the same for the other languages, each through its ecosystem's own tool, which you install.
+`a6g init` drafts it for a repository with one of their manifests; a team that already runs asks for it.
+
+| Lockfile                                   | Tool                                                                  |
+| ------------------------------------------ | --------------------------------------------------------------------- |
+| `requirements.txt` (pinned), `pylock.toml` | `pip-audit`                                                           |
+| `uv.lock`                                  | `uv` (its `audit` command)                                            |
+| `go.sum`                                   | `govulncheck`, which says whether the app's code reaches the fault    |
+| `Gemfile.lock`                             | `bundle-audit`                                                        |
+| `Cargo.lock`                               | `cargo-audit`                                                         |
+| `composer.lock`                            | `composer`                                                            |
+| `packages.lock.json`                       | `dotnet` (.NET 10, in a folder that has been restored)                |
+| `gradle.lockfile`, `pom.xml`               | `osv-scanner`, since neither Maven nor Gradle has an audit of its own |
+
+A tool that isn't installed, or an audit that doesn't work, is one line a day in the check's log, and the app checklist says that lockfile hasn't been
+audited. pip-audit, uv and some advisories don't say how bad a fault is: those are taken as high, and the finding says
+so. Go's faults are filed when the app's code reaches them. `poetry.lock` and `Pipfile.lock` aren't audited. None of
+these installs a package or runs the repository's code.
+
+## Who does each hand-off: `.a6g/handoffs.json`
+
+Work passes from hand to hand: handed in, reviewed, sent back, merged. The map says who acts at each of those points:
+the factory's code, the planner, the approver or you. Without a file, a team works as teams always have, and the planner
+starts everyone and queues every merge. With one, code can do the routine, and the planner keeps what needs judgment.
+
+A file starts from a **pack** and holds only what differs:
+
+| Pack        | What it does                                                                                              |
+| ----------- | --------------------------------------------------------------------------------------------------------- |
+| `classic`   | The planner does every hand-off. What a team has with no file                                             |
+| `flow`      | Code starts reviewers and builders, and queues merges but the risky ones. The planner shapes and decides  |
+| `fast`      | `flow`, with the risky merges and passes for ideas too. For prototypes and tools only you use             |
+| `regulated` | Code starts reviews; the planner queues merges; a person agrees to a high-risk change before it can merge |
+| `upkeep`    | `classic`, and once a week code files package updates and files nothing uses: see [Upkeep](#upkeep)       |
+
+A pack sets the map and nothing else. What often goes with one is yours to turn on:
+
+| With        | Setting                                                                     | What it does                                                                                                        |
+| ----------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `fast`      | `"policies": { "previews": "allow" }`, and `preview` in `.a6g/release.json` | Puts every branch in review up to look at ([Previews](release.md#previews))                                         |
+| `regulated` | `"tasks": { "trail": true }`                                                | Keeps an audit trail of what people, code, agents and machines did (`a6g audit`). A team in an organisation has one |
+| `regulated` | `"approval": { "mode": "operator" }`                                        | Puts every proposal to you, not to the approver                                                                     |
+| `regulated` | On the web app, the organisation's Access page: Approve proposals           | Names who approves, answers and gives the checks that are yours, and can ask for two of them                        |
+
+- **See it:** `a6g handoffs <team>` lists it. `a6g handoffs graph <team>` writes it as a BetterDiagrams document, with
+  a column per stage of the work and a lane for each who acts.
+- **Try it first:** `a6g handoffs try <team> flow` plays the team's own history back against a pack, or a file, and says
+  what code would have taken and how long each thing waited. It changes nothing.
+- **Change it:** `a6g handoffs use <team> flow` and `a6g handoffs mode <team> half`, or edit the file, or change
+  it on the web app, from the team's Settings. Agents can't write it. `a6g handoffs check` lists every problem in it, and
+  any step whose script isn't there to run. `history` lists every version there has been, whoever changed the file, and
+  `back` puts the one before back; again, and it's the one before that.
+- **Hold a pack still:** `"pin": "<hash>"` in the file keeps code from acting on a pack that a new release changed, until you've
+  seen it. `a6g handoffs try <team> flow` says what would differ and what its hash is now; `a6g handoffs use <team> flow`
+  pins that. Meanwhile the planner does every hand-off, and you're told.
+
+### Turning it on a step at a time
+
+`mode` says how far code goes. A pack that gives code hand-offs starts in `shadow`; `a6g handoffs mode <team>
+shadow|half|on|off` moves it, and says what to look at before the next step. Commit the file after each.
+
+| `mode`   | What happens                                                                      |
+| -------- | --------------------------------------------------------------------------------- |
+| `off`    | The planner does every hand-off                                                   |
+| `shadow` | It still does, and code writes down what it would have done                       |
+| `half`   | Code takes its hand-offs on odd-numbered tasks, so the two halves can be compared |
+| `on`     | Code takes its hand-offs on every task                                            |
+
+`a6g dispatch report <team>` is the evidence: in shadow, whether the team did what code would have, and how much later; in
+half, how each half went; and always the planner's share of what the team spent. `a6g dispatch <team>` shows what code has
+done and what it's waiting on. Two things hold in every mode: code starts nobody past a role's limit, the pace, a pause or a
+drain, and nothing merges without every approval it needs on that exact commit.
+
+With `"ticks": "quiet"` the planner is woken only when something waits for it, and hourly; once a day while everything open
+waits for you. `flow` sets it, and it starts there when code does its work (`half`, `on`). In your own file it holds in every
+mode: what waits for the planner is worked out, and code does none of it.
+
+### What a file can say
+
+```json
+{
+  "extends": "flow",
+  "mode": "on",
+  "handoffs": {
+    "merge": { "unless": { "risk": ["high"], "path": ["packages/payments/"] } },
+    "look-at-pages": {
+      "title": "Look at changed pages",
+      "from": "done",
+      "to": "done",
+      "on": "merge.landed",
+      "when": { "ui": true },
+      "do": ["start ux-specialist"],
+      "by": "code"
+    }
+  },
+  "checks": {
+    "licences": { "title": "Licences", "before": "merging", "when": { "path": ["package.json"] }, "do": ["run licences"] },
+    "privacy": { "title": "Privacy", "before": "merging", "when": { "area": ["accounts"] }, "do": ["start privacy"] }
+  },
+  "schedules": {
+    "packages": { "title": "Look at old packages", "every": "week", "do": ["start scout"], "by": "code" }
+  },
+  "steps": {
+    "licences": { "run": "scripts/licences.sh", "gives": "check", "timeLimitMin": 5 }
+  }
+}
+```
+
+That keeps risky and payment merges with the planner, sends the UX specialist to every page that changed, holds a
+branch until two checks of the team's own pass, and starts a role of its own once a week.
+
+**A hand-off:**
+
+| Key                              | What it says                                                                                                        |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `on`                             | What happened. The schema lists every event                                                                         |
+| `do`                             | What's done about it: an action the factory has, `start <role>`, `run <step>`                                       |
+| `by`                             | Who acts: `code`, `planner`, `approver` or `operator`                                                               |
+| `when`                           | Only this work: every condition holds (`kind`, `severity`, `area`, `path`, `risk`, `ui`). The rest is the planner's |
+| `unless`                         | Work the planner takes instead of code: one condition is enough                                                     |
+| `wakeAfterMin`, `wakeAfterTries` | How long, or how often, code tries before the planner is told                                                       |
+| `brief`                          | Added to what a member started by it is told                                                                        |
+| `from`, `to`, `title`, `note`    | Where it's drawn, and its words                                                                                     |
+
+- **A check** is something more that must hold: `before` `"merging"`, on the exact commit, or before work is
+  `"approved"`: a proposal, or a finding (a bug, a UX or a test finding) that goes from triage to approved. A step, a role
+  or you (`ask operator`) give it, and code asks for it in every mode. A branch that fails one goes back like a review's
+  changes, in the name of whoever gives the check; a proposal or a finding waits for its checks before anyone approves it,
+  and one that fails is the planner's to change. One not given within an hour is the planner's to look at. A merge asks for
+  each again right before it lands, so one that's taken back meanwhile, or added, still counts. You give yours with `a6g verdict check <check> <branch> pass|issues`, or on the web app under Waiting on you.
+- **A path is what the branch changes,** as git has it, once there is a branch; before that, the files its task names.
+- **A schedule** sets something off by time: `30m`, `6h`, `day`, `week`, `cycle`, or `10 merges`. One that's the planner's
+  (`"by": "planner"`) is in its instructions in every mode, and code tells it as each turn falls due, where code does hand-offs
+  or ticks are quiet; otherwise it looks at each tick. `cycle` is at the end of each cycle, so it never comes round on a team
+  that works to a finish line (`mode`): `a6g check` says so.
+- **On the web app** you add, change and take away a check or a schedule under Settings, **Who does each hand-off**, from the
+  steps and roles written here and `ask operator`. A step's command and a role's instructions aren't typed there: they decide
+  what runs on the team's Mac, so they stay in this file and in `.a6g/roles/`.
+- **What waits for your word** is in `a6g status`, `a6g dispatch` and `a6g task show`, each with the command that gives it.
+- **A step that couldn't run gives no verdict.** Its script isn't there or can't be run (exit 126 or 127), or it ran out of time:
+  that's never held against the branch. It's run again, and then the planner hears why. Put right, it runs afresh.
+- **What would never happen is refused,** with what to say instead: code's hand-off without the action its event exists for
+  (`merge` with no `queue merge`), a change to one the factory or someone's judgment does without the map, a planner's hand-off
+  that runs a step. To have something more happen, add a hand-off of your own on the same event.
+- **A step** is your own command. It runs on a throwaway copy of the commit, with none of the team's or your settings,
+  keys or files, no network but the hosts it lists, and a time limit, held by macOS's sandbox (or bubblewrap on Linux; it isn't run at all where
+  neither is there). It can give a check (its exit code), findings (a JSON object a line: `title`, `body`, `severity`)
+  or a note. It can't merge, approve or start anyone. The script it names (`sh scripts/licences.sh`) is the integration
+  branch's, so a branch can't rewrite its own check; what that script loads, and what `npm run …` reads from
+  `package.json`, are the branch's, so put those in `protect` where that matters. **What macOS's sandbox can't hold
+  back:** a step can see which programs you're running and what they were started with, passwords in their environment
+  included, as every program you run can. With no hosts listed it has no way to send that anywhere, and lines that hold a known kind of live
+  key are left out of what's kept; but don't run steps beside something started with a secret in its environment.
+  **A step may list the hosts it needs** (`"network": ["api.example.com"]`), and reaches those over HTTPS and nothing
+  else. It runs the branch's code, so list only hosts you'd trust with anything on this machine that a program can see:
+  a host where strangers have accounts can be sent to. On Linux such a step isn't run yet.
+  **With [`sandbox`](sandbox.md) on,** every step runs in a container of the team's instead, on macOS and Linux: it sees none
+  of your programs, and reaches the hosts it lists and nothing else. It's the members' image, so it has to hold what the
+  step needs.
+- **Some things stay as they are, whatever the file says.** Triage, approvals, your questions, a stopped member, a
+  branch out of review rounds and a refused merge need judgment, so they're refused as code's. The reviews, the
+  security review, the gate, the limits and your pause are the merge queue's and the guard's.
+- **What goes wrong is said.** A merge whose process died is queued again, then raised to the planner. A member that ends
+  twice without doing its work, one that shows nothing for `watchdog.stuckAfterMin`, a task given back twice, and a
+  start T3 Code keeps failing (three times in an hour) are the planner's too. A team at rest (`idle`, or finished)
+  starts nobody until work arrives.
+- **A risk nobody gave counts as high.** A review that approves without one goes to the planner where high risk does.
+
+### Upkeep
+
+An app that's built still needs looking after. Two jobs find that work once a week and file it as chores, which the planner
+judges like any other finding. Neither changes any code, and a team that's finished is left alone.
+
+- **`file updates`** asks npm or pnpm what's behind. Packages that move together (one repository or scope, and their types)
+  are one chore, with what the release notes say breaks. Steps that shouldn't break anything are one chore, once a month at
+  most. At most five are open at once, and one you reject stays quiet until there's a further version. What something else
+  decides the version of is left alone, and the log says so: `@types/node` past the Node your app says it runs on, and what
+  Expo's SDK pins, which `npx expo install --fix` moves once `expo` itself has moved.
+- **`file dead code`** lists up to 20 JavaScript, TypeScript and Python files that no other file imports or names, unchanged
+  for 30 days. It would rather miss one than name one that's used: pages, scripts, configs and folders something reads whole
+  are left out. Each file is named once.
+
+`"extends": "upkeep"` turns both on. On another pack, add them yourself:
+
+```json
+{
+  "schedules": {
+    "updates": { "title": "File the package updates that are due", "every": "week", "do": ["file updates"], "by": "code" },
+    "dead-code": { "title": "File the source files nothing uses", "every": "week", "do": ["file dead code"], "by": "code" }
+  }
+}
+```
+
+**What it sends:** the package manager asks the registry your installs use, and GitHub is asked for the release notes of
+the packages that are behind, by their repositories' names. It's asked without an account, which allows 60 questions an hour;
+a chore whose notes couldn't be read says so. Other languages' updates aren't looked at.
+
+### What the planner still says to a member code starts
+
+- `a6g task note <id> "…" --for reviewer` reaches whoever is started on that task in that role.
+- `.a6g/briefs/<role>.md`, the planner's to write where code starts members, is read by every member of that role code starts.
+- `a6g task hands-off <id> --reason "…"`, the planner's or yours, takes one task out of code's hands: code starts nobody on
+  it, queues no merge of it and stops the one that's waiting to land, and nobody claims it without naming it. What's due on
+  it is the planner's to do by hand, and it's told so when you're the one who holds it. The team's own checks still run.
+  `a6g task show`, `a6g dispatch` and the web app show the hold and its reason, and `a6g task hands-on <id>` lifts it.
+
+## Roles of your own
+
+A team can add a role to the factory's own. You write what it does, in `.a6g/roles/<name>.md`, and `team.json` says
+what it's built on, which is what it _can_ do:
+
+```json
+{
+  "roles": {
+    "docs-writer": { "base": "writes", "summary": "keeps the guides true", "write": ["^docs/"] },
+    "privacy": { "base": "judges", "summary": "what personal data a change touches" },
+    "scout": { "base": "reads", "summary": "finds packages that are out of date", "model": "sonnet" }
+  }
+}
+```
+
+| `base`   | What it can do                                                                                                         |
+| -------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `reads`  | Looks at the code and the app, and files findings. Changes nothing                                                     |
+| `judges` | The same, and gives one of the team's own checks                                                                       |
+| `writes` | Takes the tasks the planner means for it (`a6g task edit <id> --role docs-writer`), on its own branch, in `write` only |
+
+One that writes is reviewed on every branch, and can't change the tests that prove a journey. Register the team again
+(`a6g register`) after adding one.
+
 ## The harness manifest: `.a6g/harness.json`
 
 The team's own means of checking, written by its scaffolder (the only lane that names it), reviewed and merged like
@@ -514,10 +763,12 @@ the repository's own Playwright with the configuration it names.
 | `team.json`             | the operator           | The rules                                                                                                                                                                                          |
 | `brief.md`              | the operator           | The direction, as long or short as the project needs                                                                                                                                               |
 | `direction.md`          | the operator           | Standing direction: what the product is for, who it serves, what wins when goals conflict. The planner derives its product decisions from it. Compiled into every member's prompt                  |
+| `handoffs.json`         | the operator           | Who does each hand-off, and the team's own checks, schedules and steps (above). Optional                                                                                                           |
 | `notes.md`              | the operator           | What any member needs to know: the environment, commands, conventions, traps                                                                                                                       |
 | `rubric.md`, `style.md` | the operator           | Taste: the UX rubric and style guide (listed in `docs`)                                                                                                                                            |
-| `roles/<role>.md`       | the operator           | Additions to one role's prompt                                                                                                                                                                     |
+| `roles/<role>.md`       | the operator           | Additions to one role's prompt, or what a role of the team's own does                                                                                                                              |
 | `decisions.md`          | the planner            | The product calls it made from the direction (`a6g decision record` writes each line), and the operator's answers with the principle behind each. Compiled into every member's prompt              |
+| `briefs/<role>.md`      | the planner            | What every member of that role is told when code starts it                                                                                                                                         |
 | `lessons.md`            | the planner            | Durable lessons, compiled into every member's prompt                                                                                                                                               |
 | `adapters/`             | the operator           | `env.sh`, `gate.sh`, `after-merge.sh`, and the team's own finish checker if it has one. `a6g check` parses its shell scripts and checks they're committed, and skips dotfiles and editors' backups |
 | `.gitignore`            | the factory            | Ignores `run/`                                                                                                                                                                                     |

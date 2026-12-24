@@ -557,6 +557,34 @@ describe("guard", () => {
     ]);
   });
 
+  // The answers that came in for the operator wait there as files, and who may ask what is a file too.
+  test("nor is one that names the operator's own files in the factory's folder", async () => {
+    const own = process.env.A6G_HOME ?? "";
+    assert.ok(own);
+    for (const command of [
+      `python3 -c "open('${own}/connections/fixture/events/in/1.json','w').write('{}')"`,
+      `node -e "require('fs').writeFileSync('${own}/connections/fixture/events/in/1.json','{}')"`,
+      `python3 -c "open('${own}/mcp.json','w').write('{}')"`,
+      `python3 -c "import os; open(os.path.expanduser('~/.a6g/mcp.json'),'w').write('{}')"`,
+      `node -e "require('fs').writeFileSync(process.env.HOME + '/.a6g/connections/fixture.json','{}')"`,
+      "node <<'EOF'\nrequire('fs').writeFileSync(`${process.env.A6G_HOME}/teams/fixture.json`, '{}')\nEOF",
+      "cat <<'EOF' | python3\nopen('/Users/x/.a6g/orders/shop.json', 'w')\nEOF",
+      `cd ${own} && node -e "require('fs').writeFileSync('mcp.json','{}')"`,
+    ]) {
+      const { outcome, said } = await guardAsync(home, "builder", "Bash", { command });
+      assert.equal(outcome, "refuse", command);
+      assert.match(said, /what was allowed or answered.* are written by its commands only/, command);
+    }
+    await holds([
+      bash(home, "planner", `python3 -c "open('${own}/connections/fixture/events/in/1.json','w').write('{}')"`, "refuse"),
+      bash(home, "builder", `echo '{}' > ${own}/connections/fixture/events/in/1.json`, "refuse"),
+      bash(home, "builder", `cp notes.json ${own}/mcp.json`, "refuse"),
+      // The project's own files of those names are its own.
+      bash(home, "builder", `node -e "require('fs').readFileSync('.mcp.json')"`, "allow"),
+      bash(home, "builder", `node -e "require('fs').readFileSync('src/connections/teams.json')"`, "allow"),
+    ]);
+  });
+
   test("owned commands, however they're called", () =>
     holds([
       bash(home, "builder", "node /Users/x/.a6g/versions/0.2.0/bin/a6g.mjs merge a6g/b1-x", "refuse"),

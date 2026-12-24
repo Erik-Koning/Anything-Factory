@@ -1,8 +1,7 @@
 # Plan: whole journeys
 
 Status: approved by the operator on 2026-12-23 ("make a thorough plan to build all in an md, then implement until done
-and verified"). Built on branch `journeys`, from `main` at 6aa8270, then reviewed and merged into `main`. Nothing here is
-released, and no running team has it. The boxes under Phases say what is built; "What the trial showed" says what it
+and verified"). Built, reviewed, and released in 0.9.0, off until a team asks for it. No running team has it. The boxes under Phases say what is built; "What the trial showed" says what it
 caught, and "What the review found" what was wrong with it.
 
 ## Why
@@ -333,5 +332,9 @@ they found that mattered, each fixed with a test:
 - A record can be complete and wrong. The reads and the walkers are the check on that.
 - The scan for settings reads common forms (`process.env.NAME`, `const { NAME } = process.env`, `import.meta.env.NAME`,
   `os.environ`). A name built in code gets past it.
-- Work on the `dispatcher` branch (code running the planner's routine) touches some of the same files. The two will
-  need merging by hand.
+- It has only been tried beside code taking the hand-offs (`.a6g/handoffs.json`) in tests. There a whole journey's panel
+  stays the planner's to seat.
+- A team walks one way. The app checklist's walks (`.a6g/app.json`) and a panel's are two designs for the same question,
+  built apart, and `a6g check` refuses both at once.
+- `release.maxTasks` counts what `a6g release promote` put live from this machine. After another machine takes the lead,
+  what the old one put live counts as waiting until the new one promotes, or the branch you promote into has it.

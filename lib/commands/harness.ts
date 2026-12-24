@@ -15,11 +15,17 @@
 //   suite's own files (narrowingAdded): a skip or an expected failure inside a test, a filter in the configuration.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { attested, genuine } from "../attest.ts";
 import { namedTest } from "../blast.ts";
+import type { Team } from "../config.ts";
 import { HARNESS_FILE, narrowing, readHarness } from "../harness.ts";
 import { stateDir } from "../paths.ts";
 import { asOperator, inTeam, teamSession } from "../session.ts";
 import { journeysOf, runPlaywright, scrub, specsOf } from "../suite.ts";
+import { nowIso } from "../tasks/model.ts";
+import { rightRefusal } from "../tasks/organisation.ts";
+import { openStore } from "../tasks/store.ts";
+import { noteTrail } from "../trail.ts";
 import { die, parseArgs, readJson, text as optionText, writeJson } from "../util.ts";
 
 // What test and test-infra work may change: tests and their folders (fixtures, mocks, seeds), test runners'
@@ -202,7 +208,9 @@ export function fewerTests(before: Pick<Listing, "total" | "byJourney">, after: 
   return found;
 }
 
-// The operator's allowance of a commit that checks less: state/harness-allow/<branch>.json.
+// The operator's allowance of a commit that checks less, or, for the integration branch of a team that merges through
+// its repository's host, of one that brings changes to the team's rules (lib/connect/incoming.ts):
+// state/harness-allow/<branch>.json.
 interface Allowance {
   branch: string;
   sha: string;
@@ -210,10 +218,25 @@ interface Allowance {
   at: string;
 }
 const allowanceFile = (state: string, branch: string): string => join(state, "harness-allow", `${branch.replaceAll("/", "_")}.json`);
-export const allowed = (state: string, branch: string, tip: string): Allowance | null => {
+export const allowanceOf = (team: Pick<Team, "name" | "sandbox">, state: string, branch: string): Allowance | null => {
   const record = readJson<Allowance | null>(allowanceFile(state, branch), null);
+  return record && genuine(team, "allowance", branch, record) ? record : null;
+};
+export const allowed = (team: Pick<Team, "name" | "sandbox">, state: string, branch: string, tip: string): Allowance | null => {
+  const record = allowanceOf(team, state, branch);
   return record?.sha === tip ? record : null;
 };
+
+async function allowRefusal(team: Pick<Team, "name" | "tasks">, run: string, sha: string, id: string | undefined): Promise<string | null> {
+  if (team.tasks.store !== "mongo") return null;
+  const store = await openStore(team, run);
+  try {
+    const ask = id ? (await store.controls.all()).find((c) => c.id === id && c.allow && sha.startsWith(c.allow.sha)) : undefined;
+    return rightRefusal(await store.organisation(), "allow", ask?.approvals, ask?.at ?? nowIso());
+  } finally {
+    await store.close();
+  }
+}
 
 export async function harness(argv: string[]): Promise<number> {
   const { positional, options } = parseArgs(argv);
@@ -224,7 +247,7 @@ export async function harness(argv: string[]): Promise<number> {
       console.error("harness allow: allowing a branch that checks less is the operator's call");
       return 2;
     }
-    const { home } = teamSession();
+    const { home, team, run } = teamSession();
     const sha = optionText(options["sha"]);
     const why = optionText(options["why"]);
     if (!branch || !sha || !/^[0-9a-f]{7,64}$/i.test(sha) || !why)
@@ -232,8 +255,19 @@ export async function harness(argv: string[]): Promise<number> {
     const { spawnSync } = await import("node:child_process");
     const full = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${sha}^{commit}`], { cwd: home, encoding: "utf8" }).stdout.trim();
     if (!full) die(`${sha} isn't a commit in ${home}`);
-    writeJson(allowanceFile(stateDir(home), branch), { branch, sha: full, why, at: new Date().toISOString() } satisfies Allowance);
-    console.info(`harness: ${branch} at ${full.slice(0, 9)} may check less (${why}); queue its merge again`);
+    // Where the team's organisation says who allows a commit, only what they agreed to on the web app is allowed: the
+    // ask names itself (a6g act passes it), and is held to that commit and to whose yes it carries.
+    const withheld = await allowRefusal(team, run, full, optionText(options["control"]));
+    if (withheld) {
+      console.error(`harness allow: ${withheld}`);
+      return 2;
+    }
+    const allowance: Allowance = { branch, sha: full, why, at: new Date().toISOString() };
+    writeJson(allowanceFile(stateDir(home), branch), attested(team, "allowance", branch, allowance));
+    const control = optionText(options["control"]);
+    noteTrail(team, run, { does: "commit.allowed", target: `branch ${branch}`, commit: full, detail: control ? `asked by control ${control}` : null });
+    const may = branch === team.branch ? "come in with its changes to the team's rules" : "check less";
+    console.info(`harness: ${branch} at ${full.slice(0, 9)} may ${may} (${why}); queue its merge again`);
     return 0;
   }
   if (command === "check") {
@@ -250,7 +284,9 @@ export async function harness(argv: string[]): Promise<number> {
       console.info(
         `harness: ${HARNESS_FILE} loads: ${manifest.pages.length} pages${manifest.e2e ? `, the suite in ${manifest.e2e.config}` : ", no suite"}${manifest.auth ? `, sign-ins ${Object.keys(manifest.auth.states).join(", ")}` : ""}`
       );
-    return problems.length ? 1 : 0;
+    const { checklistGaps } = await import("./checklist.ts");
+    const gaps = problems.length ? 0 : await checklistGaps(home, dir, manifest);
+    return problems.length || gaps ? 1 : 0;
   }
   console.error('usage: a6g harness check | allow <branch> --sha <commit> --why "…"');
   return 2;

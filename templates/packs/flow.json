@@ -1,0 +1,25 @@
+{
+  "title": "Flow",
+  "for": "A team whose routine starts and merges are code's, so its planner wakes to judge.",
+  "version": 1,
+  "extends": "classic",
+  "mode": "shadow",
+  "ticks": "quiet",
+  "handoffs": {
+    "start": { "by": "code", "wakeAfterMin": 60 },
+    "review": { "by": "code", "wakeAfterMin": 60 },
+    "security": { "by": "code", "wakeAfterMin": 60 },
+    "rework": { "by": "code", "wakeAfterMin": 60 },
+    "merge": { "by": "code", "unless": { "risk": ["high"] } },
+    "conflict": { "by": "code", "wakeAfterMin": 60 },
+    "rebased": { "by": "code", "unless": { "risk": ["high"] } },
+    "requeue": { "by": "code", "wakeAfterTries": 3 },
+    "landed": { "by": "code" },
+    "proposals": { "by": "code", "wakeAfterMin": 120 },
+    "business": { "by": "code", "wakeAfterMin": 240 },
+    "seats": { "by": "code", "wakeAfterMin": 15 },
+    "stream": { "by": "code", "wakeAfterMin": 120 },
+    "journey": { "by": "code", "wakeAfterMin": 120 },
+    "walk": { "by": "code", "wakeAfterMin": 240 }
+  }
+}

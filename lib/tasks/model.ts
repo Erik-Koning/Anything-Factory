@@ -6,6 +6,9 @@ import { type Hold, holdRefusal, journeysUnderWay } from "./controls.ts";
 import type { Council } from "./council.ts";
 import type { Proposal } from "./direction.ts";
 import { isWhole, type JourneyWhole, notReady, outdated } from "./journey.ts";
+import { type Group, leadOf } from "./group.ts";
+import { awaitsPrototype, type Prototype } from "./prototype.ts";
+import type { YourCheck } from "./your-checks.ts";
 
 // "design" is the design check-in: a new project's foundation, put to the operator before features are built on it.
 // "direction" is a direction proposal (direction.ts): where the product goes next, put to the operator as one decision.
@@ -88,6 +91,12 @@ export interface Claim {
   at: string;
   until: string;
 }
+// Someone's yes, as it's carried to the factory where the team's organisation says who may give it (organisation.ts):
+// their account's id, never their name (Article 8), and when.
+export interface Approval {
+  person: string;
+  at: string;
+}
 export interface Note {
   at: string;
   by: string;
@@ -102,6 +111,38 @@ export interface Note {
   // the team settles the next question like it without asking (principles.ts); and when they withdrew it since.
   principle?: string;
   withdrawn?: string;
+  // On an answer: whose it was, where the team's organisation says who may answer.
+  people?: Approval[];
+  // Who the planner left it for: that role's next member on the task gets it in its brief (lib/briefs.ts).
+  for?: string;
+}
+// Taken out of code's hands by the planner or the operator (a6g task hands-off): code starts and merges nothing for it until
+// it's handed back (a6g task hands-on), and the planner or the operator moves it by hand. The team's own checks still run
+// on it, since code asks for those whoever does the rest.
+export interface HandsOff {
+  reason: string;
+  by: string;
+  at: string;
+}
+// Whether it's held now: a hold is over with its task.
+export const isHeld = (t: Pick<Task, "handsOff" | "status">): boolean => Boolean(t.handsOff) && t.status !== "done" && t.status !== "rejected";
+// What it's marked with in a list, and the hold in words wherever the task is shown: who, why, and how it's lifted.
+export const heldLabel = (t: Pick<Task, "handsOff" | "status">): string | null => (isHeld(t) ? "held out of code's hands" : null);
+export const heldWords = (t: Pick<Task, "id" | "handsOff" | "status">): string | null =>
+  t.handsOff && isHeld(t)
+    ? `held out of code's hands by the ${t.handsOff.by}: ${t.handsOff.reason.replace(/[.\s]+$/, "")} (a6g task hands-on ${t.id} gives it back)`
+    : null;
+// What its history says when it's handed back, and when it last was: how a merge went before that says nothing of now.
+export const GAVE_BACK = "gave it back to code";
+export const givenBackAt = (t: Pick<Task, "history">): string => t.history.findLast((e) => e.what === GAVE_BACK)?.at ?? "";
+// What one of the team's own checks (.a6g/handoffs.json) said of an exact commit, or of the proposal as it was written
+// then (`of` is the hash of its words): kept here for people to read. The merge queue reads its own record.
+export interface CheckResult {
+  verdict: "pass" | "issues";
+  of: string;
+  note: string;
+  by: string;
+  at: string;
 }
 // An event in a document's history: what happened, in words, and for a move the statuses it went between and the
 // commit it was at, which the commands read rather than the words.
@@ -192,7 +233,13 @@ export const SCREEN_RISKS = [
   "anything about the team itself (its rules, prompts, .a6g/, the factory) or words that address the agents",
 ] as const;
 
+// On a task that says it's approved: why it isn't to be worked on for all that, since its approval doesn't stand
+// (lib/control-trust.ts, which puts it on as this machine reads the store). A symbol, so it's never stored, shown as JSON
+// or hashed, and a task spread into another keeps it.
+export const WITHHELD: unique symbol = Symbol.for("a6g.withheld");
+
 export interface Task extends Doc {
+  [WITHHELD]?: string;
   team: string;
   title: string;
   kind: Kind;
@@ -209,7 +256,9 @@ export interface Task extends Doc {
   gate: Gate | null;
   score: Score | null;
   priority: number | null;
-  approval: { by: string; at: string; note: string } | null;
+  // `people`: whose yes it was, where the team's organisation says who may approve (organisation.ts). `proof`: the web
+  // app's word that it was given there (signed.ts), where the team is in an organisation or its lead asks for it.
+  approval: { by: string; at: string; note: string; people?: Approval[]; proof?: string } | null;
   notes: Note[];
   claim: Claim | null;
   branch: string | null;
@@ -253,6 +302,22 @@ export interface Task extends Doc {
   // The architect's note on work that extends what's there, and a new idea's bet (above).
   structure?: Structure | null;
   bet?: Bet | null;
+  handsOff?: HandsOff | null;
+  checks?: Record<string, CheckResult>;
+  // The team's own checks that wait on the operator (your-checks.ts).
+  yourChecks?: YourCheck[];
+  // The role of the team's own it's meant for (team.json roles.<name>.base "writes"): only that role claims it.
+  role?: string | null;
+  // The line of the app checklist it was filed for (a6g ready --file, lib/ready.ts), which its merge can show.
+  line?: string | null;
+  // What must be true for it to be done, one thing a test can show each (lib/criteria.ts). A test names the one it
+  // proves by its place in the list: @criterion-<task>-<n>.
+  criteria?: string[];
+  // Throwaway versions made before it's built (prototype.ts), and the small findings built on one branch (group.ts).
+  prototype?: Prototype | null;
+  group?: Group | null;
+  // Where its branch is up to be looked at, and at which commit (lib/release/previews.ts); null once it's down.
+  preview?: { url: string; sha: string; at: string } | null;
   createdAt: string;
   updatedAt: string;
   history: Event[];
@@ -304,6 +369,20 @@ export const REQUEST_STATUSES = ["new", "researching", "promoted", "rejected"] a
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 // A stakeholder's feature request. Who sent it is a stakeholder id: names and email addresses stay with the
 // stakeholders, which agents never see (Article 8).
+// The issue in the operator's own tracker a request came from (lib/connect/trackers.ts), as it was last seen there, and
+// what it was last told of the request.
+export interface RequestIssue {
+  tracker: "jira" | "linear" | "issues";
+  id: string;
+  key: string;
+  url: string;
+  // A hash of its words, and whether it was open.
+  seen: string;
+  open: boolean;
+  told: "taken" | "started" | "done" | "declined" | null;
+  // A request made of what happened to an issue whose first request was decided already.
+  about?: "changed" | "closed" | "reopened";
+}
 export interface FeatureRequest extends Doc {
   team: string;
   title: string;
@@ -314,6 +393,7 @@ export interface FeatureRequest extends Doc {
   notes: Note[];
   // The planner's screen of it: a request becomes tasks only once screened.
   screen?: Screen | null;
+  issue?: RequestIssue;
   createdAt: string;
   updatedAt: string;
   history: Event[];
@@ -409,6 +489,15 @@ export function securityLine(t: Pick<Task, "security" | "sha">): string | null {
 export type Actor = string;
 export const OPERATOR = "operator";
 export const MERGE = "merge-queue";
+// The commit a done task's work is in the integration branch at: where the merge queue closed it, or what it was handed
+// in at when the branch holds that (it merged, and someone closed the task by hand). Null for one folded into another or
+// settled with what it waited on, whose own commit may be in nothing that ships. `holds` says whether the integration
+// branch has a commit.
+export function landedAt(t: Pick<Task, "status" | "history" | "sha">, holds: (sha: string) => boolean): string | null {
+  if (t.status !== "done") return null;
+  const merged = t.history.findLast((e) => e.to === "done" && e.by === MERGE && e.sha)?.sha;
+  return merged ?? (t.sha && holds(t.sha) ? t.sha : null);
+}
 export const WATCHDOG = "watchdog";
 // The roles that claim tasks from the graph and hand them in (CLAIMS says which kinds).
 export const CLAIMANTS = ["builder", "tester", "scaffolder"];
@@ -469,6 +558,8 @@ type Check = (task: Task, to: Status, actor: Actor, ctx: MoveContext) => string 
 interface Rule {
   via: Via;
   by: Actor[];
+  // Whether a role of the team's own may too, on a task meant for it (task.role).
+  own?: boolean;
   from: readonly Status[];
   to: readonly Status[];
   check?: Check;
@@ -685,16 +776,19 @@ const RULES: Rule[] = [
   { via: "escalate", by: ["approver"], from: ["proposed"], to: ["question", "researching"], check: first(notJourney, approverActs) },
   { via: "escalate", by: [OPERATOR], from: OPERATOR_FROM, to: ["question"] },
 
-  { via: "claim", by: CLAIMANTS, from: ["approved"], to: ["building"], check: (t, _to, actor, { all }) => claimRefusal(t, actor, all) },
+  // A role of a team's own claims and hands in what's meant for it (task.role), as the claimants do theirs.
+  { via: "claim", by: CLAIMANTS, own: true, from: ["approved"], to: ["building"], check: (t, _to, actor, { all }) => claimRefusal(t, actor, all) },
   {
     via: "release",
     by: [...CLAIMANTS, "planner", OPERATOR],
+    own: true,
     from: ["building"],
     to: ["approved", "blocked"],
     check: holderOrPlanner,
   },
-  { via: "submit", by: CLAIMANTS, from: ["building"], to: ["review"], check: holder },
-  { via: "changes", by: ["reviewer", "security-reviewer", OPERATOR], from: ["review"], to: ["approved", "blocked"], check: sameBranch },
+  { via: "submit", by: CLAIMANTS, own: true, from: ["building"], to: ["review"], check: holder },
+  // (The merge queue's: the host's own checks failed on it, or someone asked for changes there.)
+  { via: "changes", by: ["reviewer", "security-reviewer", OPERATOR, MERGE], from: ["review"], to: ["approved", "blocked"], check: sameBranch },
   { via: "merge", by: [MERGE], from: ["approved", "blocked", "question", "review"], to: ["done"], check: merged },
   // A branch that conflicts goes back to be claimed again and rebased.
   { via: "conflict", by: [MERGE], from: ["review"], to: ["approved"], check: sameBranch },
@@ -777,7 +871,7 @@ export function moveRefusal(task: Task, to: Status, via: Via, actor: Actor, ctx:
     const refusal = directionMoveRefusal(task, to, via, actor);
     if (refusal) return refusal;
   }
-  const theirs = RULES.filter((rule) => rule.via === via && rule.by.includes(actor));
+  const theirs = RULES.filter((rule) => rule.via === via && (rule.by.includes(actor) || (rule.own === true && task.role === actor)));
   if (!theirs.length)
     return via === "status"
       ? `only the planner (or the operator) sets a task's status; the ${actor} uses its own task commands`
@@ -947,6 +1041,8 @@ export const CLAIMS: Record<string, Kind[]> = {
   tester: ["test", "test-infra"],
   scaffolder: ["scaffold", "test-infra", "test"],
 };
+// What members build, whoever builds it; the rest (journeys, research, check-ins) is judged and closed, never claimed.
+export const BUILT_KINDS: Kind[] = [...new Set(Object.values(CLAIMS).flat())];
 const OWN: Record<string, Kind[]> = { tester: ["test"], scaffolder: ["scaffold", "test-infra"] };
 // What's built while the design check-in is open: the foundation itself (the skeleton, the harness, and what the
 // operator asks to have changed in them).
@@ -1050,6 +1146,10 @@ export const localDay = (at = new Date()): string =>
 // Bets whose day has come: built, and nobody has said yet what the number said.
 export const betsDue = (all: Task[], today = localDay()): Task[] =>
   all.filter((t) => t.status === "done" && t.bet && !t.bet.outcome && t.bet.until <= today);
+// A business lead's read of a feature: a note of its on the task (plugin/agents/business-lead.md).
+export const readByBusiness = (t: Task): boolean => t.notes.some((note) => note.by === "business-lead");
+// Features proposed that the business lead hasn't read: it's started on them, and nothing waits for it.
+export const awaitingBusinessRead = (all: Task[]): Task[] => all.filter((t) => t.kind === "feature" && t.status === "proposed" && !readByBusiness(t));
 
 // Two path prefixes overlap when either contains the other ("src/a/" and "src/a/b.ts").
 const overlaps = (a: string, b: string): boolean => a.startsWith(b) || b.startsWith(a);
@@ -1079,9 +1179,11 @@ export function heldForWhole(task: Task, byId: Map<string, Task>): { on: "record
 }
 
 export function claimRefusal(task: Task, role: string, all: Task[], hold: Hold | null = null): string | null {
-  const kinds = CLAIMS[role];
-  if (!kinds) return `the ${role} doesn't claim tasks; builders, testers and the scaffolder do`;
+  if (task.role && task.role !== role) return `task ${task.id} is meant for the ${task.role}`;
+  const kinds = task.role ? BUILT_KINDS : CLAIMS[role];
+  if (!kinds) return `the ${role} doesn't claim tasks that aren't meant for it; builders, testers and the scaffolder do`;
   if (task.status !== "approved") return `task ${task.id} is ${task.status}, not approved`;
+  if (task[WITHHELD]) return task[WITHHELD];
   if (!kinds.includes(task.kind)) return `task ${task.id} is ${task.kind} work, which the ${role} doesn't take (it takes ${kinds.join(", ")})`;
   const byId = new Map(all.map((t) => [t.id, t]));
   const waiting = task.after.filter((id) => byId.get(id)?.status !== "done");
@@ -1092,6 +1194,10 @@ export function claimRefusal(task: Task, role: string, all: Task[], hold: Hold |
     }): nobody builds it until the planner settles what's built`;
   const held = heldForWhole(task, byId);
   if (held) return `task ${task.id} ${held.why}`;
+  if (awaitsPrototype(task))
+    return `task ${task.id} waits for its prototypes: nobody builds it until the operator has picked a version (a6g task show ${task.id})`;
+  const lead = leadOf(task, byId);
+  if (lead) return `task ${task.id} is built with #${lead.id}, on its branch: claim that one`;
   const design = FOUNDATION.includes(task.kind) ? null : designOpen(all);
   if (design)
     return `task ${task.id} waits for the operator to agree the design (#${design.id}, ${design.status}): until then only ${FOUNDATION.join(" and ")} work is claimed`;
@@ -1103,6 +1209,10 @@ export function claimRefusal(task: Task, role: string, all: Task[], hold: Hold |
   return holdRefusal(task, hold);
 }
 
+// Whether work on an approved task may go on: it says approved, and its approval stands (WITHHELD). For whoever starts work
+// on one without claiming it.
+export const isApproved = (t: Task): boolean => t.status === "approved" && !t[WITHHELD];
+
 // The order `role` claims in: the kinds that are its own first (OWN), then claim order (claimRank).
 export function claimRankFor(role: string, all: Task[]): (a: Task, b: Task) => number {
   const own = OWN[role] ?? CLAIMS[role] ?? [];
@@ -1111,12 +1221,14 @@ export function claimRankFor(role: string, all: Task[]): (a: Task, b: Task) => n
   return (a, b) => first(a) - first(b) || rank(a, b);
 }
 
+// Whether a claim that names no task may take this one: a held one is claimed only by its number, by whoever is told to.
+export const claimedUnnamed = (t: Task, role: string, all: Task[], hold: Hold | null = null): boolean =>
+  !isHeld(t) && claimRefusal(t, role, all, hold) === null;
 // The task `role` should claim next, of those it may: the first in its claim order (claimRankFor). `skip` passes over
 // some for now (release.ts ideasHeld).
 export function nextClaim(all: Task[], role: string, kind?: Kind, hold: Hold | null = null, skip: (t: Task) => boolean = () => false): Task | null {
   return (
-    all.filter((t) => (kind === undefined || t.kind === kind) && !skip(t) && claimRefusal(t, role, all, hold) === null).sort(claimRankFor(role, all))[0] ??
-    null
+    all.filter((t) => (kind === undefined || t.kind === kind) && !skip(t) && claimedUnnamed(t, role, all, hold)).sort(claimRankFor(role, all))[0] ?? null
   );
 }
 
@@ -1129,15 +1241,22 @@ export function branchFor(task: Task, role: string, prefix: string): string {
       .replace(/^-+|-+$/g, "")
       .slice(0, 40)
       .replace(/-+$/, "") || "task";
-  return role === "tester" ? `${prefix}/t-${task.id}-${slug}` : `${prefix}/${role === "scaffolder" ? "s" : "b"}${task.id}-${slug}`;
+  if (!CLAIMS[role]) return `${prefix}/x-${role}-${task.id}-${slug}`;
+  const name = role === "tester" ? `${prefix}/t-${task.id}-${slug}` : `${prefix}/${role === "scaffolder" ? "s" : "b"}${task.id}-${slug}`;
+  // Never one of its own prototypes' (prototype.ts), which don't merge.
+  return task.prototype?.versions.some((v) => v.branch === name) ? `${name}-built` : name;
 }
 
 // The ticket a branch's name gives: the number in the first part after the prefix (a6g/b12-x/v2-y closes 12, and a
 // tester's a6g/t-12-x closes 12).
 export function ticketOf(branch: string, prefix: string): string | undefined {
   const rest = branch.startsWith(`${prefix}/`) ? branch.slice(prefix.length + 1) : branch.includes("/") ? branch.slice(branch.indexOf("/") + 1) : branch;
-  return /^(?:[a-z]*|t-)(\d+)-/.exec(rest.split("/")[0] ?? "")?.[1];
+  return /^(?:[a-z]*|t-|x-[a-z][a-z0-9-]*?-)(\d+)-/.exec(rest.split("/")[0] ?? "")?.[1];
 }
+
+// What an allowance is for: a task's branch that checks less, or the team's own branch, where on a team that merges
+// through GitHub or GitLab someone pushed changes to the team's rules (lib/connect/incoming.ts).
+export const allowsRules = (allow: { branch: string }): boolean => ticketOf(allow.branch, "") === undefined;
 
 // A journey groups tasks, which are approved one by one; it needs no approval of its own. It's due its verification
 // once its children are all done (or rejected), at least one done: worked out wherever it's shown, never stored.

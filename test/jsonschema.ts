@@ -14,9 +14,11 @@ const KNOWN = new Set([
   "const",
   "pattern",
   "minLength",
+  "maxLength",
   "format",
   "minimum",
   "exclusiveMinimum",
+  "maximum",
   "required",
   "properties",
   "patternProperties",
@@ -73,6 +75,7 @@ export function validator(root: Record<string, unknown>): (value: unknown) => st
     if (typeof value === "string") {
       if (typeof schema.pattern === "string" && !new RegExp(schema.pattern, "u").test(value)) fail(`doesn't match ${schema.pattern}`);
       if (typeof schema.minLength === "number" && [...value].length < schema.minLength) fail("too short");
+      if (typeof schema.maxLength === "number" && [...value].length > schema.maxLength) fail("too long");
       if (schema.format === "regex") {
         try {
           new RegExp(value);
@@ -83,6 +86,7 @@ export function validator(root: Record<string, unknown>): (value: unknown) => st
     }
     if (typeof value === "number") {
       if (typeof schema.minimum === "number" && value < schema.minimum) fail(`below ${schema.minimum}`);
+      if (typeof schema.maximum === "number" && value > schema.maximum) fail(`above ${schema.maximum}`);
       if (typeof schema.exclusiveMinimum === "number" && value <= schema.exclusiveMinimum) fail(`not above ${schema.exclusiveMinimum}`);
     }
 

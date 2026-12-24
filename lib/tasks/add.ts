@@ -4,6 +4,7 @@
 // same code.
 import {
   type Actor,
+  type Approval,
   designOpen,
   type FeatureRequest,
   type Kind,
@@ -20,6 +21,7 @@ import {
   withEvent,
 } from "./model.ts";
 import { newWhole } from "./journey.ts";
+import { rightRefusal } from "./organisation.ts";
 import { type Store, update } from "./store.ts";
 
 export interface TaskInput {
@@ -34,6 +36,8 @@ export interface TaskInput {
   request?: string | null;
   // The operator's own task, approved as it's added (a6g task add --approved).
   approved?: boolean;
+  // Whose yes that is, where the team's organisation says who may approve (organisation.ts).
+  approvals?: Approval[];
   // The person who added or suggested it from the web app, as their stakeholder id, never a name (Article 8).
   from?: string | null;
   // The team decision it follows from (Task.decision).
@@ -44,6 +48,9 @@ export interface TaskInput {
   // On a team whose journeys are whole, the roles with a seat on a journey's panel (journey.ts seatsOf): a journey
   // added there keeps a record, and is held to it. Null on any other team.
   seats?: string[] | null;
+  // The line of the app checklist it's for: a6g ready --file's alone (lib/ready.ts), never an option of a6g task add.
+  line?: string | null;
+  criteria?: string[];
 }
 
 // Who proposes work rather than filing it for triage.
@@ -122,8 +129,20 @@ export async function addTask(store: Store, team: string, input: TaskInput, who:
     ...(decision ? { decision } : {}),
     ...(screen ? { screen } : {}),
     ...(input.kind === "journey" && input.seats ? { journey: newWhole(input.seats) } : {}),
+    ...(input.line ? { line: input.line } : {}),
+    ...(input.criteria?.length ? { criteria: input.criteria } : {}),
   });
-  if (status === "approved") fields.approval = { by: OPERATOR, at: nowIso(), note: "added approved by the operator" };
+  if (status === "approved") {
+    const at = nowIso();
+    const withheld = rightRefusal(await store.organisation(), "proposals", input.approvals, at);
+    if (withheld) throw new Refused(withheld);
+    fields.approval = {
+      by: OPERATOR,
+      at,
+      note: "added approved by the operator",
+      ...(input.approvals?.length ? { people: input.approvals } : {}),
+    };
+  }
   // Who it came from, in its history too: the history is what the planner and the operator read back.
   if (input.from) fields.history = fields.history.map((e) => ({ ...e, what: `${e.what}, from the web app by stakeholder ${input.from}` }));
   if (decision) fields.history = fields.history.map((e) => ({ ...e, what: `${e.what}, following decision ${decision}` }));

@@ -100,4 +100,82 @@ describe("detect", () => {
     git(flask, "init", "-q", "-b", "main");
     assert.equal(draftTeam(detect(flask), { name: "site", branch: "a6g/next" }).environment?.script, ".a6g/adapters/env.sh");
   });
+
+  test("the other languages: package manager, tests, a sign-in, a server and payments, by their manifests", () => {
+    const of = (files: Record<string, string>): [string | null, string[], string[], string[]] => {
+      const dir = tmp("a6g-detect-");
+      write(dir, files);
+      git(dir, "init", "-q", "-b", "main");
+      const one = detect(dir);
+      assert.equal(one.installCommand, null, "nothing's guessed about how it installs");
+      return [one.packageManager, one.unitTests, one.security, one.surfaces.map((surface) => surface.id)];
+    };
+    const all = ["sign-in", "payments", "an API"];
+    const python =
+      '[project]\ndependencies = [\n  "Django>=5",\n  "django-allauth[mfa]~=65.0",\n  "stripe",\n]\n[dependency-groups]\ndev = ["pytest>=8"]\n';
+    assert.deepEqual(of({ "pyproject.toml": python }), ["python", ["pytest"], all, ["stripe"]]);
+    assert.deepEqual(of({ "pyproject.toml": '[tool.poetry.dependencies]\nflask = "^3"\npyjwt = { version = "2" }\n' }), [
+      "python",
+      [],
+      ["sign-in", "an API"],
+      [],
+    ]);
+    assert.deepEqual(of({ Gemfile: 'gem "rails", "~> 8"\ngem "devise"\ngem "stripe"\n# gem "twilio-ruby"\ngem "rspec-rails"\n' }), [
+      "bundler",
+      ["rspec"],
+      all,
+      ["stripe"],
+    ]);
+    const go =
+      "module acme.dev/x\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.10.0\n\tgithub.com/golang-jwt/jwt/v5 v5.2.0\n\tgithub.com/stripe/stripe-go/v82 v82.0.0\n)\n";
+    assert.deepEqual(of({ "go.mod": go, "a_test.go": "package a\n" }), ["go", ["go test"], all, ["stripe"]]);
+    assert.deepEqual(
+      of({ "Cargo.toml": '[package]\nname = "x"\n[dependencies]\naxum = "0.8"\nresend-rs = { version = "0.1" }\n[dependencies.oauth2]\nversion = "5"\n' }),
+      ["cargo", ["cargo test"], ["sign-in", "an API"], ["email"]]
+    );
+    const pom =
+      "<dependency><groupId>x</groupId><artifactId>spring-boot-starter-web</artifactId></dependency><dependency><artifactId>stripe-java</artifactId></dependency><dependency><artifactId>junit-jupiter</artifactId></dependency>";
+    assert.deepEqual(of({ "pom.xml": pom }), ["maven", ["junit"], ["payments", "an API"], ["stripe"]]);
+    assert.deepEqual(of({ "build.gradle.kts": 'dependencies { implementation("org.springframework.boot:spring-boot-starter-security:4.0") }\n' }), [
+      "gradle",
+      [],
+      ["sign-in"],
+      [],
+    ]);
+    assert.deepEqual(of({ "composer.json": '{"require":{"laravel/framework":"^12","laravel/sanctum":"^4"},"require-dev":{"phpunit/phpunit":"^11"}}' }), [
+      "composer",
+      ["phpunit"],
+      ["sign-in", "an API"],
+      [],
+    ]);
+    const csproj =
+      '<Project Sdk="Microsoft.NET.Sdk.Web"><ItemGroup><PackageReference Include="Stripe.net" Version="48" /><PackageReference Include="xunit.v3" Version="3" /></ItemGroup></Project>';
+    assert.deepEqual(of({ "Shop.sln": "", "src/Shop/Shop.csproj": csproj }), ["dotnet", ["xunit"], ["payments", "an API"], ["stripe"]]);
+    // The other ways Python says what it needs; and what it only says of itself isn't one of them.
+    const django = { "requirements/base.txt": "django==5.0\ndjango-allauth==65\nstripe==9\n", "requirements/local.in": "-r base.txt\npytest\n" };
+    assert.deepEqual(of(django).slice(1), [["pytest"], all, ["stripe"]]);
+    assert.deepEqual(of({ Pipfile: '[packages]\nflask = "*"\n"stripe" = "*"\n[requires]\npython_version = "3.12"\n' }).slice(2), [
+      ["payments", "an API"],
+      ["stripe"],
+    ]);
+    assert.deepEqual(of({ "setup.cfg": "[metadata]\nname = x\n[options]\ninstall_requires =\n    flask>=3\n    pyjwt\npackages = find:\n" })[2], [
+      "sign-in",
+      "an API",
+    ]);
+    assert.deepEqual(of({ "setup.py": 'setup(name="stripe", install_requires=["flask>=3"], keywords=["stripe"])\n' })[2], ["an API"]);
+    const says =
+      '[project]\nname = "x"\ndescription = "stripe for flask"\nkeywords = ["stripe", "flask"]\ndependencies = ["click"]\n[tool.ruff]\nselect = ["django"]\n';
+    assert.deepEqual(of({ "pyproject.toml": says }), ["python", [], [], []]);
+    const catalog =
+      '[libraries]\nktor = { group = "io.ktor", name = "ktor-server-core", version.ref = "k" }\nstripe = { module = "com.stripe:stripe-java", version = "1" }\n';
+    assert.deepEqual(of({ "gradle/libs.versions.toml": catalog, "build.gradle.kts": "" }), ["gradle", [], ["payments", "an API"], ["stripe"]]);
+    assert.deepEqual(of({ "App.sln": "", "src/Services/Catalog/Catalog.API/Catalog.API.csproj": csproj })[2], ["payments", "an API"]);
+    // A new team in one of them asks for its lockfiles' audit too; one in JavaScript alone is drafted as it was.
+    const rails = tmp("a6g-detect-");
+    write(rails, { Gemfile: 'gem "rails"\n' });
+    git(rails, "init", "-q", "-b", "main");
+    const [drafted, plain] = [detect(rails), found].map((each) => draftTeam(each, { name: "x", branch: "a6g/next" }));
+    assert.deepEqual([drafted?.security, drafted?.blast], [{ audit: "all" }, "all"]);
+    assert.deepEqual([plain?.security, plain?.blast], [undefined, undefined]);
+  });
 });

@@ -39,6 +39,22 @@ export function shapesIn(text: string): string[] {
   ).map(({ kind }) => kind);
 }
 
+// The same words with each live credential taken out of them, and the rest of its line kept: for a line that's data, and
+// would be lost whole.
+export const keysOut = (text: string): string =>
+  SHAPES.reduce(
+    (words, { shape, body, real }) =>
+      words.replace(shape, (value) => (made(body ? value.replace(body, "") : value) && (real?.(value) ?? true) ? "[a live credential]" : value)),
+    text.replace(/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[A-Za-z0-9+/=\s\\]*(?:-----END [A-Z0-9 ]*-----)?/g, "[a live credential]")
+  );
+
+// Words from a command nobody vouches for, before they're kept or shown: a line that holds a live credential goes.
+export const withoutSecrets = (text: string): string =>
+  text
+    .split("\n")
+    .map((line) => (shapesIn(line).length ? "(a line that held a live credential was left out)" : line))
+    .join("\n");
+
 // A private key is its header and the key under it: the header alone is what code that reads one looks for.
 const KEY_HEADER = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
 const KEY_BODY = /[A-Za-z0-9+/]{40,}/;
@@ -153,6 +169,28 @@ export function leaksInRange(git: (...args: string[]) => string, range: string):
 // A worktree's own branch, read with git there. Past the buffer git's output is cut off, and the read throws.
 export const leaksInWorktree = (cwd: string, range: string): Leak[] =>
   leaksInRange((...args) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] }), range);
+
+// What the files of a commit hold now, whatever the history does: the secrets files it tracks, and the live
+// credentials in the rest, for the app checklist (lib/ready.ts). git grep finds the few files worth reading.
+const COARSE = String.raw`[sr]k_live_|whsec_|AKIA[0-9A-Z]{16}|gh[pousr]_|github_pat_|xox[abprs]-|sk-ant-|T3BlbkFJ|SG\.|PRIVATE KEY`;
+export function leaksInTree(git: (...args: string[]) => string, commit: string): Leak[] {
+  const named = secretFilesIn(`\x01${commit}\0${git("ls-tree", "-r", "-z", "--name-only", commit)}`);
+  let files: string[] = [];
+  try {
+    files = git("grep", "-l", "-z", "-I", "-E", "-e", COARSE, commit).split("\0").filter(Boolean);
+  } catch (error) {
+    // 1 is nothing found; anything else is a search that didn't run.
+    if ((error as { status?: number }).status !== 1) throw error;
+  }
+  const lines = files.flatMap((name) => {
+    const file = name.slice(commit.length + 1);
+    return git("show", `${commit}:${file}`)
+      .split("\n")
+      .map((text, index) => ({ commit, file, line: index + 1, text }));
+  });
+  return [...named, ...leaksIn(lines)];
+}
+export const leakWords = (leak: Leak): string => (leak.line === null ? `${leak.file} is ${leak.kind}` : `${leak.kind} at ${leak.file}:${leak.line}`);
 
 const SHOWN = 5;
 const where = (leak: Leak): string => {

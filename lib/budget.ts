@@ -5,11 +5,14 @@
 // team only the budget paused starts again once nothing is over: when the next day or week starts, for a pause for a
 // day or a week, or when the operator changes the budget so that nothing is (raising the total included). Pure: the
 // watchdog applies what this decides, as controls in the team's store, the same as the operator's.
+import { inForce, organisationLayer } from "./layers.ts";
 import { describeLoops, loopLimitsOf } from "./loops.ts";
 export { describeLoops };
-import { type Control, holdOf, type Limits, pauseControl, resumeControl } from "./tasks/controls.ts";
+import { capOf, type Control, holdOf, type Limits, pauseControl, resumeControl } from "./tasks/controls.ts";
 import type { Task } from "./tasks/model.ts";
-import { type AccountSpend, dollars, limitDollars, percentOf, type Spend, weekOf } from "./tasks/spend.ts";
+import type { Store } from "./tasks/store.ts";
+import type { GroupBudget, Organisation } from "./tasks/organisation.ts";
+import { type AccountSpend, dollars, limitDollars, percentOf, type Spend, spentBy, type UsageDay, weekOf } from "./tasks/spend.ts";
 
 // A budget in words, in its own unit (dollars, or percent of a subscription's week), with its limits on each
 // subscription: what a6g budget says, and the watchdog's log when one is set.
@@ -30,6 +33,56 @@ const LIMITS = [
   { name: "weekly", spent: "week", per: "a week" },
   { name: "total", spent: "total", per: "in all" },
 ] as const;
+
+// A limit from above the team: what its organisation lets each team spend (lib/layers.ts budget.daily, budget.weekly), or
+// a department's budget over all its teams (lib/tasks/organisation.ts GroupBudget). Always in dollars. A resume doesn't
+// lift it, as it does the team's own: that limit isn't the team's to pass, so raising it is what carries the team on.
+export interface Cap {
+  id: string;
+  // Whose limit it is, in the words the operator reads: "Acme lets each team spend", "Design's teams may spend".
+  whose: string;
+  daily: number | null;
+  weekly: number | null;
+  autoResume: boolean;
+  spent: { today: number; week: number };
+}
+// The limits `team`'s organisation puts on it, against what the team has spent.
+export function capsFor(organisation: Organisation | null, spend: Pick<Spend, "today" | "week">): Cap[] {
+  if (!organisation) return [];
+  const rules = inForce([organisationLayer(organisation)]);
+  const [daily, weekly] = (["budget.daily", "budget.weekly"] as const).map((name) => (rules[name]?.value as number | undefined) ?? null);
+  if (!daily && !weekly) return [];
+  const spent = { today: spend.today, week: spend.week };
+  return [
+    { id: organisation.id, whose: `${organisation.name} lets each team spend`, daily: daily ?? null, weekly: weekly ?? null, autoResume: true, spent },
+  ];
+}
+
+// The departments `team` is in that have a budget over all their teams (organisation.ts GroupBudget).
+export const budgetedGroups = (organisation: Organisation | null, team: string): { id: string; name: string; teams: string[]; budget: GroupBudget }[] =>
+  Object.entries(organisation?.groups ?? {}).flatMap(([id, { name, teams, budget }]) =>
+    budget && teams.includes(team) ? [{ id, name, teams, budget }] : []
+  );
+// Their limits, against what all of each one's teams spent: `days`, this week's use of every one of those teams.
+export const groupCaps = (organisation: Organisation | null, team: string, days: UsageDay[], now: Date): Cap[] =>
+  budgetedGroups(organisation, team).map(({ id, name, teams, budget }) => ({
+    ...{ id: `group:${id}`, whose: `${name}'s teams may spend`, daily: budget.daily, weekly: budget.weekly, autoResume: budget.autoResume },
+    spent: spentBy(teams, days, now),
+  }));
+// Every limit `team`'s organisation holds it to as things are: each team's own share, and its departments', for which
+// what all of their teams used is read from the store they share. Throws when it can't be read: a check that left a
+// limit out would start a team that limit paused.
+export async function capsNow(
+  store: Pick<Store, "usage">,
+  organisation: Organisation | null,
+  team: string,
+  spend: Pick<Spend, "today" | "week">,
+  now = new Date()
+): Promise<Cap[]> {
+  const groups = budgetedGroups(organisation, team);
+  const days = groups.length && store.usage.of ? await store.usage.of([...new Set(groups.flatMap((g) => g.teams))], weekOf(now)) : [];
+  return [...capsFor(organisation, spend), ...(store.usage.of ? groupCaps(organisation, team, days, now) : [])];
+}
 
 export interface BudgetMove {
   // Warnings to send, each once: `key` names its limit and period.
@@ -99,17 +152,90 @@ const pausesSinceResume = (controls: Control[]): Control[] =>
 // made, with autoResume. Null otherwise.
 export function pausedUntil(controls: Control[], limits: Limits | null): string | null {
   const pauses = pausesSinceResume(controls);
-  return pauses.length && pauses.every((c) => c.by === "budget")
-    ? resumesWhen(
-        pauses.map((c) => nameOf(c.trigger)),
-        limits
-      )
-    : null;
+  if (!pauses.length || !pauses.every((c) => c.by === "budget" && (capOf(c.trigger)?.auto ?? limits?.autoResume))) return null;
+  return resumesWhen(
+    pauses.map((c) => nameOf(c.trigger)),
+    { autoResume: true }
+  );
 }
 
-export function budgetCheck(team: string, limits: Limits | null, spend: Spend, controls: Control[], all: Task[], paused: boolean): BudgetMove {
-  const move: BudgetMove = { warn: [], control: null, why: null };
-  if (!limits) return move;
+export function budgetCheck(
+  team: string,
+  limits: Limits | null,
+  spend: Spend,
+  controls: Control[],
+  all: Task[],
+  paused: boolean,
+  caps: readonly Cap[] = []
+): BudgetMove {
+  if (!caps.length && !controls.some((c) => capOf(c.trigger))) return limits ? ownCheck(team, limits, spend, controls, all, paused) : emptyMove();
+  // The caps come first: what they pause, the team's own budget needn't, and its own never lifts a pause of theirs.
+  const above = capsCheck(team, limits, caps, spend, controls, all, paused);
+  if (!limits) return above;
+  const own = ownCheck(team, limits, spend, controls, all, paused);
+  const resumed = own.control?.kind === "resume" && (above.control !== null || pausesSinceResume(controls).some((c) => capOf(c.trigger)));
+  const kept = own.control?.kind === "pause" && own.control.scope === "now" && above.control?.scope !== "now" ? own : above.control ? above : own;
+  return { warn: [...above.warn, ...own.warn], ...(resumed && kept === own ? { control: null, why: null } : { control: kept.control, why: kept.why }) };
+}
+const emptyMove = (): BudgetMove => ({ warn: [], control: null, why: null });
+
+// The limits from above the team, each against what counts for it. A team only the budget paused, one of those by a cap,
+// starts again once every one of them allows it: a cap that's gone, or no longer reached, where it ends by itself; and
+// the team's own as it always did, at the end of its period.
+function capsCheck(
+  team: string,
+  limits: Limits | null,
+  caps: readonly Cap[],
+  spend: Spend,
+  controls: Control[],
+  all: Task[],
+  paused: boolean
+): BudgetMove {
+  const move = emptyMove();
+  const hold = holdOf(controls);
+  const week = weekOf(new Date(`${spend.day}T12:00:00`));
+  const over = new Set<string>();
+  for (const cap of caps)
+    for (const { name, spent, per } of [
+      { name: "daily", spent: cap.spent.today, per: "a day" },
+      { name: "weekly", spent: cap.spent.week, per: "a week" },
+    ] as const) {
+      const most = cap[name];
+      if (!most) continue;
+      const trigger = `${name}:${name === "daily" ? spend.day : week}^${cap.id}`;
+      const said = `${dollars(spent)} of the ${dollars(most)} ${per} ${cap.whose}`;
+      if (spent >= most * WARN_AT) move.warn.push({ key: `budget-${trigger}-${most}`, text: `Spent so far: ${said}.` });
+      if (spent < most) continue;
+      over.add(cap.id);
+      const hard = spent >= most * HARD_AT;
+      if (paused || (hold && !(hard && hold.scope !== "now")) || (move.control && !(hard && move.control.scope !== "now"))) continue;
+      move.control = {
+        ...pauseControl(all, team, { scope: hard ? "now" : "tasks", by: "budget", note: `${said} is spent${hard ? ", and more" : ""}` }),
+        trigger: `${trigger}${cap.autoResume ? "+" : ""}${hard ? ":hard" : ""}`,
+      };
+      const then = cap.autoResume
+        ? `It starts again ${name === "daily" ? "tomorrow" : "on Monday"}.`
+        : "It waits for someone to resume it, once there's room.";
+      move.why = `Spent: ${said}. The team ${hard ? "is paused now" : "pauses once the work under way is merged"}. ${then}`;
+    }
+  const pauses = pausesSinceResume(controls);
+  if (move.control || !pauses.some((c) => capOf(c.trigger)) || !pauses.every((c) => c.by === "budget")) return move;
+  const free = pauses.every((c) => {
+    const cap = capOf(c.trigger);
+    if (cap) return !caps.some((k) => k.id === cap.id) || (cap.auto && !over.has(cap.id));
+    const name = nameOf(c.trigger);
+    return (
+      limits === null || (limits.autoResume && (name === "daily" || name === "weekly") && !(c.trigger ?? "").startsWith(periodOf(name, spend, limits)))
+    );
+  });
+  if (!free) return move;
+  move.control = { ...resumeControl(team, "budget", "nothing it's held to is over its limit now"), trigger: "budget" };
+  move.why = "Nothing the team is held to is over its limit now, so it starts again.";
+  return move;
+}
+
+function ownCheck(team: string, limits: Limits, spend: Spend, controls: Control[], all: Task[], paused: boolean): BudgetMove {
+  const move = emptyMove();
   const hold = holdOf(controls);
   // The operator carried on past a pause the budget made for this limit and period, and hasn't changed the budget since:
   // its own limits, that is (a change to its limits on one subscription alone decides nothing about that pause).

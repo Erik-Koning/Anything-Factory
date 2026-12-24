@@ -12,7 +12,7 @@ import { authDb } from "./db.ts";
 import { deviceOf } from "./device.ts";
 import { sendMail } from "./mail.ts";
 
-export type KnownVia = "email link" | "confirmed by email" | "invitation" | "check turned on";
+export type KnownVia = "email link" | "confirmed by email" | "invitation" | "check turned on" | "their organisation's sign-in";
 interface KnownIp {
   _id: string;
   userId: string;

@@ -17,15 +17,35 @@ export const AUTH_INDEXES: Record<string, IndexDescription[]> = {
   rateLimit: [{ key: { key: 1 }, unique: true }],
 };
 
-let made: Promise<void> | null = null;
-export function ensureAuthIndexes(db: Db): Promise<void> {
-  made ??= Promise.all(
-    Object.entries(AUTH_INDEXES).map(([collection, indexes]) =>
+// The same for what an organisation's own sign-in and directory keep (sign-on.ts): made when one is first set up, so an
+// installation without has none of these collections. Each unique one is what stops two requests at once from a
+// directory making someone twice. (Someone the directory gave no id of its own has no externalIdKey.)
+const one = (field: string): IndexDescription => ({ key: { [field]: 1 }, unique: true });
+const oneIfAny = (field: string): IndexDescription => ({ ...one(field), partialFilterExpression: { [field]: { $type: "string" } } });
+export const SIGN_ON_INDEXES: Record<string, IndexDescription[]> = {
+  // A domain is proven by one organisation at most.
+  sign_on: [oneIfAny("directory.digest"), { ...one("proven"), partialFilterExpression: { "proven.0": { $exists: true } } }],
+  sign_on_people: [{ key: { userId: 1 } }, { key: { organisation: 1 } }],
+  ssoProvider: [one("providerId")],
+  scimConnectionBinding: [one("connectionKey")],
+  scimSubject: [one("userId")],
+  scimIdentityTombstone: [one("externalIdKey")],
+  scimUser: [one("connectionUserKey"), one("userNameKey"), oneIfAny("externalIdKey"), { key: { userId: 1 } }],
+  scimGroup: [{ key: { connectionId: 1 } }],
+  scimGroupMember: [one("membershipKey"), { key: { groupId: 1 } }, { key: { scimUserId: 1 } }],
+  scimProjectionGrant: [{ key: { userId: 1 } }],
+};
+
+const make = (db: Db, all: Record<string, IndexDescription[]>): Promise<void> =>
+  Promise.all(
+    Object.entries(all).map(([collection, indexes]) =>
       db
         .collection(collection)
         .createIndexes(indexes)
         .catch((error: unknown) => console.warn(`auth: indexes on ${collection} not made:`, (error as Error).message))
     )
   ).then(() => {});
-  return made;
-}
+
+let made: Promise<void> | null = null;
+export const ensureAuthIndexes = (db: Db): Promise<void> => (made ??= make(db, AUTH_INDEXES));
+export const ensureSignOnIndexes = (db: Db): Promise<void> => make(db, SIGN_ON_INDEXES);

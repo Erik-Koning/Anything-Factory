@@ -1,19 +1,26 @@
 // A team's rules: .a6g/team.json in its checkout, read with defaults filled in and checked. Every part of the
 // factory reads the team through loadTeam, so a default or a check lives in one place. schema/team.schema.json
 // describes the same file for editors, and test/audit-setup.test.ts keeps the two in step.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { type Contact, DEFAULT_CONTACT } from "./contact.ts";
 import { DITTO_ROLES, type DittoSettings, dittoTools } from "./ditto.ts";
-import { teamFile, VERSION_NAME } from "./paths.ts";
+import { textIn } from "./inside.ts";
+import { teamFile, VERSION_NAME, registeredAt } from "./paths.ts";
 import { POLICIES, type PolicyState } from "./policies.ts";
+import { heldTo, inForce, type Layer, modelAllowed, organisationLayer, settingsIn } from "./layers.ts";
 import { MACHINE_NAME } from "./machine.ts";
 import { defaultModel, MODEL_ALIASES, MODEL_ID, modelId } from "./models.ts";
+import { keptOrganisation } from "./organisation.ts";
 import { priced } from "./prices.ts";
 import { type ApprovalRules, DEFAULT_WEIGHTS, DIMENSIONS, type Dimension, SIZES, type Size } from "./tasks/model.ts";
 import { minutes, onDisk } from "./util.ts";
 
 // A role's settings in team.json (schema/team.schema.json, $defs.role).
 export interface RoleSettings {
+  // A role of the team's own only: what it's built on, and what it's for in a few words.
+  base?: OwnBase;
+  summary?: string;
   limit?: number;
   write?: string[];
   deny?: string[];
@@ -28,6 +35,10 @@ export interface RoleSettings {
 
 // The ideas the planner keeps queued by starting the innovator (roles.innovator.minQueue), unless the team says.
 export const DEFAULT_MIN_QUEUE = 5;
+// The soonest a machine standing by takes the lead on its own (tasks.takeOverAfter): the lead is heard from each minute.
+const TAKE_OVER_LEAST_MIN = 10;
+// How many backups of a team are kept, unless it says (a6g backup).
+export const BACKUPS_KEPT = 14;
 // How long a member's command runs in the foreground: unless it says, and at most (Claude Code's own are 2 and 10
 // minutes). A run of the end-to-end suite, or the gate, takes longer than ten.
 export const MEMBER_COMMAND_MIN = { usual: 30, most: 120 };
@@ -96,19 +107,27 @@ export interface RawTeam {
   push?: { remote?: string; branch?: string; every?: string | number; pullRequest?: string | boolean } | null | false;
   board?: "tasks" | "files" | { github?: { label?: string } };
   mode?: string;
-  tasks?: { store?: string; database?: string; lead?: string | null };
+  tasks?: { store?: string; database?: string; lead?: string | null; standby?: string[]; takeOverAfter?: string | number; trail?: boolean };
   priorities?: { weights?: Record<string, number> };
   approval?: { mode?: string; maxSize?: string; findings?: string; stakeholders?: string };
   operator?: { technical?: boolean; designCheckIn?: boolean };
   ditto?: { roles?: string[]; notes?: boolean } | null;
   critical?: string[];
+  blast?: "all";
   hosts?: string[];
   branchPrefix?: string;
   model?: string;
   roles?: Record<string, RoleSettings>;
   review?: { required?: string[]; removedPattern?: string | null; maxRounds?: number };
-  gate?: { full?: string | null; quick?: string | null; concurrency?: number };
-  environment?: { script?: string | null; health?: string[]; needsDocker?: boolean };
+  gate?: {
+    full?: string | null;
+    quick?: string | null;
+    concurrency?: number;
+    ci?: (string | { name: string; app?: string; status?: boolean })[];
+    ciFiles?: string[];
+  };
+  merge?: { through?: string; repo?: string; wait?: string | number };
+  environment?: { script?: string | null; health?: string[]; needsDocker?: boolean; perBranch?: RawPerBranch };
   vars?: Record<string, string | number | boolean>;
   afterMerge?: string | null;
   finish?: string | null;
@@ -117,7 +136,7 @@ export interface RawTeam {
   harness?: { journeys?: "required" | "optional"; lane?: string[] };
   journeys?: { whole?: boolean };
   release?: { maxTasks?: number };
-  security?: { audit?: boolean; paths?: string[]; builtIn?: boolean };
+  security?: { audit?: boolean | "all"; paths?: string[]; builtIn?: boolean };
   policies?: Record<string, string>;
   never?: (NeverRule | [string, string])[];
   commandOwners?: (CommandOwner | [string, string[], string?])[];
@@ -125,10 +144,12 @@ export interface RawTeam {
   docs?: string[];
   polishRounds?: number;
   worktreeSetup?: string | null;
+  backup?: { every?: string | number; keep?: number; to?: string } | null;
   watchdog?: { tickEvery?: string | number; stuckAfter?: string | number; pruneAfter?: string | number; doneTickEvery?: string | number };
   contact?: { mode?: string; every?: string | number };
   protect?: string[];
   isolation?: string;
+  sandbox?: boolean | { image?: string; memory?: string; cpus?: number; pids?: number; ports?: number[] };
   startPrompt?: string | null;
   legacyInstances?: Record<string, string>;
   t3ProjectId?: string | null;
@@ -142,10 +163,10 @@ export interface RoleDefaults {
   write: string[];
   mcp?: string[];
   worktree?: boolean;
-  // Kept from everything the team knows about what it built (lib/guard.ts checkBlind).
-  blind?: boolean;
 }
 export interface Lane extends RoleDefaults {
+  // What a role of the team's own is built on (OWN_BASES).
+  base?: OwnBase;
   write: string[];
   deny: string[];
   mcp: string[];
@@ -154,6 +175,15 @@ export interface Lane extends RoleDefaults {
   // The model its members start on: the role's own in team.json, else the team's, else the role's default.
   model: string;
   minQueue?: number;
+}
+
+// A check of the host's that a merge waits for. Who made it counts as much as its name, since on GitHub anyone who may
+// write to the repository can put a commit status of any name on a commit: `app` is the GitHub app that has to have
+// made it (null: the host's own CI, GitHub Actions or the project's pipelines), and `status` takes a commit status.
+export interface CiCheck {
+  name: string;
+  app: string | null;
+  status: boolean;
 }
 
 export interface Team {
@@ -173,7 +203,17 @@ export interface Team {
   // "finish": work until the finish line holds, then stop. "cycles": keep building, cycle after cycle.
   mode: "finish" | "cycles";
   // Where the task graph lives, and (with Mongo) the always-on machine that merges.
-  tasks: { store: "files" | "mongo"; database: string; lead: string | null };
+  // `standby`: the machines that may lead when that one stops, and `takeOverAfterMin`, after how long one of them does so
+  // on its own (lib/lead.ts). Each is there only when team.json gives it.
+  // `trail`: an audit trail is kept (lib/trail.ts); a team in an organisation always has one.
+  tasks: {
+    store: "files" | "mongo";
+    database: string;
+    lead: string | null;
+    standby?: string[];
+    takeOverAfterMin?: number;
+    trail?: boolean;
+  };
   priorities: { weights: Record<Dimension, number> };
   // Who approves the planner's proposals: the operator, the approver up to maxSize, or the approver alone ("full").
   approval: ApprovalRules;
@@ -188,13 +228,21 @@ export interface Team {
   ditto: DittoSettings | null;
   // Paths (regexes) whose changes get the full review whatever their size.
   critical: string[];
+  // The files `a6g blast` follows imports in: JavaScript's and TypeScript's, or every language's it reads.
+  blast?: "all";
   // Hosts beyond this machine the team may reach (policies.ts network): api.example.com, or *.example.com.
   hosts: string[];
   branchPrefix: string;
   roles: Record<string, Lane>;
   review: { required: string[]; removedPattern: string | null; maxRounds: number };
   gate: { full: string | null; quick: string | null; concurrency: number };
-  environment: { script: string | null; health: string[]; needsDocker: boolean };
+  // How a branch that passed everything lands: here ("local"), or as a pull request on the host the team's remote is on,
+  // which its own rules then hold too (lib/connect/land.ts). `repo` is that repository where the remote's address
+  // doesn't say, `waitMin` how long a merge waits there for checks and approvals, `ci` (team.json gate.ci) the host's
+  // checks that pass on the exact commit first, and `ciFiles` (gate.ciFiles) the files they're made of beside the ones
+  // the factory knows (lib/connect/ci.ts).
+  merge: { through: "local" | "github" | "gitlab"; repo: string | null; waitMin: number; ci: CiCheck[]; ciFiles: string[] };
+  environment: { script: string | null; health: string[]; needsDocker: boolean; perBranch: PerBranch | null };
   vars: Record<string, string>;
   afterMerge: string | null;
   finish: string | null;
@@ -211,10 +259,11 @@ export interface Team {
   // `maxTasks`: how many merged tasks may wait for a promotion before no new idea is claimed, or null for no limit
   // (lib/release.ts).
   release: { maxTasks: number | null };
-  // `audit`: whether the check after merges asks the package registry about the lockfile's packages (lib/packages.ts).
+  // `audit`: whether the check after merges asks the package registry about the lockfile's packages (lib/packages.ts);
+  // "all", the lockfiles of the languages beside JavaScript too.
   // `paths`, `builtIn`: on a team with a security reviewer, the paths whose every change it passes before the merge:
   // the team's own (regular expressions), and whether the factory's list counts too (lib/blast.ts securityFiles).
-  security: { audit: boolean; paths: string[]; builtIn: boolean };
+  security: { audit: boolean | "all"; paths: string[]; builtIn: boolean };
   policies: Record<string, PolicyState>;
   never: NeverRule[];
   commandOwners: CommandOwner[];
@@ -222,16 +271,70 @@ export interface Team {
   docs: string[];
   polishRounds: number;
   worktreeSetup: string | null;
+  // How often the watchdog writes the team to one file (a6g backup), how many it keeps and where (null: with the
+  // factory's own files); null for only by hand.
+  backup: { everyMin: number; keep: number; to: string | null } | null;
   watchdog: { tickEveryMin: number; stuckAfterMin: number; pruneAfterMin: number; doneTickEveryMin: number };
   contact: Contact;
   protect: string[];
   isolation: string;
+  // Each member the planner starts runs in a container of its own (lib/sandbox/), or null: as the operator, as ever.
+  sandbox: Sandbox | null;
   startPrompt: string | null;
   legacyInstances: Record<string, string>;
 }
 
-// A team as loadTeam returns it: where it was read from, and what was wrong with it.
+// The image a member's container is made from (Debian or Ubuntu, with the team's own tools), what it may use of the
+// machine, and the ports of this machine it may reach (the team's app, its database).
+export interface Sandbox {
+  image: string;
+  memory: string;
+  cpus: number;
+  pids: number;
+  ports: number[];
+}
+// An environment of a branch's own (team.json environment.perBranch; lib/branch-env.ts), off unless it's set.
+export const ENGINES = ["postgres", "mysql", "mongodb", "sqlite"] as const;
+export type Engine = (typeof ENGINES)[number];
+interface RawPerBranch {
+  compose?: string;
+  script?: string;
+  ports?: string[];
+  range?: string;
+  vars?: Record<string, string>;
+  database?: { engine?: string; snapshot?: string; data?: string; service?: string; file?: string };
+  migrate?: string;
+  migrations?: string[];
+  most?: number;
+  hours?: number;
+  timeLimitMin?: number;
+}
+export interface PerBranch {
+  // What brings it up: the team's compose file, or a script run with up, load <snapshot> and down.
+  compose: string | null;
+  script: string | null;
+  // The variables that name its ports, each leased one of `range`, and the team's own, which may use them as ${NAME}.
+  ports: string[];
+  range: [number, number];
+  vars: Record<string, string>;
+  // Its copy of the database: from a file the operator names, and says what's in it.
+  database: { engine: Engine; snapshot: string; data: "made-up" | "scrubbed"; service: string | null; file: string | null } | null;
+  migrate: string | null;
+  // A branch that changes one of these merges only once its migrations ran on a copy.
+  migrations: string[];
+  most: number;
+  hours: number;
+  // How long each command of one may take (its up, its load, its migrations).
+  timeLimitMin: number;
+}
+export const NO_PREVIEWS =
+  "with the sandbox on there are no previews: one is made by running a branch's code on this machine, with the network open. Take previews out of policies, or sandbox out of team.json";
+export const SANDBOX: Sandbox = { image: "node:24-bookworm", memory: "4g", cpus: 2, pids: 1024, ports: [] };
+
+// A team as loadTeam returns it: where it was read from, and what was wrong with it. `layers`: what its settings stand
+// on, loosest first, its own file last (lib/layers.ts inForce says which decides each one).
 export interface LoadedTeam extends Team {
+  layers: Layer[];
   file: string;
   warnings: string[];
   problems: string[];
@@ -247,6 +350,10 @@ export const GMAIL = [
 
 // The scaffolder's rule for the harness manifest (lib/harness.ts), the one factory path its lane names.
 export const HARNESS_RULE = "^\\.a6g/harness\\.json$";
+
+// The planner's standing briefs for the members the factory's code starts (lib/briefs.ts): its to write only on a team
+// whose code starts them (lib/guard.ts).
+export const STANDING_BRIEF = /^\.a6g\/briefs\/[a-z][a-z0-9-]*\.md$/;
 
 // What a worktree role's branches start with after the prefix: a6g/b12-…, a6g/t-12-…, a6g/s12-… (lib/tasks/model.ts
 // branchFor names them the same way).
@@ -296,18 +403,9 @@ export const ROLES: Record<string, RoleDefaults> = {
     write: [],
   },
   approver: { summary: "approves or sends back the planner's proposals, within the team's approval rules", limit: 1, readOnly: true, write: [] },
-  // Optional, for a team whose journeys are whole (team.json journeys.whole). The walker uses the finished product as
-  // one person would, told only who that person is and what they want: `blind`, the guard keeps it from the
-  // repository, the task graph and the team's documents (plugin/agents/walker.md).
-  walker: {
-    summary: "walks a finished journey as one person in it, knowing only what they'd know, and says whether they could finish",
-    limit: 2,
-    readOnly: true,
-    write: [],
-    blind: true,
-  },
-  // The structure's owner once the foundation is built: what a feature should build on, what goes first, how a change to
-  // the data is undone, and whether what merged fits (plugin/agents/architect.md). It writes no code.
+  // Optional, for a team whose journeys are whole (team.json journeys.whole). The structure's owner once the foundation
+  // is built: what a feature should build on, what goes first, how a change to the data is undone, and whether what
+  // merged fits (plugin/agents/architect.md). It writes no code.
   architect: {
     summary: "says what work that extends the product builds on, what is refactored first and how data changes are undone; judges whether the result fits",
     limit: 1,
@@ -322,7 +420,72 @@ export const ROLES: Record<string, RoleDefaults> = {
     readOnly: true,
     write: [],
   },
+  // Optional: a person who has only the app, and never the code or the specs. How it walks is the team's to choose, one
+  // way or the other. Where journeys are whole it's one of the people in a journey's record, told only who that is and
+  // what they want (isBlind, plugin/agents/walker-blind.md). Else it gets a persona and a goal, and its walks count
+  // toward a journey where .a6g/app.json turns walks on (lib/walker.ts, plugin/agents/walker.md).
+  walker: {
+    summary: "walks one journey through the running app as one kind of person, on a phone or a desktop, and says what it saw; never sees the code",
+    limit: 1,
+    readOnly: true,
+    write: [],
+  },
+  // Optional, for a team whose release.json says how production is reached or what comes back from it: it makes a live
+  // fault happen again in a test, and the factory makes that a task (lib/release/faults.ts, plugin/agents/responder.md).
+  responder: {
+    summary: "looks into a fault of the live app: makes it happen again in a test, which the factory runs before it's a task; never fixes it",
+    limit: 1,
+    readOnly: true,
+    write: [],
+  },
+  // Optional, for a team whose release.json says how production is reached: it words and checks each release, and only the
+  // operator puts one live (lib/release/, plugin/agents/releaser.md).
+  releaser: {
+    summary: "prepares a release: what's in it for people, what it changes and how it's undone, and whether what it waits for holds; never deploys",
+    limit: 1,
+    readOnly: true,
+    write: [],
+  },
 };
+
+// A role of a team's own (`roles.<name>.base`): what it does is the operator's to write (.a6g/roles/<name>.md), and what
+// it can do is one of these three, so the guard, the claims and the merge queue always know its limits. One that reads
+// looks and files findings; one that judges gives the team's own checks (.a6g/handoffs.json) and nothing else; one that
+// writes takes the tasks meant for it (a6g task edit --role) in a lane of its own.
+export const OWN_BASES: Record<OwnBase, RoleDefaults> = {
+  reads: { summary: "looks, and files what it finds", limit: 1, readOnly: true, write: [] },
+  judges: { summary: "gives one of the team's own checks", limit: 1, readOnly: true, write: [] },
+  writes: { summary: "changes files in a lane of its own, on its own branch", limit: 1, readOnly: false, write: [], worktree: true },
+};
+export type OwnBase = "reads" | "judges" | "writes";
+// No part of a name starts with a digit, since the task's number follows it in a branch (a6g/x-<name>-12-…).
+const OWN_NAME = /^(?=.{2,30}$)[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*$/;
+// Names the factory gives a meaning of its own: whoever isn't a member and moves tasks, and words its commands take.
+const oneOfNames = (of: object): string =>
+  Object.keys(of)
+    .map((name) => JSON.stringify(name))
+    .join(", ");
+const TAKEN = new Set([
+  "operator",
+  "dispatcher",
+  "watchdog",
+  "merge",
+  "merge-queue",
+  "setup",
+  "subagent",
+  "stakeholder",
+  "claimant",
+  "code",
+  "step",
+  "nobody",
+]);
+// The agent a role runs as (plugin/agents/<name>.md).
+export const agentOf = (role: string, lane: Pick<Lane, "base"> | undefined, blind = false): string =>
+  `a6g:${lane?.base ? `own-${lane.base}` : blind ? `${role}-blind` : role}`;
+// Whether `role` meets the product as the person it plays would, kept from everything the team knows of it: the walker
+// of a team whose journeys are whole (lib/tasks/journey.ts). Its commands, rules and guard are its own.
+export const isBlind = (team: Pick<Team, "journeys">, role: string): boolean => role === "walker" && team.journeys.whole;
+export const roleFile = (home: string, role: string): string => join(home, ".a6g", "roles", `${role}.md`);
 
 const KNOWN_KEYS = new Set([
   "$schema",
@@ -335,6 +498,7 @@ const KNOWN_KEYS = new Set([
   "protectedBranches",
   "push",
   "board",
+  "merge",
   "branchPrefix",
   "mode",
   "tasks",
@@ -343,6 +507,7 @@ const KNOWN_KEYS = new Set([
   "operator",
   "ditto",
   "critical",
+  "blast",
   "hosts",
   "model",
   "roles",
@@ -365,14 +530,20 @@ const KNOWN_KEYS = new Set([
   "docs",
   "polishRounds",
   "worktreeSetup",
+  "backup",
   "watchdog",
   "contact",
   "protect",
   "isolation",
+  "sandbox",
   "startPrompt",
   "legacyInstances",
   "t3ProjectId",
 ]);
+
+// The host a team's merges land through, as people know it; null for the factory's own queue on this machine.
+export const throughHost = (team: Pick<Team, "merge">): "GitHub" | "GitLab" | null =>
+  ({ local: null, github: "GitHub", gitlab: "GitLab" })[team.merge.through] as "GitHub" | "GitLab" | null;
 
 export class TeamError extends Error {
   problems: string[];
@@ -387,13 +558,68 @@ export function loadTeam(home: string, { strict = true }: { strict?: boolean } =
   if (!existsSync(file)) throw new TeamError(file, ["missing: run a6g init to set up a team here"]);
   let raw: RawTeam;
   try {
-    raw = JSON.parse(readFileSync(file, "utf8")) as RawTeam;
+    raw = JSON.parse(textIn(home, file)) as RawTeam;
   } catch (error) {
     throw new TeamError(file, [`not valid JSON: ${(error as Error).message}`]);
   }
-  const { team, problems, warnings } = normalize(raw, home);
+  // The organisation the team is in may hold some of its settings (lib/organisation.ts). One whose file doesn't hold up
+  // is a problem of the team's, as its own file's would be: a lock nobody holds it to is worse than none.
+  const under: Layer[] = [factoryLayer(raw)];
+  const unread: string[] = [];
+  try {
+    // By the name and the run folder it's registered under, which are what the watchdog keeps it by: neither another name
+    // in the file nor another run folder in the environment takes a team out of its organisation.
+    const entry = isObject(raw) ? registeredAt(home, raw.name) : null;
+    const name = entry?.name ?? (isObject(raw) ? raw.name : null);
+    const organisation = typeof name === "string" ? keptOrganisation(name, entry?.run) : null;
+    if (organisation) under.push(organisationLayer(organisation));
+  } catch (error) {
+    unread.push((error as Error).message);
+  }
+  const held = under.length > 1 && isObject(raw) ? heldTo(raw, under) : { raw, said: [] };
+  const { team, problems, warnings } = normalize(held.raw as RawTeam, home);
+  team.raw = raw;
+  problems.push(...unread);
+  warnings.push(...held.said, ...(under.length > 1 ? holdModels(team, under) : []));
+  // A role of the team's own does what the operator writes, so it has to be written.
+  for (const [role, lane] of Object.entries(team.roles))
+    if (lane.base && !existsSync(roleFile(home, role)))
+      problems.push(`roles.${role}: write what it does in .a6g/roles/${role}.md, for the member that works by it`);
   if (strict && problems.length) throw new TeamError(file, problems);
-  return Object.assign(team, { file, warnings, problems });
+  const layers: Layer[] = [...under, { name: "team", label: "team.json", values: settingsIn(raw) }];
+  return Object.assign(team, { file, warnings, problems, layers });
+}
+
+// What a team that says nothing gets, for the settings a lock can hold: the defaults normalize fills in, by name.
+const factoryLayer = (raw: RawTeam): Layer => ({
+  name: "factory",
+  label: "the factory's default",
+  values: {
+    ...Object.fromEntries(POLICIES.map((policy) => [`policies.${policy.id}`, policy.default])),
+    "approval.mode": "thresholds",
+    "approval.maxSize": "M",
+    "approval.findings": "planner",
+    "approval.stakeholders": "operator",
+    "review.required": isObject(raw) && isObject(raw.roles) && raw.roles["scaffolder"] ? ["builder", "scaffolder"] : ["builder"],
+    "security.audit": true,
+    "security.builtIn": true,
+    hosts: [],
+  },
+});
+
+// Each role on a model the layers above allow: one on another runs on the first they name. Said, a line for each.
+function holdModels(team: Team, under: readonly Layer[]): string[] {
+  const { value, lock } = inForce(under)["models"] ?? {};
+  const allowed = Array.isArray(value) ? (value as string[]) : [];
+  if (!allowed.length) return [];
+  return Object.entries(team.roles).flatMap(([role, lane]) => {
+    if (modelAllowed(allowed, lane.model)) return [];
+    const was = lane.model;
+    lane.model = modelId(allowed[0] as string);
+    return [
+      `roles.${role}.model: ${lock?.by.label ?? "the layer above"} allows only ${allowed.join(", ")}${lock ? ` (${lock.why})` : ""}, so the ${role} runs on ${lane.model}, not ${was}`,
+    ];
+  });
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -409,6 +635,7 @@ const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // What a team's vars can't set: the factory's own (A6G_*), and the ones that tell Claude Code where a member's project,
 // settings and plugin are. Claude Code's tuning vars (CLAUDE_CODE_MAX_OUTPUT_TOKENS) are the team's to set.
 const RESERVED_VAR = /^(A6G_|CLAUDE_(PROJECT_DIR|CONFIG_DIR|PLUGIN_ROOT|ENV_FILE)$)/;
+const IMAGE = /^[a-z0-9][\w.\-/:]*(?:@sha256:[0-9a-f]{64})?$/i;
 // Page and viewport ids name files (results, screenshots, verdicts).
 const ID = /^[\w-]+$/;
 const PAGES_DONE = /\ba6g\s+pages\s+done\b/;
@@ -469,6 +696,12 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
     value === undefined || typeof value === "boolean" ? value : bad(where, "true or false");
   const role = (value: unknown, where: string): string | undefined =>
     typeof value === "string" && Object.hasOwn(ROLES, value) ? value : bad(where, `a role (${Object.keys(ROLES).join(", ")})`);
+  // One of the factory's, or one the team made for itself.
+  const own = isObject(raw) && isObject(raw.roles) ? Object.keys(raw.roles).filter((id) => OWN_NAME.test(id) && !Object.hasOwn(ROLES, id)) : [];
+  const anyRole = (value: unknown, where: string): string | undefined =>
+    typeof value === "string" && (Object.hasOwn(ROLES, value) || own.includes(value))
+      ? value
+      : bad(where, `a role (${[...Object.keys(ROLES), ...own].join(", ")})`);
   const need = <T>(value: unknown, where: string, check: (value: unknown, where: string) => T | undefined): T | undefined =>
     value === undefined ? bad(where, "required") : check(value, where);
   const list = <T>(value: unknown, where: string, item: (value: unknown, where: string) => T | undefined): T[] | undefined => {
@@ -490,6 +723,19 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
     if (!Array.isArray(value)) return isObject(value) ? object(value, where, keys) : bad(where, "an object");
     if (value.length >= min && value.length <= positional.length) return Object.fromEntries(value.map((item: unknown, i) => [positional[i], item]));
     return bad(where, `[${positional.join(", ")}]`);
+  };
+  // One of gate.ci: a check by its name, or by its name and who makes it.
+  const ciCheck = (value: unknown, where: string): CiCheck | undefined => {
+    if (typeof value === "string") return value ? { name: value, app: null, status: false } : bad(where, "a check's name");
+    const given = object(value, where, ["name", "app", "status"]);
+    const name = given && need(given["name"], `${where}.name`, text);
+    if (!given || !name) return undefined;
+    const app = text(given["app"], `${where}.app`) ?? null;
+    const status = flag(given["status"], `${where}.status`) ?? false;
+    if (app && !/^[a-z0-9][a-z0-9-]*$/.test(app))
+      return bad(`${where}.app`, "the app's name in its address on GitHub (github.com/apps/<app>), such as circleci-checks");
+    if (app && status) return bad(where, "app or status, not both: a status says no app");
+    return { name, app, status };
   };
   const duration = (value: unknown, where: string, fallback: number): number => {
     if (value === undefined) return fallback;
@@ -531,15 +777,29 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
   const roles: Record<string, Lane> = {};
   const given = input.roles === undefined ? { planner: {}, builder: {}, reviewer: {} } : (object(input.roles, "roles", null) ?? {});
   for (const [id, value] of Object.entries(given)) {
-    const base = ROLES[id];
-    if (!base || !Object.hasOwn(ROLES, id)) {
-      problems.push(`roles.${id}: no such role (the factory has ${Object.keys(ROLES).join(", ")})`);
+    const where = `roles.${id}`;
+    const named = isObject(value) ? value.base : undefined;
+    const own = !Object.hasOwn(ROLES, id) && typeof named === "string" && Object.hasOwn(OWN_BASES, named) ? (named as OwnBase) : null;
+    const base = own ? OWN_BASES[own] : Object.hasOwn(ROLES, id) ? ROLES[id] : undefined;
+    if (!base) {
+      problems.push(
+        named === undefined
+          ? `roles.${id}: no such role (the factory has ${Object.keys(ROLES).join(", ")}; one of your own says what it's built on: "base": ${oneOfNames(OWN_BASES)})`
+          : `${where}.base: ${oneOfNames(OWN_BASES)}`
+      );
       continue;
     }
-    const where = `roles.${id}`;
+    if (own && (!OWN_NAME.test(id) || TAKEN.has(id) || id.startsWith("own-"))) {
+      problems.push(
+        `${where}: ${OWN_NAME.test(id) ? "the factory uses that name itself" : "a name in lower case, 2 to 30 long, each part starting with a letter"}`
+      );
+      continue;
+    }
+    if (!own && named !== undefined) problems.push(`${where}.base: the ${id} is the factory's own role, so it has no base`);
     // The lane is the factory's defaults plus only these settings, so any other key (such as "worktree") is ignored and
     // can't change what the factory gives the role.
-    const settings = object(value, where, ["limit", "write", "deny", "branch", "mcp", "readOnly", "compactAt", "model", "minQueue"]) ?? {};
+    const settings =
+      object(value, where, ["base", "summary", "limit", "write", "deny", "branch", "mcp", "readOnly", "compactAt", "model", "minQueue"]) ?? {};
     const written = list(settings.write, `${where}.write`, (rule, at) => (rule === "*" ? rule : regex(rule, at)));
     const lane: Lane = {
       ...base,
@@ -549,19 +809,28 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
       mcp: list(settings.mcp, `${where}.mcp`, text) ?? base.mcp ?? [],
       model: model(settings.model, `${where}.model`) ?? teamModel ?? defaultModel(id),
     };
+    if (own) {
+      lane.base = own;
+      lane.summary = text(settings.summary, `${where}.summary`) ?? base.summary;
+      if (own === "writes" && !lane.write.length) problems.push(`${where}.write: say what it may change (e.g. ["^docs/"])`);
+      if (own !== "writes" && lane.write.length) problems.push(`${where}.write: a role that ${own} changes nothing; base it on "writes"`);
+      if (settings.readOnly !== undefined) problems.push(`${where}.readOnly: its base says so already`);
+      if (settings.branch !== undefined) problems.push(`${where}.branch: the factory names its branches (${prefix}/x-${id}-<task>-…)`);
+    } else if (settings.summary !== undefined) warnings.push(`${where}.summary: only a role of your own has one (ignored)`);
     const limit = whole(settings.limit, `${where}.limit`, 0);
     if (limit !== undefined) lane.limit = limit;
     const readOnly = flag(settings.readOnly, `${where}.readOnly`);
-    if (readOnly !== undefined) lane.readOnly = readOnly;
+    if (readOnly !== undefined && !own) lane.readOnly = readOnly;
     const compactAt = whole(settings.compactAt, `${where}.compactAt`, 1);
     if (compactAt !== undefined) lane.compactAt = compactAt;
     const minQueue = whole(settings.minQueue, `${where}.minQueue`, 0);
     if (minQueue !== undefined && id !== "innovator") warnings.push(`${where}.minQueue: only the innovator's keeps ideas queued (ignored)`);
     else if (minQueue !== undefined) lane.minQueue = minQueue;
     const pattern = settings.branch === undefined ? undefined : regex(settings.branch, `${where}.branch`);
-    if (base.worktree) lane.branch = pattern ?? regex(`^${prefix}/${BRANCH_STEM[id] ?? "b\\d+-"}`, `${where}.branch`);
+    if (own === "writes") lane.branch = regex(`^${prefix}/x-${id}-\\d+-`, `${where}.branch`);
+    else if (base.worktree) lane.branch = pattern ?? regex(`^${prefix}/${BRANCH_STEM[id] ?? "b\\d+-"}`, `${where}.branch`);
     // Only roles that work on their own branch have one; a pattern here would let the merge queue take its branches.
-    else if (pattern !== undefined) warnings.push(`${where}.branch: the ${id} works in the shared checkout and has no branch (ignored)`);
+    else if (pattern !== undefined && !own) warnings.push(`${where}.branch: the ${id} works in the shared checkout and has no branch (ignored)`);
     roles[id] = lane;
   }
   if (!roles["planner"]) problems.push("roles.planner: every team has a planner");
@@ -633,7 +902,7 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
       const reason = text(owner.reason, `${where}.reason`);
       return {
         rule: regex(owner.rule, `${where}.rule`),
-        roles: need(owner.roles, `${where}.roles`, (owners, at) => list(owners, at, role)) ?? [],
+        roles: need(owner.roles, `${where}.roles`, (owners, at) => list(owners, at, anyRole)) ?? [],
         ...(reason === undefined ? {} : { reason }),
       };
     }) ?? [];
@@ -679,7 +948,7 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
   if (mode !== "finish" && mode !== "cycles")
     problems.push('mode: "finish" (work until the finish line holds) or "cycles" (keep building, cycle after cycle)');
   if (mode === "cycles" && board.type === "github") problems.push('mode: "cycles" needs the task graph (board "tasks"); a GitHub board keeps no cycles');
-  const tasksIn = object(input.tasks, "tasks", ["store", "database", "lead"]) ?? {};
+  const tasksIn = object(input.tasks, "tasks", ["store", "database", "lead", "standby", "takeOverAfter", "trail"]) ?? {};
   const store = tasksIn.store ?? "files";
   if (store !== "files" && store !== "mongo") problems.push('tasks.store: "files" (in the run folder) or "mongo" (a6g connect mongo)');
   if (store === "mongo" && board.type === "github")
@@ -691,6 +960,21 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
     warnings.push("tasks.lead: none, so every machine that registers this team merges on its own; name the always-on machine if it runs on several");
   if (lead && store !== "mongo")
     problems.push('tasks.lead: a team on several machines keeps its tasks in Mongo (tasks.store "mongo"); on one machine, leave lead out');
+  if (tasksIn.trail !== undefined && typeof tasksIn.trail !== "boolean") problems.push("tasks.trail: true (keep an audit trail) or false");
+  const standby = list(tasksIn.standby, "tasks.standby", text);
+  for (const machine of standby ?? [])
+    if (!MACHINE_NAME.test(machine) || machine === lead)
+      problems.push(
+        machine === lead
+          ? `tasks.standby: ${machine} is the lead already; name the other machines that may lead when it stops`
+          : `tasks.standby: machines' names as a6g connect mongo --machine sets them (not "${machine}")`
+      );
+  if (standby?.length && !lead) problems.push("tasks.standby: machines that lead when tasks.lead stops, so name that one first");
+  const takeOverAfterMin = tasksIn.takeOverAfter === undefined ? undefined : duration(tasksIn.takeOverAfter, "tasks.takeOverAfter", 0);
+  if (takeOverAfterMin !== undefined && !standby?.length)
+    problems.push("tasks.takeOverAfter: how long until a machine in tasks.standby takes over on its own, so name one there");
+  else if (takeOverAfterMin !== undefined && takeOverAfterMin < TAKE_OVER_LEAST_MIN)
+    problems.push(`tasks.takeOverAfter: at least ${TAKE_OVER_LEAST_MIN}m, or a Mac that's only busy loses the lead`);
   const database = text(tasksIn.database, "tasks.database") ?? "a6g";
   if (!/^[\w-]{1,60}$/.test(database)) problems.push("tasks.database: letters, digits, _ and - (a Mongo database name)");
   const weights: Record<Dimension, number> = { ...DEFAULT_WEIGHTS };
@@ -736,11 +1020,102 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
   // A tester's or scaffolder's branches get the assertion default; null turns it off.
   let removedPattern: string | null = roles["tester"] || roles["scaffolder"] ? ASSERTION_PATTERN : null;
   if (review.removedPattern !== undefined) removedPattern = review.removedPattern === null ? null : regex(review.removedPattern, "review.removedPattern");
-  const gate = object(input.gate, "gate", ["full", "quick", "concurrency"]) ?? {};
+  const gate = object(input.gate, "gate", ["full", "quick", "concurrency", "ci", "ciFiles"]) ?? {};
   const full = textOrNull(gate.full, "gate.full") ?? null;
   // quick: null (or left out) is the full gate; "" is none, as 0.2.0 read it.
   const quick = gate.quick === "" ? null : (textOrNull(gate.quick, "gate.quick") ?? full);
-  const environment = object(input.environment, "environment", ["script", "health", "needsDocker"]) ?? {};
+  const ci = list(gate.ci, "gate.ci", ciCheck) ?? [];
+  const ciFiles = list(gate.ciFiles, "gate.ciFiles", regex) ?? [];
+  const mergeIn = object(input.merge, "merge", ["through", "repo", "wait"]) ?? {};
+  const through = mergeIn.through ?? "local";
+  if (through !== "local" && through !== "github" && through !== "gitlab")
+    problems.push('merge.through: "local" (the factory merges on this machine), "github" or "gitlab" (as pull requests there)');
+  const merge: Team["merge"] = {
+    through: through === "github" || through === "gitlab" ? through : "local",
+    repo: text(mergeIn.repo, "merge.repo") ?? null,
+    waitMin: duration(mergeIn.wait, "merge.wait", 60),
+    ci,
+    ciFiles,
+  };
+  if (merge.repo && !/^[\w.-]+(?:\/[\w.-]+)+$/.test(merge.repo)) problems.push("merge.repo: the repository's path on the host, such as owner/name");
+  if (merge.through === "local") {
+    if (merge.repo || mergeIn.wait !== undefined)
+      problems.push('merge: repo and wait are for merging through a host; set merge.through to "github" or "gitlab"');
+    if (ci.length) problems.push('gate.ci: the host runs those checks on a pull request; set merge.through to "github" or "gitlab"');
+  } else if (merge.waitMin < 5 || merge.waitMin > 1440) problems.push("merge.wait: from 5m to 24h");
+  if (ciFiles.length && !ci.length) problems.push("gate.ciFiles: the files that the checks in gate.ci are made of; name those checks too");
+  if (merge.through === "gitlab" && ci.some((one) => one.app))
+    problems.push("gate.ci: app is GitHub's, where any app may make a check; on GitLab a name is a job of the project's own pipelines, or a status");
+  if (ci.some(({ name }) => name.startsWith("a6g/"))) problems.push("gate.ci: the checks named a6g/… are the factory's own; name the host's");
+  const environment = object(input.environment, "environment", ["script", "health", "needsDocker", "perBranch"]) ?? {};
+  const perBranch = environment.perBranch === undefined || environment.perBranch === null ? null : branchEnvironment(environment.perBranch);
+  // A file of the checkout's, by its path from there.
+  function inside(value: unknown, where: string): string | null {
+    const path = textOrNull(value, where) ?? null;
+    return path !== null && (path.startsWith("/") || path.startsWith("~") || path.split("/").includes(".."))
+      ? (bad(where, "a path in the checkout, from its root") ?? null)
+      : path;
+  }
+  function branchEnvironment(value: unknown): PerBranch | null {
+    const at = "environment.perBranch";
+    const keys = ["compose", "script", "ports", "range", "vars", "database", "migrate", "migrations", "most", "hours", "timeLimitMin"];
+    const given = object(value, at, keys);
+    if (!given) return null;
+    const compose = inside(given.compose, `${at}.compose`);
+    const script = textOrNull(given.script, `${at}.script`) ?? null;
+    if (compose && script) problems.push(`${at}: compose or script, not both`);
+    const [, from = "42000", to = "42999"] = /^(\d+)-(\d+)$/.exec(typeof given.range === "string" ? given.range : "42000-42999") ?? [, "0", "0"];
+    if (!(Number(from) >= 1024 && Number(to) <= 65535 && Number(from) <= Number(to))) bad(`${at}.range`, 'ports from 1024 up, as "42000-42999"');
+    const own: Record<string, string> = {};
+    for (const [name, text] of Object.entries(object(given.vars, `${at}.vars`, null) ?? {}))
+      if (!VAR_NAME.test(name) || RESERVED_VAR.test(name) || typeof text !== "string")
+        problems.push(`${at}.vars.${name}: text, under a name of the team's own`);
+      else own[name] = text;
+    const base = object(given.database, `${at}.database`, ["engine", "snapshot", "data", "service", "file"]);
+    let database: PerBranch["database"] = null;
+    if (base) {
+      const engine = ENGINES.find((name) => name === base.engine);
+      const data = base.data === "made-up" || base.data === "scrubbed" ? base.data : null;
+      const snapshot = text(base.snapshot, `${at}.database.snapshot`);
+      const service = textOrNull(base.service, `${at}.database.service`) ?? null;
+      const file = inside(base.file, `${at}.database.file`);
+      if (!engine) bad(`${at}.database.engine`, ENGINES.join(", "));
+      if (!snapshot) bad(`${at}.database.snapshot`, "the file each branch's copy is made from");
+      if (!data) bad(`${at}.database.data`, '"made-up" or "scrubbed": what the snapshot holds. Nothing else goes into a branch\'s environment');
+      if (engine === "sqlite" ? !file : file) bad(`${at}.database.file`, "where in the checkout the copy goes, for sqlite, and only for it");
+      if (engine && engine !== "sqlite" && compose && !service) bad(`${at}.database.service`, "the compose service the copy is loaded into");
+      if (service && (!compose || engine === "sqlite"))
+        bad(`${at}.database.service`, "only with compose; a script loads the copy itself (load <snapshot>)");
+      if (engine && data && snapshot) database = { engine, data, snapshot, service, file };
+    }
+    if (!compose && !script && database?.engine !== "sqlite") problems.push(`${at}: compose (a compose file) or script, to bring one up with`);
+    const migrate = textOrNull(given.migrate, `${at}.migrate`) ?? null;
+    if (migrate && !base) problems.push(`${at}.migrate: needs ${at}.database, the copy it runs on`);
+    const migrations = list(given.migrations, `${at}.migrations`, regex) ?? [];
+    if (migrations.length && !migrate) problems.push(`${at}.migrations: needs ${at}.migrate, the command that runs them`);
+    const ports =
+      list(given.ports, `${at}.ports`, (name, where) =>
+        typeof name === "string" && VAR_NAME.test(name) && !RESERVED_VAR.test(name) ? name : bad(where, "a variable's name, such as APP_PORT")
+      ) ?? [];
+    // Where the copy is has to be said: left out, a migration tool goes by its own default, which is a real database.
+    if (migrate && database && database.engine !== "sqlite" && !ports.some((name) => Object.values(own).some((value) => value.includes(`\${${name}}`))))
+      problems.push(
+        `${at}.vars: say where the copy is that migrate runs on, on one of ${at}.ports, such as "DATABASE_URL": "postgres://app:app@localhost:\${DB_PORT}/app"`
+      );
+    return {
+      compose,
+      script,
+      ports,
+      range: [Number(from), Number(to)],
+      vars: own,
+      database,
+      migrate,
+      migrations,
+      most: whole(given.most, `${at}.most`, 1) ?? 2,
+      hours: whole(given.hours, `${at}.hours`, 1) ?? 24,
+      timeLimitMin: whole(given.timeLimitMin, `${at}.timeLimitMin`, 1) ?? 30,
+    };
+  }
   const vars: Record<string, string> = {};
   for (const [key, value] of Object.entries(object(input.vars, "vars", null) ?? {})) {
     if (!VAR_NAME.test(key)) problems.push(`vars.${key}: a variable name (letters, digits and _)`);
@@ -761,6 +1136,18 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
     if (owner) legacyInstances[id] = owner;
   }
   const finish = textOrNull(input.finish, "finish") ?? null;
+  let backup: Team["backup"] = null;
+  if (input.backup !== undefined && input.backup !== null) {
+    const backupIn = object(input.backup, "backup", ["every", "keep", "to"]) ?? {};
+    const everyMin = duration(backupIn.every, "backup.every", 1440);
+    if (everyMin < 60) problems.push("backup.every: at least 1h");
+    const keep = whole(backupIn.keep, "backup.keep", 1) ?? BACKUPS_KEPT;
+    const to = text(backupIn.to, "backup.to") ?? null;
+    if (to !== null && !/^(?:~\/|\/)/.test(to)) problems.push("backup.to: a folder by its whole path, or from your home folder (~/…)");
+    else if (to !== null && `${to}/`.startsWith(`${home}/`))
+      problems.push("backup.to: a folder outside the team's checkout: its members read everything in there");
+    backup = { everyMin, keep, to };
+  }
   const watchdog = object(input.watchdog, "watchdog", ["tickEvery", "stuckAfter", "pruneAfter", "doneTickEvery"]) ?? {};
   const contact = object(input.contact, "contact", ["mode", "every"]) ?? {};
   const contactMode = contact.mode ?? DEFAULT_CONTACT.mode;
@@ -885,18 +1272,57 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
     if (wholeJourneys && !roles[id]) warnings.push(`journeys.whole: the team has no ${id}, ${what} (add "${id}": {} to roles, then a6g register)`);
   if (wholeJourneys && harnessJourneys === "optional")
     warnings.push('journeys.whole: harness.journeys is "optional", so a journey closes without the test each of its states is meant to have');
-  for (const id of ["walker", "architect"])
-    if (!wholeJourneys && roles[id]) warnings.push(`roles.${id}: works only where journeys are whole: set "journeys": { "whole": true }`);
+  if (!wholeJourneys && roles["architect"]) warnings.push('roles.architect: works only where journeys are whole: set "journeys": { "whole": true }');
+  // A panel asks for a walker for each person in a journey, two at a time unless the team says.
+  if (wholeJourneys && roles["walker"] && (given["walker"] as RoleSettings | undefined)?.limit === undefined) roles["walker"].limit = 2;
+  if (wholeJourneys && roles["walker"])
+    roles["walker"].summary =
+      "uses the product as one person in a journey would, told only who they are and what they want, and says whether they got it done; never sees the code or the plan";
   const releaseIn = object(input.release, "release", ["maxTasks"]) ?? {};
   const maxTasks = whole(releaseIn.maxTasks, "release.maxTasks", 1) ?? null;
   const securityIn = object(input.security, "security", ["audit", "paths", "builtIn"]) ?? {};
-  const securityAudit = flag(securityIn.audit, "security.audit") ?? true;
+  const securityAudit =
+    securityIn.audit === undefined || securityIn.audit === "all" || typeof securityIn.audit === "boolean"
+      ? (securityIn.audit ?? true)
+      : (bad("security.audit", 'true or false, or "all"') ?? true);
   const securityPaths = list(securityIn.paths, "security.paths", regex) ?? [];
   const securityBuiltIn = flag(securityIn.builtIn, "security.builtIn") ?? true;
   if ((securityIn.paths !== undefined || securityIn.builtIn !== undefined) && !roles["security-reviewer"])
     warnings.push(
       `security.${securityIn.paths !== undefined ? "paths" : "builtIn"}: the team has no security reviewer, so no merge waits for one (add "security-reviewer": { "limit": 1 } to roles, then a6g register)`
     );
+
+  if (input.blast !== undefined && input.blast !== "all")
+    problems.push('blast: "all" (a6g blast follows imports in Python, Go, Ruby, Java, Kotlin, C#, PHP and Rust too), or left out');
+  let sandbox: Sandbox | null = null;
+  if (input.sandbox !== undefined && input.sandbox !== false) {
+    const box = input.sandbox === true ? {} : (object(input.sandbox, "sandbox", Object.keys(SANDBOX)) ?? {});
+    const matching = (value: unknown, where: string, shape: RegExp, what: string): string | undefined =>
+      value === undefined || (typeof value === "string" && shape.test(value)) ? (value as string | undefined) : bad(where, what);
+    sandbox = {
+      image: matching(box.image, "sandbox.image", IMAGE, "a Docker image's name, such as node:24-bookworm") ?? SANDBOX.image,
+      memory: matching(box.memory, "sandbox.memory", /^[1-9]\d*[mg]$/, "an amount of memory, such as 4g or 1500m") ?? SANDBOX.memory,
+      cpus: whole(box.cpus, "sandbox.cpus", 1) ?? SANDBOX.cpus,
+      pids: whole(box.pids, "sandbox.pids", 64) ?? SANDBOX.pids,
+      ports:
+        list(box.ports, "sandbox.ports", (value, where) =>
+          Number.isInteger(value) && (value as number) > 0 && (value as number) < 65536 ? (value as number) : bad(where, "a port of this machine")
+        ) ?? SANDBOX.ports,
+    };
+    if (wholeJourneys)
+      problems.push(
+        "sandbox: not with whole journeys yet: a walk there is made in a browser on this machine, which a container doesn't reach. Take out one of the two"
+      );
+    // What a member would have to carry into its container to use, and mustn't.
+    if (board.type !== "tasks")
+      problems.push("sandbox: needs the factory's own board (board \"tasks\"): your GitHub sign-in never goes into a member's container");
+    if (policies["previews"] === "allow") problems.push(`policies.previews: ${NO_PREVIEWS}`);
+    if (isolation === "user") problems.push("sandbox: needs isolation \"strict\": your own Claude Code settings aren't in a member's container");
+    if (ditto?.roles.some((r) => r !== "planner")) problems.push("sandbox: a member in a container doesn't reach Ditto; leave ditto out, or the sandbox");
+    for (const r of Object.keys(roles))
+      if (r !== "planner" && (input.roles as Record<string, RoleSettings> | undefined)?.[r]?.mcp?.length)
+        problems.push(`sandbox: roles.${r}.mcp: a member in a container has no outside tools; leave it out`);
+  }
 
   const team: Team = {
     raw,
@@ -912,7 +1338,14 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
     push,
     board,
     mode: mode === "cycles" ? "cycles" : "finish",
-    tasks: { store: store === "mongo" ? "mongo" : "files", database, lead },
+    tasks: {
+      store: store === "mongo" ? "mongo" : "files",
+      database,
+      lead,
+      ...(standby?.length ? { standby } : {}),
+      ...(typeof tasksIn.trail === "boolean" ? { trail: tasksIn.trail } : {}),
+      ...(standby?.length && takeOverAfterMin !== undefined ? { takeOverAfterMin } : {}),
+    },
     priorities: { weights },
     // Without an approver on the team, proposals wait for the operator whatever the mode says (warned below).
     approval: {
@@ -924,6 +1357,7 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
     operator: { technical, designCheckIn: designCheckIn && technical },
     ditto,
     critical: list(input.critical, "critical", regex) ?? [],
+    ...(input.blast === "all" ? { blast: "all" as const } : {}),
     hosts:
       list(input.hosts, "hosts", (value, where) =>
         typeof value === "string" && /^(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(value)
@@ -939,6 +1373,7 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
       maxRounds: whole(review.maxRounds, "review.maxRounds", 1) ?? 3,
     },
     gate: { full, quick, concurrency: whole(gate.concurrency, "gate.concurrency", 1) ?? 2 },
+    merge,
     environment: {
       script: textOrNull(environment.script, "environment.script") ?? null,
       health:
@@ -946,6 +1381,7 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
           typeof url === "string" && HEALTH.test(url) ? url : bad(where, "a URL (http://…), or any:<url> to accept any answer")
         ) ?? [],
       needsDocker: flag(environment.needsDocker, "environment.needsDocker") ?? false,
+      perBranch,
     },
     vars,
     afterMerge: textOrNull(input.afterMerge, "afterMerge") ?? null,
@@ -964,6 +1400,7 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
     docs: list(input.docs, "docs", text) ?? [".a6g/brief.md", ".a6g/notes.md"],
     polishRounds: whole(input.polishRounds, "polishRounds", 0) ?? 1,
     worktreeSetup: textOrNull(input.worktreeSetup, "worktreeSetup") ?? null,
+    backup,
     watchdog: {
       tickEveryMin: duration(watchdog.tickEvery, "watchdog.tickEvery", 10),
       stuckAfterMin: duration(watchdog.stuckAfter, "watchdog.stuckAfter", 45),
@@ -976,6 +1413,7 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
     },
     protect: list(input.protect, "protect", regex) ?? [],
     isolation: isolation === "user" ? "user" : "strict",
+    sandbox,
     startPrompt: textOrNull(input.startPrompt, "startPrompt") ?? null,
     legacyInstances,
   };
@@ -999,7 +1437,7 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
   if (approvalIn.mode !== undefined && approvalIn.mode !== "operator" && !roles["approver"])
     warnings.push(`approval.mode: ${String(approvalIn.mode)} needs an approver in roles; until there is one, proposals wait for you (a6g task approve)`);
   if (!team.finish && team.mode === "finish") warnings.push("finish: no finish command, so the team can't tell when it's done");
-  if (!team.gate.full) warnings.push("gate.full: no gate, so merges aren't checked");
+  if (!team.gate.full && !team.merge.ci.length) warnings.push("gate.full: no gate, so merges aren't checked");
   if (!team.owner) warnings.push("owner: nobody to email when the team is done or needs a decision");
   return { team, problems, warnings };
 }
@@ -1051,5 +1489,14 @@ export const factoryPath = (path: string): boolean => FACTORY_PATH.test(onDisk(p
 const NAMES_FACTORY_PATH = /^\^\\?\.(?:a6g\/|claude\/|mcp\\?\.json)/;
 export function factoryWrite(team: Team, role: string, rel: string): boolean {
   if (!factoryPath(rel)) return false;
+  // The list of flags (lib/flags.ts) is kept by whoever builds behind one, once the operator has started it: a list of
+  // the team's own work, and no rule. Its first copy is the operator's.
+  const { home } = team as Partial<LoadedTeam>;
+  if (rel === ".a6g/flags.json" && home && existsSync(join(home, rel))) return !team.roles[role]?.write.includes("*");
   return !(team.roles[role]?.write ?? []).some((rule) => NAMES_FACTORY_PATH.test(rule) && new RegExp(rule).test(rel));
 }
+
+// team.json's vars, with the folders they may name filled in: every member's environment has them, and so does what the
+// factory's own code runs for the team.
+export const teamVars = (team: Pick<Team, "vars">, { home, run }: { home: string; run: string }): Record<string, string> =>
+  Object.fromEntries(Object.entries(team.vars).map(([key, value]) => [key, String(value).replaceAll("${home}", home).replaceAll("${run}", run)]));

@@ -1,6 +1,9 @@
 // a6g walk: the finished product used as one person in a journey, in the factory's own browser (lib/walk.ts). A walker
 // is told only who it is and what it wants; any other seat of the journey's panel may walk as anyone in it, to see what
 // they see. Every step is recorded, and a walker's pass quotes a screen its walk reached (a6g journey verdict).
+//
+// That's how a team whose journeys are whole walks (team.json journeys.whole). Any other walks by the app checklist's
+// rules (.a6g/app.json walks): start --persona, look, data, record and status are lib/commands/walks.ts's.
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,6 +32,10 @@ import {
   type WalkStart,
 } from "../walk.ts";
 import { holdingApp, signInFile } from "./pages.ts";
+import { USAGE as WALKS_USAGE, walks } from "./walks.ts";
+
+// The words that are the app checklist's walks', which no walk here has first: a walk's own number comes before its verb.
+const CHECKLIST = ["look", "data", "record", "status"];
 
 export const USAGE = `usage: a6g walk start <journey> --as <person> [--device phone|desktop]
          begins a walk, and says its number. Then, with that number:
@@ -79,6 +86,8 @@ async function start(positional: string[], options: ReturnType<typeof parseArgs>
   const { home, team, run } = teamSession();
   const [id] = positional;
   const as = optionText(options["as"]);
+  if (!team.journeys.whole)
+    throw new Refused(`this team's journeys say nothing of who is in them (team.json journeys.whole), so a walk says it:\n${WALKS_USAGE}`);
   if (!id || !as) throw new Refused(`which journey, and as whom?\n${USAGE}`);
   const task = await journeyOf(team, run, home, id);
   if (!isWhole(task) || !task.journey.record) throw new Refused(`journey ${id} has no record, so nobody is in it yet`);
@@ -195,6 +204,15 @@ export function walkText(walk: Walk, { errors = false }: { errors?: boolean } = 
   ].join("\n");
 }
 
+// The way this team walks, or both where no team says: a walker reads only what's its own.
+function usageHere(): string {
+  try {
+    return teamSession().team.journeys.whole ? USAGE : WALKS_USAGE;
+  } catch {
+    return `Where journeys are whole (team.json journeys.whole):\n${USAGE}\n\nWhere the app checklist turns walks on (.a6g/app.json walks):\n${WALKS_USAGE}`;
+  }
+}
+
 export async function walk(argv: string[]): Promise<number> {
   // The walk's own process (start, above): it says why it couldn't begin where the start is waiting.
   if (argv[0] === "--serve" && argv[1]) {
@@ -213,9 +231,10 @@ export async function walk(argv: string[]): Promise<number> {
   const { positional, options } = parseArgs(argv, { booleans: ["cancel", "errors", "help"] });
   const [first, ...rest] = positional;
   if (!first || first === "help" || options["help"]) {
-    console.info(USAGE);
+    console.info(usageHere());
     return first || options["help"] ? 0 : 2;
   }
+  if (CHECKLIST.includes(first) || (first === "start" && ["persona", "goal"].some((name) => Object.hasOwn(options, name)))) return walks(argv);
   try {
     if (first === "start") return await start(rest, options);
     const { home, team, run } = teamSession();

@@ -1,0 +1,11 @@
+{
+  "title": "Fast",
+  "for": "Prototypes and internal tools: code takes high-risk merges too, and asks for ideas itself.",
+  "version": 1,
+  "extends": "flow",
+  "handoffs": {
+    "merge": { "unless": null },
+    "rebased": { "unless": null },
+    "ideas": { "by": "code", "wakeAfterMin": 240 }
+  }
+}

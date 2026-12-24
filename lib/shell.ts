@@ -1047,3 +1047,19 @@ export function shellTakes(source: string): string | null {
   }
   return null;
 }
+
+// The files a command runs, as it names them: each part's program, or the script it hands an interpreter. What it's run
+// on (its other words) isn't among them.
+const INTERPRETER = /^(?:\S*\/)?(?:sh|bash|zsh|dash|node|deno|bun|tsx|python3?|ruby|perl|php)$/;
+export function programsOf(command: string): string[] {
+  const named = command.split(/&&|\|\||[;|&\n]/).flatMap((part) => {
+    const words = part.trim().split(/\s+/).filter(Boolean);
+    while (/^\w+=/.test(words[0] ?? "") || ["exec", "time", "env", "command"].includes(words[0] ?? "")) words.shift();
+    const first = words[0] ?? "";
+    if (!INTERPRETER.test(first)) return first.includes("/") ? [first] : [];
+    const rest = words.slice(1).filter((word) => word !== "run");
+    if (rest.some((word) => /^-(?:c|e|p)$/.test(word))) return [];
+    return rest.filter((word) => !word.startsWith("-")).slice(0, 1);
+  });
+  return [...new Set(named.map((path) => path.replace(/^["']|["']$/g, "").replace(/^\.\//, "")).filter((path) => path && !path.startsWith("/")))];
+}

@@ -3,9 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AnsweredItems, AnsweredKey, TeamInbox } from "../../components/inbox.tsx";
 import { Chip, Notice, QuietNote, type SearchParams } from "../../components/ui.tsx";
-import { can } from "../../server/access.ts";
+import { decides, holds, seesRules } from "../../server/access.ts";
 import { allTeams, controlsFor, pausedTeams, tasksFor } from "../../server/factory.ts";
-import { inbox } from "../../server/inbox.ts";
+import { doneByItsMac, inbox, openIn } from "../../server/inbox.ts";
 import { secretViewsOf } from "../../server/secrets.ts";
 import { requireViewer } from "../../server/viewer.ts";
 import { quietSince } from "../../server/views.ts";
@@ -19,7 +19,7 @@ export const metadata: Metadata = { title: "Waiting on you" };
 export default async function InboxPage({ searchParams }: { searchParams: SearchParams }) {
   // The teams are read beside the session, and shown only as the person may see them.
   const [viewer, every, held] = await Promise.all([requireViewer(), allTeams(), pausedTeams()]);
-  const teams = every.filter((team) => can(viewer, "proposals:decide", team.name));
+  const teams = every.filter((team) => decides(viewer, team.name));
   if (!teams.length && !viewer.admin) notFound();
   const boxes = await Promise.all(
     teams.map(async (team) => {
@@ -27,10 +27,11 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
       const box = inbox(tasks);
       // Blocked work that waits on a secret, for an admin to set here.
       const secrets =
-        can(viewer, "team:control", team.name) && box.blocked.some((w) => w.task.ask?.secret)
+        holds(viewer, "secret", team.name) && box.blocked.some((w) => w.task.ask?.secret)
           ? await secretViewsOf(team.name, tasks, await controlsFor(team.name))
           : undefined;
-      return { team, box, tasks, secrets, open: box.questions.length + box.blocked.length, noMac: quietSince(team), paused: held.has(team.name) };
+      const controls = doneByItsMac(box) ? await controlsFor(team.name) : undefined;
+      return { team, box, tasks, secrets, controls, open: openIn(box), noMac: quietSince(team), paused: held.has(team.name) };
     })
   );
   // Teams with blocked work first (it stops them), then the one whose oldest item has waited longest: what's stuck or
@@ -74,7 +75,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
         </div>
       ) : null}
       <Notice searchParams={searchParams} />
-      {waiting.map(({ team, box, tasks, secrets, open, noMac, paused }) => (
+      {waiting.map(({ team, box, tasks, secrets, controls, open, noMac, paused }) => (
         <section key={team.name} id={`team-${team.name}`} className="team-inbox" aria-labelledby={`team-${team.name}-name`}>
           <div className="head">
             <h2 id={`team-${team.name}-name`} className="title">
@@ -96,10 +97,13 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
             box={{ ...box, settled: [] }}
             back="/inbox"
             titles={new Map(tasks.map((t) => [t.id, t.title]))}
-            agreement={can(viewer, "team:control", team.name)}
+            agreement={seesRules(viewer, team.name)}
+            answers={holds(viewer, "proposals", team.name)}
+            allows={holds(viewer, "allow", team.name)}
             waits={noMac !== null}
             answered={false}
             secrets={secrets}
+            controls={controls}
           />
         </section>
       ))}

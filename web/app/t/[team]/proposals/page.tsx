@@ -7,7 +7,7 @@ import { ScoreBars } from "../../../../components/score-bars.tsx";
 import { Chip, clip, Notice, type SearchParams } from "../../../../components/ui.tsx";
 import { Verdict } from "../../../../components/verdict.tsx";
 import { DIMENSIONS, type Score } from "../../../../../lib/tasks/model.ts";
-import { can } from "../../../../server/access.ts";
+import { holds } from "../../../../server/access.ts";
 import type { Task } from "../../../../server/factory.ts";
 import { originsFor } from "../../../../server/origin.ts";
 import { proposals } from "../../../../server/views.ts";
@@ -26,7 +26,7 @@ export default async function ProposalsPage({ params, searchParams }: { params: 
   const { team: name } = await params;
   readAhead(name);
   const { viewer, team } = await teamFor(name);
-  if (!can(viewer, "proposals:decide", team.name)) notFound();
+  if (!holds(viewer, "proposals", team.name)) notFound();
   const [tasks, origins] = await Promise.all([tasksOf(team.name), originsFor(team.name, viewer)]);
   // Triage is the planner's to sort; an admin may decide one too (it's down, or it's spam), by the same rules.
   const waiting = [

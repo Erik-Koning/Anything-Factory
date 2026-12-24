@@ -32,7 +32,25 @@ const ALLOWED = new Set([
   // What each dollar was for, and when spending goes nowhere: pure, read from what the store keeps.
   "lib/attribution.ts",
   "lib/tasks/signed.ts",
+  // How a task's versions and the group it's built in are said: pure.
+  "lib/tasks/prototype.ts",
+  "lib/tasks/group.ts",
+  // A team's own checks and schedules, as its map's form changes them: pure.
+  "lib/tasks/map-own.ts",
+  // The team's own checks that wait on the operator: pure.
+  "lib/tasks/your-checks.ts",
+  // A team's map of hand-offs as it's shown and changed: pure.
+  "lib/tasks/map.ts",
+  // What an organisation is, and who holds which right: pure.
+  "lib/tasks/organisation.ts",
+  // The audit trail's chain of hashes, and how it's checked: pure.
+  "lib/tasks/trail.ts",
+  // The rules one may lock, and which way each is stricter: pure.
+  "lib/layers.ts",
   "lib/loops.ts",
+  // What a program with a token may do (app/api/v1), shared with the CLI's MCP server: pure, over the store it's given.
+  "lib/connect/api.ts",
+  "lib/connect/tokens.ts",
 ]);
 
 function sources(dir: string): string[] {

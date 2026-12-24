@@ -31,7 +31,7 @@ const app = {
   base: "",
   polls: 0,
   answer: "approve" as "approve" | "refuse",
-  report: "ok" as "ok" | "rotate" | "unknown" | "proxy" | "otherkey",
+  report: "ok" as "ok" | "rotate" | "unknown" | "proxy" | "otherkey" | "signs",
   seen: [] as Seen[],
 };
 const server = createServer(async (request, response) => {
@@ -78,6 +78,7 @@ const server = createServer(async (request, response) => {
     if (app.report === "unknown") return send(401, { error: "invalid_token" });
     if (app.report === "proxy") return send(401, "<html>Sign in to the Wi-Fi</html>");
     if (app.report === "otherkey") return send(200, { control_key: OTHER_KEY });
+    if (app.report === "signs") return send(200, { control_key: APP_KEY, signs: "all" });
     return send(200, { control_key: APP_KEY });
   }
   if (request.url === "/api/machines/self") return send(204);
@@ -183,6 +184,17 @@ describe("a6g connect app", () => {
     await a6g(["connect", "app", "--test"]);
     app.report = "ok";
     assert.equal(JSON.parse(read(join(home, "app.json"))).controlKey, APP_KEY);
+
+    // Whether it signs every ask is kept as it last said, which --signed goes by.
+    app.report = "signs";
+    await a6g(["connect", "app", "--test"]);
+    assert.equal(JSON.parse(read(join(home, "app.json"))).signsAll, true);
+    assert.equal((await a6g(["connect", "app", "--signed"])).code, 0);
+    assert.match((await a6g(["connect"])).out, /takes only asks it signed, or made at this terminal/);
+    app.report = "ok";
+    await a6g(["connect", "app", "--test"]);
+    assert.equal(JSON.parse(read(join(home, "app.json"))).signsAll, undefined);
+    assert.equal((await a6g(["connect", "app", "--unsigned"])).code, 0);
 
     // A 401 from something on the way isn't the app forgetting the machine; the app's own invalid_token is.
     app.report = "proxy";

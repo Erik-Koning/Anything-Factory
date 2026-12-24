@@ -12,6 +12,8 @@
 //    one too.
 // 3. Merges in a scratch worktree (.a6g/run/merge) and runs the full gate there, under the gate semaphore.
 // 4. Fast-forwards the integration branch and closes the tickets (--closes and the number in the branch name).
+//    On a team that merges through its repository's host (team.json merge.through), a pull request there does that
+//    instead, once the checks it names pass on that exact commit (lib/connect/land.ts).
 // 5. Outside the merge lock, under the app lock: the team's afterMerge command (rebuild, restart, recheck), with
 //    BEFORE and AFTER (the commits the branch moved between) and A6G_LIGHT=1 / JOURNEYS=0 with --light.
 // Any git command that fails refuses the merge. Nothing merges while the operator has paused the team.
@@ -21,22 +23,48 @@ import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { join, posix } from "node:path";
 import { cantUndo } from "../release.ts";
-import { factoryPath, factoryWrite, laneAllows, roleForBranch, type Team } from "../config.ts";
+import { signedOnly } from "../app.ts";
+import { genuine, UNSIGNED } from "../attest.ts";
+import { alone, bringDown, migrationProblem } from "../branch-env.ts";
+import { namesOf, notRebased, removedLines, reviewRequired } from "../branches.ts";
+import { mapOf, missingChecks } from "../checks.ts";
+import { channels } from "../channels.ts";
+import { chatChannels } from "../connect/chat.ts";
+import { ciFilesIn } from "../connect/ci.ts";
+import { rulesIn } from "../connect/incoming.ts";
+import { catchUp, land, mergedEarly, mergedInto, mergedThere, rulesRefusal, takeIn } from "../connect/land.ts";
+import { type Host, HostProblem } from "../connect/hosts.ts";
+import { codeFollows } from "../dispatch.ts";
+import { DISPATCHER, kick } from "../dispatcher.ts";
+import type { Handoffs } from "../handoffs.ts";
+import { noteAppBuild } from "../app-build.ts";
+import { factoryPath, factoryWrite, laneAllows, roleForBranch, STANDING_BRIEF, type Team, throughHost } from "../config.ts";
+import { FLAGS_FILE, readFlags } from "../flags.ts";
 import { HARNESS_FILE, readHarness } from "../harness.ts";
 import { acquire, TIMED_OUT, withLock } from "../lock.ts";
 import { entryOf, FACTORY_ROOT, readRegistry, stateDir, workDir } from "../paths.ts";
+import { platform } from "../platform/index.ts";
+import { UNBOXED } from "../sandbox/boxed.ts";
+import { type GateBox, openGate } from "../sandbox/gate.ts";
 import { leakRefusal, leaksInRange } from "../secrets.ts";
 import { inTeam, teamSession } from "../session.ts";
+import { holdLead, type LeadHold } from "../lead.ts";
 import { machineName } from "../machine.ts";
+import { keptCopy } from "../organisation.ts";
 import { isTest, securityFiles } from "../blast.ts";
-import { branchRef, integrationDiverged, isLead, pushIntegration } from "../tasks/machines.ts";
-import { ticketOf, type Task } from "../tasks/model.ts";
-import { closeMerged, openTeamStore, sendBackToRebase } from "../tasks/ops.ts";
-import { threadSend } from "../t3.ts";
-import { list, localTime, onDisk, parseArgs, readJson, text as optionText, writeJson } from "../util.ts";
-import { clearQueued, markQueued, pendingDir, verifyAfterMerge } from "../verify.ts";
+import { branchRef, integrationDiverged, isLead, leadName, pushIntegration, remoteHolds, remoteOf } from "../tasks/machines.ts";
+import { setAside } from "../takeover.ts";
+import { heldWords, isHeld, MERGE, nowIso, type Risk, ticketOf, type Task, WITHHELD } from "../tasks/model.ts";
+import { looksLikeVersion, thrownAway } from "../tasks/prototype.ts";
+import { sharesWork } from "./prototype.ts";
+import { changesRequested, closeMerged, openTeamStore, sendBackToRebase } from "../tasks/ops.ts";
+import { runner } from "../runner.ts";
+import { noteTrail } from "../trail.ts";
+import { hash, list, localTime, onDisk, parseArgs, quietly, readJson, text as optionText, writeJson } from "../util.ts";
+import { clearQueued, markLanded, markQueued, pendingDir, verifyAfterMerge } from "../verify.ts";
 import { journeyProofFor } from "./e2e.ts";
 import {
+  allowanceOf,
   allowed,
   CODE,
   fewerTests,
@@ -49,7 +77,7 @@ import {
   SUITE_MENTIONS,
   testLaneProblems,
 } from "./harness.ts";
-import { pruneWorktrees } from "./watchdog.ts";
+import { alertChannels, pruneWorktrees } from "./watchdog.ts";
 
 // What a merge left in .a6g/run/state/merges/<branch>.json, and a reviewer's verdict in state/reviews/ (the security
 // reviewer's, in state/security/).
@@ -112,40 +140,84 @@ async function ownTask(team: Team, run: string, home: string, branch: string): P
   return task;
 }
 
+// Why the work on `branch` may not merge though a reviewer passed it: its task's approval doesn't stand (model.ts
+// WITHHELD), whichever machine built it. Null when it may, and for a team that asks nothing more of an approval. Throws
+// Unread where that can't be told.
+async function notApproved(team: Team, run: string, home: string, branch: string): Promise<string | null> {
+  if (team.tasks.store !== "mongo" || (!keptCopy(run) && !signedOnly())) return null;
+  const id = ticketOf(branch, team.branchPrefix);
+  try {
+    const store = await openTeamStore(team, run, home);
+    try {
+      return (await store.tasks.all()).find((t) => (t.id === id || t.branch === branch) && t[WITHHELD])?.[WITHHELD] ?? null;
+    } finally {
+      await store.close();
+    }
+  } catch (error) {
+    throw new Unread(`${unreadWords(error)}, so whether ${branch} was approved isn't known; queue it again`);
+  }
+}
+
+// What only a person can settle there, on this Mac and through each channel the operator connected.
+async function tellOperator(team: Team, run: string, text: string): Promise<void> {
+  console.info(`merge: told the operator: ${text}`);
+  platform.notify(team.title, text);
+  for (const said of await alertChannels(
+    [...channels(), ...chatChannels(team.name)],
+    run,
+    `landing-${hash(text)}`,
+    `[${team.title}] a merge waits for a person`,
+    text,
+    team.name
+  ))
+    console.info(`merge: ${said}`);
+}
+
+// The task a branch is named for, for the words of its pull request; null when there's none, or none that reads now.
+async function taskOf(team: Team, run: string, home: string, branch: string): Promise<{ id: string; title: string } | null> {
+  const id = ticketOf(branch, team.branchPrefix);
+  if (team.board.type !== "tasks" || !id) return null;
+  try {
+    const store = await openTeamStore(team, run, home);
+    try {
+      const task = await store.tasks.get(id);
+      return task ? { id, title: task.title } : null;
+    } finally {
+      await store.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+// Whether code, not the planner, acts on a merge's result: where the team's map gives it what follows (a branch to rebase,
+// a merge to try again, a line for the log), waking the planner to read of it is a turn spent on nothing. Only for a
+// result with nothing else to say: a push that failed, a task left open or an after-merge command that failed is the
+// planner's to hear at once.
+const FOLLOWS: Record<string, string> = { merged: "merge.landed", conflict: "merge.conflict", "timed-out": "merge.timedout" };
+function codeHears(home: string, team: Team, result: string, task: string | undefined): boolean {
+  const event = FOLLOWS[result];
+  if (!event || !task) return false;
+  try {
+    const map = mapOf(home, team);
+    return map !== null && codeFollows(map, event, task);
+  } catch {
+    return false;
+  }
+}
+
 // The paths in a diff that a role may not change: outside its lane, the factory's own files, or the paths only the
 // team's scripts write (team.json protect).
 export function outsideLane(team: Team, role: string, paths: string[]): string[] {
   return paths.filter(
-    (path) => factoryWrite(team, role, path) || !laneAllows(team, role, path) || team.protect.some((rule) => new RegExp(rule).test(path))
+    (path) =>
+      // Its standing briefs, which the guard lets it write only on a team whose code starts members.
+      !(role === "planner" && STANDING_BRIEF.test(path)) &&
+      (factoryWrite(team, role, path) || !laneAllows(team, role, path) || team.protect.some((rule) => new RegExp(rule).test(path)))
   );
 }
 
-// The lines a unified diff removes, read hunk by hunk: a removed line that itself starts with "-" counts, and a
-// file header ("--- a/x") doesn't.
-export function removedLines(diff: string): string[] {
-  const removed: string[] = [];
-  let oldLeft = 0;
-  let newLeft = 0;
-  for (const line of diff.split("\n")) {
-    if (oldLeft > 0 || newLeft > 0) {
-      if (line.startsWith("-")) {
-        removed.push(line.slice(1));
-        oldLeft--;
-      } else if (line.startsWith("+")) newLeft--;
-      else if (!line.startsWith("\\")) {
-        oldLeft--;
-        newLeft--;
-      }
-      continue;
-    }
-    const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
-    if (hunk) {
-      oldLeft = Number(hunk[1] ?? 1);
-      newLeft = Number(hunk[2] ?? 1);
-    }
-  }
-  return removed;
-}
+export { removedLines };
 
 // A name a branch adds that a Mac's disk takes for one that's there under another spelling, a file or a folder on the
 // way to it, or null: a checkout there would write the one over the other. `now`: what the integration branch has, but
@@ -176,31 +248,59 @@ export function symlinkProblem(team: Team, role: string, path: string, target: s
 }
 
 class GitFailed extends Error {}
+// The team's tasks couldn't be read just then, where what they say decides whether a branch may merge.
+class Unread extends Error {}
+const unreadWords = (error: unknown): string => `the team's tasks couldn't be read (${(error as Error).message.split("\n")[0] ?? ""})`;
+// Who queues merges: the planner, and the factory's own code where the team's map gives it that (lib/dispatcher.ts).
+const MERGERS = ["planner", DISPATCHER];
+
+// Where other machines stand by to lead (team.json tasks.standby): this one's hold on the lead for one piece of work
+// (lib/lead.ts), null for a team without that, or why it can't merge. A process that began under a lease acts under no
+// other, so one that slept through a change of lead merges nothing when it wakes.
+const leadOf = (team: Team, run: string, home: string): Promise<LeadHold | string | null> => holdLead(team, () => openTeamStore(team, run, home));
+// Asked again right before each step that settles the merge: why it may not, or null. A store that doesn't answer is a
+// reason too.
+const stillLeads = async (lead: LeadHold | null): Promise<string | null> => (await lead?.lost())?.why ?? null;
+
+// Why this machine merges nothing: another leads, or it holds the lead itself and hasn't finished taking over.
+const notHere = (team: Parameters<typeof leadName>[0]): string =>
+  leadName(team) === machineName()
+    ? `${machineName()} hasn't finished taking the team over, so it merges nothing yet: a6g status says why`
+    : `merges happen on the team's lead machine, ${leadName(team)}`;
 
 // a6g merge --push: the lead, once the remote takes pushes again after a merge whose push failed. It pushes the
 // integration branch and closes the tasks those merges were holding open.
 async function pushWaiting(): Promise<number> {
-  if (inTeam() && process.env.A6G_ROLE !== "planner") {
+  if (inTeam() && !MERGERS.includes(process.env.A6G_ROLE ?? "")) {
     console.error("merge: only the planner merges");
     return 2;
   }
   const { home, team, run } = teamSession();
   if (!isLead(team)) {
-    console.error(`merge: merges happen on the team's lead machine, ${team.tasks.lead}`);
+    console.error(`merge: ${notHere(team)}`);
+    return 2;
+  }
+  const lead = await leadOf(team, run, home);
+  if (typeof lead === "string") {
+    console.error(`merge: ${lead}`);
     return 2;
   }
   const unpushed = join(run, "unpushed.json");
   const waiting = readJson<{ ids: string[]; branch: string; sha: string; tip: string; rebasedFrom?: string }[]>(unpushed, []);
-  const pushed = pushIntegration(home, team);
+  const pushed = throughHost(team) ? { ok: true, said: null } : pushIntegration(home, team);
   if (!pushed.ok) {
-    console.error(`merge: ${pushed.said}`);
+    console.error(`merge: ${(await stillLeads(lead)) ?? pushed.said}`);
     return 1;
   }
   const closed: string[] = [];
   if (waiting.length && team.board.type === "tasks") {
     const store = await openTeamStore(team, run, home);
     try {
-      for (const merge of waiting) closed.push(...(await closeMerged(store, merge.ids, { ...merge, journeyProof: journeyProofFor(home, team) })).closed);
+      for (const merge of waiting) {
+        const result = await closeMerged(store, merge.ids, { ...merge, journeyProof: journeyProofFor(home, team), names: namesOf(home, merge) });
+        closed.push(...result.closed);
+        for (const why of result.skipped) console.error(`merge: ${why}`);
+      }
     } finally {
       await store.close();
     }
@@ -213,6 +313,8 @@ async function pushWaiting(): Promise<number> {
 // A queued run clears its own queue mark however it ends (refused, timed out, thrown), so the check after merges never
 // waits for a merge that's over (lib/verify.ts).
 export async function run(argv: string[]): Promise<number> {
+  // No member in a container merges, so nothing here runs in one but what openGate starts.
+  for (const name of Object.keys(UNBOXED)) delete process.env[name];
   const mark = process.env.A6G_MERGE_QUEUED ? process.env.A6G_MERGE_MARK : undefined;
   try {
     return await merge(argv);
@@ -231,11 +333,16 @@ async function merge(argv: string[]): Promise<number> {
   }
   // --closes 12,13, --closes 12 --closes 13, or --closes 12 13 (the numbers after it).
   const closes = [...list(options["closes"]), ...positional.slice(1)].flatMap((value) => String(value).split(/[,\s#]+/)).filter((n) => /^\d+$/.test(n));
-  if (inTeam() && process.env.A6G_ROLE !== "planner") {
+  if (inTeam() && !MERGERS.includes(process.env.A6G_ROLE ?? "")) {
     console.error("merge: only the planner merges");
     return 2;
   }
+  const began = nowIso();
   const { home, team, run: runDir } = teamSession();
+  // Git merges as the operator, over a branch's files, which may bring the repository's own hooks (core.hooksPath
+  // .husky). Without the sandbox they run as they always did: the gate runs the same branch's code here the moment
+  // after. With it that code runs in a container, so no hook of the branch's runs outside one.
+  if (team.sandbox) Object.assign(process.env, quietly());
   const state = stateDir(home);
   const safe = branch.replaceAll("/", "_");
   const recordFile = join(state, "merges", `${safe}.json`);
@@ -248,17 +355,20 @@ async function merge(argv: string[]): Promise<number> {
     kept.last = { branch, result, message, sha, at: new Date().toISOString() };
     writeJson(recordFile, kept.last);
     appendFileSync(join(state, "merges.log"), `${localTime()} ${branch} ${result} ${message}\n`);
+    if (runDir && result !== "queued")
+      noteTrail(team, runDir, { does: `merge.${result}`, who: `code:${MERGE}`, target: `branch ${branch}`, commit: sha || null });
   };
   // The team's planner at this moment: read each time something is said to it, since the check after merges can run
   // for an hour and a planner restarted meanwhile is retired, and would run the team beside the new one if woken.
   const plannerNow = (): string =>
     runDir && existsSync(join(runDir, "planner-thread")) ? readFileSync(join(runDir, "planner-thread"), "utf8").trim() : "";
   // A queued merge wakes the planner once, with the whole result.
-  const wake = () => {
+  const wake = (clean: boolean) => {
     const last = kept.last;
     if (!process.env.A6G_MERGE_QUEUED || !runDir || !last) return;
+    if (clean && codeHears(home, team, last.result, ticketOf(branch, team.branchPrefix))) return;
     const planner = plannerNow();
-    if (planner) threadSend(planner, `merge-queue: ${branch} ${last.result}${last.sha ? ` at ${last.sha}` : ""}. ${last.message}`.trim());
+    if (planner) runner.message(planner, `merge-queue: ${branch} ${last.result}${last.sha ? ` at ${last.sha}` : ""}. ${last.message}`.trim());
   };
 
   // Belt and braces with the guard: while the operator has paused the team, nothing merges.
@@ -270,14 +380,24 @@ async function merge(argv: string[]): Promise<number> {
 
   // A team on several machines merges only on its lead, the always-on machine (lib/tasks/machines.ts).
   if (!isLead(team)) {
-    record("refused", `merges happen on the team's lead machine, ${team.tasks.lead}; this is ${machineName()}`);
-    console.error(`merge: merges happen on the team's lead machine, ${team.tasks.lead}`);
+    record("refused", `${notHere(team)}; this is ${machineName()}`);
+    console.error(`merge: ${notHere(team)}`);
     return 2;
   }
 
   // The queued run itself (A6G_MERGE_QUEUED) merges in the foreground, whatever form of --queue it was given.
   const queue = options["queue"];
-  if (queue !== undefined && !["false", "0", "no"].includes(String(queue)) && !process.env.A6G_MERGE_QUEUED) {
+  const queueing = queue !== undefined && !["false", "0", "no"].includes(String(queue)) && !process.env.A6G_MERGE_QUEUED;
+  // Who asked for it goes in the trail, and the rule of the team's map when code did (lib/dispatcher.ts): what comes of it
+  // is the merge queue's own doing.
+  const asked = (does: string): void => {
+    if (!runDir) return;
+    const rule = process.env.A6G_ROLE === DISPATCHER ? process.env.A6G_RULE : undefined;
+    const tip = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: home, encoding: "utf8" }).stdout.trim();
+    noteTrail(team, runDir, { does, target: `branch ${branch}`, detail: rule ? `by the rule ${rule}` : null, commit: tip || null });
+  };
+  if (!process.env.A6G_MERGE_QUEUED) asked(queueing ? "merge.queued" : "merge.asked");
+  if (queueing) {
     const rest = argv.filter((arg) => !/^--queue(=.*)?$/.test(arg));
     const log = openSync(join(state, "merges", `${safe}.log`), "w");
     const mark = join(pendingDir(state), `${safe}.json`);
@@ -304,7 +424,7 @@ async function merge(argv: string[]): Promise<number> {
         merged,
         wake: (text) => {
           const planner = plannerNow();
-          return planner && threadSend(planner, text);
+          return planner && runner.message(planner, text);
         },
       });
     } catch (error) {
@@ -321,14 +441,22 @@ async function merge(argv: string[]): Promise<number> {
   if (!release) {
     record("timed-out", `another merge held the merge lock for ${waitMin(120)} min; nothing was merged, queue it again`);
     console.error(`merge: another merge held the merge lock for ${waitMin(120)} min; nothing was merged`);
-    wake();
+    wake(true);
+    kick(inTeam() ? team.name : undefined);
     await check(false);
     return TIMED_OUT;
   }
+  const light = Boolean(options["light"] || options["no-journeys"]);
   let code: number;
   let before: string | null = null;
+  // Whether the merge did all it had to, whatever its result: pushed and its tasks closed, or its task sent back.
+  let clean = false;
   try {
-    ({ code, before = null } = await mergeLocked({
+    ({
+      code,
+      before = null,
+      clean = false,
+    } = await mergeLocked({
       home,
       team,
       run: runDir,
@@ -338,9 +466,20 @@ async function merge(argv: string[]): Promise<number> {
       record,
       safe,
       state,
+      began,
+      onLanded: (commit) => {
+        const mark = process.env.A6G_MERGE_QUEUED && !light ? process.env.A6G_MERGE_MARK : undefined;
+        if (mark) markLanded(mark, { branch, commit });
+      },
     }));
   } catch (error) {
-    if (!(error instanceof GitFailed)) throw error;
+    if (!(error instanceof GitFailed || error instanceof Unread)) {
+      // Nobody waits on a queued merge, so one that breaks says so before it ends, unless it had its result already.
+      if (process.env.A6G_MERGE_QUEUED && !kept.last) record("refused", `the merge broke off: ${(error as Error).message.split("\n")[0] ?? ""}`);
+      wake(false);
+      kick(inTeam() ? team.name : undefined);
+      throw error;
+    }
     record("refused", `${error.message}; nothing was merged`);
     console.error(`merge: ${error.message}; nothing was merged`);
     code = 2;
@@ -348,7 +487,16 @@ async function merge(argv: string[]): Promise<number> {
     release();
   }
 
-  const light = Boolean(options["light"] || options["no-journeys"]);
+  // Its own environment is done with.
+  if (code === 0)
+    try {
+      const down = await alone(home, `merge ${branch}`, 2, () => bringDown({ home, team, run: runDir }, branch));
+      if (down) console.info(`merge: ${branch}'s environment is down: the branch merged`);
+      else if (down === null) console.info(`merge: another branch's environment is going up or down; the watchdog takes ${branch}'s down after it`);
+    } catch (error) {
+      console.error(`merge: ${(error as Error).message}`);
+    }
+
   if (code === 0 && team.afterMerge && !options["no-after"] && !options["skip-after"]) {
     const after = spawnSync("git", ["rev-parse", "HEAD"], { cwd: home, encoding: "utf8" }).stdout.trim();
     const output: string[] = [];
@@ -372,6 +520,8 @@ async function merge(argv: string[]): Promise<number> {
       .filter((line) => /^(journeys|after|pages):/.test(line))
       .slice(-3)
       .join(" ");
+    if (busy || status !== 0) clean = false;
+    if (!busy) noteAppBuild(home, status === 0, after);
     const outcome = busy ? `didn't run, the app lock stayed busy for ${waitMin(120)} min` : status === 0 ? "ok" : `FAILED, exit ${status}`;
     const last = kept.last;
     if (last) {
@@ -379,7 +529,7 @@ async function merge(argv: string[]): Promise<number> {
       writeJson(recordFile, kept.last);
     }
   }
-  wake();
+  wake(clean);
   // The queue runs where the planner does, which can read a checkout the launchd watchdog can't (~/Documents).
   if (process.env.A6G_MERGE_QUEUED) {
     const entry = readRegistry(team.name);
@@ -391,6 +541,7 @@ async function merge(argv: string[]): Promise<number> {
     // The pages and the suite on the merged result. A light merge, or one that didn't land, marks no check due, and
     // still runs one an earlier merge left. Whether the app came back up after an after-merge command that failed is
     // the check's to find: it asks the app first.
+    kick(inTeam() ? team.name : undefined);
     await check(code === 0 && !light);
   }
   return code;
@@ -406,6 +557,8 @@ async function mergeLocked({
   record,
   safe,
   state,
+  began,
+  onLanded,
 }: {
   home: string;
   team: Team;
@@ -416,7 +569,10 @@ async function mergeLocked({
   record: Recorder;
   safe: string;
   state: string;
-}): Promise<{ code: number; before?: string }> {
+  // When whoever asked for this merge did: a hold on its task set since stops it.
+  began: string;
+  onLanded: (commit: string) => void;
+}): Promise<{ code: number; before?: string; clean?: boolean }> {
   const g = (...args: string[]) => spawnSync("git", args, { cwd: home, encoding: "utf8", maxBuffer: MAX_BUFFER });
   // The output of a git command that has to work; anything else (an error, an exit code, output past the buffer)
   // refuses the merge, rather than checking nothing.
@@ -439,6 +595,7 @@ async function mergeLocked({
   const integration = team.branch;
   // The branch's task goes back to be claimed and rebuilt (a conflict, a secret), on whichever machine claims it: the
   // branch is on the remote. What's said of it, to end the refusal.
+  let wentBack = false;
   const sentBack = async (rebuild?: string): Promise<string> => {
     const id = ticketOf(branch, team.branchPrefix);
     if (team.board.type !== "tasks" || !id) return "";
@@ -446,7 +603,25 @@ async function mergeLocked({
       const store = await openTeamStore(team, run, home);
       try {
         const why = await sendBackToRebase(store, id, { branch, integration, ...(rebuild ? { rebuild } : {}) });
+        wentBack = !why;
         return why ? ` (task ${id} wasn't sent back: ${why})` : `; task ${id} went back to be claimed and ${rebuild ? "rebuilt" : "rebased"}`;
+      } finally {
+        await store.close();
+      }
+    } catch (error) {
+      return ` (task ${id} couldn't be sent back: ${(error as Error).message})`;
+    }
+  };
+  // The host's checks failed, or someone asked for changes there: the task goes back with what was said, one round more.
+  const changesAsked = async (note: string, sent: () => void = () => {}): Promise<string> => {
+    const id = ticketOf(branch, team.branchPrefix);
+    if (team.board.type !== "tasks" || !id) return "";
+    try {
+      const store = await openTeamStore(team, run, home);
+      try {
+        const { task, skipped } = await changesRequested(store, id, { branch, note, maxRounds: team.review.maxRounds, by: MERGE });
+        if (task && !skipped) sent();
+        return skipped ? ` (task ${id} wasn't sent back: ${skipped})` : task ? `; task ${id} went back with what it says` : "";
       } finally {
         await store.close();
       }
@@ -460,18 +635,176 @@ async function mergeLocked({
     g("worktree", "prune");
   };
 
+  const lead = await leadOf(team, run, home);
+  if (typeof lead === "string") return fail(2, "refused", `${lead}; nothing was merged`);
   if (out("rev-parse", "--abbrev-ref", "HEAD") !== integration) return fail(2, "refused", `the team's checkout must be on ${integration}`);
   if (out("status", "--porcelain", "--untracked-files=no") !== "")
     return fail(2, "refused", `${integration} has uncommitted changes; commit or discard them first`);
+  // A team that merges through its repository's host starts from what the host has.
+  let host: Host | null = null;
+  let ciConfig: string | null = null;
+  const allowedThere = (): string | null => allowanceOf(team, state, integration)?.sha ?? null;
+  if (throughHost(team)) {
+    const caught = await catchUp(home, team, { allowed: allowedThere(), task: ticketOf(branch, team.branchPrefix) ?? null });
+    if ("problem" in caught) return fail(2, "refused", caught.problem);
+    ({ host, ciConfig } = caught);
+  }
   // A branch a worker pushed: what the remote has (the approval below still has to name that exact commit).
   // On a team on several machines, the remote's copy of the branch, where every submit pushes it.
   const from = branchRef(home, team, branch);
   if (!from.ok) return fail(2, "refused", from.said);
-  const diverged = integrationDiverged(home, team);
+  const diverged = host ? null : integrationDiverged(home, team);
   if (diverged) return fail(2, "refused", diverged);
   const tip = commit(from.ref);
   if (!tip) return fail(2, "refused", `no branch ${branch}`);
-  if (Number(out("rev-list", "--count", `${integration}..${tip}`)) === 0) return fail(2, "refused", `${branch} has nothing that ${integration} doesn't`);
+  // The branch's own task, read now; null for a branch named for none.
+  const taskNow = async (): Promise<Task | null> => {
+    const id = ticketOf(branch, team.branchPrefix);
+    if (team.board.type !== "tasks" || !id) return null;
+    try {
+      const store = await openTeamStore(team, run, home);
+      try {
+        return await store.tasks.get(id);
+      } finally {
+        await store.close();
+      }
+    } catch (error) {
+      throw new Unread(`${unreadWords(error)}, so what ${branch} still needs isn't known; queue it again`);
+    }
+  };
+  // What follows a merge: closing what the branch did, --closes plus the number in the branch's name (a6g/b89-… closes
+  // 89), and the merge's record. Merges whose push failed close theirs with the next one that pushes, since only then can
+  // a worker build on them. `cut`: an earlier run made the merge and was cut off before it got here.
+  const closeOff = async ({
+    sha,
+    before,
+    pushed,
+    cut = false,
+  }: {
+    sha: string;
+    before: string;
+    pushed: { ok: boolean; said: string | null };
+    cut?: boolean;
+  }): Promise<{ code: number; before: string; clean: boolean }> => {
+    const fromName = ticketOf(branch, team.branchPrefix);
+    const unpushed = join(run, "unpushed.json");
+    const waiting = readJson<{ ids: string[]; branch: string; sha: string; tip: string; rebasedFrom?: string }[]>(unpushed, []);
+    const ids = [...new Set([...closes, ...(fromName ? [fromName] : [])])];
+    const all = [...waiting, { ids, branch, sha, tip, ...(rebasedFrom ? { rebasedFrom: commit(rebasedFrom) ?? rebasedFrom } : {}) }];
+    const closed: string[] = [];
+    const skipped: string[] = [];
+    if (!pushed.ok) {
+      writeJson(unpushed, all);
+      console.error(
+        `merge: merged here, but ${pushed.said}. Its tasks (${ids.join(" ") || "none"}) stay open until a merge pushes, or a6g merge --push once the remote takes pushes again; the operator sorts out the remote.`
+      );
+    } else if (team.board.type === "tasks") {
+      // The merge happened; a task graph that can't be reached doesn't undo it, and the planner hears why.
+      try {
+        const store = await openTeamStore(team, run, home);
+        try {
+          for (const earlier of all) {
+            const result = await closeMerged(store, earlier.ids, {
+              branch: earlier.branch,
+              sha: earlier.sha,
+              tip: earlier.tip,
+              rebasedFrom: earlier.rebasedFrom,
+              journeyProof: journeyProofFor(home, team),
+              names: namesOf(home, earlier),
+            });
+            closed.push(...result.closed);
+            skipped.push(...result.skipped);
+          }
+          rmSync(unpushed, { force: true });
+        } finally {
+          await store.close();
+        }
+      } catch (error) {
+        writeJson(unpushed, all);
+        console.error(
+          `merge: merged, but couldn't close the tasks (${ids.join(" ")}): ${(error as Error).message}. The next merge does, or a6g merge --push`
+        );
+      }
+    } else {
+      const label = team.board.label;
+      for (const n of ids) {
+        spawnSync("gh", ["issue", "edit", n, "--remove-label", `${label}:building`, "--remove-label", `${label}:review`], { cwd: home, stdio: "ignore" });
+        const close = spawnSync("gh", ["issue", "close", n, "--comment", `Merged into ${integration} at ${sha} (a6g merge, ${branch}).`], {
+          cwd: home,
+          stdio: "ignore",
+        });
+        if (close.status === 0) closed.push(n);
+      }
+    }
+    const note = `${cut ? `${integration} had it already, from an earlier merge that didn't get to close its task. ` : ""}${integration} was ${before.slice(0, 7)}.${closed.length ? ` Closed: ${[...new Set(closed)].join(" ")}.` : ""}${skipped.length ? ` Not closed: ${skipped.join("; ")}.` : ""}${pushed.said ? ` ${pushed.said}.` : ""}`;
+    record("merged", note, sha);
+    console.info(`merge: ${integration} is now ${sha} (was ${before.slice(0, 7)}).${closed.length ? ` Closed: ${[...new Set(closed)].join(" ")}.` : ""}`);
+    return { code: 0, before, clean: pushed.ok && !skipped.length && (!fromName || closed.includes(fromName)) };
+  };
+  if (Number(out("rev-list", "--count", `${integration}..${tip}`)) === 0) {
+    const found = host ? mergedThere(home, integration, tip) : mergedInto(home, `refs/heads/${integration}`, tip);
+    const nothing = `${branch} has nothing that ${integration} doesn't`;
+    if (!found) return fail(2, "refused", nothing);
+    const { sha: there, as } = found;
+    if (!host) {
+      // This queue's own merge of it, cut off (killed, this Mac restarted) between landing it here and closing its task,
+      // which would wait in review for good: what's left of it is done now.
+      const task = await taskNow();
+      const handedIn = task?.branch === branch && (task.sha === tip || (rebasedFrom !== undefined && task.sha === commit(rebasedFrom)));
+      if (as !== branch || !task || !handedIn || task.status === "done" || task.status === "rejected") return fail(2, "refused", nothing);
+      const lost = await stillLeads(lead);
+      if (lost) return fail(2, "refused", `${lost}; nothing was closed`);
+      onLanded(there);
+      console.info(`merge: ${integration} has ${branch} already, at ${there.slice(0, 7)}: finishing what its merge left`);
+      return closeOff({ sha: there.slice(0, 7), before: out("rev-parse", `${there}^1`), pushed: pushIntegration(home, team), cut: true });
+    }
+    // Another branch's merge brought it: a branch made at that commit has built nothing.
+    if (as && as !== branch && roleForBranch(team, as)) return fail(2, "refused", `${nothing}: ${tip.slice(0, 9)} came with ${as}`);
+    const id = ticketOf(branch, team.branchPrefix);
+    let said = closes.length ? ` --closes ${closes.join(" ")} did nothing: only the task that was submitted on it closes this way.` : "";
+    if (team.board.type === "tasks") {
+      const store = await openTeamStore(team, run, home);
+      try {
+        // Only what was handed in as this very commit, and those its group names.
+        const task = id ? await store.tasks.get(id) : null;
+        if (!id || task?.branch !== branch || task.sha !== tip)
+          return fail(2, "refused", `${nothing}, and no open task was submitted on it at ${tip.slice(0, 9)}, so none is closed`);
+        const { closed, skipped } = await closeMerged(store, [id], {
+          branch,
+          sha: there.slice(0, 7),
+          tip,
+          journeyProof: journeyProofFor(home, team),
+          names: namesOf(home, { sha: there, tip }),
+        });
+        said += `${closed.length ? ` Closed: ${closed.join(" ")}.` : ""}${skipped.length ? ` Not closed: ${skipped.join("; ")}.` : ""}`;
+      } finally {
+        await store.close();
+      }
+    }
+    const early = await mergedEarly(host, team, [tip, there]);
+    if (early) said = ` It was merged ${early}.${said}`;
+    record("merged", `${branch} was merged on ${throughHost(team)} already, not by this run.${said}`, there.slice(0, 7));
+    console.info(`merge: ${branch} was merged on ${throughHost(team)} already, at ${there.slice(0, 7)}.${said}`);
+    return { code: 0 };
+  }
+
+  // A prototype is thrown away (lib/tasks/prototype.ts): neither its branch nor one that holds its commits merges.
+  if (team.board.type === "tasks") {
+    let thrown: string | null = null;
+    try {
+      const store = await openTeamStore(team, run, home);
+      try {
+        thrown = thrownAway(await store.tasks.all(), branch, (ref) => sharesWork(home, tip, ref, integration));
+      } finally {
+        await store.close();
+      }
+    } catch (error) {
+      // Tasks that can't be read stop only a branch named as a prototype is; for the rest, the merge goes on as ever.
+      if (looksLikeVersion(branch))
+        thrown = `the team's tasks couldn't be read (${(error as Error).message.split("\n")[0] ?? ""}), and ${branch} is named as a prototype is; queue it again`;
+    }
+    if (thrown) return fail(2, "refused", `${thrown}${looksLikeVersion(branch) ? "" : await sentBack(thrown)}`);
+  }
 
   const role = roleForBranch(team, branch);
   if (!role)
@@ -541,6 +874,13 @@ async function mergeLocked({
         `${branch} changes stored data in a way a revert wouldn't restore: ${lost.slice(0, 3).join("; ")}. ${team.roles["architect"] ? "The architect says" : "Say"} how it's undone, or that nothing is lost, on its task (a6g task structure ${typeof task === "object" && task ? task.id : "<id>"} --reuse … --data "…" --note "…"), then queue it again`
       );
   }
+  // The list of flags must read, and promise no day too far off (lib/flags.ts).
+  if (changed.includes(FLAGS_FILE)) {
+    const text = show(tip, FLAGS_FILE);
+    const { problems } = readFlags(text ?? '{"flags":{}}', { before: readFlags(show(base, FLAGS_FILE) ?? '{"flags":{}}').flags });
+    if (text === null) problems.push("the list is the operator's to take away: leave it empty");
+    if (problems.length) return fail(2, "refused", `${branch}'s ${FLAGS_FILE}: ${problems.slice(0, 3).join("; ")}`);
+  }
 
   // A scaffolder's test and test-infra work stays in test and harness files. Which kind of work a branch is comes from
   // its own task, so on a team with a task graph it has to name one.
@@ -582,9 +922,9 @@ async function mergeLocked({
 
   // A builder's branch changes no file that holds a journey's test: nobody makes their own proof. On a team with
   // someone else to write them, that is.
-  const proofIsOthers = role === "builder" && Boolean(team.roles["tester"] || team.roles["scaffolder"]);
+  const proofIsOthers = !["tester", "scaffolder"].includes(role) && Boolean(team.roles["tester"] || team.roles["scaffolder"]);
   const ownProof = (held: string[]): string =>
-    `${branch} (a builder's) changes ${held.slice(0, 5).join(" ")}, where a journey's tests are: a journey's proof comes from a tester or the scaffolder, not from who built it. Take those changes out of the branch, and ask the planner for a test task for them`;
+    `${branch} (a ${role}'s) changes ${held.slice(0, 5).join(" ")}, where a journey's tests are: a journey's proof comes from a tester or the scaffolder, not from who built it. Take those changes out of the branch, and ask the planner for a test task for them`;
   if (proofIsOthers) {
     const held = suiteFiles.filter((file) => [file.base, file.mid, file.tip].some((text) => holdsJourneyTest(file.path, text)));
     if (held.length) return fail(2, "refused", ownProof(held.map((file) => file.path)));
@@ -594,7 +934,7 @@ async function mergeLocked({
   // the suite's files says (those that import Playwright's test runner, and its configuration); below, in the scratch
   // worktree, what the suite's own listing says.
   const suiteBefore = readHarness(home, integration).harness?.e2e;
-  const allowance = allowed(state, branch, tip);
+  const allowance = allowed(team, state, branch, tip);
   // How the team puts it to the operator: a block on the branch's task that carries this commit, which they allow from
   // Waiting on you on the web app, or at the terminal.
   const short = tip.slice(0, 9);
@@ -634,32 +974,23 @@ async function mergeLocked({
     return added.length ? checksLess(added) : null;
   };
 
-  // Every scaffolder branch, and any that changes the manifest, is reviewed, whatever review.required says.
-  let required = team.review.required.includes(role) || role === "scaffolder" || touchesHarness;
-  const removedPattern = team.review.removedPattern;
-  if (!required && removedPattern) {
-    const pattern = new RegExp(removedPattern);
-    required = removedLines(diff).some((line) => pattern.test(line));
-  }
+  // Every scaffolder branch, and any that changes the manifest, is reviewed, whatever review.required says; so is one
+  // that removes an assertion (lib/branches.ts).
+  const required = reviewRequired(team.review, { role, touchesHarness, diff: () => diff });
   // A verdict on an earlier commit holds for the tip when the tip is only a rebase of it (--rebased-from <that commit>).
   // What refuses that, in the verdict's own words, or null.
   const notRebaseOf = (judged: string, say: { gone: string; moved: string; merges: string; changed: string }): string | null => {
     if (rebasedFrom && g("cat-file", "-e", `${judged}^{commit}`).status !== 0) return say.gone;
     if (!rebasedFrom || commit(rebasedFrom) !== judged) return say.moved;
-    // range-diff skips merge commits, so a "rebase" that merged the integration branch in could carry new code in
-    // the merge itself. A rebase has none.
-    const oldRange = `${out("merge-base", judged, integration)}..${judged}`;
-    const newRange = `${out("merge-base", tip, integration)}..${tip}`;
-    if (out("rev-list", "--merges", oldRange) || out("rev-list", "--merges", newRange)) return say.merges;
-    // Every commit in both ranges paired with one unchanged ("=") on the other side, and nothing else.
-    const commits = Number(out("rev-list", "--count", oldRange));
-    const lines = out("range-diff", "--no-color", oldRange, newRange).split("\n").filter(Boolean);
-    const same = lines.filter((line) => /^\s*\d+:\s+[0-9a-f]+\s+=\s+\d+:\s+[0-9a-f]+(\s|$)/.test(line)).length;
-    return !commits || Number(out("rev-list", "--count", newRange)) !== commits || lines.length !== commits || same !== commits ? say.changed : null;
+    const why = notRebased(out, judged, tip, integration);
+    return why && say[why];
   };
+  const bringsTests = (): boolean => paths("--diff-filter=AM", `${integration}...${tip}`).some(isTest);
+  const untested = `the reviewer judged ${branch} high-risk, and it changes no tests: its tests come with it (unit tests for logic, end-to-end for a flow); send it back with changes`;
   if (required) {
     const review = readJson<Verdict>(join(state, "reviews", `${safe}.json`));
     if (!review) return fail(2, "refused", `${branch} has no review; start a reviewer (it records one with a6g verdict review)`);
+    if (!genuine(team, "review", branch, review)) return fail(2, "refused", `the review of ${branch} ${UNSIGNED}; have it reviewed again`);
     if (review.verdict !== "approve") return fail(2, "refused", `the review of ${branch} asks for changes: ${review.note}`);
     if (review.sha !== tip) {
       const approved = review.sha.slice(0, 9);
@@ -673,12 +1004,7 @@ async function mergeLocked({
     }
     // A change the reviewer judged high-risk merges with its tests: they come in the same branch, not after it.
     // Tests added or changed, that is: deleting one isn't testing the change.
-    if (review.risk === "high" && !paths("--diff-filter=AM", `${integration}...${tip}`).some(isTest))
-      return fail(
-        2,
-        "refused",
-        `the reviewer judged ${branch} high-risk, and it changes no tests: its tests come with it (unit tests for logic, end-to-end for a flow); send it back with changes`
-      );
+    if (review.risk === "high" && !bringsTests()) return fail(2, "refused", untested);
   }
 
   // On a team with a security reviewer, three kinds of branch merge only once they've passed its tip: one that changes
@@ -694,6 +1020,8 @@ async function mergeLocked({
         : "its reviewer sent it on";
       return fail(2, "refused", `${branch} has no security review, and ${why}; start a security reviewer (it records one with a6g verdict security)`);
     }
+    if (security && !genuine(team, "security", branch, security))
+      return fail(2, "refused", `the security review of ${branch} ${UNSIGNED}; have the security reviewer judge it again`);
     if (security && security.verdict !== "pass")
       return fail(2, "refused", `the security review of ${branch} found issues: ${security.note}; it merges once the security reviewer passes it`);
     if (security && security.sha !== tip) {
@@ -709,14 +1037,77 @@ async function mergeLocked({
     }
   }
 
+  // What the merge is held to beside the verdicts, as it stands when it's asked: whether the work's approval stands, the
+  // team's own checks (.a6g/handoffs.json), a hold on its task, and its migrations' run on a copy of the database
+  // (team.json environment.perBranch). Each may change while the gate runs, or the host's checks, so it's asked again
+  // right before the branch lands. A check holds for this commit, or for the one it's only a rebase of.
+  const holds = (sha: string): boolean =>
+    sha === tip || (rebasedFrom !== undefined && commit(rebasedFrom) === sha && notRebased(out, sha, tip, integration) === null);
+  const stillNeeds = async (): Promise<string | null> => {
+    const unapproved = await notApproved(team, run, home, branch);
+    if (unapproved) return unapproved;
+    let map: Handoffs | null;
+    try {
+      map = mapOf(home, team);
+    } catch (error) {
+      return `the team's map doesn't load, so its checks can't be read (${(error as Error).message.split("\n")[0] ?? ""}); a6g handoffs check says what's wrong`;
+    }
+    const checked = map !== null && Object.keys(map.checks).length > 0;
+    if (map && (checked || map.mode === "on" || map.mode === "half")) {
+      const task = await taskNow();
+      // Code merges nothing that's held. Whoever asked for this one by hand knew of a hold that was there; not of a later one.
+      if (task?.handsOff && isHeld(task) && (process.env.A6G_ROLE === DISPATCHER || task.handsOff.at > began)) return `#${task.id} is ${heldWords(task)}`;
+      const risk = required ? (readJson<Verdict>(join(state, "reviews", `${safe}.json`))?.risk as Risk | undefined) : "low";
+      const missing = missingChecks(
+        home,
+        team,
+        map,
+        "merging",
+        branch,
+        { ...(task ? { kind: task.kind, severity: task.severity, area: task.area, ui: Boolean(task.ui) } : {}), files: changed, risk: risk ?? "high" },
+        holds
+      );
+      if (missing.length) return `${branch} hasn't passed the team's own checks: ${missing.join("; ")}`;
+    }
+    return migrationProblem(home, team, branch, changed, holds);
+  };
+  const needs = await stillNeeds();
+  if (needs) return fail(2, "refused", needs);
+  // The host's checks are the gate, or part of it: a branch that changes what they run says how it's checked itself.
+  const ciFiles = team.merge.ci.length ? ciFilesIn(home, [base, integration, tip], changed, { own: team.merge.ciFiles, config: ciConfig }) : [];
+  if (ciFiles.length && !allowance)
+    return fail(
+      2,
+      "refused",
+      `${branch} changes the checks its own merge waits for (${ciFiles.slice(0, 5).join(" ")}). That's the operator's call: ${raise}`
+    );
+
   const before = out("rev-parse", integration);
+  // How the checkout goes back to where it was, once it has moved forward here.
+  let back = before;
+  // The merge as it is in this checkout.
+  let made = before;
+  // What the host merged, on a team that merges through one.
+  let landed: { sha: string; note: string | null } | null = null;
   cleanup();
   if (g("worktree", "add", "--detach", "--quiet", scratch, integration).status !== 0) return fail(2, "refused", "couldn't make the scratch worktree");
+  // With the sandbox on, the branch's code (its suite's configuration, the gate) runs in a container.
+  let box: GateBox | null = null;
   try {
+    try {
+      box = await openGate(team, run, scratch);
+    } catch (error) {
+      return fail(
+        2,
+        "refused",
+        `the sandbox for the gate didn't start (${(error as Error).message}), so nothing of ${branch} ran; nothing was merged, queue it again`
+      );
+    }
+    const listed = async (config: string): Promise<Listing | string> => (box ? box.list(config) : listSuite(scratch, config, listWork));
     // The suite's own count of its tests, in the same worktree before the merge and with it.
     const listWork = join(workDir(home), "merge-list");
-    const listMerged = (config: string): Promise<Listing | string> => listSuite(scratch, readHarness(scratch).harness?.e2e?.config ?? config, listWork);
-    let was = suiteBefore ? await listSuite(scratch, suiteBefore.config, listWork) : null;
+    const listMerged = (config: string): Promise<Listing | string> => listed(readHarness(scratch, "HEAD").harness?.e2e?.config ?? config);
+    let was = suiteBefore ? await listed(suiteBefore.config) : null;
     // The commit that was checked and approved, not whatever the branch points at by now.
     const merged = spawnSync("git", ["merge", "--no-ff", "--no-edit", "-m", `Merge ${branch} into ${integration}`, tip], {
       cwd: scratch,
@@ -724,10 +1115,11 @@ async function mergeLocked({
     });
     if (merged.status !== 0) {
       spawnSync("git", ["merge", "--abort"], { cwd: scratch });
-      return fail(3, "conflict", `${branch} conflicts with ${integration}; rebase it onto ${integration}${await sentBack()}`);
+      const back = await sentBack();
+      return { ...fail(3, "conflict", `${branch} conflicts with ${integration}; rebase it onto ${integration}${back}`), clean: wentBack };
     }
     // Two changes to the manifest can merge into one that doesn't load, and with no manifest nothing here checks.
-    const mergedProblems = touchesHarness ? readHarness(scratch).problems : [];
+    const mergedProblems = touchesHarness ? readHarness(scratch, "HEAD").problems : [];
     if (mergedProblems.length)
       return fail(
         3,
@@ -745,7 +1137,8 @@ async function mergeLocked({
       const gateLog = join(state, "merges", `${safe}.gate.log`);
       const fd = openSync(gateLog, "w");
       let busy = false;
-      const status = await withLock(home, "gate", ["sh", "-c", team.gate.full], {
+      box?.follow();
+      const status = await withLock(home, "gate", box ? box.command(["sh", "-c", team.gate.full]) : ["sh", "-c", team.gate.full], {
         slots: team.gate.concurrency,
         waitMin: waitMin(60),
         cwd: scratch,
@@ -754,11 +1147,14 @@ async function mergeLocked({
       });
       closeSync(fd);
       if (busy)
-        return fail(
-          TIMED_OUT,
-          "timed-out",
-          `no gate slot came free in ${waitMin(60)} min (other gates held all ${team.gate.concurrency}), so the gate never ran; nothing was merged, queue ${branch} again`
-        );
+        return {
+          ...fail(
+            TIMED_OUT,
+            "timed-out",
+            `no gate slot came free in ${waitMin(60)} min (other gates held all ${team.gate.concurrency}), so the gate never ran; nothing was merged, queue ${branch} again`
+          ),
+          clean: true,
+        };
       const log = readFileSync(gateLog, "utf8");
       process.stdout.write(log);
       if (status !== 0) {
@@ -782,7 +1178,7 @@ async function mergeLocked({
       if (team.gate.full) {
         now = await listMerged(suiteBefore.config);
         const back = spawnSync("git", ["checkout", "--force", "--detach", "--quiet", before], { cwd: scratch });
-        was = back.status === 0 ? await listSuite(scratch, suiteBefore.config, listWork) : "the scratch worktree couldn't go back to it";
+        was = back.status === 0 ? await listed(suiteBefore.config) : "the scratch worktree couldn't go back to it";
       }
       if (!was || typeof was === "string")
         console.error(
@@ -808,9 +1204,71 @@ async function mergeLocked({
         "refused",
         `the team's checkout has untracked files that ${branch} adds: ${untracked.slice(0, 10).join(" ")}; nothing was merged. They aren't in git: move them out of the way, then queue ${branch} again`
       );
+    if (host) {
+      const verdict = (kind: string): Verdict | null => readJson<Verdict>(join(state, kind, `${safe}.json`));
+      const review = verdict("reviews");
+      const security = verdict("security");
+      const outcome = await land({
+        home,
+        team,
+        host,
+        branch,
+        tip,
+        before,
+        result,
+        task: await taskOf(team, run, home, branch),
+        // Only what was held to above: a verdict on another commit says nothing of this one.
+        review: required && review ? { by: "reviewer", note: review.note, risk: review.risk } : null,
+        security: security && team.roles["security-reviewer"] ? { by: "security reviewer", note: security.note } : null,
+        halted: async () => {
+          const lost = await stillLeads(lead);
+          if (lost) return { why: lost };
+          if (inTeam() && existsSync(join(run, "paused"))) return { why: "the operator paused the team" };
+          const [ofReview, ofSecurity] = ["a6g/review", "a6g/security"];
+          const still = (sha: string | undefined): boolean => sha === tip || (rebasedFrom !== undefined && commit(rebasedFrom) === sha);
+          const [reviewed, passed] = [verdict("reviews"), verdict("security")];
+          if (reviewed && !genuine(team, "review", branch, reviewed)) return { why: `its review ${UNSIGNED}`, mark: ofReview };
+          if (passed && !genuine(team, "security", branch, passed)) return { why: `its security review ${UNSIGNED}`, mark: ofSecurity };
+          if (required && (reviewed?.verdict !== "approve" || !still(reviewed.sha))) return { why: "its approval was taken back", mark: ofReview };
+          if (team.roles["security-reviewer"] && passed && (passed.verdict !== "pass" || !still(passed.sha)))
+            return { why: "its security review changed", mark: ofSecurity };
+          if (team.roles["security-reviewer"] && !passed && reviewed?.security)
+            return { why: "its reviewer sent it on to the security reviewer", mark: ofReview };
+          if (required && reviewed?.risk === "high" && !bringsTests())
+            return { why: "its reviewer judged it high-risk since, and it changes no tests", mark: ofReview };
+          if (allowance && !allowed(team, state, branch, tip)) return { why: "the operator's allowance for it to check less was given to another commit" };
+          try {
+            const why = await stillNeeds();
+            return why ? { why } : null;
+          } catch (error) {
+            // Tasks that can't be read just now are looked at again, as the host is when it doesn't answer.
+            throw error instanceof Unread ? new HostProblem(error.message) : error;
+          }
+        },
+        memory: join(state, "landing", `${safe}.json`),
+        say: (text) => console.info(`merge: ${text}`),
+        tell: (text) => tellOperator(team, run, text),
+      });
+      if ("code" in outcome)
+        return fail(outcome.code, outcome.result, `${outcome.message}${outcome.back ? await changesAsked(outcome.back, outcome.sent) : ""}`);
+      landed = outcome;
+      // It's merged, whatever this checkout makes of it: what it can't take in now comes with the next merge. What came
+      // there in the same moment was judged by nobody, so the team's rules in it wait as they do before a merge.
+      const rules = rulesIn(home, outcome.sha, outcome.head, allowedThere());
+      const stuck = rules.length
+        ? rulesRefusal(host, team, outcome.sha, rules, ticketOf(branch, team.branchPrefix) ?? null)
+        : takeIn(home, outcome.sha, `Merge ${branch} into ${integration}`);
+      if (stuck)
+        landed.note = [landed.note, rules.length ? stuck : `the team's checkout couldn't take it in (${stuck}), and does with the next merge`]
+          .filter(Boolean)
+          .join("; ");
+    }
+    // The gate took a while: something it's held to may be missing by now, and another machine may lead the team.
+    const lost = landed ? null : ((await stillNeeds()) ?? (await stillLeads(lead)));
+    if (lost) return fail(2, "refused", `${lost}; nothing was merged`);
     // The planner may have committed its own files meanwhile; those merge without another gate.
-    const forward = g("merge", "--ff-only", "--quiet", result);
-    if (forward.status !== 0) {
+    const forward = landed ? null : g("merge", "--ff-only", "--quiet", result);
+    if (forward && forward.status !== 0) {
       if (out("rev-parse", integration) === before)
         return fail(
           2,
@@ -830,64 +1288,44 @@ async function mergeLocked({
           `${integration} moved while ${branch} was being merged, and the planner's commits conflict with it; nothing was merged, queue it again`
         );
       }
-    }
+      made = out("rev-parse", "HEAD");
+      back = out("rev-parse", `${made}^1`);
+    } else if (forward) made = result;
   } finally {
+    box?.close();
     cleanup();
   }
-  const sha = g("rev-parse", "--short", "HEAD").stdout.trim();
+  const sha = g("rev-parse", "--short", landed?.sha ?? "HEAD").stdout.trim();
+  onLanded(landed?.sha ?? made);
 
   // A team on several machines: the integration branch goes to the remote before its tasks are done, so a worker that
   // claims what they unblock builds on it.
-  const pushed = pushIntegration(home, team);
-  // Close what the branch did: --closes, plus the number in the branch's name (a6g/b89-… closes 89). Merges whose push
-  // failed close theirs with the next one that pushes, since only then can a worker build on them.
-  const fromName = ticketOf(branch, team.branchPrefix);
-  const unpushed = join(run, "unpushed.json");
-  const waiting = readJson<{ ids: string[]; branch: string; sha: string; tip: string; rebasedFrom?: string }[]>(unpushed, []);
-  const ids = [...new Set([...closes, ...(fromName ? [fromName] : [])])];
-  const closed: string[] = [];
-  const skipped: string[] = [];
-  if (!pushed.ok) {
-    writeJson(unpushed, [...waiting, { ids, branch, sha, tip, ...(rebasedFrom ? { rebasedFrom: commit(rebasedFrom) ?? rebasedFrom } : {}) }]);
-    console.error(
-      `merge: merged here, but ${pushed.said}. Its tasks (${ids.join(" ") || "none"}) stay open until a merge pushes, or a6g merge --push once the remote takes pushes again; the operator sorts out the remote.`
-    );
-  } else if (team.board.type === "tasks") {
-    // The merge happened; a task graph that can't be reached doesn't undo it, and the planner hears why.
-    try {
-      const store = await openTeamStore(team, run, home);
-      try {
-        for (const earlier of [...waiting, { ids, branch, sha, tip, ...(rebasedFrom ? { rebasedFrom: commit(rebasedFrom) ?? rebasedFrom } : {}) }]) {
-          const result = await closeMerged(store, earlier.ids, {
-            branch: earlier.branch,
-            sha: earlier.sha,
-            tip: earlier.tip,
-            rebasedFrom: earlier.rebasedFrom,
-            journeyProof: journeyProofFor(home, team),
-          });
-          closed.push(...result.closed);
-          skipped.push(...result.skipped);
-        }
-        rmSync(unpushed, { force: true });
-      } finally {
-        await store.close();
-      }
-    } catch (error) {
-      console.error(`merge: merged, but couldn't close the tasks (${ids.join(" ")}): ${(error as Error).message}`);
+  let pushed: { ok: boolean; said: string | null } = landed
+    ? { ok: true, said: `it landed on ${throughHost(team)}${landed.note ? `: ${landed.note}` : ""}` }
+    : pushIntegration(home, team);
+  // A push that failed, where another machine may lead the team by now.
+  if (!pushed.ok && lead?.number) {
+    const lost = await lead.lost();
+    // The remote may have taken it, and the connection gone before it could say so. Then it's merged, whoever leads: a
+    // new lead closes what it finds there (lib/takeover.ts).
+    if (remoteHolds(home, team, made)) pushed = { ok: true, said: `${remoteOf(team)} has it, though its answer to the push was lost` };
+    else if (lost?.elsewhere) {
+      // Another took the lead between the last look and the push, and made it fail. The checkout goes back to where it was,
+      // so nothing here says it merged. What the planner committed on top meanwhile is kept aside.
+      const undone = g("reset", "--keep", "--quiet", back);
+      const was = undone.status === 0 ? out("rev-parse", "ORIG_HEAD") : made;
+      const aside = was === made ? null : setAside(home, team, was, lead.number);
+      return fail(
+        2,
+        "refused",
+        `${lost.why}, and this machine's push didn't go through; ${branch} wasn't merged${undone.status === 0 ? "" : `, though this checkout still holds it (${undone.stderr.trim().split("\n")[0] ?? ""}): the watchdog puts that right`}${
+          !aside ? "" : "kept" in aside ? `. What was committed here meanwhile is kept as the branch ${aside.kept}` : `. ${aside.why}: it's commit ${was}`
+        }`
+      );
     }
-  } else {
-    const label = team.board.label;
-    for (const n of ids) {
-      spawnSync("gh", ["issue", "edit", n, "--remove-label", `${label}:building`, "--remove-label", `${label}:review`], { cwd: home, stdio: "ignore" });
-      const close = spawnSync("gh", ["issue", "close", n, "--comment", `Merged into ${integration} at ${sha} (a6g merge, ${branch}).`], {
-        cwd: home,
-        stdio: "ignore",
-      });
-      if (close.status === 0) closed.push(n);
-    }
+    // It can't be told who leads: the merge stays here, unpushed, as when the remote is away. Were another to lead, the
+    // watchdog finds out and stands this machine down, which keeps it aside.
+    else if (lost) pushed = { ok: false, said: `${pushed.said}; and ${lost.why}` };
   }
-  const note = `${integration} was ${before.slice(0, 7)}.${closed.length ? ` Closed: ${[...new Set(closed)].join(" ")}.` : ""}${skipped.length ? ` Not closed: ${skipped.join("; ")}.` : ""}${pushed.said ? ` ${pushed.said}.` : ""}`;
-  record("merged", note, sha);
-  console.info(`merge: ${integration} is now ${sha} (was ${before.slice(0, 7)}).${closed.length ? ` Closed: ${[...new Set(closed)].join(" ")}.` : ""}`);
-  return { code: 0, before };
+  return closeOff({ sha, before, pushed });
 }

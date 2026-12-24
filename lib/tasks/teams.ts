@@ -1,5 +1,6 @@
 // A team as the web app sees it, in the shared MongoDB beside its task graph: its settings, which the lead publishes
 // when it registers (the app has no team.json), and its state, which the lead's watchdog refreshes every run.
+import type { MapView } from "./map.ts";
 import { DEFAULT_MIN_QUEUE, type Team } from "../config.ts";
 import { LEVELS } from "./agreement.ts";
 import type { HoldState } from "./controls.ts";
@@ -31,6 +32,8 @@ export interface TeamSettings {
   // Whether its journeys keep a record and close on their panel (team.json journeys.whole), so a journey added on the
   // web app is marked as one added by a member is. Missing from a version before them.
   whole?: boolean;
+  // Whether its team.json asks for an audit trail (trail.ts), so what's done to it on the site is in it too.
+  trail?: boolean;
   publishedAt: string;
 }
 // A repository as the web app shows it: owner/name on GitHub, or a remote's host and path elsewhere; and its page, when
@@ -39,6 +42,20 @@ export interface TeamRepo {
   name: string;
   url: string | null;
 }
+// A planner's thread in one of these did its last turn and didn't end it well.
+export const STOPPED: readonly string[] = ["failed", "cancelled", "interrupted"];
+// How a team's app reaches its people, as its lead has it (lib/release/standing.ts): what a page needs to show it, and no
+// more. `how`: how each stands, in words; `wrong`: it went wrong, and waits on the operator.
+export interface ReleasesState {
+  live: { id: string | null; commit: string; at: string; machine: string; how: string; wrong?: true } | null;
+  // The last few, the newest first; `at`: when it ended, or went live, or was prepared.
+  last: { id: string; commit: string; at: string; how: string; wrong?: true; why?: string }[];
+  previews: { shows: string; task: string | null; sha: string; at: string; state: "making" | "up" | "failed" | "stuck"; url: string | null }[];
+  // What goes wrong in the live app and nobody has dealt with, by the newest.
+  faults: { id: string; title: string; count: number; last: string; task: string | null }[];
+  rehearsals: { what: "restore" | "rollback"; ok: boolean; at: string; said: string }[];
+}
+
 export interface TeamState {
   // paused (by the operator, or a hold that settled), pausing (a graceful hold under way), complete (the finish line
   // held), idle (a cycles team waiting for work), or active.
@@ -54,10 +71,32 @@ export interface TeamState {
   // The subscriptions on the lead and which the team runs on (lib/steer.ts): a lead whose factory version takes a
   // `subscriptions` control reports it, so the web app offers the choice only where it will be read.
   subscriptions?: TeamSubscriptions | null;
+  // The settings its organisation holds it to (lib/layers.ts), as its lead read them: each with what the team's own file
+  // asked for where that was looser, else null. Missing from a lead whose factory version doesn't read them.
+  held?: Record<string, unknown>;
   // Its lead ends a pause asked to end at the usage limit's reset (controls.ts Control.until): reported by a factory
   // version that does, so the web app offers it only where it will be read.
   untilReset?: boolean;
+  // Who does each hand-off (map.ts), as its lead has it: reported by a factory version that changes it when asked.
+  map?: MapView | null;
+  // The release its people have now, how that stands, and the machine that put it live (lib/release-elsewhere.ts): said on
+  // a team whose lead may change, since only that machine can take it back. `id` null: what was there before the first.
+  release?: { id: string | null; commit: string; at: string; state: string; machine: string };
+  // The same whole, with its previews, faults and rehearsals: from the lead of a team that has a release.json.
+  releases?: ReleasesState;
+  // Its lead acts only on asks this app signed, and on those made at its own terminal (lib/signed-asks.ts).
+  signedOnly?: boolean;
+  // What its lead keeps on its own machine that the team's work goes through, by name and never by value: the connections to
+  // other tools, and the secrets of its releases. Said on a team whose lead may change, so a machine that stands by can say
+  // what it would be without (lib/takeover.ts).
+  own?: LeadsOwn;
+  // Why its lead goes by an earlier copy of its organisation's rules than the database has (lib/control-trust.ts).
+  rulesStale?: string;
   at: string;
+}
+export interface LeadsOwn {
+  connections: string[];
+  secrets: string[];
 }
 // The Claude subscriptions on a team's lead, as the web app shows them (the folders behind them stay on the machine).
 export interface TeamSubscriptions {
@@ -93,6 +132,7 @@ export const settingsOf = (team: Team, factory: string, remote: string | null = 
   minQueue: team.roles["innovator"] ? (team.roles["innovator"].minQueue ?? DEFAULT_MIN_QUEUE) : null,
   levels: LEVELS.length,
   whole: team.journeys.whole,
+  ...(team.tasks.trail === undefined ? {} : { trail: team.tasks.trail }),
   publishedAt: new Date().toISOString(),
 });
 

@@ -104,6 +104,15 @@ export function spendOf(days: UsageDay[], now: Date, since: string | null = null
   return { ...spend, today: round(spend.today), week: round(spend.week), total: round(spend.total), accounts };
 }
 
+// What a department's teams spent, all together: each team's documents once, on the clock that counted them.
+export function spentBy(teams: readonly string[], days: UsageDay[], now: Date): { today: number; week: number } {
+  const { today, week } = spendOf(
+    days.filter((day) => teams.includes(day.team)),
+    now
+  );
+  return { today, week };
+}
+
 // The week in dollars a share of "a subscription's week" means for a team that ran on several: what it spent this week
 // over the shares of each one's week that was (so its percentage is the sum of each subscription's). Null when a
 // subscription it spent on hasn't been measured, or it spent nothing this week.

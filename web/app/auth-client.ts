@@ -9,6 +9,17 @@ export const authClient = createAuthClient({
   plugins: [magicLinkClient(), twoFactorClient(), passkeyClient()],
 });
 
+// Off to the sign-in of the organisation whose address `email` is, and back at `next`.
+export async function throughOrganisation(email: string, next: string): Promise<void> {
+  const { data, error } = await authClient.$fetch<{ url?: string }>("/sign-in/sso", {
+    method: "POST",
+    body: { email, callbackURL: next, errorCallbackURL: "/sign-in" },
+  });
+  if (error?.status === 404 || error?.status === 401) throw new Error("No organisation here signs people in at that address: use another way.");
+  if (error || !data?.url) throw new Error(problemOf(error, "Your organisation's sign-in didn't answer; try again."));
+  window.location.assign(data.url);
+}
+
 // What went wrong, in words, from a Better Auth error. Adding a passkey takes a sign-in from the last day (Better
 // Auth's freshAge), which a device kept signed in longer won't have.
 export const problemOf = (

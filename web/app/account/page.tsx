@@ -2,13 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SubmitButton } from "../../components/submit-button.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../components/ui.tsx";
-import { AUTHENTICATOR_GRACE_DAYS, checksIp, keepDaysOf, SESSION_DAYS } from "../../server/access.ts";
+import { AUTHENTICATOR_GRACE_DAYS, can, checksIp, keepDaysOf, SESSION_DAYS } from "../../server/access.ts";
 import { hasPassword, ownSessions } from "../../server/account-choices.ts";
 import { ACTION_LABEL, listAudit } from "../../server/audit.ts";
 import { auth } from "../../server/auth.ts";
 import { deviceOf } from "../../server/device.ts";
 import { knownIps } from "../../server/known-ips.ts";
+import { signInsOf } from "../../server/sign-on.ts";
 import { authHeaders, requireViewer } from "../../server/viewer.ts";
+import { LetSignIn } from "../sign-on/let-sign-in.tsx";
 import { SignOutButton } from "../sign-out-button.tsx";
 import { BackupCodes, Passkeys } from "./account-parts.tsx";
 import { forgetIpAction, keepDeviceAction, revokeOtherSessionsAction, revokeSessionAction, turnOffIpCheckAction, turnOnIpCheckAction } from "./actions.ts";
@@ -27,7 +29,7 @@ const KEEP_WORDS: Record<number, string> = {
 export default async function AccountPage({ searchParams }: { searchParams: SearchParams }) {
   const viewer = await requireViewer();
   const requestHeaders = await authHeaders();
-  const [passkeys, sessions, addresses, activity, password] = await Promise.all([
+  const [passkeys, sessions, addresses, activity, password, signIns] = await Promise.all([
     auth().api.listPasskeys({ headers: requestHeaders }),
     // Read on the server, not through Better Auth's listSessions: that one fails once the sign-in is a day old.
     ownSessions(viewer.userId),
@@ -35,6 +37,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
     listAudit({ userId: viewer.userId, limit: 15 }),
     // Someone who signed up has a password, and Better Auth asks for it wherever the authenticator changes.
     hasPassword(viewer.userId),
+    viewer.admin ? [] : signInsOf(viewer),
   ]);
   const teams = Object.entries(viewer.teams);
   const here = sessions.find((s) => s.id === viewer.sessionId);
@@ -61,6 +64,19 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
           in a daily digest, or not at all. A test email shows they reach you.
         </p>
       </section>
+      {can(viewer, "api:tokens") ? (
+        <section className="panel" aria-labelledby="api-tokens">
+          <div className="head">
+            <h2 id="api-tokens" className="title">
+              API tokens
+            </h2>
+            <Link className="button" href="/account/tokens">
+              Manage tokens
+            </Link>
+          </div>
+          <p className="hint">For a program of yours that reads your teams, asks them for things or answers them.</p>
+        </section>
+      ) : null}
       <div className="grid">
         <section className="panel" aria-labelledby="passkeys">
           <h2 id="passkeys">Passkeys</h2>
@@ -101,6 +117,14 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
           )}
         </section>
       </div>
+      {signIns
+        .filter((one) => one.asks)
+        .map((one) => (
+          <section key={one.id} className="panel" aria-labelledby={`sign-in-${one.id}`}>
+            <h2 id={`sign-in-${one.id}`}>{one.name}&apos;s sign-in</h2>
+            <LetSignIn id={one.id} name={one.name} may={!one.linked} code={viewer.twoFactor} />
+          </section>
+        ))}
       <section className="panel" aria-labelledby="sessions">
         <h2 id="sessions">Where you&apos;re signed in</h2>
         {/* How long this device stays signed in without use: the usual week, or longer on a device only they use, which a

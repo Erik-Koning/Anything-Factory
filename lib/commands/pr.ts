@@ -7,10 +7,11 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ghEnv } from "../connect/github.ts";
 import { PLANNER_TAG } from "../labels.ts";
 import { inTeam, teamSession } from "../session.ts";
 import { multiMachine } from "../tasks/machines.ts";
-import { parseArgs, text } from "../util.ts";
+import { parseArgs, quietly, text } from "../util.ts";
 
 const USAGE = 'usage: a6g pr --title "<what it holds>" --body-file <file> (or --body "<text>")';
 
@@ -42,7 +43,7 @@ const fail = (message: string, code = 2): number => {
   return code;
 };
 
-export function pr(argv: string[]): number {
+export async function pr(argv: string[]): Promise<number> {
   // Belt and braces with the guard: on a team, only the planner opens the pull request.
   if (inTeam() && process.env.A6G_ROLE !== "planner") return fail("only the planner does this");
   const { options } = parseArgs(argv);
@@ -101,8 +102,22 @@ export function pr(argv: string[]): number {
   const fullTitle = `${PLANNER_TAG} [${team.title}] ${subject}`;
   const fullBody = `${body.trim()}\n\n${footer}\n`;
 
+  // As the team's GitHub App where it's connected as one (a6g connect github), otherwise as whoever gh is signed in as.
+  let signedIn: Record<string, string> | null;
+  try {
+    signedIn = await ghEnv(home, team);
+  } catch (error) {
+    return fail((error as Error).message, 1);
+  }
   const gh = (args: string[], input?: string) =>
-    spawnSync("gh", args, { cwd: home, encoding: "utf8", timeout: 60_000, ...(input === undefined ? {} : { input }) });
+    spawnSync("gh", args, {
+      cwd: home,
+      encoding: "utf8",
+      timeout: 60_000,
+      // With a token there, the git that gh starts runs no program of the repository's (lib/util.ts quietly).
+      ...(signedIn ? { env: quietly({ ...process.env, ...signedIn }) } : {}),
+      ...(input === undefined ? {} : { input }),
+    });
   const why = (result: ReturnType<typeof gh>): string => (result.error ? result.error.message : (result.stderr || result.stdout).trim());
   // --head matches the branch's name in any repository, so a fork's pull request from a branch of the same name is
   // left out.

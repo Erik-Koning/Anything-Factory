@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { ROLES } from "../lib/config.ts";
+import { OWN_BASES, ROLES } from "../lib/config.ts";
 
 const json = <T = Record<string, string>>(path: string): T => JSON.parse(readFileSync(join(ROOT, path), "utf8")) as T;
 
@@ -27,8 +27,13 @@ describe("release", () => {
       const name = /^---\n[\s\S]*?^name:\s*(\S+)/m.exec(text)?.[1];
       assert.equal(name, file.replace(/\.md$/, ""), `${file}: frontmatter name`);
       assert.match(text, /^description:\s*\S/m, `${file}: description`);
-      if (name !== "setup") assert.ok(ROLES[name], `${file}: a role the factory knows`);
+      // The setup agent, and what a role of a team's own is built on, aren't roles themselves.
+      const base = /^own-(\w+)$/.exec(name ?? "")?.[1];
+      // The walker has a second, for a team whose journeys are whole (lib/config.ts agentOf).
+      if (name !== "setup")
+        assert.ok(base ? base in OWN_BASES : ROLES[(name ?? "").replace(/^walker-blind$/, "walker")], `${file}: a role the factory knows`);
     }
+    for (const base of Object.keys(OWN_BASES)) assert.ok(files.includes(`own-${base}.md`), `own-${base} has a prompt`);
     for (const role of Object.keys(ROLES)) assert.ok(files.includes(`${role}.md`), `${role} has a prompt`);
   });
 

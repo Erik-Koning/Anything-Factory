@@ -1,7 +1,119 @@
 # Changelog
 
-## Unreleased: Whole journeys
+## 0.9.0: The complete factory, and whole journeys
 
+- **Code can do the routine, and the planner decides (`a6g handoffs`, `a6g dispatch`).** Two thirds of what the planner
+  cost went on what a rule already settles: starting a reviewer, queueing an approved merge, starting the next builder.
+  A team's map (`.a6g/handoffs.json`) now says who does each of 48 hand-offs, and the factory's code does the ones it's
+  given. **A team with no map works exactly as before.**
+  - Five packs to start from: `classic` (as before), `flow`, `fast`, `regulated` and `upkeep`. `a6g handoffs try` plays a team's
+    own history back against one before it's used.
+  - It turns on a step at a time (`a6g handoffs mode <team> shadow|half|on|off`): `shadow` writes down what
+    code would do, `half` gives it the odd-numbered tasks, `on` gives it all. `a6g dispatch report` compares them.
+  - What's due is worked out from the graph each time, so a crash or a lost message loses nothing, and everything done is
+    recorded once. Code holds to the same limits, pace, pauses and approvals as the planner.
+  - What a map asks for that would never happen is refused, with what to say instead. Every version of it is kept,
+    whoever changed the file, and `a6g handoffs back` goes to the one before.
+  - With `"ticks": "quiet"` the planner is woken only for what waits for it, and once a day while everything waits for
+    you. `a6g metrics` counts its turns that changed nothing.
+  - On the web app, a team's Settings lead to who does each hand-off, stage by stage. Change it there with a code, or try the
+    change on the team's own history first.
+- **A team's own checks, schedules, steps and roles.** Something more that must hold before a merge, given by a
+  command, a role or you; work set off by time; your own commands, run on a throwaway copy with no network and nothing of
+  yours in reach; and roles you write, on one of three bases, so the guard always knows what they can do. A check that's
+  yours waits on the web app under Waiting on you, where it passes with a code or goes back with what's wrong;
+  `a6g status` and `a6g task show` say so too, with the command. A command that couldn't run is never held against the
+  branch: it's run again, then the planner hears why. Checks and schedules are added, changed and taken away on the web
+  app too, from the steps and roles the team's repository already has.
+- **Members are counted once, whoever started them.** The limits, the pace and the stuck-member checks used to see only
+  what the planner started.
+- **Is the app finished? (`a6g ready`)** It's worked out from evidence, against a checklist you start with
+  `a6g ready --init`: works, safe, fast, usable, runs, lawful, operable, learning. Nobody marks a line done.
+- **Walkers.** An optional role that has only the running app. With walks on, a journey closes after two clean walks in a
+  row, by different people or on different devices. Code can start the walks a journey needs, if your map gives it that:
+  not while what the last one found is open, nor while the app is behind the branch.
+- **Acceptance criteria.** `a6g task add --criterion "…"`; each is matched to the test that proves it. With a checklist,
+  the harness check also finds tests that assert nothing, and pages can have weight and response budgets.
+- **Prototypes and groups.** `a6g task prototype` holds a big bet while throwaway versions are made; you pick one, and none
+  of them ever merges. `a6g task group` builds small related findings on one branch with one review; each closes on its
+  own, when a commit names it.
+- **The test bench (`a6g bench`).** It tries a role, a prompt or a model on code whose defects are known, and compares two
+  runs by what they found and what they cost. It starts Claude sessions, so it needs `--spend`. A walker is tried on the app
+  itself, brought up as it was before each fix, where the team gives branches environments of their own.
+- **Why is it set that way? (`a6g config explain <setting>`)** What a setting is on this team, which layer set it, and what
+  else it can be. `a6g config` shows them all.
+- **Linux.** The watchdog, notifications and stored secrets work on Linux as well as macOS.
+- **Each member in a container of its own** (`sandbox` in team.json, off by default). It reaches only the hosts you list
+  and the model, and can't read your files or secrets. Reviews, checks and allowances are then signed, and the merge
+  queue takes no others. The team's own steps and a branch's migrations run in containers too, and previews don't go
+  with it. See docs/sandbox.md.
+- **An environment for each branch** (`environment.perBranch`, off by default). `a6g env up --branch <b>` gives a branch
+  its own ports and a copy of the database, with its migrations run on the copy. A command that hangs is stopped, and
+  you're told. See docs/branch-environments.md.
+- **Claude by an API key, Amazon Bedrock, Google Cloud or Microsoft Foundry**, beside your subscriptions, with the models
+  each team may use. See docs/other-routes.md.
+- **From merged to live (`a6g release`).** `.a6g/release.json` says how your app reaches people, in your own commands. The
+  team prepares a release; only you, at your own terminal, put it live or take it back, and what you agreed to is read again
+  before anything runs. It's watched, and taken back by itself if it isn't well, though not because your own connection
+  dropped. If the machine that put it live is gone, the one that leads can take it back. The team's page on the web app
+  shows what's live, the previews and what goes wrong.
+- **Previews**, off until you unlock them: code puts each branch in review up with made-up data, and takes it down again.
+  A preview's code never runs while production's keys are in use, and reaches nothing already listening on your machine
+  except the ports you name.
+- **What goes wrong live comes back as work.** Errors, from a command of yours or Sentry's signed webhooks, are grouped, tied
+  to their release, stripped of the personal details it can recognise, and become a task once a test shows them. Whatever
+  isn't taken in is counted and said. It goes on while the team is paused; nobody is started for it.
+- **Practice.** A backup is restored and a preview rolled back on a schedule, or when you ask, and the app checklist reads the
+  evidence.
+- **`a6g unregister` lists what's still up** (previews, branch environments, a release being watched) and refuses, so nothing is
+  left running by nobody. `--force` leaves it. Deleting a team on the web app does the same.
+- **Feature flags** with a day they must be gone by (`.a6g/flags.json`).
+- **Upkeep.** The `upkeep` pack files package updates, with what they break, and files nothing uses, once a week.
+- **More languages.** `a6g init` knows Python, Go, Ruby, Java, Kotlin, C#, PHP and Rust. With `"blast": "all"`, `a6g blast`
+  follows their imports, and `"security": { "audit": "all" }` audits their lockfiles with each one's own tool, or
+  osv-scanner for Maven and Gradle.
+- **Organisations.** Teams can belong to one, with groups of people, roles you define, and each of your rights held by the
+  people you name, two of them where you say so. With none set up, nothing changes. The second of two sees all of what they
+  agree to, and it runs once; they're emailed when it waits, and whoever asked if it's refused or runs out. Leaving an organisation, or moving a team, takes the roles that went with it, and a right
+  nobody is left to hold is held by nobody.
+- **Your own sign-in.** OpenID Connect or SAML for the domains you prove, and a directory (SCIM) that signs people out as
+  they leave. Only an organisation's admin changes it, with a code, and every admin is told. It opens an account that has a
+  part elsewhere only once that person allows it. API tokens stop when their person's sign-in is due; a linked Mac goes on.
+- **Rules an organisation locks**, with the reason. A team may be stricter, never looser.
+- **An audit trail (`a6g audit`)** of what people, code, agents and machines did, which shows if it was changed. Export it
+  as JSON lines or CSV, or let your SIEM fetch what's new with a token of its own. A team that moves leaves its past with
+  the organisation it had.
+- **A copy of what's kept** of a person or an organisation, and deleting it.
+- **Signed asks (`a6g connect app --signed`).** This machine's teams act only on what the web app signed, or what's asked at
+  its terminal: pauses, budgets, approvals and the organisation's own rules too. A machine that takes over holds to the
+  same, so work approved on the old lead itself is put to the approver again.
+- **What departments spend**, and a budget their teams share: on the web app, or in `~/.a6g/organisation.json` for teams
+  whose tasks are files on one machine.
+- **Connect a team to your own tools**, each off until you set it up: signed webhooks and events, an HTTP API and an MCP
+  server with scoped tokens, merging through GitHub or GitLab pull requests with their CI as the gate, requests from
+  Jira, Linear and GitHub Issues, questions and answers in Slack and Microsoft Teams, and OpenTelemetry. You're told once
+  when one stops working, and when it works again. New in team.json: `merge` and `gate.ci`. See docs/connections.md.
+- **A second machine can take over.** `tasks.standby` names it, `tasks.takeOverAfter` lets it do so by itself, and
+  `a6g start <team> --take-over` does it by hand. Only one machine ever leads: a lead that wakes up late can't merge. The
+  new one loses no commit, does no scheduled turn twice, takes only signed asks if the old one did, and says which release
+  is live and where to take it back. Ahead of time, `a6g status` on it names the connections and secrets it would be without.
+- **Backup and restore.** `a6g backup`, `a6g restore`, and `--rehearse`, which tries a backup and times it. `backup` in
+  team.json does it on a schedule, and you're told when one fails. The audit trail goes with it, and it says what it
+  leaves out.
+- **Upgrades you can undo.** `a6g upgrade <team> --back` keeps the work done since, and `a6g versions use` moves the
+  machine. An upgrade that changes stored data backs it up first.
+- **What's wrong, for a program or a helper.** Nobody leading, merges that can't be pushed, a planner that failed, a backup
+  that never worked: `a6g status --json`, `/status` and `/api/v1/status` on the web app, and
+  `a6g support`: a file with no name, path, key or task's words in it.
+- **Signed releases.** A tarball with digests, a signature and a bill of materials, and an installer that refuses anything
+  else. A Helm chart and an image for a lead are included; neither has been built or run yet.
+- **Guides** for administrators, security reviews and developers, and `SECURITY.md`.
+- **A merge that was cut off is finished.** One that was stopped (the Mac restarted, say) after its branch landed and
+  before its task closed used to leave that task in review for good, since queueing it again found nothing to merge. Queue
+  it again now and it closes the task, and the check after merges still runs. Tasks that couldn't be reached to close are
+  closed by the next merge, or by `a6g merge --push`.
+- **The Constitution allows for it.** Articles 2 and 4 let the factory's own code start members and queue merges, where
+  your map gives it that and every approval the branch needs holds.
 - **A journey is finished for everyone in it, or it isn't finished** (`"journeys": { "whole": true }` in `team.json`, or
   `a6g init --whole-journeys`; no team has it until you turn it on). The planner writes a journey's record:
   who is in it, every state it can be in, what each person sees, can do next and is told, and what varies from one time
@@ -9,7 +121,7 @@
   reads it once before its features can be claimed, every state asks for a test, and it closes once its panel has used
   the finished thing (`a6g journey`). A finished journey whose record changes, or whose tasks are built again, is open
   until its panel has seen it as it is. Turned off again, or a role taken away, it holds nothing up.
-- **Walkers.** A new role that knows only who it is and what it wants, uses the product in the factory's own browser
+- **Walkers in a whole journey.** The walker there knows only who it is and what it wants, uses the product in the factory's own browser
   (`a6g walk`), and is kept from the code, the plan and the task graph by the guard. Its pass quotes a screen its walk
   came to. A control keeps its number while it stays the same one, so an old number never presses something else, and the
   browser opens the app and nothing else on the machine.
@@ -17,12 +129,28 @@
   drops or renames stored data merges only once its task says how that's undone.
 - **An order of work, and bets.** What's begun, then what people asked for, then the rest, then new ideas; a new idea
   names its number, its goal and the day the team looks (`a6g task bet`).
-- **Releases.** `a6g release status` says what waits to be promoted and what stops it, production's missing settings by
+- **What waits for you.** `a6g release status` says what waits to be promoted and what stops it, production's missing settings by
   name among them, and says where it can't tell; `release.maxTasks` holds new ideas until you promote, a squashed
   promotion counted.
 - **`a6g benchmark`** scores what a panel found against the defects known to have been in a version.
-- **Upgrading.** Nothing changes for a team without the setting. The web app shows a journey's record and panel, and a
-  proposal's bet, and gives a journey added there its record; that needs a deploy.
+- **One walker, two ways.** A team's walker walks as one of the people in a journey's record where journeys are whole, and
+  by the app checklist (`.a6g/app.json` `walks`) anywhere else. `a6g check` refuses a team that turns both on.
+  Where journeys are whole, their panels and the tests of their states show the checklist's lines on walks; code leaves
+  the panels to the planner, and starts no ideas while such a journey is unfinished or past `release.maxTasks`. Members
+  in containers (`sandbox`) aren't for such a team yet.
+- **Upgrading.** Nothing here turns itself on: a team whose files you leave alone works as it did.
+  - `a6g upgrade <team>` for each team. It gives the planner and the roles their new instructions, and the team all of the
+    above: its map, checks, releases, walks and connections, and its organisation's rules, which a Mac on an earlier
+    version doesn't hold it to (the site says which teams those are). No stored data changes form, and
+    `a6g upgrade <team> --back` undoes it, once you take out of team.json what the earlier version doesn't know.
+  - The web app needs a deploy, before the Macs or after: either works with the other's earlier version. Its database user
+    needs more than it had, for API tokens and for organisations: web/README.md says what, under Deploying and Atlas, and
+    `npm run create-indexes` once more as the operator. Without that the site works as before, and says what's missing
+    where it's needed.
+  - Whole journeys are off too, until a team turns them on. The site shows a journey's record and panel, and a proposal's
+    bet, once it's deployed.
+  - Then `a6g handoffs` in a team's checkout says what its code could take over. README.md, "Code does the routine", has
+    the way to turn it on and off.
 
 ## 0.8.38: A factory file spelled another way is refused
 

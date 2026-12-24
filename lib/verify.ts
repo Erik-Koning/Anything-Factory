@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { forgetRun, journeyProofFor, notRun, recordSuite, suiteHistory, tally } from "./commands/e2e.ts";
 import { fewerTests } from "./commands/harness.ts";
 import { differentLooks, recordPages, refusalProblems, servedIt, type PageResult } from "./commands/pages.ts";
+import { genuine } from "./attest.ts";
 import type { LoadedTeam, Team } from "./config.ts";
 import { HARNESS_FILE, pagePlan, readHarness } from "./harness.ts";
 import { acquire, sameProcess, startOf } from "./lock.ts";
@@ -29,7 +30,7 @@ import { addTask } from "./tasks/add.ts";
 import { type Kind, MERGE, type Severity } from "./tasks/model.ts";
 import { openTeamStore, settleWaits } from "./tasks/ops.ts";
 import type { Store } from "./tasks/store.ts";
-import { answers, localTime, readJson, writeJson } from "./util.ts";
+import { answers, inShort, localTime, readJson, writeJson } from "./util.ts";
 
 const dueFile = (state: string): string => join(state, "verify-due.json");
 // The check that took the due mark: when that mark became due, and the process running it.
@@ -50,7 +51,7 @@ function onlyNotes(home: string, from: string, to: string): boolean {
   const files = diff.status === 0 ? diff.stdout.split("\n").filter(Boolean) : [];
   return files.length > 0 && files.every((file) => NOTES.test(file)) && contains(home, from, to);
 }
-const firstLine = (error: unknown): string => String((error as Error).message ?? error).split("\n")[0] ?? "";
+const firstLine = inShort;
 const parsed = <T>(file: string): T | null => {
   try {
     return readJson<T | null>(file, null);
@@ -66,6 +67,9 @@ interface Pending {
   pid?: number;
   started?: string | null;
   at?: string;
+  // The branch and the commit, once it has landed and a check is due for it: for one whose process ends before it marks
+  // that check due.
+  landed?: { branch: string; commit: string; at: string };
 }
 // With no start time to compare (ps didn't say), a mark this old is nobody's: longer than a merge waits and runs.
 const MARK_MAX_MS = 6 * 60 * 60_000;
@@ -80,6 +84,21 @@ export function markQueued(file: string, pid: number): void {
 }
 export function clearQueued(file: string, pid = process.pid): void {
   if (parsed<Pending>(file)?.pid === pid) rmSync(file, { force: true });
+}
+
+// It landed: written before anything else that follows a merge, so one cut off there (killed, this Mac restarted) still
+// has its check.
+export function markLanded(file: string, landed: { branch: string; commit: string }): void {
+  const mark = parsed<Pending>(file);
+  if (mark?.pid === process.pid) writeJson(file, { ...mark, landed: { ...landed, at: new Date().toISOString() } } satisfies Pending);
+}
+
+// When a branch still in the queue was put there, or null: its mark's process is there, and is the one that wrote it.
+export function queuedAt(state: string, safe: string): string | null {
+  const mark = parsed<Pending>(join(pendingDir(state), `${safe}.json`));
+  if (typeof mark?.pid !== "number") return null;
+  const old = !mark.started && Date.now() - Date.parse(mark.at ?? "") > MARK_MAX_MS;
+  return !old && sameProcess(mark.pid, mark.started) ? (mark.at ?? "") : null;
 }
 
 // Whether a merge is queued besides this process's own: its mark names a process that's still the one that wrote it.
@@ -98,9 +117,23 @@ export function othersQueued(state: string, own = process.pid): boolean {
     if (typeof mark?.pid !== "number" || mark.pid === own) continue;
     const old = !mark.started && Date.now() - Date.parse(mark.at ?? "") > MARK_MAX_MS;
     if (!old && sameProcess(mark.pid, mark.started)) queued = true;
-    else rmSync(join(dir, name), { force: true });
+    else {
+      if (mark.landed) stillDue(state, { at: mark.landed.at, after: mark.landed.branch, commit: mark.landed.commit });
+      rmSync(join(dir, name), { force: true });
+    }
   }
   return queued;
+}
+// What a process that's gone left undone: the check a merge of its own needed, or one it had begun. Due since the first.
+interface Due {
+  at?: string | undefined;
+  after?: string | undefined;
+  commit?: string | undefined;
+}
+function stillDue(state: string, left: Due): void {
+  const due = parsed<Due>(dueFile(state));
+  const at = [due?.at, left.at].filter((x): x is string => Boolean(x)).sort()[0] ?? new Date().toISOString();
+  writeJson(dueFile(state), { ...left, ...due, at });
 }
 
 // The subjects of the merges in `from`..`to` (all of `to`'s when `from` is null), for a finding.
@@ -262,6 +295,19 @@ export async function fileFailures(
       });
       if (task) filed.push(task);
     }
+    // Over a budget the operator set (.a6g/app.json): a finding of its own too.
+    const slow = `verify:speed:${id}`;
+    if (!result.speed?.over.length) {
+      if (memory[slow]) memory[slow].passed = true;
+    } else {
+      const task = await fileFailure(store, team, memory, slow, result.speed.over.map(steady).sort().join("\n"), {
+        title: `Page ${id} is over its budget`,
+        kind: "bug",
+        severity: "major",
+        body: `Checked at ${at.slice(0, 9)} after merges, page ${id}:\n${result.speed.over.map((line) => `- it ${line}`).join("\n")}\n\nThe budgets are the operator's (.a6g/app.json budgets). Weight is all it downloads to load, at its heaviest size; the answer is how long the server takes to start one. Find what's heavy or slow and take it out; never the check.\n\n${mergedSince(home, last, at)}`,
+      });
+      if (task) filed.push(task);
+    }
     const key = `verify:page:${id}`;
     const problems = result.runs.flatMap((run) => run.problems.map((problem) => `- ${run.viewport}/${run.scheme}: ${problem}`));
     if (!problems.length) {
@@ -373,7 +419,7 @@ export function checksLess(before: { specs: Counted[] }, now: { specs: Counted[]
 }
 
 // The operator's allowance (a6g harness allow) of a commit that's in `to` and wasn't in `from`, or null.
-function allowedBetween(home: string, state: string, from: string, to: string): string | null {
+export function allowedBetween(team: Team, home: string, state: string, from: string, to: string): string | null {
   const dir = join(state, "harness-allow");
   let names: string[] = [];
   try {
@@ -382,6 +428,7 @@ function allowedBetween(home: string, state: string, from: string, to: string): 
   for (const name of names) {
     const allowance = parsed<{ branch?: string; sha?: string; why?: string }>(join(dir, name));
     if (!allowance?.sha || !/^[0-9a-f]{7,64}$/i.test(allowance.sha)) continue;
+    if (!genuine(team, "allowance", allowance.branch ?? "", allowance)) continue;
     if (contains(home, allowance.sha, to) && !contains(home, allowance.sha, from))
       return `${allowance.branch ?? name} at ${allowance.sha.slice(0, 9)}${allowance.why ? ` (${allowance.why})` : ""}`;
   }
@@ -584,7 +631,7 @@ async function checkOnce(
         const earlier = parsed<Baseline>(baselineFile(state));
         if (suite?.ran && earlier?.specs && earlier.commit !== at) {
           const { found, tests } = checksLess(earlier, suite);
-          const allowance = found.length ? allowedBetween(home, state, earlier.commit, at) : null;
+          const allowance = found.length ? allowedBetween(team, home, state, earlier.commit, at) : null;
           if (allowance) said.push(`the suite checks less, as the operator allowed for ${allowance}`);
           else if (found.length) {
             said.push(`the suite checks less: ${found.join("; ")}`);
@@ -609,7 +656,7 @@ async function checkOnce(
         let packages: AuditRound | null = null;
         if (team.security.audit)
           try {
-            packages = await auditPackages(home, state, audit ? { run: audit } : {});
+            packages = await auditPackages(home, state, { ...(audit ? { run: audit } : {}), every: team.security.audit === "all" });
             said.push(...packages.said);
           } catch (error) {
             said.push(`the package audit didn't run: ${firstLine(error)}`);
@@ -682,8 +729,16 @@ export async function verifyAfterMerge(
   mkdirSync(state, { recursive: true });
   // A check takes the mark before it waits for the merge lock, so a merge that lands meanwhile finds none: it keeps when
   // the taken mark became due, while the check that took it still runs, rather than starting the clock again.
-  const checking = parsed<{ at?: string; pid?: number; started?: string | null }>(checkingFile(state));
-  const since = typeof checking?.pid === "number" && sameProcess(checking.pid, checking.started) ? checking.at : undefined;
+  const checking = parsed<{ at?: string; after?: string; pid?: number; started?: string | null }>(checkingFile(state));
+  const running = typeof checking?.pid === "number" && sameProcess(checking.pid, checking.started);
+  const since = running ? checking.at : undefined;
+  // A check cut off (this Mac restarted, say) took its mark with it, and a merge cut off after it landed never left one:
+  // each is still due.
+  if (checking && !running) {
+    if (!merged) stillDue(state, { at: checking.at, after: checking.after });
+    rmSync(checkingFile(state), { force: true });
+  }
+  othersQueued(state);
   if (merged)
     writeJson(dueFile(state), { at: parsed<{ at?: string }>(dueFile(state))?.at ?? since ?? new Date().toISOString(), after: branch, commit: head(home) });
   let retried = false;
@@ -697,7 +752,7 @@ export async function verifyAfterMerge(
     try {
       const due = parsed<{ at?: string; after?: string }>(dueFile(state));
       rmSync(dueFile(state), { force: true });
-      writeJson(checkingFile(state), { at: due?.at, pid: process.pid, started: startOf(process.pid) });
+      writeJson(checkingFile(state), { at: due?.at, after: due?.after, pid: process.pid, started: startOf(process.pid) });
       try {
         checked = await checkOnce(home, team, run, options, due?.at);
       } finally {

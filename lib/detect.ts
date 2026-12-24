@@ -4,6 +4,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { RawTeam, RoleSettings } from "./config.ts";
+import { detectLanguages } from "./detect-languages.ts";
 import { PACKAGE } from "./paths.ts";
 import { gitOk, git as gitRaw } from "./util.ts";
 
@@ -140,6 +141,7 @@ export function detect(root: string) {
       packages.push(join(folder, name));
     }
   }
+  const other = detectLanguages(root);
   const packageManager = has(root, "pnpm-lock.yaml")
     ? "pnpm"
     : has(root, "bun.lockb", "bun.lock")
@@ -154,7 +156,7 @@ export function detect(root: string) {
               ? "cargo"
               : has(root, "go.mod")
                 ? "go"
-                : null;
+                : other.manager;
   const installCommands: Record<string, string | null> = {
     pnpm: "pnpm install --frozen-lockfile --prefer-offline",
     bun: "bun install --frozen-lockfile",
@@ -166,13 +168,17 @@ export function detect(root: string) {
   };
   const installCommand = packageManager ? (installCommands[packageManager] ?? null) : null;
   const origin = git(root, "remote", "get-url", "origin");
-  const surfaces = SURFACES.filter((surface) => has(root, ...surface.files) || (surface.deps ?? []).some((dep) => dep in deps)).map(
-    ({ id, policy, note }) => ({
-      id,
-      policy,
-      note,
-    })
-  );
+  const surfaces = SURFACES.filter(
+    (surface) =>
+      has(root, ...surface.files) ||
+      (surface.deps ?? []).some((dep) => dep in deps) ||
+      (surface.id === "stripe" && other.payments) ||
+      (surface.id === "email" && other.messages)
+  ).map(({ id, policy, note }) => ({
+    id,
+    policy,
+    note,
+  }));
   const ui = [
     "next",
     "react",
@@ -201,9 +207,9 @@ export function detect(root: string) {
   const e2eDir = ["e2e", "tests/e2e", "test/e2e", "cypress", "playwright"].find((dir) => has(root, dir)) ?? null;
   // Where a mistake lets someone in, or moves money: what a security reviewer is for.
   const security = [
-    ...(Object.keys(deps).some((dep) => SIGN_IN.test(dep)) ? ["sign-in"] : []),
+    ...(Object.keys(deps).some((dep) => SIGN_IN.test(dep)) || other.signIn ? ["sign-in"] : []),
     ...(surfaces.some((surface) => surface.policy === "payments") ? ["payments"] : []),
-    ...(SERVERS.some((dep) => dep in deps) || packages.some((at) => has(join(root, at), ...API_FOLDERS)) ? ["an API"] : []),
+    ...(SERVERS.some((dep) => dep in deps) || other.server || packages.some((at) => has(join(root, at), ...API_FOLDERS)) ? ["an API"] : []),
   ];
 
   return {
@@ -233,7 +239,9 @@ export function detect(root: string) {
     e2e,
     e2eDir,
     security,
-    unitTests: ["vitest", "jest", "mocha", "ava"].filter((dep) => dep in deps),
+    unitTests: [...["vitest", "jest", "mocha", "ava"].filter((dep) => dep in deps), ...other.tests],
+    // The other languages' manifests: what they name is audited too (draftTeam).
+    manifests: other.manifests,
     agentConfig: {
       claudeMd: has(root, "CLAUDE.md"),
       agentsMd: has(root, "AGENTS.md"),
@@ -318,6 +326,8 @@ export function draftTeam(
     policies,
     // A journey says who is in it and every state it can be in, and closes once its panel has used it.
     ...(roles["walker"] ? { journeys: { whole: true } } : {}),
+    // The package audit and a6g blast read the other languages for a team that asks.
+    ...(found.manifests.length ? { security: { audit: "all" as const }, blast: "all" as const } : {}),
     never: [],
     docs: [".a6g/brief.md", ".a6g/notes.md", ...(found.ui.length ? [".a6g/rubric.md"] : [])],
     worktreeSetup: found.installCommand,

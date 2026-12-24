@@ -77,7 +77,7 @@ const first = (text: string, patterns: RegExp[]): string | null => {
 };
 
 // A task's branch, wherever it's named: a6g/b142-…, a6g/t-142-…, a6g/sec142-… (lib/tasks/model.ts ticketOf makes them).
-const BRANCH = /\ba6g\/[a-z]+-?(\d+)(?:-|\b)/;
+const BRANCH = /\ba6g\/(?:x-[a-z][a-z0-9-]*?-|[a-z]+-?)(\d+)(?:-|\b)/;
 
 // The task a turn's opening message is about, from the factory's own words for it: a member's report, the merge
 // queue's word, a review's or the approver's brief.
@@ -190,4 +190,19 @@ export function toolTask(content: unknown): string | null {
     }
   }
   return null;
+}
+
+// Whether a tool call of the planner's changed anything: it started, told or stopped a member, wrote a file, or ran a
+// command that moves a task, a branch or a question on. Looking changes nothing, and neither does its log.
+const LOOKS =
+  /^(?:(?:status|teams|log|check|metrics|dispatch|handoffs|blast|doctor|help|prompt)\b|(?:task|request|council|decision|principle|direction|verdict|walk|release|merge|env|pages|e2e|harness|ready|finish|preflight|agreement|budget)(?:\s+(?:list|show|summary|pace|status|route|help|explain|check)\b|(?:\s+--(?:json|all|level\s+\w+))*\s*(?:$|[|;&>)\n])))/;
+export function changesSomething(name: string, input: unknown): boolean {
+  if (/^(?:Write|Edit|MultiEdit|NotebookEdit)$/.test(name) || /(?:delegate_task|_send|_interrupt|_respond|_start|_create|_archive)$/.test(name))
+    return true;
+  const command = name === "Bash" && input && typeof input === "object" ? (input as { command?: unknown }).command : null;
+  if (typeof command !== "string") return false;
+  return (
+    /\bgit\s+(?:-C\s+\S+\s+)?(?:commit|merge|push|rebase|revert|cherry-pick|reset|restore|apply|mv|rm)\b/.test(command) ||
+    [...command.matchAll(/(?:^|[\s;&|(])a6g\s+(?=\w)/g)].some((m) => !LOOKS.test(command.slice(m.index + m[0].length)))
+  );
 }

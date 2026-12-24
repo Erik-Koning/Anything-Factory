@@ -8,10 +8,11 @@ import { join } from "node:path";
 import { after, before, mock, test } from "node:test";
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";
 import { actedControl, holdOf } from "../../../lib/tasks/controls.ts";
-import { signedBy } from "../../../lib/tasks/signed.ts";
+import { provenBy, signedBy } from "../../../lib/tasks/signed.ts";
 import { controlPublicKey } from "../../server/control-key.ts";
 import { closeMongo } from "../../server/db.ts";
-import { actionFromWeb, actionsOf, pauseFromWeb, storeFor } from "../../server/factory.ts";
+import { actionFromWeb, actionsOf, budgetFromWeb, pauseFromWeb, resumeFromWeb, storeFor, usageOfTeams } from "../../server/factory.ts";
+import { changeOrganisation, createOrganisation, moveTeam, organisationsNow } from "../../server/organisations.ts";
 
 let database: MongoMemoryReplSet;
 before(async () => {
@@ -75,8 +76,60 @@ test("an ask to allow a commit says which, and one for the same task isn't asked
       ["allow", "12", "a6g/b12-drop", "asked"],
     ]
   );
-  // Each is signed by this app, with the key its report answers give each Mac (lib/tasks/signed.ts); a wake isn't.
+  // Each is signed by this app, with the key its report answers give each Mac (lib/tasks/signed.ts).
   for (const state of states) assert.ok(signedBy(state.control, controlPublicKey()), state.control.id);
   // Allowing a commit doesn't pause anything.
   assert.equal(holdOf(await storeFor("deli").controls.all()), null);
+});
+
+test("every ask of whatever kind is signed whole, and reads the same once it's been in the database", async () => {
+  await pauseFromWeb("bank", { scope: "tasks", journeys: [], note: "", from: "s1" });
+  await resumeFromWeb("bank", { note: "carry on", from: "s1" });
+  await budgetFromWeb("bank", { daily: 5, weekly: null, total: null, unit: "usd", autoResume: false, restart: false, from: "s1" });
+  await actionFromWeb("bank", { action: "wake", note: "", from: "s1" });
+  await actionFromWeb("bank", { action: "unregister", note: "", from: "s1" });
+  const controls = await storeFor("bank").controls.all();
+  assert.deepEqual(
+    controls.map((c) => c.action ?? c.kind),
+    ["pause", "resume", "budget", "wake", "pause", "unregister"]
+  );
+  for (const control of controls) assert.ok(provenBy(control, controlPublicKey()), control.id);
+  const [budget] = controls.filter((c) => c.kind === "budget");
+  assert.ok(budget?.limits && !provenBy({ ...budget, limits: { ...budget.limits, daily: 5000 } }, controlPublicKey()));
+});
+
+test("a department's teams' use is read together from the database, and its budget goes with its last team", async () => {
+  const usage = (team: string, day: string, cost: number) => ({
+    ...{ team, day, machine: "studio", updatedAt: "" },
+    rows: [{ role: "builder", model: "opus", task: null, requests: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost, unpriced: 0 }],
+  });
+  await storeFor("bank").usage.publish([usage("bank", "2026-12-20", 3), usage("bank", "2026-12-01", 50)]);
+  await storeFor("till").usage.publish([usage("till", "2026-12-21", 4)]);
+  await storeFor("other").usage.publish([usage("other", "2026-12-21", 900)]);
+  const read = await usageOfTeams(["bank", "till"], "2026-12-20");
+  assert.deepEqual(read.map((d) => `${d.team} ${d.day} ${d.rows[0]?.cost}`).sort(), ["bank 2026-12-20 3", "till 2026-12-21 4"]);
+  assert.deepEqual(await usageOfTeams([], "2026-12-20"), []);
+
+  await createOrganisation("acme", "Acme");
+  await moveTeam("bank", "acme");
+  await changeOrganisation("acme", (o) => {
+    o.groups["money"] = { name: "Money", people: [], teams: ["bank"], role: null, budget: { daily: 10, weekly: null, autoResume: true } };
+  });
+  await moveTeam("bank", null);
+  const [acme] = await organisationsNow();
+  assert.deepEqual(acme?.groups["money"], { name: "Money", people: [], teams: [], role: null, budget: null });
+});
+
+test("a change to a team's map carries what changes, is signed whole, and isn't asked twice while its Mac is on it", async () => {
+  const map = { base: "0123abcd", mode: "on" as const, rules: { merge: { risks: ["high" as const] } } };
+  await assert.rejects(actionFromWeb("mapped", { action: "map", note: "", from: "s1" }), /Say what to change in the map/);
+  const asked = await actionFromWeb("mapped", { action: "map", note: "", from: "s1", map });
+  const [control] = await storeFor("mapped").controls.all();
+  assert.deepEqual([control?.kind, control?.action, control?.by, control?.map], ["action", "map", "web:s1", map]);
+  // One rule more, or another risk, and it isn't what the app signed.
+  assert.ok(control && signedBy(control, controlPublicKey()));
+  assert.ok(control && !signedBy({ ...control, map: { ...map, rules: { merge: { risks: [] } } } }, controlPublicKey()));
+  await assert.rejects(actionFromWeb("mapped", { action: "map", note: "", from: "s1", map }), /That was asked already, and its Mac is on it/);
+  await storeFor("mapped").controls.create(actedControl("mapped", "mac", { of: asked.id, outcome: "done", said: "The map is changed." }));
+  await actionFromWeb("mapped", { action: "map", note: "", from: "s1", map: { base: "0123abcd", back: true } });
 });

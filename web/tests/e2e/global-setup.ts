@@ -67,6 +67,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     // As behind CloudFront: the viewer's address in one header, trusted with the CDN's secret.
     CLIENT_IP_HEADER: "x-a6g-viewer-ip",
     ORIGIN_SECRET,
+    // Where the tests run a company's identity provider of their own (sign-on.spec.ts).
+    SIGN_ON_ORIGINS: `http://localhost:${PORT + 1}`,
   };
   Object.assign(process.env, env);
 

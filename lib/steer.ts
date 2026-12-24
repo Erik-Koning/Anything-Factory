@@ -21,16 +21,22 @@
 // A member role whose model this Mac's Claude Code is too old for (T3 Code refuses to start it, lib/claude-code.ts) runs
 // on that model's fallback the same way until Claude Code is updated. The planner keeps its own: T3 Code starts the
 // planner's thread from its CLI, which doesn't check.
+import { platform } from "./platform/index.ts";
 import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { accountClosures } from "./budget.ts";
 import { restartAsked } from "./actions.ts";
 import { type ClaudeCode, claudeCodeHere, tooOldFor, tooOldWords } from "./claude-code.ts";
 import { applied, markApplied, readLimits, whoAsked } from "./holds.ts";
-import { fallbackModel, familyOf, modelName } from "./models.ts";
-import type { RegistryEntry } from "./paths.ts";
+import { inForce, modelAllowed, organisationLayer } from "./layers.ts";
+import { fallbackModel, familyOf, modelId, modelName } from "./models.ts";
+import { keptOrganisation } from "./organisation.ts";
+import { FACTORY_ROOT, type RegistryEntry } from "./paths.ts";
+import { writeRouteLauncher } from "./routes.ts";
 import {
   type Account,
+  barredOn,
+  routeFolders,
   accountAt,
   accounts,
   type Choice,
@@ -49,6 +55,8 @@ import {
   teamUses,
   untilWords,
 } from "./subscriptions.ts";
+import { runner } from "./runner.ts";
+import { runningByInstance } from "./members.ts";
 import * as t3 from "./t3.ts";
 import type { Control } from "./tasks/controls.ts";
 import type { Spend } from "./tasks/spend.ts";
@@ -79,7 +87,7 @@ export function readSteering(run: string): Steering | null {
 
 const who = (role: string): string => (role === "planner" ? "planner" : `${role}s`);
 const runs = (role: string): string => (role === "planner" ? "runs" : "run");
-const named = (name: string | null): string => name ?? "this Mac's own login";
+const named = (name: string | null): string => name ?? `${platform.here}'s own login`;
 
 // The roles' fallbacks as the last steering chose them that still hold: a limit whose reset has passed holds none, before
 // the watchdog next says so. A role that waits starts nothing, so it has none.
@@ -147,10 +155,10 @@ export function plannerBusy(run: string, then: string): string | null {
   const busy = t3.runningChildren(old);
   if (busy === null) return "T3 Code's database couldn't be read, so it isn't known whether the planner's members are running; try again";
   if (busy) return `the planner has ${busy} members running; they report to it, so ${then} once they've finished`;
-  const thread = t3.threadShow(old);
+  const thread = runner.show(old);
   if (!thread && t3.threadExists(old) !== false) return `T3 Code couldn't say what planner ${old} is doing; try again`;
   // One T3 Code left queued with nothing running (lib/t3.ts stalled) is free: nothing of its own will start.
-  if (thread && !thread.archived && t3.midTurn(thread)) return `the planner is in the middle of a turn (${thread.status}); ${then} once it's idle`;
+  if (thread && !thread.archived && runner.midTurn(thread)) return `the planner is in the middle of a turn (${thread.status}); ${then} once it's idle`;
   // Waiting on a person: an answer would resume the old planner beside the new one.
   if (thread && !thread.archived && (thread.status === "waiting" || (thread.pendingRequestCount ?? 0) > 0))
     return `the planner is waiting for an answer in T3 Code; answer it (or dismiss the request), then ${then}`;
@@ -197,12 +205,15 @@ export function steer(entry: SteerEntry, now = new Date(), here?: ClaudeCode): S
   } catch {}
   const use = teamUses()[entry.name];
   const state = subscriptionState();
+  const ownModel = (role: string): string | null => entry.models?.[role] ?? entry.model ?? null;
+  const barred = barredOn(entry.name, Object.fromEntries(roles.map((role) => [role, ownModel(role)])), list);
   const choice = chooseFor(roles, current, {
     use,
     accounts: list,
     state,
     limits: subscriptionLimits(),
     closedFor: accountClosures(readLimits(entry.run), spend),
+    barred,
     now,
   });
   const previous = readSteering(entry.run);
@@ -221,10 +232,12 @@ export function steer(entry: SteerEntry, now = new Date(), here?: ClaudeCode): S
     const shut = from ? choice.gates[from] : undefined;
     const why =
       !from || !order.includes(from)
-        ? `it runs on ${order.join(", then ") || "this Mac's own login"} now`
+        ? `it runs on ${order.join(", then ") || `${platform.here}'s own login`} now`
         : shut && !shut.open
           ? shut.why
-          : `${to} comes before ${from} in its list, and has room`;
+          : barred(role, from)
+            ? barred(role, from)
+            : `${to} comes before ${from} in its list, and has room`;
     // Something of it at work: it moves once that's done.
     let busy: string | null;
     if (role === "planner") busy = plannerBusy(entry.run, "it moves");
@@ -234,11 +247,11 @@ export function steer(entry: SteerEntry, now = new Date(), here?: ClaudeCode): S
       try {
         started = readJson<Record<string, { id: string }[]>>(join(entry.run, "worker-threads.json"), {});
       } catch {}
-      const n = (started[role] ?? []).filter(({ id }) => t3.threadAtWork(id)).length;
+      const n = (started[role] ?? []).filter(({ id }) => runner.isAtWork(id)).length;
       busy = n ? `${n} at work` : null;
     } else {
       const id = instances[role]?.id ?? "";
-      const running = t3.runningByInstance([id]);
+      const running = runningByInstance(entry.run, [id]);
       busy = running === null ? "T3 Code's database couldn't be read" : running[id] ? `${running[id]} at work` : null;
     }
     if (busy) {
@@ -254,7 +267,9 @@ export function steer(entry: SteerEntry, now = new Date(), here?: ClaudeCode): S
     signature.push(`${role}:${from}>${to}`);
   }
   if (Object.keys(homes).length) {
-    t3.setHomes(entry.name, homes);
+    // Written only on a machine that has a route: another's settings stay as they were.
+    const folders = routeFolders(list);
+    t3.setHomes(entry.name, homes, folders.length ? { launcher: writeRouteLauncher(entry.run, FACTORY_ROOT), folders } : undefined);
     for (const change of changes) said.push(`moved the ${change}`);
     if (Object.hasOwn(homes, "planner")) {
       const retired = retirePlanner(entry.run);
@@ -281,19 +296,29 @@ export function steer(entry: SteerEntry, now = new Date(), here?: ClaudeCode): S
   );
   // Each role's model for now: its own, or its fallback while the subscription its instance runs on has used up its own
   // model's limit. A role that waits starts nothing, so it needs none.
-  const ownModel = (role: string): string | null => entry.models?.[role] ?? entry.model ?? null;
+  // The models the team's organisation allows, where it says: a role on another runs on the first of them, and no
+  // fallback goes past them.
+  const organisation = keptOrganisation(entry.name, entry.run);
+  const lock = organisation ? inForce([organisationLayer(organisation)])["models"]?.lock : null;
+  const allowed = lock ? (lock.value as string[]) : null;
   const models: Record<string, Fallback> = {};
   let claude: ClaudeCode | null = here ?? null;
   for (const role of roles) {
     const own = ownModel(role);
     if (!own || choice.waiting[role]) continue;
+    if (lock && allowed && !modelAllowed(allowed, own)) {
+      const why = `${lock.by.label} allows only ${allowed.map((m) => modelName(modelId(m))).join(", ")} (${lock.why})`;
+      models[role] = { from: own, model: modelId(allowed[0] as string), subscription: on[role] ?? "", until: null, why, cause: "organisation" };
+      continue;
+    }
     const fallback = fallbackFor(own, on[role] ?? null, state, now);
+    if (fallback && allowed && !modelAllowed(allowed, fallback.model)) continue;
     if (fallback) {
       models[role] = fallback;
       continue;
     }
     const to = role === "planner" ? null : fallbackModel(own);
-    if (!to) continue;
+    if (!to || (allowed && !modelAllowed(allowed, to))) continue;
     claude ??= claudeCodeHere();
     const min = tooOldFor(own, claude);
     if (min) models[role] = { from: own, model: to, subscription: on[role] ?? "", until: null, why: tooOldWords(own, min, claude), cause: "claude-code" };
@@ -312,10 +337,12 @@ export function steer(entry: SteerEntry, now = new Date(), here?: ClaudeCode): S
     if (!models[role] && roles.includes(role) && !choice.waiting[role]) {
       const because =
         fallback.cause === "claude-code"
-          ? `: this Mac's Claude Code is new enough for it`
-          : on[role] === fallback.subscription
-            ? `: ${owns(fallback.subscription)} ${modelName(fallback.from)} limit has room again`
-            : "";
+          ? `: ${platform.here}'s Claude Code is new enough for it`
+          : fallback.cause === "organisation"
+            ? ": the team's organisation allows it"
+            : on[role] === fallback.subscription
+              ? `: ${owns(fallback.subscription)} ${modelName(fallback.from)} limit has room again`
+              : "";
       const back = `${who(role)} ${runs(role)} on ${modelName(fallback.from)} again${because}`;
       said.push(`the ${back}`);
       changes.push(back);
@@ -329,7 +356,7 @@ export function steer(entry: SteerEntry, now = new Date(), here?: ClaudeCode): S
   const thread = existsSync(join(entry.run, "planner-thread")) ? readFileSync(join(entry.run, "planner-thread"), "utf8").trim() : "";
   if (
     plannerOwn &&
-    fallbackModel(plannerOwn) &&
+    (fallbackModel(plannerOwn) || models["planner"]?.cause === "organisation") &&
     thread &&
     roles.includes("planner") &&
     !Object.hasOwn(homes, "planner") &&
@@ -384,7 +411,7 @@ export function applySubscriptionControls(entry: SteerEntry, controls: Control[]
     const unknown = ask.use.filter((name) => !known.includes(name));
     if (unknown.length) {
       said.push(
-        `${whoAsked(control.by)} asked for ${whose} subscriptions to be ${ask.use.join(", then ")} (${control.id}), but this Mac has no ${unknown.join(", ")} (it has ${known.join(", ")}): nothing changed`
+        `${whoAsked(control.by)} asked for ${whose} subscriptions to be ${ask.use.join(", then ")} (${control.id}), but ${platform.here} has no ${unknown.join(", ")} (it has ${known.join(", ")}): nothing changed`
       );
       continue;
     }
@@ -401,7 +428,7 @@ export function applySubscriptionControls(entry: SteerEntry, controls: Control[]
     said.push(
       ask.use.length
         ? `${whoAsked(control.by)} set ${whose} subscriptions (${control.id}): ${ask.use.join(", then ")}`
-        : `${whoAsked(control.by)} cleared ${whose} subscriptions (${control.id}): ${ask.role ? "they follow the team's list" : "the team runs on this Mac's own login"}`
+        : `${whoAsked(control.by)} cleared ${whose} subscriptions (${control.id}): ${ask.role ? "they follow the team's list" : `the team runs on ${platform.here}'s own login`}`
     );
   }
   if (changed) {

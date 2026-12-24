@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { Team } from "./config.ts";
 import { stateDir } from "./paths.ts";
+import { knownLive } from "./release/record.ts";
 import { isWhole, type JourneyRecord } from "./tasks/journey.ts";
 import { journeysUnderWay } from "./tasks/controls.ts";
 import { isIdea, type Task } from "./tasks/model.ts";
@@ -51,13 +52,15 @@ export function freshen(home: string, team: Pick<Team, "base" | "push">, now = D
 
 export interface Unreleased {
   ref: string;
-  // The last commit both have, and when it was made.
+  // The last commit people have of the team's branch, and when it was made.
+  from: string | null;
   since: string | null;
   tasks: Task[];
 }
-// The tasks merged into the integration branch that aren't in the branch the operator promotes into. Null when there's
-// no such branch here to compare with.
-export function unreleased(home: string, team: Pick<Team, "base" | "push" | "branch">, all: Task[]): Unreleased | null {
+// The tasks merged into the integration branch that aren't in the branch the operator promotes into, nor live by a
+// release the operator put there (a6g release promote, which moves no branch). Null when there's no such branch here to
+// compare with.
+export function unreleased(home: string, team: Pick<Team, "base" | "push" | "branch" | "name" | "sandbox">, all: Task[]): Unreleased | null {
   const ref = promotedRef(home, team);
   if (!ref) return null;
   const branch = integrationRef(home, team);
@@ -71,12 +74,16 @@ export function unreleased(home: string, team: Pick<Team, "base" | "push" | "bra
         .find((line) => trees.has(line.split(" ")[1] ?? ""))
         ?.split(" ")[0]
     : undefined;
-  const list = gitOut(home, "rev-list", branch, `^${ref}`, ...(squashed ? [`^${squashed}`] : []));
+  const live = knownLive(home, team)?.commit;
+  const list = gitOut(home, "rev-list", branch, `^${ref}`, ...(squashed ? [`^${squashed}`] : []), ...(live ? [`^${live}`] : []));
   if (list === null) return null;
   const waiting = new Set(list.split("\n").filter(Boolean));
-  const last = squashed ?? base;
+  // The later of the two, where both say what people have.
+  const promoted = squashed ?? base;
+  const last = live && (!promoted || gitOut(home, "merge-base", "--is-ancestor", promoted, live) !== null) ? live : promoted;
   return {
     ref,
+    from: last ?? null,
     since: last ? (gitOut(home, "log", "-1", "--format=%cI", last)?.trim() ?? null) : null,
     tasks: all.filter((t) => t.status === "done" && t.sha !== null && waiting.has(fullSha(home, t.sha, waiting))),
   };
@@ -88,7 +95,7 @@ const fullSha = (home: string, sha: string, known: Set<string>): string =>
 // Whether so much waits that no new idea is claimed until the operator promotes some of it (team.json release.maxTasks).
 export function tooMuchWaits(
   home: string,
-  team: Pick<Team, "base" | "push" | "branch" | "release">,
+  team: Pick<Team, "base" | "push" | "branch" | "release" | "name" | "sandbox">,
   all: Task[]
 ): { waiting: number; most: number } | null {
   const most = team.release.maxTasks;
@@ -103,7 +110,7 @@ export function tooMuchWaits(
 // be promoted.
 export function ideasHeld(
   home: string,
-  team: Pick<Team, "base" | "push" | "branch" | "release">,
+  team: Pick<Team, "base" | "push" | "branch" | "release" | "name" | "sandbox">,
   all: Task[]
 ): { waiting: number; most: number; holds: (t: Task) => boolean } | null {
   if (team.release.maxTasks === null || !all.some((t) => isIdea(t) && t.status === "approved")) return null;

@@ -4,3 +4,4 @@ web/next-env.d.ts
 web/test-results/
 web/playwright-report/
 web/package-lock.json
+deploy/chart/templates/

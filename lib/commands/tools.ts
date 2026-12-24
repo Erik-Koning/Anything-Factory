@@ -3,19 +3,32 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { noteAppBuild } from "../app-build.ts";
 import { acquire, TIMED_OUT, withLock } from "../lock.ts";
 import type { LoadedTeam } from "../config.ts";
 import { journeysRequired, pagePlan, readHarness } from "../harness.ts";
 import { e2eDone, namespaceOf, wholeDone } from "./e2e.ts";
 import { keepLooks } from "./pages.ts";
+import { levelHeld } from "./ready.ts";
 import { stateDir } from "../paths.ts";
-import { inTeam, teamSession } from "../session.ts";
+import { boxed } from "../sandbox/boxed.ts";
+import { attested } from "../attest.ts";
+import { alone, branchEnvs, bringDown, bringUp, EnvProblem, type Place, strikeOff } from "../branch-env.ts";
+import { recordCheck } from "../checks.ts";
+import { wordsOf } from "../handoffs.ts";
+import { kick } from "../dispatcher.ts";
+import { asOperator, inTeam, operatorOnly, teamSession } from "../session.ts";
 import { blastRadius } from "../blast.ts";
-import { branchRef, isLead } from "../tasks/machines.ts";
-import { nowIso, type Risk, RISKS, ticketOf, withEvent } from "../tasks/model.ts";
+import { askedFromBox } from "../sandbox/asking.ts";
+import { branchRef, isLead, leadName } from "../tasks/machines.ts";
+import { nowIso, OPERATOR, Refused, type Risk, RISKS, ticketOf, withEvent } from "../tasks/model.ts";
+import { appFile } from "../ready.ts";
+import { looksLikeVersion, thrownAway } from "../tasks/prototype.ts";
 import { changesRequested, openTeamStore } from "../tasks/ops.ts";
 import { update } from "../tasks/store.ts";
-import { git, list, localTime, minutes, parseArgs, readJson, teamEnv, text as optionText, writeJson } from "../util.ts";
+import { digest } from "../tasks/trail.ts";
+import { noteTrail } from "../trail.ts";
+import { git, list, localTime, minutes, type Options, parseArgs, readJson, teamEnv, text as optionText, writeJson } from "../util.ts";
 
 // On a team, some commands are the planner's alone (the guard says so too; this holds when it's bypassed).
 const plannerOnly = (what: string): boolean => {
@@ -35,18 +48,86 @@ const commitOf = (home: string, ref: string): string | null => {
 };
 
 const VERDICT_USAGE =
-  'usage: a6g verdict review <branch> approve --sha <the commit you reviewed> --risk low|medium|high [--shots <dir>] [--security] [--note "…"] | review <branch> changes --sha <commit> [--note "…"] | security <branch> pass|issues --sha <the commit you reviewed> [--note "…"] | ux <subject> pass|issues --ref <the commit you audited> [--note "…"] | show review|security|ux <name>';
+  'usage: a6g verdict review <branch> approve --sha <the commit you reviewed> --risk low|medium|high [--shots <dir>] [--security] [--note "…"] | review <branch> changes --sha <commit> [--note "…"] | security <branch> pass|issues --sha <the commit you reviewed> [--note "…"] | ux <subject> pass|issues --ref <the commit you audited> [--note "…"] | check <check> <branch> pass|issues --sha <commit> [--note "…"] | show review|security|ux <name>';
 
 // Where each kind of verdict is kept in the team's state, and who records it.
 const VERDICT_KINDS: Record<string, { dir: string; values: string[]; owner: string; who: string }> = {
   review: { dir: "reviews", values: ["approve", "changes"], owner: "reviewer", who: "reviewer" },
   security: { dir: "security", values: ["pass", "issues"], owner: "security-reviewer", who: "security reviewer" },
   ux: { dir: "ux", values: ["pass", "issues"], owner: "ux-specialist", who: "ux-specialist" },
+  // The whole app's access model, on a team with an app checklist (lib/ready.ts), whose line it shows.
+  sweep: { dir: "sweeps", values: ["pass", "issues"], owner: "security-reviewer", who: "security reviewer" },
 };
+
+// a6g verdict check <check> <branch> pass|issues --sha <commit> [--note "…"]   ·   check <check> task:<id> pass|issues
+async function checkVerdict({ home, team, run }: { home: string; team: LoadedTeam; run: string }, words: string[], options: Options): Promise<number> {
+  const [check, subject, value] = words;
+  const note = optionText(options["note"]) ?? "";
+  if (!check || !subject || (value !== "pass" && value !== "issues")) {
+    console.error(
+      'usage: a6g verdict check <check> <branch> pass|issues --sha <commit> [--note "…"]   ·   check <check> task:<id> pass|issues [--note "…"]'
+    );
+    return 2;
+  }
+  if (!isLead(team)) {
+    console.error(`verdict: checks are recorded on the team's lead machine, ${leadName(team)}, where the merge queue reads them`);
+    return 2;
+  }
+  const store = await openTeamStore(team, run, home);
+  try {
+    const proposal = /^task:(\d+)$/.exec(subject)?.[1];
+    let sha: string;
+    if (proposal) {
+      const task = await store.tasks.get(proposal);
+      if (!task) throw new Refused(`no task ${proposal}`);
+      sha = wordsOf(task);
+      // Given for the words someone read (the web app says which): not for what they've become since.
+      const read = optionText(options["sha"]);
+      if (read && read !== sha) throw new Refused(`#${proposal} has been changed since that was read: judge it as it's written now`);
+    } else {
+      const given = optionText(options["sha"]);
+      if (!given || !/^[0-9a-f]{7,64}$/i.test(given)) throw new Refused("say which commit you judged: --sha <its id>");
+      const from = branchRef(home, team, subject);
+      if (!from.ok) throw new Refused(from.said);
+      const judged = commitOf(home, given);
+      if (!judged) throw new Refused(`${given} isn't a commit in ${home}`);
+      if (commitOf(home, from.ref) !== judged) throw new Refused(`${subject} has moved since ${given.slice(0, 9)}: judge what's there now`);
+      sha = judged;
+    }
+    const by = asOperator() ? OPERATOR : (process.env.A6G_ROLE ?? "unknown");
+    const control = optionText(options["control"]);
+    console.info(
+      await recordCheck(
+        { home, team, store },
+        { check, subject, sha, verdict: value, note, by, control },
+        proposal ?? ticketOf(subject, team.branchPrefix)
+      )
+    );
+    noteTrail(team, run, {
+      does: "verdict.check",
+      target: `${proposal ? `task ${proposal}` : `branch ${subject}`}`,
+      detail: `${check}: ${value}`,
+      commit: proposal ? null : sha,
+    });
+    kick(team.name);
+    return 0;
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    console.error(`verdict: ${error.message}`);
+    return 2;
+  } finally {
+    await store.close();
+  }
+}
+
+// With the sandbox on, a member's verdict comes from its container, whose end here knows the role by how the member was
+// started (lib/sandbox/broker.ts), and never from a session here that says it's one, whatever it puts in its environment.
+const posing = (team: LoadedTeam): boolean => inTeam() && team.sandbox !== null && !askedFromBox(team);
 
 // a6g verdict review <branch> approve|changes --sha <commit> [--note "…"]
 // a6g verdict security <branch> pass|issues --sha <commit> [--note "…"]
 // a6g verdict ux <subject> pass|issues --ref <commit> [--note "…"]
+// a6g verdict sweep app pass|issues --ref <commit> [--note "…"]   on a team with an app checklist
 // a6g verdict show review|security|ux <name>
 // Pinned to the exact commit judged, never to whatever a name points at when it's recorded: a review, and a security
 // review, names the commit its reviewer read, refused when the branch has moved past it (the merge queue accepts only
@@ -62,6 +143,14 @@ export async function verdict(argv: string[]): Promise<number> {
     console.info(existsSync(path) ? readFileSync(path, "utf8").trim() : "none");
     return 0;
   }
+  // A verdict on one of the team's own checks (lib/checks.ts): a6g verdict check <check> <branch|task:id> pass|issues.
+  if (kind === "check") {
+    if (posing(team)) {
+      console.error("verdict: with the sandbox on, a check's verdict comes from its member's own container; start one");
+      return 2;
+    }
+    return checkVerdict({ home, team, run }, positional.slice(1), options);
+  }
   const spec = VERDICT_KINDS[kind ?? ""];
   if (!kind || !spec || !name || !value || !spec.values.includes(value)) {
     console.error(VERDICT_USAGE);
@@ -73,17 +162,30 @@ export async function verdict(argv: string[]): Promise<number> {
     console.error(`verdict: only the ${spec.who} records a ${kind} verdict`);
     return 2;
   }
-  // A branch's verdicts (a review, a security review) are the merge queue's to read; a UX verdict is on a page.
-  const ofBranch = kind !== "ux";
-  // A team on several machines records them where it merges: on its lead.
-  if (ofBranch && !isLead(team)) {
+  if (posing(team)) {
+    console.error(`verdict: with the sandbox on, a ${kind} verdict comes from the ${spec.who}'s own container; start one`);
+    return 2;
+  }
+  if (kind === "sweep" && (name !== "app" || !existsSync(appFile(home)))) {
     console.error(
-      `verdict: ${kind === "review" ? "reviews" : "security reviews"} are recorded on the team's lead machine, ${team.tasks.lead}, where the merge queue reads them`
+      name === "app"
+        ? "verdict: this team has no app checklist (.a6g/app.json), so nothing reads a sweep's verdict: its findings are the record"
+        : 'verdict: a sweep is of the whole app: a6g verdict sweep app pass|issues --ref <commit> [--note "…"]'
     );
     return 2;
   }
-  if (kind === "security" && !team.roles["security-reviewer"]) {
-    console.error("verdict: this team has no security reviewer (team.json roles), so nothing reads a security verdict");
+  // A branch's verdicts (a review, a security review) are the merge queue's to read; a UX verdict is on a page, and a
+  // sweep on the app.
+  const ofBranch = kind !== "ux" && kind !== "sweep";
+  // A team on several machines records them where it merges: on its lead.
+  if (ofBranch && !isLead(team)) {
+    console.error(
+      `verdict: ${kind === "review" ? "reviews" : "security reviews"} are recorded on the team's lead machine, ${leadName(team)}, where the merge queue reads them`
+    );
+    return 2;
+  }
+  if ((kind === "security" || kind === "sweep") && !team.roles["security-reviewer"]) {
+    console.error(`verdict: this team has no security reviewer (team.json roles), so nothing reads a ${kind} verdict`);
     return 2;
   }
   // Sending a branch on is an approval's, on a team that has someone to send it to.
@@ -111,6 +213,15 @@ export async function verdict(argv: string[]): Promise<number> {
   }
   // The branch as it's merged from: on a team on several machines, the remote's copy, where every submit pushes it.
   let ref = `refs/heads/${name}`;
+  // A prototype is never merged, so nobody reviews one: an approval would pass its commit off as its task's round.
+  if (ofBranch && team.board.type === "tasks" && looksLikeVersion(name)) {
+    const store = await openTeamStore(team, run, home);
+    const thrown = thrownAway(await store.tasks.all().finally(() => store.close()), name, () => false);
+    if (thrown) {
+      console.error(`verdict: ${thrown}. There's nothing to review on it`);
+      return 2;
+    }
+  }
   if (ofBranch) {
     const from = branchRef(home, team, name);
     if (!from.ok) {
@@ -171,7 +282,8 @@ export async function verdict(argv: string[]): Promise<number> {
     by: process.env.A6G_ROLE ?? "operator",
     at: new Date().toISOString(),
   };
-  writeJson(file(kind, name), record);
+  writeJson(file(kind, name), kind === "review" || kind === "security" ? attested(team, kind, name, record) : record);
+  noteTrail(team, run, { does: `verdict.${kind}`, target: `${ofBranch ? "branch " : ""}${name}`, detail: value, after: digest(record), commit: sha });
   console.info(`${kind} ${name}: ${value} at ${record.sha.slice(0, 9)}`);
   if (sent) console.info(`review ${name}: sent on to the security reviewer; it merges once that passes ${record.sha.slice(0, 9)} too`);
   else if (carried && value === "approve")
@@ -249,6 +361,7 @@ export async function verdict(argv: string[]): Promise<number> {
     } catch (error) {
       console.error(`verdict: recorded, but task ${id} couldn't be updated: ${(error as Error).message}`);
     }
+    if (inTeam()) kick(team.name);
   }
   return 0;
 }
@@ -264,15 +377,18 @@ export function log(argv: string[]): number {
     return 2;
   }
   const { home, team } = teamSession();
+  console.info(writeLog(home, team.title, text, optionText(options["label"])).slice(0, 120));
+  return 0;
+}
+// An entry in the team's log, the newest first: the planner's (a6g log), or the dispatcher's for a merge it queued.
+export function writeLog(home: string, title: string, text: string, label?: string): string {
   const file = join(stateDir(home), "log.md");
   mkdirSync(stateDir(home), { recursive: true });
-  const previous = existsSync(file) ? readFileSync(file, "utf8") : `# ${team.title}: planner's log (newest first)\n`;
+  const previous = existsSync(file) ? readFileSync(file, "utf8") : `# ${title}: planner's log (newest first)\n`;
   const [heading, ...rest] = previous.split("\n\n");
-  const label = optionText(options["label"]);
   const entry = `**${localTime()}${label ? `, ${label}` : ""}.** ${text}`;
   writeFileSync(file, [heading, entry, ...rest].join("\n\n"));
-  console.info(entry.slice(0, 120));
-  return 0;
+  return entry;
 }
 
 // a6g lock <name> [--slots N] [--wait-min M] -- <command> [args…]
@@ -334,7 +450,12 @@ export async function env(argv: string[]): Promise<number> {
   const sub = argv[0] ?? "status";
   if (sub === "use") return envUse(argv.slice(1));
   if (sub !== "status" && plannerOnly(`env ${sub}`)) return 2;
-  const { home, team } = teamSession();
+  const { home, team, run } = teamSession();
+  if (team.environment.perBranch) {
+    const { options } = parseArgs(argv.slice(1), { booleans: ["gone"] });
+    if (options["branch"] !== undefined) return branchEnv(sub, optionText(options["branch"]), { home, team, run }, Boolean(options["gone"]));
+    if (sub === "status") for (const line of describeEnvs(run)) console.info(line);
+  }
   if (!team.environment.script) {
     console.info("env: the team has no environment script (team.json environment.script)");
     return sub === "status" ? 0 : 2;
@@ -347,10 +468,51 @@ export async function env(argv: string[]): Promise<number> {
     cwd: home,
     env: { A6G_APP_LOCK: "held" },
   });
+  // The script's own restart is a rebuild as much as a merge's is.
+  if ((sub === "restart" || sub === "reset") && status !== TIMED_OUT) noteAppBuild(home, status === 0);
   if (status === TIMED_OUT)
     console.error(`env: the team's app stayed busy for ${ENV_WAIT_MIN} minutes (a merge, a check after merges, or a6g env use); try again`);
   return status;
 }
+
+// One branch's own environment (lib/branch-env.ts): a6g env up|down --branch <b>. With --gone it's only struck off, for
+// one that wouldn't come down and that the operator took down themselves: a member would leave it running, and unlisted.
+async function branchEnv(sub: string, branch: string | undefined, place: Place, gone: boolean): Promise<number> {
+  if (!branch || !["up", "down"].includes(sub) || (gone && sub !== "down")) {
+    console.error("usage: a6g env up|down --branch <branch>  (a6g env status lists them; down --gone only strikes one off)");
+    return 2;
+  }
+  if (gone) operatorOnly("env down --gone");
+  try {
+    const code = await alone(place.home, `env ${sub} ${branch}`, ENV_WAIT_MIN, async () => {
+      if (gone) {
+        console.info(strikeOff(place, branch) ? `env: ${branch}'s environment is struck off` : `env: ${branch} has no environment up`);
+        return 0;
+      }
+      if (sub === "down") {
+        const was = await bringDown(place, branch);
+        console.info(was ? `env: ${branch}'s environment is down` : `env: ${branch} has no environment up`);
+        return 0;
+      }
+      await bringUp(place, branch, (text) => console.info(`env: ${text}`));
+      for (const line of describeEnvs(place.run, branch)) console.info(line);
+      return 0;
+    });
+    if (code === null) console.error(`env: another branch's environment was still going up or down after ${ENV_WAIT_MIN} minutes; try again`);
+    return code ?? TIMED_OUT;
+  } catch (error) {
+    if (!(error instanceof EnvProblem)) throw error;
+    console.error(`env: ${error.message}`);
+    return 1;
+  }
+}
+const describeEnvs = (run: string, only?: string): string[] =>
+  branchEnvs(run)
+    .filter((env) => only === undefined || env.branch === only)
+    .map((env) => {
+      const ports = Object.entries(env.ports).map(([name, port]) => `${name} localhost:${port}`);
+      return `env: ${env.branch} at ${env.sha.slice(0, 9)} ${env.stuck ? "won't come down" : env.up ? "is up" : "is coming up"}${ports.length ? `: ${ports.join(", ")}` : ""} (until ${localTime(new Date(env.until))})`;
+    });
 
 // How long a command may hold the team's app when it doesn't say (--max-min), and the most it may ask for: a check
 // after merges waits 30 minutes for the app, and a merge two hours.
@@ -364,7 +526,8 @@ function runLimited(
   command: string[],
   { cwd, env, maxMin, graceMs = 10_000 }: { cwd: string; env: NodeJS.ProcessEnv; maxMin: number; graceMs?: number }
 ): Promise<{ status: number; ended: boolean }> {
-  const child = spawn(command[0] ?? "", command.slice(1), { cwd, env, stdio: "inherit", detached: true });
+  const [program = "", ...args] = boxed(command, cwd, env);
+  const child = spawn(program, args, { cwd, env, stdio: "inherit", detached: true });
   const signalGroup = (signal: NodeJS.Signals): void => {
     try {
       if (child.pid) process.kill(-child.pid, signal);
@@ -454,12 +617,13 @@ async function envUse(argv: string[]): Promise<number> {
 // The team's finish line, run from its checkout: its finish command, when it has one, and, where its journeys are
 // required (journeysRequired), the end-to-end suite done: passed at the head, every journey with specs that passed
 // (a6g e2e done). Where they're whole (team.json journeys.whole), each one's panel has passed it too, suite or not.
-// Null when the team has none of these, so there's no line to hold.
+// An app checklist whose `finish` names a level (.a6g/app.json) holds that too: every line at it shown. Null when the
+// team has none of these, so there's no line to hold.
 async function finishLine(home: string, team: LoadedTeam, run: string): Promise<number | null> {
   const own = team.finish ? runIn(home, team.finish) : null;
-  if (!journeysRequired(home, team) && !team.journeys.whole) return own;
-  const suite = journeysRequired(home, team) ? await e2eDone(home, team, run) : await wholeDone(home, team, run);
-  return own ? own : suite;
+  const suite = journeysRequired(home, team) ? await e2eDone(home, team, run) : team.journeys.whole ? await wholeDone(home, team, run) : null;
+  const level = existsSync(appFile(home)) ? await levelHeld(home, team) : null;
+  return [own, suite, level].find((code) => code) ?? own ?? suite ?? level;
 }
 
 // a6g finish / a6g progress: the finish line and its status.

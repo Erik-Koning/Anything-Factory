@@ -1,6 +1,6 @@
 // The notifier. While the app runs (instrumentation.ts starts it), every NOTIFY_EVERY_SECONDS and one container at a time
 // (a lease in the accounts database), it reads each team's graph and controls for what's happened since it last looked
-// (events.ts), the asks to start a project, and the linked machines' latest reports, queues an email for each person and
+// (events.ts), the asks that wait for a second person's yes, the asks to start a project, and the linked machines' latest reports, queues an email for each person and
 // event their settings ask for (notifications.ts), sends what goes at once, and each person's daily digest once its hour
 // has come. A queued email's id is the person and the event, so each goes once however often the graph is read; a team,
 // or a machine, it sees for the first time has no news yet. So it's also what notices a machine that has gone quiet:
@@ -12,11 +12,12 @@
 import { randomUUID } from "node:crypto";
 import { toReview } from "../../lib/tasks/decisions.ts";
 import type { Task } from "../../lib/tasks/model.ts";
-import { can, runsTeam, type TeamRole, type Viewer, visibleMachines } from "./access.ts";
+import { accessOf, can, decides, hears, holds, nearestRole, runsTeam, type Viewer, visibleMachines } from "./access.ts";
 import { isAdminRole } from "./auth.ts";
 import { config } from "./config.ts";
 import { authDb, graphDb } from "./db.ts";
-import { AUDIENCE, budgetEvents, eventsOf, machineNews, type MachineMark, startEvent, stateEvent, type TeamEvent } from "./events.ts";
+import type { AskWaiting } from "./approvals.ts";
+import { approvalEvent, AUDIENCE, budgetEvents, eventsOf, machineNews, type MachineMark, startEvent, stateEvent, type TeamEvent } from "./events.ts";
 import { allTeams, storeFor } from "./factory.ts";
 import { inbox } from "./inbox.ts";
 import { downOf } from "./machine-health.ts";
@@ -35,6 +36,7 @@ import {
   type ToReview,
   widestRole,
 } from "./notifications.ts";
+import { type Organisation, organisationsNow } from "./organisations.ts";
 import { type Membership, memberships } from "./people.ts";
 import { startsChangedSince } from "./starts.ts";
 
@@ -90,8 +92,10 @@ const tasksWhere = async (team: string, filter: Record<string, unknown>): Promis
     .find({ team, ...filter }, { projection: { _id: 0 } })
     .toArray()) as unknown as Task[];
 export const tasksChangedSince = (team: string, since: string): Promise<Task[]> => tasksWhere(team, { updatedAt: { $gte: since } });
-// What can wait on the operator (lib/tasks/answer.ts waitsOnOperator): a question, or blocked work raised to them.
-const waitingOn = (team: string): Promise<Task[]> => tasksWhere(team, { status: { $in: ["question", "blocked"] } });
+// What can wait on the operator (lib/tasks/answer.ts waitsOnOperator): a question, or blocked work raised to them; and one
+// of the team's own checks that's theirs to give (lib/tasks/your-checks.ts).
+const waitingOn = (team: string): Promise<Task[]> =>
+  tasksWhere(team, { $or: [{ status: { $in: ["question", "blocked"] } }, { "yourChecks.0": { $exists: true } }] });
 
 // The lease: this container's, renewed, unless another holds one that hasn't lapsed.
 async function lease(now: Date): Promise<boolean> {
@@ -125,7 +129,7 @@ async function people(): Promise<Person[]> {
 }
 
 // The person as the access rules see them, signed in fully: what they could open in the app is what they hear about.
-const viewerOf = (person: Person, rows: Membership[]): Viewer => ({
+const viewerOf = (person: Person, rows: Membership[], above: Organisation[]): Viewer => ({
   userId: person.userId,
   admin: person.admin,
   secondFactor: true,
@@ -133,9 +137,12 @@ const viewerOf = (person: Person, rows: Membership[]): Viewer => ({
   ipConfirmed: true,
   ipCheck: true,
   authenticatorDue: false,
-  teams: Object.fromEntries(rows.filter((m) => m.userId === person.userId).map((m) => [m.team, m.role])),
+  ...accessOf(
+    person.userId,
+    rows.filter((m) => m.userId === person.userId),
+    above
+  ),
 });
-const roleOn = (viewer: Viewer, team: string): "admin" | TeamRole | null => (viewer.admin ? "admin" : (viewer.teams[team] ?? null));
 
 export interface Run {
   skipped: boolean;
@@ -147,9 +154,9 @@ export interface Run {
 export async function notifyOnce(now = new Date()): Promise<Run> {
   if (!(await lease(now))) return { skipped: true, queued: 0, sent: 0, digests: 0 };
   const settings = config();
-  const [teams, everyone, rows, saved] = await Promise.all([allTeams(), people(), memberships(), allSavedPrefs()]);
+  const [teams, everyone, rows, saved, above] = await Promise.all([allTeams(), people(), memberships(), allSavedPrefs(), organisationsNow()]);
   const titles = new Map(teams.map((t) => [t.name, t.title || t.name]));
-  const viewers = new Map(everyone.map((p) => [p.userId, viewerOf(p, rows)]));
+  const viewers = new Map(everyone.map((p) => [p.userId, viewerOf(p, rows, above)]));
   // How many of each team's flagged calls nobody has reviewed yet, for the digest's reminder.
   const unreviewed = new Map<string, number>();
   let queued = 0;
@@ -175,12 +182,12 @@ export async function notifyOnce(now = new Date()): Promise<Run> {
     const docs: Queued[] = [];
     for (const person of everyone) {
       const viewer = viewers.get(person.userId);
-      const role = viewer ? roleOn(viewer, team.name) : null;
+      const role = viewer ? nearestRole(viewer, team.name) : null;
       if (!viewer || !role) continue;
       const mine = saved.get(person.userId) ?? null;
       if (mine?.muted.includes(team.name)) continue;
       for (const { id, ...event } of events) {
-        if (!can(viewer, AUDIENCE[event.kind], team.name)) continue;
+        if (!hears(viewer, AUDIENCE[event.kind], team.name)) continue;
         if (event.kind === "request" && (!event.to || owners.get(event.to) !== person.userId)) continue;
         const mode = modeFor(mine, event.kind, role);
         if (mode === "off") continue;
@@ -190,6 +197,7 @@ export async function notifyOnce(now = new Date()): Promise<Run> {
     queued += await insertNew(docs);
     await marks().updateOne({ _id: cursorId }, { $set: { through: now.toISOString(), state } });
   }
+  queued += await queueApprovals(now, everyone, viewers, saved, above);
   queued += await queueStarts(now, everyone, viewers, saved);
   queued += await queueMachines(now, everyone, viewers, saved);
   const sent = await sendNow(now, everyone, titles, settings.baseURL);
@@ -225,6 +233,48 @@ const queuedOf = (userId: string, { id, ...event }: TeamEvent, mode: Queued["mod
   attempts: 0,
   error: null,
 });
+
+// The asks that take a second person's yes (approvals.ts), where an organisation asks for two: one that waits, for those who
+// may answer it; one refused or run out, for whoever asked. As their settings say, and the first look has no news.
+async function queueApprovals(
+  now: Date,
+  everyone: Person[],
+  viewers: ReadonlyMap<string, Viewer>,
+  saved: ReadonlyMap<string, Prefs>,
+  above: Organisation[]
+): Promise<number> {
+  if (!above.length) return 0;
+  const cursor = await marks().findOne({ _id: "approvals" });
+  if (!cursor?.through) {
+    await marks().updateOne({ _id: "approvals" }, { $set: { from: now.toISOString(), through: now.toISOString() } }, { upsert: true });
+    return 0;
+  }
+  const since = [new Date(Date.parse(cursor.through) - OVERLAP_MS).toISOString(), cursor.from ?? ""].sort().at(-1) ?? cursor.through;
+  const from = new Date(since);
+  // Never its form, which may hold a sealed secret.
+  const asks = await authDb()
+    .collection<Omit<AskWaiting, "id"> & { _id: string }>("approvals")
+    .find({ $or: [{ at: { $gte: from } }, { settledAt: { $gte: from } }, { expiresAt: { $gte: from } }] }, { projection: { fields: 0, detail: 0 } })
+    .toArray();
+  const names = new Map(everyone.map((p) => [p.userId, p.name || p.email]));
+  const docs: Queued[] = [];
+  for (const { _id, ...ask } of asks) {
+    const news = approvalEvent({ id: _id, ...ask }, names.get(ask.by) ?? "Someone", since, now.getTime());
+    if (!news) continue;
+    for (const person of everyone) {
+      const viewer = viewers.get(person.userId);
+      const role = viewer ? nearestRole(viewer, ask.team) : null;
+      const own = ask.by === person.userId;
+      if (!viewer || !role || (news.to === "asker" ? !own : own || !holds(viewer, ask.right, ask.team))) continue;
+      const mine = saved.get(person.userId) ?? null;
+      const mode = modeFor(mine, "approval", role);
+      if (mode !== "off" && !mine?.muted.includes(ask.team)) docs.push(queuedOf(person.userId, news.event, mode, now));
+    }
+  }
+  const queued = await insertNew(docs);
+  await marks().updateOne({ _id: "approvals" }, { $set: { through: now.toISOString() } });
+  return queued;
+}
 
 // The asks to start a project that ended without a team since the last look (events.ts startEvent), for the admin who
 // asked, as their settings say. The first look has no news, as a team's doesn't.
@@ -372,12 +422,15 @@ async function sendDigests(
       ? (
           await Promise.all(
             teams
-              .filter((team) => can(viewer, "proposals:decide", team) && !prefs.muted.includes(team))
+              .filter((team) => decides(viewer, team) && !prefs.muted.includes(team))
               .map(async (team) => {
                 const box = inbox(await waitingFor(team), { now: now.getTime() });
                 return {
                   team,
-                  items: [...box.questions, ...box.blocked].map((w) => ({ id: w.task.id, title: w.task.title, status: w.task.status, since: w.since })),
+                  items: [
+                    ...[...box.questions, ...box.blocked].map((w) => ({ id: w.task.id, title: w.task.title, status: w.task.status, since: w.since })),
+                    ...box.checks.map(({ task, check }) => ({ id: task.id, title: `${check.title}: ${task.title}`, status: "check", since: check.at })),
+                  ],
                 };
               })
           )
@@ -386,7 +439,7 @@ async function sendDigests(
     // And the calls the team made for them that they haven't reviewed, on the teams where they review.
     const reviews: ToReview[] = prefs.reminder
       ? [...unreviewed]
-          .filter(([team, count]) => count > 0 && can(viewer, "proposals:decide", team) && !prefs.muted.includes(team))
+          .filter(([team, count]) => count > 0 && decides(viewer, team) && !prefs.muted.includes(team))
           .map(([team, count]) => ({ team, count }))
       : [];
     if (items.length || waiting.length || reviews.length) {

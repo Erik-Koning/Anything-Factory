@@ -3,12 +3,12 @@
 import "server-only";
 import { notFound } from "next/navigation";
 import { cache } from "react";
-import { roleIn, TEAM_PARAM, type TeamRole } from "../../../server/access.ts";
+import { roleIn, TEAM_PARAM } from "../../../server/access.ts";
 import { controlsFor, decisionsFor, tasksFor, teamDoc, type TeamDoc } from "../../../server/factory.ts";
 import { type Person, requireViewer } from "../../../server/viewer.ts";
 
 // The team's settings are read beside the session, not after it, and shown only once the person may see them.
-export const teamFor = cache(async (name: string): Promise<{ viewer: Person; team: TeamDoc; role: "admin" | TeamRole }> => {
+export const teamFor = cache(async (name: string): Promise<{ viewer: Person; team: TeamDoc; role: string }> => {
   if (!TEAM_PARAM.test(name)) {
     await requireViewer();
     notFound();

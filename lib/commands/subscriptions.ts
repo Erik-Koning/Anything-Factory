@@ -12,11 +12,21 @@
 //   limit <name|all> [--weekly <n>%] [--session <n>%]
 //                                                 how much of a subscription the teams may use; "all" limits the
 //                                                 subscriptions' weekly percentages added up; 0 removes a limit
+//   token <name>                                  the login members in containers run it on (team.json sandbox), from
+//                                                 claude setup-token, on standard input or asked for; --clear forgets it.
+//                                                 For another route, its key, given again
+//   add <name> --route api|bedrock|google|foundry [--region <r>] [--project <p>] [--resource <r>]
+//                                                 Claude another way, paid by use (lib/routes.ts); its key on standard
+//                                                 input or asked for
+//   models <name> <team> <model>[,<model>…]       the models a team may run on such a route; --clear: any
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { FALLBACKS, MODEL_ALIASES, modelName } from "../models.ts";
+import { FALLBACKS, familyOf, MODEL_ALIASES, MODEL_ID, modelName } from "../models.ts";
 import { readRegistry, teamsDir } from "../paths.ts";
+import { platform } from "../platform/index.ts";
+import { forgetRouteKey, keepRouteKey, keyProblem, type Route, ROUTE_NAMES, ROUTE_SETTINGS, ROUTES, takesKey } from "../routes.ts";
+import { forgetToken, keepToken, TOKEN } from "../sandbox/login.ts";
 import { operatorOnly } from "../session.ts";
 import { heldFallbacks, readSteering, steer } from "../steer.ts";
 import {
@@ -43,10 +53,11 @@ import {
 } from "../subscriptions.ts";
 import * as t3 from "../t3.ts";
 import { die, parseArgs } from "../util.ts";
+import { askHidden } from "./connect.ts";
 import { describeSteering, teamNames } from "./team.ts";
 
 const USAGE =
-  "usage: a6g subscriptions [check | add <name> [--config-dir <dir>] | signin <name> [--switch] | remove <name> | use <team> <name>[,<name>…] [--role <role>] [--clear] | limit <name|all> [--weekly <n>%] [--session <n>%]]";
+  "usage: a6g subscriptions [check | add <name> [--config-dir <dir>] | signin <name> [--switch] | remove <name> | use <team> <name>[,<name>…] [--role <role>] [--clear] | limit <name|all> [--weekly <n>%] [--session <n>%] | token <name> [--clear] | add <name> --route api|bedrock|google|foundry [--region <r>] [--project <p>] [--resource <r>] | models <name> <team> <model>[,<model>…] [--clear]]";
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const money = (n: number): string => `$${Math.round(n).toLocaleString("en-US")}`;
@@ -111,9 +122,20 @@ function show(): void {
   const fallen = fallenOn();
   console.info("Subscriptions, as Claude Code's usage report says (the watchdog reads them every quarter hour, every five minutes near a limit):");
   for (const account of list) {
+    if (account.route) {
+      const { kind, region, project, resource, models } = account.route;
+      const where = [region, project, resource].filter(Boolean).join(", ");
+      console.info(
+        `  ${account.name} (${ROUTE_NAMES[kind]}${where ? `, ${where}` : ""}): paid by use, with no limits to read; a team on it is held by its budget in dollars`
+      );
+      const teams = on.get(account.name);
+      if (teams) console.info(`      runs: ${teams.join(", ")}`);
+      for (const [team, allowed] of Object.entries(models ?? {})) console.info(`      ${team} may run ${allowed.join(", ")} on it`);
+      continue;
+    }
     const r = state.readings[account.name];
     const login = loginOf(account);
-    const where = account.configDir ? account.configDir : "this Mac's own login";
+    const where = account.configDir ? account.configDir : `${platform.here}'s own login`;
     const its = account.email ?? (account.login ? `account ${account.login.slice(0, 8)}` : null);
     const signed = login
       ? `signed in${login.plan ? ` to ${login.plan}` : ""}${login.email ? ` as ${login.email}` : ""} (account ${login.login.slice(0, 8)})${onOwn(account, login) ? "" : `, not ${its}, its own`}`
@@ -122,7 +144,7 @@ function show(): void {
     const week = weekFor(state, account.name);
     console.info(
       r
-        ? `  ${account.name} (${where}): ${r.percent}% of this week used, resets ${when(r.resetsAt)}${r.session ? `; ${r.session.percent}% of five hours, resets ${when(r.session.resetsAt)}` : ""}${r.scoped.map((s) => `; ${s.model}'s own limit ${s.percent}%`).join("")}; this Mac used ${money(r.spent)} API-equivalent since the week began (read ${when(r.at)})`
+        ? `  ${account.name} (${where}): ${r.percent}% of this week used, resets ${when(r.resetsAt)}${r.session ? `; ${r.session.percent}% of five hours, resets ${when(r.session.resetsAt)}` : ""}${r.scoped.map((s) => `; ${s.model}'s own limit ${s.percent}%`).join("")}; ${platform.here} used ${money(r.spent)} API-equivalent since the week began (read ${when(r.at)})`
         : `  ${account.name} (${where}): not read yet`
     );
     console.info(
@@ -149,7 +171,7 @@ function show(): void {
   const mac = list.find((a) => a.configDir === null);
   if (mac && on.get(mac.name))
     console.info(
-      `Note: teams run on ${mac.name}, this Mac's own login, which signing in to Claude Code here moves to that account (they wait until it's back); a subscription in a folder of a6g's isn't moved: a6g subscriptions add <name>.`
+      `Note: teams run on ${mac.name}, ${platform.here}'s own login, which signing in to Claude Code here moves to that account (they wait until it's back); a subscription in a folder of a6g's isn't moved: a6g subscriptions add <name>.`
     );
   const uses = teamUses();
   const teams = Object.keys(uses);
@@ -182,10 +204,10 @@ function steerNow(only?: string): void {
 
 function use(team: string | undefined, names: string | undefined, options: Record<string, unknown>): number {
   if (!team) die(USAGE);
-  const entry = readRegistry(team) ?? die(`no team named ${team} on this Mac (registered: ${teamNames().join(", ") || "none"})`);
+  const entry = readRegistry(team) ?? die(`no team named ${team} on ${platform.here} (registered: ${teamNames().join(", ") || "none"})`);
   const role = typeof options["role"] === "string" ? options["role"] : null;
   const roles = Object.keys(t3.teamInstances(entry.name) ?? {});
-  if (role && roles.length && !roles.includes(role)) die(`${team} has no ${role} on this Mac (it has ${roles.join(", ")})`);
+  if (role && roles.length && !roles.includes(role)) die(`${team} has no ${role} on ${platform.here} (it has ${roles.join(", ")})`);
   const uses = teamUses();
   const mine = { ...(uses[team] ?? {}) };
   const key = role ?? "*";
@@ -203,7 +225,7 @@ function use(team: string | undefined, names: string | undefined, options: Recor
     if (!order.length) die(`${USAGE}\n(the subscriptions, in order, separated by commas)`);
     const known = accounts().map((a) => a.name);
     const unknown = order.filter((name) => !known.includes(name));
-    if (unknown.length) die(`no subscription named ${unknown.join(", ")} on this Mac (${known.join(", ")}; a6g subscriptions add adds one)`);
+    if (unknown.length) die(`no subscription named ${unknown.join(", ")} on ${platform.here} (${known.join(", ")}; a6g subscriptions add adds one)`);
     mine[key] = order;
   }
   if (Object.keys(mine).length) uses[team] = mine;
@@ -212,7 +234,7 @@ function use(team: string | undefined, names: string | undefined, options: Recor
   const now = role ? listFor(mine, role) : null;
   console.info(
     options["clear"]
-      ? `a6g: ${team}${role ? `'s ${role}s` : ""} run on ${role ? `the team's subscriptions (${now?.join(", ") || "this Mac's own login"})` : "this Mac's own login"} now`
+      ? `a6g: ${team}${role ? `'s ${role}s` : ""} run on ${role ? `the team's subscriptions (${now?.join(", ") || `${platform.here}'s own login`})` : `${platform.here}'s own login`} now`
       : `a6g: ${team}${role ? `'s ${role}s` : ""} run on ${mine[key]?.join(", then ")}, moving on when one closes (its limits: a6g subscriptions limit; the team's own on one: a6g budget ${team} --account <name>)`
   );
   steerNow(team);
@@ -223,6 +245,10 @@ function limit(name: string | undefined, options: Record<string, unknown>): numb
   const list = accounts();
   if (!name || (name !== ALL && !list.some((a) => a.name === name)))
     die(`${USAGE}\n(a subscription's name, ${list.map((a) => a.name).join(", ")}, or ${ALL} for their weekly use added up)`);
+  if (list.find((a) => a.name === name)?.route)
+    die(
+      `${name} is paid by use and has no week to take a share of: a budget in dollars holds a team on it (a6g budget <team> --account ${name} --weekly <$>)`
+    );
   const limits = subscriptionLimits();
   const mine: SubscriptionLimit = { ...(limits[name] ?? {}) };
   const max = name === ALL ? 100 * list.length : 100;
@@ -248,9 +274,101 @@ function limit(name: string | undefined, options: Record<string, unknown>): numb
   return 0;
 }
 
-export function subscriptions(argv: string[]): number {
+// a6g subscriptions token <name>: the login members in containers run this subscription on (lib/sandbox/login.ts).
+async function token(name: string | undefined, options: Record<string, unknown>): Promise<number> {
+  const account =
+    accounts().find((a) => a.name === name) ??
+    die(
+      `${USAGE}\n(a subscription's name: ${accounts()
+        .map((a) => a.name)
+        .join(", ")})`
+    );
+  if (account.route) {
+    if (options["clear"]) die(`${account.name} runs on its key: a6g subscriptions remove ${account.name} forgets both`);
+    if (!takesKey(account.route)) die(`${account.name} has no key: it runs on this machine's Google sign-in (gcloud auth application-default login)`);
+    await askKey(account.name, account.route);
+    console.info(`a6g: ${account.name}'s key is in ${platform.vault}; sessions started from now on run on it`);
+    return 0;
+  }
+  if (options["clear"]) {
+    forgetToken(account.name);
+    console.info(`a6g: forgot ${account.name}'s login for members in containers; Claude still takes it until you end it in that account's settings`);
+    return 0;
+  }
+  const own = account.configDir ? `CLAUDE_CONFIG_DIR=${account.configDir} ` : "";
+  if (process.stdin.isTTY)
+    console.info(`In another terminal, run ${own}claude setup-token, sign in as ${account.email ?? account.name}, and paste what it prints here.`);
+  const given = process.stdin.isTTY ? await askHidden("Token (it isn't shown): ") : readFileSync(0, "utf8").trim();
+  if (!TOKEN.test(given)) die("that isn't what claude setup-token prints (sk-ant-oat…); nothing was kept");
+  if (!keepToken(account.name, given)) die(platform.vaultFailed);
+  console.info(
+    `a6g: ${account.name}'s login for members in containers is in ${platform.vault}. It lasts a year, uses this subscription only, and goes into the containers of members that run on it, which could read it there.`
+  );
+  return 0;
+}
+
+// A route's key, asked for or on standard input, and kept: never an argument, which every process here can read.
+async function askKey(name: string, route: Route): Promise<void> {
+  const key = process.stdin.isTTY ? await askHidden(`The key for ${ROUTE_NAMES[route.kind]} (it isn't shown): `) : readFileSync(0, "utf8").trim();
+  const problem = keyProblem(route, key);
+  if (problem) die(`${problem}; nothing was kept`);
+  if (!keepRouteKey(name, key)) die(platform.vaultFailed);
+}
+// a6g subscriptions add <name> --route …: Claude by another way than a subscription's login.
+async function addRoute(name: string, options: Record<string, unknown>): Promise<number> {
+  const kind = ROUTES.find((one) => one === options["route"]) ?? die(`--route: ${ROUTES.join(", ")}`);
+  if (options["config-dir"] !== undefined) die("--config-dir is a subscription's: another route has a folder of a6g's");
+  const route: Route = { kind };
+  for (const key of ["region", "project", "resource"] as const) {
+    const form = ROUTE_SETTINGS[kind][key];
+    const given = options[key] ?? (kind === "google" && key === "region" ? "global" : undefined);
+    if (!form && given !== undefined) die(`--${key} isn't ${ROUTE_NAMES[kind]}'s`);
+    if (!form) continue;
+    if (typeof given !== "string" || !form.test(given))
+      die(`${ROUTE_NAMES[kind]} needs --${key}${given === undefined ? "" : `, and ${String(given)} isn't one`}`);
+    route[key] = given;
+  }
+  if (takesKey(route)) await askKey(name, route);
+  const dir = join(loginsDir, name);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  setAccounts([...accounts(), { name, configDir: dir, route }]);
+  console.info(
+    `a6g: added ${name}, ${ROUTE_NAMES[kind]}${takesKey(route) ? `, its key in ${platform.vault}` : ", on this machine's Google sign-in (gcloud auth application-default login)"}. It's paid by use: give a team a budget in dollars (a6g budget <team> --weekly <$>), then a6g subscriptions use <team> ${name} runs it there.`
+  );
+  return 0;
+}
+// a6g subscriptions models <name> <team> <model>[,…]: what a team may run on such a route.
+function models(name: string | undefined, team: string | undefined, given: string | undefined, options: Record<string, unknown>): number {
+  const list = accounts();
+  const account = list.find((a) => a.name === name);
+  const route = account?.route ?? die(`${USAGE}\n(${name ?? "a name"}: one added with --route; a subscription's models are its plan's)`);
+  if (!team || !readRegistry(team)) die(`no team named ${team ?? ""} on ${platform.here} (registered: ${teamNames().join(", ") || "none"})`);
+  const mine = { ...route.models };
+  const allowed = [
+    ...new Set(
+      (given ?? "")
+        .split(",")
+        .map((one) => one.trim())
+        .filter(Boolean)
+    ),
+  ].map((one) => (Object.hasOwn(MODEL_ALIASES, one.toLowerCase()) ? one.toLowerCase() : one));
+  if (options["clear"]) delete mine[team];
+  else {
+    const odd = allowed.filter((one) => !familyOf(one) || !MODEL_ID.test(one));
+    if (!allowed.length || odd.length)
+      die(`${USAGE}\n(models: ${Object.keys(MODEL_ALIASES).join(", ")}, or a model's id${odd.length ? `; not ${odd.join(", ")}` : ""})`);
+    mine[team] = allowed;
+  }
+  const { models: _old, ...rest } = route;
+  setAccounts(list.map((a) => (a.name === name ? { ...a, route: { ...rest, ...(Object.keys(mine).length ? { models: mine } : {}) } } : a)));
+  console.info(`a6g: ${team} may run ${mine[team]?.join(", ") ?? "any model"} on ${name}`);
+  steerNow(team);
+  return 0;
+}
+
+export function subscriptions(argv: string[]): number | Promise<number> {
   const { positional, options } = parseArgs(argv, { booleans: ["clear", "switch"] });
-  const [sub, name, more] = positional;
+  const [sub, name, more, last] = positional;
   if (!sub) {
     show();
     return 0;
@@ -264,9 +382,15 @@ export function subscriptions(argv: string[]): number {
   }
   if (sub === "use") return use(name, more, options);
   if (sub === "limit") return limit(name, options);
+  if (sub === "token") return token(name, options);
+  if (sub === "models") return models(name, more, last, options);
   if (sub === "add") {
     if (!name || !SUBSCRIPTION_NAME.test(name)) die(`${USAGE}\n(a name: lowercase letters, digits and -)`);
     if (name === ALL) die(`${ALL} names every subscription at once (a6g subscriptions limit ${ALL}); pick another name`);
+    if (options["route"] !== undefined) {
+      if (list.some((a) => a.name === name)) die(`there's a subscription named ${name} already`);
+      return addRoute(name, options);
+    }
     // A folder of the operator's, or one of a6g's that nothing else signs in to.
     const given = typeof options["config-dir"] === "string" ? resolve(options["config-dir"]) : null;
     if (given && !existsSync(given))
@@ -290,6 +414,8 @@ export function subscriptions(argv: string[]): number {
   }
   if (sub === "signin") {
     const account = list.find((a) => a.name === name) ?? die(`no subscription named ${name ?? ""} (${list.map((a) => a.name).join(", ")})`);
+    if (account.route)
+      die(`${account.name} is ${ROUTE_NAMES[account.route.kind]}, with no sign-in of Claude's: a6g subscriptions token ${account.name} replaces its key`);
     // --switch: whichever account it's signed in to becomes its own.
     const switching = options["switch"] === true;
     signIn(account, switching ? null : (account.email ?? null));
@@ -310,7 +436,7 @@ export function subscriptions(argv: string[]): number {
   }
   if (sub === "remove") {
     if (!name || !list.some((a) => a.name === name)) die(`no subscription named ${name ?? ""} (${list.map((a) => a.name).join(", ")})`);
-    if (list.length === 1) die("that's the only one: the factory always reads at least this Mac's own");
+    if (list.length === 1) die(`that's the only one: the factory always reads at least ${platform.here}'s own`);
     const listedBy = Object.entries(teamUses()).filter(([, roles]) => Object.values(roles).some((order) => order.includes(name)));
     if (listedBy.length)
       die(`${listedBy.map(([team]) => team).join(", ")} run${listedBy.length === 1 ? "s" : ""} on ${name}: change that first (a6g subscriptions use)`);
@@ -320,6 +446,8 @@ export function subscriptions(argv: string[]): number {
         `${running.join(", ")} still run${running.length === 1 ? "s" : ""} on ${name}; the watchdog moves them off it within minutes once no team lists it`
       );
     setAccounts(list.filter((a) => a.name !== name));
+    forgetToken(name);
+    if (list.find((a) => a.name === name)?.route) forgetRouteKey(name);
     console.info(`a6g: removed ${name}`);
     return 0;
   }

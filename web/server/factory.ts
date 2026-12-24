@@ -7,7 +7,7 @@
 // Never files.ts, ops.ts, machines.ts, migrate.ts or mongoUri.ts, and never openStore (the Keychain, the run folder and
 // child processes are the CLI's).
 import { seatsOf } from "../../lib/tasks/journey.ts";
-import { signed } from "../../lib/tasks/signed.ts";
+import { approvalPart, approvalProven, proven, signed, signedPart } from "../../lib/tasks/signed.ts";
 import { controlSigningKey } from "./control-key.ts";
 import { addTask, type TaskInput } from "../../lib/tasks/add.ts";
 import { type Agreement, agreementChanges, agreementFrom, directionSetting, type Level, LEVEL_NAMES, sameAgreement } from "../../lib/tasks/agreement.ts";
@@ -16,31 +16,35 @@ import {
   actionControl,
   actionOpen,
   actionsOf,
-  type AllowAsk,
   agreementControl,
   agreementOf,
+  type AllowAsk,
   budgetControl,
+  checkControl,
   type Control,
-  type HoldScope,
   holdOf,
+  type HoldScope,
   type Limits,
   limitsOf,
+  mapControl,
   pauseControl,
   restoreControl,
   resumeControl,
   retireControl,
   retiredOf,
-  startControl,
   sameAction,
+  startControl,
   subscriptionsControl,
   type TeamAction,
 } from "../../lib/tasks/controls.ts";
+import type { MapAsk } from "../../lib/tasks/map.ts";
+import type { CheckAsk } from "../../lib/tasks/your-checks.ts";
 import type { StartAsk } from "../../lib/tasks/start.ts";
 import { councilTightened, type DecisionRecord, requestReview } from "../../lib/tasks/decisions.ts";
 import type { UsageDay } from "../../lib/tasks/spend.ts";
 import { type Decision, decide } from "../../lib/tasks/decide.ts";
 import { answerDirection, askDirection, type DirectionVerdict } from "../../lib/tasks/direction.ts";
-import { type FeatureRequest, OPERATOR, Refused, type Stakeholder, type Task } from "../../lib/tasks/model.ts";
+import { type Approval, type FeatureRequest, OPERATOR, Refused, type Stakeholder, type Task } from "../../lib/tasks/model.ts";
 import { type MongoClientLike, storeOver } from "../../lib/tasks/mongo.ts";
 import { type Principle, withdrawPrinciple } from "../../lib/tasks/principles.ts";
 import { addRequest, stakeholderFor } from "../../lib/tasks/requests.ts";
@@ -49,8 +53,10 @@ import type { TeamDoc } from "../../lib/tasks/teams.ts";
 import { cache } from "react";
 import { config } from "./config.ts";
 import { graphDb, mongo } from "./db.ts";
+import { organisationOfTeam } from "./organisations.ts";
 import { teamTasks } from "./task-cache.ts";
-import { offSite, operatorPaused, quietSince } from "./views.ts";
+import { trailed } from "./trail.ts";
+import { beforeOrganisations, offSite, operatorPaused, quietSince } from "./views.ts";
 
 export { Refused };
 export type { Cycle, FeatureRequest, Stakeholder, Task } from "../../lib/tasks/model.ts";
@@ -77,21 +83,61 @@ export type { DecisionRecord } from "../../lib/tasks/decisions.ts";
 export { limitDollars, percentOf, spendByWork, type Spend, type UsageDay } from "../../lib/tasks/spend.ts";
 
 const stores = new Map<string, Store>();
+// The client they're over: a script or a test that closed it (db.ts closeMongo) gets new ones.
+let storesOver: unknown = null;
 
-// A team's store, one per team for the life of the process (never closed: closing would close the shared client).
-// A team's store, whose every task is read from what this server keeps (task-cache.ts), with what changed since: the
+// An operator's approval that's given here, now, carries the app's signature where the team's Mac may ask for it: in an
+// organisation, or a Mac that takes signed asks alone (lib/signed-asks.ts). `was` is the task as it's stored: an approval
+// that's there already is somebody else's word, and is never signed for having been read.
+async function vouched<T extends Pick<Task, "team" | "kind" | "title" | "body" | "createdAt" | "approval" | "proposal">>(
+  store: Store,
+  task: T,
+  was: Task | null
+): Promise<T> {
+  if (!task.approval || (was && approvalPart({ ...task, approval: was.approval }) === approvalPart(task))) return task;
+  const asked = (await organisationOfTeam(task.team)) !== null || (await store.team())?.status?.signedOnly === true;
+  return asked ? approvalProven(task, controlSigningKey()) : task;
+}
+
+// An ask its lead takes only signed, as that lead can read it. Whose yes it carries is in what's signed, and a factory
+// version from before organisations takes that for another's signature and refuses it: it's told nothing of them. It
+// checks nobody's rights either, so what was asked for here is all there is; who agreed is in the site's own records.
+async function readable<T extends Omit<Control, "id" | "version">>(own: Store, control: T): Promise<T> {
+  if (!control.approvals?.length || signedPart(control) === null) return control;
+  const team = await own.team();
+  if (!team || !beforeOrganisations(team)) return control;
+  const { approvals: _approvals, ...rest } = control;
+  return rest as T;
+}
+
+// A team's store, one per team for the life of the process (never closed: closing would close the shared client): its
+// every task is read from what this server keeps (task-cache.ts), with what changed since: the
 // factory's own code that reads a team's tasks (deciding a proposal, adding a task) reads no more than a page does.
 // Writes go to the database as they always did; the next read takes them in.
 export function storeFor(team: string): Store {
+  if (storesOver !== mongo()) {
+    stores.clear();
+    storesOver = mongo();
+  }
   let store = stores.get(team);
   if (!store) {
     const own = storeOver(mongo() as unknown as MongoClientLike, { name: team, tasks: { store: "mongo", database: config().a6gDatabase, lead: null } });
     // What the operator asks of the team's lead carries the app's signature where only the operator may ask it.
-    store = {
+    // And each write goes in the team's audit trail, where it keeps one (trail.ts).
+    store = trailed(team, {
       ...own,
-      tasks: { ...own.tasks, all: () => teamTasks(team) },
-      controls: { ...own.controls, create: (control) => own.controls.create(signed(control, controlSigningKey())) },
-    };
+      tasks: {
+        ...own.tasks,
+        all: () => teamTasks(team),
+        create: async (task) => own.tasks.create(await vouched(own, task, null)),
+        createAs: async (id, task) => own.tasks.createAs(id, await vouched(own, task, null)),
+        replace: async (task) => own.tasks.replace(await vouched(own, task, task.approval ? await own.tasks.get(task.id) : null)),
+      },
+      controls: {
+        ...own.controls,
+        create: async (control) => own.controls.create(proven(signed(await readable(own, control), controlSigningKey()), controlSigningKey())),
+      },
+    });
     stores.set(team, store);
   }
   return store;
@@ -108,6 +154,14 @@ export async function allTeams({ retired = false }: { retired?: boolean } = {}):
   return rows
     .map(({ _id, ...doc }) => ({ status: null, name: _id, title: _id, ...doc }) as unknown as TeamDoc)
     .filter((team) => !offSite(team, off.get(team.name) ?? null));
+}
+
+// Whose yes an ask carries, where the team's organisation says who may give it (server/approvals.ts yesTo). Asked for
+// last, once everything else about the ask holds: it may keep the ask for a second person instead.
+export type Yes = () => Promise<Approval[]>;
+async function sent(store: Store, control: Omit<Control, "id" | "version">, yes: Yes | undefined): Promise<Control> {
+  const approvals = (await yes?.()) ?? [];
+  return store.controls.create(approvals.length ? { ...control, approvals } : control);
 }
 
 const numbered = (id: string): number => Number(/^k(\d+)$/.exec(id)?.[1] ?? 0);
@@ -192,10 +246,17 @@ export function sendRequest(
 
 // An admin's decision, as the operator, with the team's approval rules from its published settings (`read`, when the
 // action read them already).
-export async function decideAsOperator(team: string, id: string, decision: Decision, text: string, read?: TeamDoc | null): Promise<Task> {
+export async function decideAsOperator(
+  team: string,
+  id: string,
+  decision: Decision,
+  text: string,
+  read?: TeamDoc | null,
+  approvals?: Approval[]
+): Promise<Task> {
   const settings = read === undefined ? await teamDoc(team) : read;
   if (!settings?.approval) throw new Refused(`${team} hasn't published its approval rules (a6g register publishes them)`);
-  return decide(storeFor(team), id, decision, { who: OPERATOR, approval: settings.approval, text: text.trim() });
+  return decide(storeFor(team), id, decision, { who: OPERATOR, approval: settings.approval, text: text.trim(), approvals });
 }
 
 // An admin's answer to what waits on them (a question, or blocked work), as the operator: a note marked as the answer,
@@ -214,7 +275,8 @@ export const answerAsOperator = (
   recommended = false,
   seen?: string,
   read?: Task,
-  principle?: string | null
+  principle?: string | null,
+  approvals?: Approval[]
 ): Promise<Task> =>
   answer(storeFor(team), id, {
     who: OPERATOR,
@@ -222,12 +284,14 @@ export const answerAsOperator = (
     recommended,
     seen: recommended ? seen : undefined,
     read,
+    approvals,
     ...(principle && recommended ? { principle: true as const, principleSeen: principle } : {}),
   });
 
 // A principle the operator confirmed with an answer, withdrawn by an admin as the operator (lib/tasks/principles.ts):
 // the team stops deciding by it; what it settled stands, for them to review.
-export const withdrawPrincipleAsOperator = (team: string, id: string): Promise<Principle> => withdrawPrinciple(storeFor(team), id, OPERATOR);
+export const withdrawPrincipleAsOperator = (team: string, id: string, approvals?: Approval[]): Promise<Principle> =>
+  withdrawPrinciple(storeFor(team), id, OPERATOR, approvals);
 
 // A direction proposal answered as the operator (lib/tasks/direction.ts): accepted (as written, or in their wording),
 // its smaller step, not now (until when) or no, on the draft they read (`seen`, when it was handed in). Being signed
@@ -235,7 +299,7 @@ export const withdrawPrincipleAsOperator = (team: string, id: string): Promise<P
 export const answerDirectionAsOperator = (
   team: string,
   id: string,
-  ask: { verdict: DirectionVerdict; wording: string | null; until: string | null; reason: string; seen: string }
+  ask: { verdict: DirectionVerdict; wording: string | null; until: string | null; reason: string; seen: string; approvals?: Approval[] }
 ): Promise<Task> => answerDirection(storeFor(team), id, { who: OPERATOR, ...ask });
 
 // A direction pass asked for from the web app, as the operator: any time, one at a time. The planner starts the
@@ -283,22 +347,28 @@ export async function pauseFromWeb(
 }
 
 // A resume from the web; the note goes to the planner as the operator's feedback.
-export const resumeFromWeb = (team: string, { note, from }: { note: string; from: string }): Promise<Control> =>
-  storeFor(team).controls.create(resumeControl(team, `web:${from}`, note));
+export const resumeFromWeb = (team: string, { note, from, yes }: { note: string; from: string; yes?: Yes }): Promise<Control> =>
+  sent(storeFor(team), resumeControl(team, `web:${from}`, note), yes);
 
 // An action for the team's lead to do at once (lib/tasks/controls.ts TEAM_ACTIONS), by an admin's stakeholder id. One
 // of the same kind (for allowing a commit, the same task's) that its lead hasn't finished yet is refused, so a second
 // press doesn't run it twice. Deleting the team pauses it now first, so nothing starts or merges in the minute before
 // its lead takes it off: from the moment it's asked, it's off the web app too (retiredOf). Interrupting its work
 // stops it now first too, unless it's stopped already, so nothing interrupted is started again.
-export async function actionFromWeb(team: string, ask: { action: TeamAction; note: string; from: string; allow?: AllowAsk }): Promise<Control> {
+export async function actionFromWeb(
+  team: string,
+  ask: { action: TeamAction; note: string; from: string; allow?: AllowAsk; check?: CheckAsk; map?: MapAsk; yes?: Yes }
+): Promise<Control> {
   const store = storeFor(team);
   const controls = await store.controls.all();
-  const open = actionsOf(controls).find((s) => sameAction(s, ask.action, ask.allow?.task ?? null) && actionOpen(s));
+  const open = actionsOf(controls).find((s) => sameAction(s, ask.action, ask.allow?.task ?? ask.check?.task ?? null) && actionOpen(s));
   if (open)
     throw new Refused(`That was asked already, ${open.outcome === "waiting" ? "and waits" : "and its Mac is on it"}: it shows here when it's done.`);
   if (ask.action === "allow" && !ask.allow) throw new Refused("Say which commit to allow.");
+  if (ask.action === "check" && !ask.check) throw new Refused("Say which check.");
+  if (ask.action === "map" && !ask.map) throw new Refused("Say what to change in the map.");
   const by = `web:${ask.from}`;
+  const approvals = (await ask.yes?.()) ?? [];
   const held = holdOf(controls);
   if ((ask.action === "unregister" && !held) || (ask.action === "interrupt" && held?.scope !== "now"))
     await store.controls.create(
@@ -308,11 +378,19 @@ export async function actionFromWeb(team: string, ask: { action: TeamAction; not
         note: ask.note || (ask.action === "unregister" ? "Deleted from the web app" : "Stopped and interrupted from the web app"),
       })
     );
-  return store.controls.create(actionControl(team, by, ask.action, ask.note, undefined, ask.allow ?? null));
+  const control = ask.map
+    ? mapControl(team, by, ask.map, ask.note)
+    : ask.check
+      ? checkControl(team, by, ask.check)
+      : actionControl(team, by, ask.action, ask.note, undefined, ask.allow ?? null);
+  return sent(store, control, async () => approvals);
 }
 
 // What the team used, day by day and machine by machine, from `from` (YYYY-MM-DD) on (lib/usage.ts publishes it).
 export const usageOf = (team: string, from: string): Promise<UsageDay[]> => storeFor(team).usage.since(from);
+// The same of several teams at once, for what an organisation's groups spend.
+export const usageOfTeams = async (teams: readonly string[], from: string): Promise<UsageDay[]> =>
+  teams[0] ? ((await storeFor(teams[0]).usage.of?.(teams, from)) ?? []) : [];
 
 // A budget from the web, by an admin's stakeholder id: each limit in dollars, or null for none (all null clears it). The
 // total keeps counting from when the budget began, unless `restart`. The team's limits on one subscription (a6g budget
@@ -330,6 +408,7 @@ export async function budgetFromWeb(
     // given are the factory's.
     loops?: { task?: number | null; team?: number | null };
     from: string;
+    yes?: Yes;
   }
 ): Promise<Control> {
   const store = storeFor(team);
@@ -350,7 +429,7 @@ export async function budgetFromWeb(
           ...(kept ? { accounts: kept } : {}),
           ...(loops ? { loops } : {}),
         };
-  return store.controls.create(budgetControl(team, `web:${ask.from}`, limits));
+  return sent(store, budgetControl(team, `web:${ask.from}`, limits), ask.yes);
 }
 
 // What the team decided in the operator's place, oldest first (lib/tasks/decisions.ts). The app only reads these: the
@@ -359,15 +438,23 @@ export const decisionsOf = (team: string): Promise<DecisionRecord[]> => storeFor
 
 // An admin's review of one of them, as the operator, by their stakeholder id: a control, like a pause, which the lead's
 // watchdog writes onto the record, passing an overturn to the planner within a minute.
-export const reviewFromWeb = (team: string, ask: { id: string; verdict: string; note: string; from: string }): Promise<Control> =>
-  requestReview(storeFor(team), team, { id: ask.id, verdict: ask.verdict, note: ask.note, by: `web:${ask.from}` });
+export const reviewFromWeb = (team: string, ask: { id: string; verdict: string; note: string; from: string; approvals?: Approval[] }): Promise<Control> =>
+  requestReview(storeFor(team), team, { id: ask.id, verdict: ask.verdict, note: ask.note, by: `web:${ask.from}`, approvals: ask.approvals });
 
 // A new working agreement from the web, whole, by an admin's stakeholder id: the one in force from the moment it's
 // recorded (the commands that ask the operator or decide for them read the newest), told to the planner within a
 // minute. Resolves to the control and what changed, in words; one that changes nothing is refused.
 export async function agreementFromWeb(
   team: string,
-  ask: { level?: unknown; topics: unknown; notes: unknown; contact?: unknown; direction?: unknown; from: string }
+  ask: {
+    level?: unknown;
+    topics: unknown;
+    notes: unknown;
+    contact?: unknown;
+    direction?: unknown;
+    from: string;
+    yes?: (changes: string[]) => ReturnType<Yes>;
+  }
 ): Promise<{ control: Control; changes: string[] }> {
   const store = storeFor(team);
   const controls = await store.controls.all();
@@ -386,27 +473,29 @@ export async function agreementFromWeb(
     .map((t) => t.topic)
     .filter((topic) => made.topics[topic] === "ask" && made.council?.includes(topic));
   if (sameAgreement(current, made) && !again.length) throw new Refused("Nothing changed: the agreement says that already.");
-  return {
-    control: await store.controls.create(agreementControl(team, `web:${ask.from}`, made)),
-    changes: [...agreementChanges(current, made), ...again.map((topic) => `the council settles ${topic} again`)],
-  };
+  const changes = [...agreementChanges(current, made), ...again.map((topic) => `the council settles ${topic} again`)];
+  return { control: await sent(store, agreementControl(team, `web:${ask.from}`, made), ask.yes && (() => ask.yes!(changes))), changes };
 }
 
 // The agreement's level alone, from the web's slider, by an admin's stakeholder id: the rest of the agreement stays as
 // it's in force. Resolves to the control and what changed, in words; the level it's already at is refused.
-export async function levelFromWeb(team: string, ask: { level: Level; from: string }): Promise<{ control: Control; changes: string[] }> {
+export async function levelFromWeb(
+  team: string,
+  ask: { level: Level; from: string; yes?: (changes: string[]) => ReturnType<Yes> }
+): Promise<{ control: Control; changes: string[] }> {
   const store = storeFor(team);
   const { agreement: current } = agreementOf(await store.controls.all());
   if (current.level === ask.level) throw new Refused(`Nothing changed: the team is at "${LEVEL_NAMES[ask.level]}" already.`);
   const made: Agreement = { ...current, level: ask.level };
-  return { control: await store.controls.create(agreementControl(team, `web:${ask.from}`, made)), changes: agreementChanges(current, made) };
+  const changes = agreementChanges(current, made);
+  return { control: await sent(store, agreementControl(team, `web:${ask.from}`, made), ask.yes && (() => ask.yes!(changes))), changes };
 }
 
 // The team's subscriptions from the web, by an admin's stakeholder id: every role's list, or one role's own, in order
 // (an empty list clears it). Only what the team's lead last reported it has may be named, and only by a team whose
 // lead reads the control (it reports its subscriptions when it does): the lead's watchdog writes the list and moves the
 // roles within a minute. One that changes nothing is refused.
-export async function subscriptionsFromWeb(team: string, ask: { role: string | null; use: string[]; from: string }): Promise<Control> {
+export async function subscriptionsFromWeb(team: string, ask: { role: string | null; use: string[]; from: string; yes?: Yes }): Promise<Control> {
   const doc = await teamDoc(team);
   const reported = doc?.status?.subscriptions;
   if (!doc || !reported) throw new Refused("This team's Mac doesn't take its subscriptions from here yet: it needs a newer factory version.");
@@ -418,12 +507,12 @@ export async function subscriptionsFromWeb(team: string, ask: { role: string | n
   const current = reported.use[ask.role ?? "*"] ?? [];
   if (current.length === use.length && current.every((name, i) => name === use[i]))
     throw new Refused(use.length ? "Nothing changed: it runs on those already, in that order." : "Nothing changed: there's no list to clear.");
-  return storeFor(team).controls.create(subscriptionsControl(team, `web:${ask.from}`, { role: ask.role, use }));
+  return sent(storeFor(team), subscriptionsControl(team, `web:${ask.from}`, { role: ask.role, use }), ask.yes);
 }
 
 // An admin takes the team off the site, by their stakeholder id, with a note for the record: only once no Mac runs it
 // (views.ts quietSince), since one that still did would carry on unseen. Its tasks, history and name stay.
-export async function retireFromWeb(team: string, { note, from }: { note: string; from: string }, now = Date.now()): Promise<Control> {
+export async function retireFromWeb(team: string, { note, from, yes }: { note: string; from: string; yes?: Yes }, now = Date.now()): Promise<Control> {
   const doc = await teamDoc(team);
   if (!doc) throw new Refused("No such team.");
   const store = storeFor(team);
@@ -436,16 +525,16 @@ export async function retireFromWeb(team: string, { note, from }: { note: string
         : `${doc.title || team} was published less than 15 minutes ago, so a Mac may be starting it. Unregister it on that Mac (a6g unregister ${team}), or wait.`
     );
   }
-  return store.controls.create(retireControl(team, `web:${from}`, note));
+  return sent(store, retireControl(team, `web:${from}`, note), yes);
 }
 
 // An admin puts a team that's off the site back on it.
-export async function restoreFromWeb(team: string, { from }: { from: string }): Promise<Control> {
+export async function restoreFromWeb(team: string, { from, yes }: { from: string; yes?: Yes }): Promise<Control> {
   const doc = await teamDoc(team);
   if (!doc) throw new Refused("No such team.");
   const store = storeFor(team);
   if (!offSite(doc, retiredOf(await store.controls.all()))) throw new Refused("It's on the site already.");
-  return store.controls.create(restoreControl(team, `web:${from}`));
+  return sent(store, restoreControl(team, `web:${from}`), yes);
 }
 
 // An ask to start the team `team` (lib/tasks/start.ts), by an admin's stakeholder id on it; null withdraws the one

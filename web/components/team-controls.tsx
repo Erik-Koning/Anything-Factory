@@ -123,7 +123,7 @@ export function TeamControls({ team, controls }: { team: TeamDoc; controls: Cont
             {actions.map((s) => (
               <li key={s.control.id}>
                 <div className="head">
-                  <span>{actionSaid(s.control)}</span>
+                  <span>{actionSaid(s.control, team.status?.map ?? null)}</span>
                   <Chip tone={OUTCOME_TONE[s.outcome]}>{s.outcome}</Chip>
                   <span className="muted">
                     {askedBy(s.control.by)} · <Ago at={s.at} />

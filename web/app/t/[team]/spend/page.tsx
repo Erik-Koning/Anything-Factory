@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { param, type SearchParams } from "../../../../components/ui.tsx";
 import { REASON_WORDS } from "../../../../../lib/attribution.ts";
 import { type SpendBreakdown, spendBreakdown } from "../../../../../lib/tasks/spend.ts";
-import { can } from "../../../../server/access.ts";
+import { seesRules } from "../../../../server/access.ts";
 import { usageOf } from "../../../../server/factory.ts";
 import { dollars } from "../../../../server/views.ts";
 import { readAhead, tasksOf, teamFor } from "../team.ts";
@@ -38,7 +38,7 @@ export default async function SpendPage({ params, searchParams }: { params: Prom
   const { team: name } = await params;
   readAhead(name);
   const { viewer, team } = await teamFor(name);
-  if (!can(viewer, "team:control", team.name)) notFound();
+  if (!seesRules(viewer, team.name)) notFound();
   const asked = await searchParams;
   const period = PERIODS.find((p) => p.key === param(asked["days"])) ?? PERIODS[1];
   const everyTask = param(asked["tasks"]) === "all";

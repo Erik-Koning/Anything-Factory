@@ -383,3 +383,38 @@ describe("a team's own rules", () => {
     assert.match(guard(home, "planner", "Bash", { command: "echo PAYMENTS_LIVE=true >> /tmp/a6g-env.extra" }).said, /purchases stay off/);
   });
 });
+
+// The guard runs on every tool call of every member, so a team that hasn't asked for something doesn't wait for it to load.
+describe("what the guard loads", () => {
+  // The factory's own files one call loads, and Node's bigger parts.
+  function loaded(home: string, role: string, command: string): { files: string[]; outcome: string } {
+    const kept = join(tmp("a6g-loaded-"), "files.txt");
+    const hooks = `import { registerHooks } from "node:module"; import { appendFileSync } from "node:fs";
+      registerHooks({ load(url, context, next) { appendFileSync(${JSON.stringify(kept)}, url + "\\n"); return next(url, context); } });`;
+    const env = { NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent(hooks)}` };
+    const { outcome } = guard(home, role, "Bash", { command }, { env });
+    const files = readFileSync(kept, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((url) => url.replace(/^.*\/(?=(?:lib|plugin)\/)/, ""));
+    return { files, outcome };
+  }
+  const EXTRAS = ["lib/checks.ts", "lib/handoffs.ts", "lib/release/layer.ts", "lib/trail.ts"];
+
+  test("a team with no map and no release.json waits for none of what they need", () => {
+    const { files, outcome } = loaded(makeRepo(), "builder", "ls");
+    assert.equal(outcome, "allow");
+    assert.ok(files.includes("lib/guard.ts") && files.includes("lib/shell.ts"), "the hook's files are counted");
+    assert.deepEqual(
+      files.filter((file) => EXTRAS.includes(file) || /^lib\/(?:sandbox\/(?!boxed)|steps|step-proxy|dispatch|connect\/run)|^node:https?2?$/.test(file)),
+      []
+    );
+  });
+
+  test("one with a release.json has its commands held all the same", () => {
+    const deploy = { production: { name: "the shop", deploy: "scripts/deploy.sh", rollback: "scripts/back.sh", health: "https://example.com/" } };
+    const { files, outcome } = loaded(makeRepo(baseTeam(), { ".a6g/release.json": deploy }), "builder", "bash scripts/deploy.sh");
+    assert.equal(outcome, "refuse");
+    assert.ok(files.includes("lib/release/layer.ts"));
+  });
+});

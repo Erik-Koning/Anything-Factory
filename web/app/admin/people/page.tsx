@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SubmitButton } from "../../../components/submit-button.tsx";
 import { Chip, Notice, type SearchParams } from "../../../components/ui.tsx";
@@ -36,6 +37,11 @@ export default async function PeoplePage({ searchParams }: { searchParams: Searc
     <>
       <h1>People</h1>
       <p className="lede">Invite people to a team, set their role there, and remove them. Admins are made with create-admin.</p>
+      {can(viewer, "organisations:all") ? (
+        <p className="small muted">
+          Several departments or clients, each with its own people and rules? Put their teams in <Link href="/organisation">an organisation</Link>.
+        </p>
+      ) : null}
       <Notice searchParams={searchParams} />
       <section className="panel" aria-labelledby="invite">
         <h2 id="invite">Invite someone</h2>

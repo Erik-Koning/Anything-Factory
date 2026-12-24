@@ -47,11 +47,17 @@
 // account (access.ts checksIp). Sign-ups, sign-ins, failures, sign-outs and changes
 // to passkeys and backup codes go to the audit log (audit.ts).
 //
+// An organisation may have its own sign-in and directory (sign-on.ts). A session from its sign-in says which
+// organisation's it was (session.signOn), and is a second factor to nobody: someone with an authenticator here is asked
+// for its code as ever. The operator's admin accounts are never signed in by one, nor held to one.
+//
 // Better Auth's own admin endpoints aren't served over HTTP at all: the app calls them from its server actions, after
 // its own checks.
 import { getIP } from "@better-auth/core/utils/ip";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { passkey } from "@better-auth/passkey";
+import { scim } from "@better-auth/scim";
+import { sso } from "@better-auth/sso";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
@@ -64,6 +70,19 @@ import { mongo } from "./db.ts";
 import { originAllowed } from "./origin-check.ts";
 import { challenge, isKnownIp, rememberIp } from "./known-ips.ts";
 import { sendMail } from "./mail.ts";
+import { sealedProvider } from "./sealed-provider.ts";
+import {
+  cameThrough,
+  itsOwners,
+  organisationOfProvider,
+  requiringNow,
+  scimOptions,
+  signOnDue,
+  signOnOver,
+  ssoOptions,
+  vouchesFor,
+  weaklySigned,
+} from "./sign-on.ts";
 
 // How long every answer that may send an email takes, sent or not (a sign-in link, a sign-up, a confirmation asked for
 // again); the names of teams, as the factory makes them.
@@ -87,6 +106,8 @@ const CONFIRMED_PAGE = "/sign-up/confirmed";
 // Asking for a link to set a new password, and the page the link opens (password-reset.ts sets it from there).
 const ASK_RESET = "/request-password-reset";
 const RESET_PAGE = "/reset-password";
+// Back from an organisation's own sign-in, by OpenID Connect or SAML.
+const SIGN_ON = new Set(["/sso/callback/:providerId", "/sso/saml2/sp/acs/:providerId"]);
 // The links that sign someone in by proving their inbox.
 const EMAIL_LINK = new Set(["/magic-link/verify", VERIFY_EMAIL]);
 // What an admin who can't get in is told, wherever an email says how they sign in.
@@ -130,6 +151,8 @@ const SIGN_IN_METHOD: Record<string, string> = {
   [PASSKEY_SIGN_IN]: "passkey",
   "/magic-link/verify": "email link",
   [VERIFY_EMAIL]: "email confirmed",
+  "/sso/callback/:providerId": "their organisation's sign-in",
+  "/sso/saml2/sp/acs/:providerId": "their organisation's sign-in (SAML)",
 };
 
 // How a session someone ended was ended, for the audit log.
@@ -160,13 +183,17 @@ const OPEN_WHILE_PENDING = new Set([
   // Nor does asking for a link to set a new password: whatever session the browser holds, the email goes or doesn't.
   ASK_RESET,
 ]);
-const openWhilePending = (path: string): boolean => OPEN_WHILE_PENDING.has(path) || path.startsWith("/sign-in/") || path.startsWith("/two-factor/verify-");
+const openWhilePending = (path: string): boolean =>
+  SIGN_ON.has(path) || OPEN_WHILE_PENDING.has(path) || path.startsWith("/sign-in/") || path.startsWith("/two-factor/verify-");
 // Never over HTTP, for anyone: the admin plugin's endpoints (the app calls them from its own server actions); turning
 // the authenticator on or off, reading its secret, and making new backup codes (the account page does them, each with
 // a current code, so a stolen session can't copy or replace the second factor); and setting a new password from an
-// emailed link, which the app's own page does after asking for the authenticator's code (password-reset.ts).
+// emailed link, which the app's own page does after asking for the authenticator's code (password-reset.ts); and
+// setting up an organisation's sign-in, which its Sign-on page does (all of the add-on's but coming back from it, and
+// what a SAML provider reads about this site).
 const SERVER_ONLY = (path: string): boolean =>
   path.startsWith("/admin/") ||
+  (path.startsWith("/sso/") && !SIGN_ON.has(path) && path !== "/sso/saml2/sp/metadata") ||
   path === "/reset-password" ||
   path.startsWith("/reset-password/") ||
   ["/two-factor/enable", "/two-factor/disable", "/two-factor/get-totp-uri", "/two-factor/generate-backup-codes"].includes(path);
@@ -180,6 +207,10 @@ function makeAuth() {
     baseURL,
     basePath: "/api/auth",
     secret,
+    // The only other origins it goes to or sends anyone back to: a company's identity provider on its own network.
+    ...(config().signOnOrigins.length ? { trustedOrigins: config().signOnOrigins } : {}),
+    // What an identity provider gives us of its own is kept sealed.
+    account: { encryptOAuthTokens: true },
     database: mongodbAdapter(client.db(authDatabase), { client }),
     // Anyone signs up; nobody is signed in before their address is confirmed.
     emailAndPassword: {
@@ -227,6 +258,8 @@ function makeAuth() {
       additionalFields: {
         secondFactor: { type: "boolean", required: false, defaultValue: false, input: false },
         keepDays: { type: "number", required: false, defaultValue: SESSION_DAYS.usual, input: false },
+        // The organisation whose own sign-in it came through.
+        signOn: { type: "string", required: false, input: false },
       },
     },
     // Kept in the database, so the limits hold across serverless instances.
@@ -243,6 +276,9 @@ function makeAuth() {
         "/sign-in/magic-link": { window: 60, max: 5 },
         "/two-factor/*": { window: 60, max: 5 },
         "/passkey/verify-authentication": { window: 60, max: 10 },
+        "/sign-in/sso": { window: 60, max: 10 },
+        // A directory sends its people one at a time.
+        "/scim/v2/*": { window: 60, max: 1200 },
       },
     },
     databaseHooks: {
@@ -278,8 +314,10 @@ function makeAuth() {
               // Admins never sign in by a link, a confirmation's included: no session from one.
               if (isAdminRole((user as { role?: unknown } | null)?.role)) return false;
             }
+            const via = SIGN_ON.has(path) ? (ctx?.params as { providerId?: string } | undefined)?.providerId : undefined;
+            if (via) await itsOwners(session.userId);
             const secondFactor = SECOND_FACTOR.has(path) || (path === PASSKEY_SIGN_IN && userVerified((ctx?.body as { response?: unknown })?.response));
-            return { data: { ...session, secondFactor } };
+            return { data: { ...session, secondFactor, ...(via ? { signOn: organisationOfProvider(via) } : {}) } };
           },
           // A new session from an address its person hasn't confirmed: they're asked by email, unless they've turned
           // the check off. An email link's own session, a sign-in link's or a confirmation's,
@@ -290,6 +328,12 @@ function makeAuth() {
             if (!ctx?.request) return;
             const ip = (session as { ipAddress?: string | null }).ipAddress || null;
             if (EMAIL_LINK.has(ctx.path)) return rememberIp(session.userId, ip, "email link");
+            // So does an organisation's own sign-in: it's the one that knows its people.
+            const via = (session as { signOn?: string | null }).signOn;
+            if (via) {
+              await cameThrough(session.userId, via);
+              return rememberIp(session.userId, ip, "their organisation's sign-in");
+            }
             if (await isKnownIp(session.userId, ip)) return;
             const user = await ctx.context.internalAdapter.findUserById(session.userId);
             if (!checksIpOf(user)) return;
@@ -346,10 +390,18 @@ function makeAuth() {
         if (ctx.path === SIGN_UP && (typeof name !== "string" || !name.trim())) throw new APIError("BAD_REQUEST", { message: "Tell us your name." });
         if (ctx.path === SIGN_UP || ctx.path === SEND_CONFIRMATION || ctx.path === ASK_RESET)
           mailed.set(ctx.request, { started: Date.now(), created: null });
+        const answer = SIGN_ON.has(ctx.path) ? (ctx.body as { SAMLResponse?: unknown } | undefined)?.SAMLResponse : undefined;
+        if (typeof answer === "string" && weaklySigned(answer)) throw ctx.redirect("/sign-in?error=weak_signature");
         if (openWhilePending(ctx.path)) return;
         const current = await getSessionFromCtx(ctx);
         if (current && (isAdminRole(current.user.role) || current.user.twoFactorEnabled === true) && current.session.secondFactor !== true)
           throw new APIError("FORBIDDEN", { message: "Enter your authenticator's code first." });
+        if (current && signOnDue({ email: current.user.email, admin: isAdminRole(current.user.role) }, current.session.signOn, await requiringNow()))
+          throw new APIError("FORBIDDEN", { message: "Sign in through your organisation first." });
+        if (current && signOnOver(current.session)) throw new APIError("FORBIDDEN", { message: "Sign in through your organisation again." });
+        // A session of its making opens nothing once its person has a part elsewhere (sign-on.ts vouchesFor).
+        if (current?.session.signOn && !(await vouchesFor(current.user.id, current.session.signOn)))
+          throw new APIError("FORBIDDEN", { message: "Sign in again: you've a part elsewhere here now." });
         // A device kept signed in was confirmed when it was kept: a new network doesn't ask again (access.ts pendingStep).
         if (
           current &&
@@ -470,6 +522,10 @@ function makeAuth() {
           }
         },
       }),
+      sso(ssoOptions()),
+      // After the add-on whose field it seals.
+      sealedProvider(secret),
+      scim(scimOptions()),
       // Last, so cookies set by auth.api calls in server actions reach the browser.
       nextCookies(),
     ],
@@ -585,28 +641,41 @@ function makeAuth() {
     if (!(await mayMail(email.toLowerCase()))) return;
     const team = metadata?.["team"];
     const invitation = !ctx?.request && typeof team === "string" && TEAM_NAME.test(team) ? team : null;
+    // Someone added to an organisation: which, by the name its admins gave it, on one line.
+    const joined = !ctx?.request && typeof metadata?.["organisation"] === "string" ? metadata["organisation"].replace(/\s+/g, " ").slice(0, 80) : null;
     await sendMail(
-      invitation
+      joined
         ? {
             to: email,
-            subject: `You're invited to follow ${invitation} on Anything Factory`,
-            text: `You've been invited to follow the team ${invitation} on Anything Factory: send it requests and see how they're going.\n\nAccept and sign in: ${url}\n\nThe link works once, for 15 minutes. Later, sign in at ${baseURL}/sign-in with this address.`,
+            subject: `You've been added to ${joined} on Anything Factory`,
+            text: `You've been added to ${joined} on Anything Factory, and can see its teams there.\n\nSign in: ${url}\n\nThe link works once, for 15 minutes. Later, sign in at ${baseURL}/sign-in with this address.`,
             link: url,
-            heading: `You're invited to follow ${invitation}`,
-            lines: ["Send the team requests and see how they're going."],
-            button: "Accept and sign in",
+            heading: `You've been added to ${joined}`,
+            lines: ["You can see its teams once you've signed in."],
+            button: "Sign in",
             foot: `The link works once, for 15 minutes. Later, sign in with this address at ${baseURL}/sign-in`,
           }
-        : {
-            to: email,
-            subject: "Your Anything Factory sign-in link",
-            text: `Sign in to Anything Factory:\n\n${url}\n\nThe link works once, for 15 minutes. If you didn't ask for it, ignore this email.`,
-            link: url,
-            heading: "Sign in to Anything Factory",
-            lines: ["Here's the link you asked for."],
-            button: "Sign in",
-            foot: "It works once, for 15 minutes. Didn't ask for it? Ignore this email.",
-          }
+        : invitation
+          ? {
+              to: email,
+              subject: `You're invited to follow ${invitation} on Anything Factory`,
+              text: `You've been invited to follow the team ${invitation} on Anything Factory: send it requests and see how they're going.\n\nAccept and sign in: ${url}\n\nThe link works once, for 15 minutes. Later, sign in at ${baseURL}/sign-in with this address.`,
+              link: url,
+              heading: `You're invited to follow ${invitation}`,
+              lines: ["Send the team requests and see how they're going."],
+              button: "Accept and sign in",
+              foot: `The link works once, for 15 minutes. Later, sign in with this address at ${baseURL}/sign-in`,
+            }
+          : {
+              to: email,
+              subject: "Your Anything Factory sign-in link",
+              text: `Sign in to Anything Factory:\n\n${url}\n\nThe link works once, for 15 minutes. If you didn't ask for it, ignore this email.`,
+              link: url,
+              heading: "Sign in to Anything Factory",
+              lines: ["Here's the link you asked for."],
+              button: "Sign in",
+              foot: "It works once, for 15 minutes. Didn't ask for it? Ignore this email.",
+            }
     );
   }
 }

@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { budgetCheck, pausedUntil, resumesWhen } from "../lib/budget.ts";
+import { budgetCheck, budgetedGroups, capsNow, groupCaps, pausedUntil, resumesWhen } from "../lib/budget.ts";
 import { readHold, readLimits } from "../lib/holds.ts";
 import { budgetControl, type Control, holdOf, type Limits, pauseControl, resumeControl } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { newTask, type Task } from "../lib/tasks/model.ts";
-import type { Spend } from "../lib/tasks/spend.ts";
+import { fakeMongo } from "./fake-mongo.ts";
+import { storeOver } from "../lib/tasks/mongo.ts";
+import { changed, newOrganisation } from "../lib/tasks/organisation.ts";
+import type { Spend, UsageDay } from "../lib/tasks/spend.ts";
 import { encodePath } from "../lib/usage.ts";
 
 const limits = (fields: Partial<Limits> = {}): Limits => ({
@@ -330,5 +333,68 @@ describe("a6g budget and the watchdog", () => {
     } finally {
       await w.close();
     }
+  });
+});
+
+describe("a department's budget, over all its teams", () => {
+  const NOW = new Date("2026-11-04T12:00:00");
+  const day = (team: string, on: string, cost: number, machine = "studio"): UsageDay => ({
+    ...{ team, day: on, machine, updatedAt: "" },
+    rows: [{ role: "builder", model: "opus", task: null, requests: 1, input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost, unpriced: 0 }],
+  });
+  const o = (budget: { daily: number | null; weekly: number | null; autoResume: boolean } | null) =>
+    changed(newOrganisation("acme", "Acme"), (draft) => {
+      draft.teams = ["app", "blog", "till"];
+      draft.groups = {
+        design: { name: "Design", people: [], teams: ["app", "blog"], role: null, budget },
+        sales: { name: "Sales", people: [], teams: ["app"], role: null, budget: null },
+      };
+    });
+  const own = (cost: number): Spend => spend({ today: cost, week: cost });
+
+  test("counts every one of its teams, on every Mac, from the one database, and nobody else's", async () => {
+    const client = fakeMongo();
+    const store = (name: string) => storeOver(client, { name, tasks: { store: "mongo", database: "a6g", lead: null } });
+    await store("app").usage.publish([day("app", "2026-11-04", 4), day("app", "2026-11-02", 6)]);
+    await store("blog").usage.publish([day("blog", "2026-11-04", 5), day("blog", "2026-11-04", 1, "attic"), day("blog", "2026-11-01", 500)]);
+    await store("till").usage.publish([day("till", "2026-11-04", 900)]);
+    const organisation = o({ daily: 10, weekly: 100, autoResume: true });
+    assert.deepEqual(
+      budgetedGroups(organisation, "app").map((g) => g.id),
+      ["design"]
+    );
+    assert.deepEqual(budgetedGroups(organisation, "till"), []);
+    assert.equal((await store("app").usage.of?.(["app", "blog"], "2026-11-02"))?.length, 4);
+    const [cap, ...others] = await capsNow(store("app"), organisation, "app", own(4), NOW);
+    assert.deepEqual([cap?.spent, others], [{ today: 10, week: 16 }, []]);
+    assert.deepEqual(await capsNow(store("till"), organisation, "till", own(900), NOW), []);
+    // Unread, it's no reason to start a team that budget paused: the check waits for the next run.
+    await assert.rejects(
+      capsNow({ usage: { ...store("app").usage, of: () => Promise.reject(new Error("no answer")) } }, organisation, "app", own(4), NOW),
+      /no answer/
+    );
+    const move = budgetCheck("app", null, own(4), [], graph, false, cap ? [cap] : []);
+    assert.equal(move.control?.kind, "pause");
+    assert.equal(move.control?.scope, "tasks");
+    assert.equal(
+      move.why,
+      "Spent: $10 of the $10 a day Design's teams may spend. The team pauses once the work under way is merged. It starts again tomorrow."
+    );
+  });
+
+  test("pauses each of its teams, whatever that one spent itself, again after a resume, and until the budget's raised", () => {
+    const over = [day("blog", "2026-11-04", 12)];
+    const budget = { daily: 10, weekly: null, autoResume: false };
+    const check = (controls: Control[], most = budget, days = over) =>
+      budgetCheck("app", null, own(0), controls, graph, controls.length % 2 === 1, groupCaps(o(most), "app", days, NOW));
+    const paused = check([]).control;
+    assert.equal(paused?.scope, "now", "a tenth past it");
+    assert.equal(paused?.trigger, "daily:2026-11-04^group:design:hard");
+    const log = [control(paused as Omit<Control, "id" | "version">)];
+    const resumed = [...log, control(resumeControl("app", "operator", ""))];
+    assert.equal(check(resumed).control?.kind, "pause", "a resume doesn't get past it");
+    // Without starting again by itself, a new day leaves it paused; a budget that's gone lets it go on.
+    assert.equal(check(log, budget, []).control, null);
+    assert.equal(budgetCheck("app", null, own(0), log, graph, true, groupCaps(o(null), "app", [], NOW)).control?.kind, "resume");
   });
 });

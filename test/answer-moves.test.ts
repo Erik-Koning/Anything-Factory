@@ -1,16 +1,21 @@
 // An answer that takes the option marked as building the task, or as dropping it, moves the task itself
 // (lib/tasks/answer.ts): nothing waits for the planner's turn, and the operator's yes to work only they may approve is
 // their approval.
-import { a6g, baseTeam, makeRepo, tmp } from "./helpers.ts";
+import { a6g, baseTeam, fakeKeychain, makeRepo, tmp } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { join } from "node:path";
 import { relayAnswers } from "../lib/answers.ts";
+import { takeSignedOnly } from "../lib/app.ts";
 import type { RegistryEntry } from "../lib/paths.ts";
 import { answer, answerOutcome, answersSince, decisionsMessage, decisionsSince, optionTaken, settleAnswered } from "../lib/tasks/answer.ts";
 import { decide } from "../lib/tasks/decide.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { type ApprovalRules, type Ask, askRefusal, newTask, nowIso, OPERATOR, type Score, type Status, type Task, withEvent } from "../lib/tasks/model.ts";
-import { update } from "../lib/tasks/store.ts";
+import { storeOver } from "../lib/tasks/mongo.ts";
+import { storeUri } from "../lib/tasks/mongoUri.ts";
+import { type Store, update } from "../lib/tasks/store.ts";
+import { MongoClient } from "./fake-driver.ts";
 
 const SCORE: Score = { pain: 1, reach: 1, revenue: 1, wow: 1, distribution: 1, leverage: 1, urgency: 1, risk: 1, confidence: "asks", size: "S", why: "w" };
 const ASK: Ask = {
@@ -201,7 +206,7 @@ describe("an answer given through an app from before 0.8.23", () => {
   const entry = (run: string): RegistryEntry =>
     ({ name: "fixture", run, tasks: { store: "files", database: "a6g", lead: null }, worker: false }) as RegistryEntry;
   // As that app's answer left a task: the note and its event, and the task where it was.
-  const answeredOld = (store: ReturnType<typeof fileStore>, id: string, text: string, took?: "recommendation") =>
+  const answeredOld = (store: Store, id: string, text: string, took?: "recommendation") =>
     update(store.tasks, id, (t) =>
       withEvent(
         { ...t, notes: [...t.notes, { at: nowIso(), by: OPERATOR, text, kind: "answer", ...(took ? { took } : {}) }] },
@@ -243,6 +248,41 @@ describe("an answer given through an app from before 0.8.23", () => {
     await relay();
     assert.equal(told.length, 2);
     assert.equal((await store.tasks.get(unscored.id))?.version, version);
+  });
+
+  test("on a Mac that takes only signed asks it stays with the planner: an answer anyone may write is no approval", async () => {
+    fakeKeychain();
+    const uri = `mongodb://fake${join(tmp("a6g-db-"), "graph.json")}`;
+    storeUri(uri);
+    const tasks = { store: "mongo" as const, database: "a6g", lead: null };
+    const inStore = async <R>(work: (store: Store) => Promise<R>): Promise<R> => {
+      const client = await new MongoClient(uri).connect();
+      const done = await work(storeOver(client, { name: "fixture", tasks }));
+      await client.close();
+      return done;
+    };
+    await inStore(async (store) => {
+      const fields = { team: "fixture", kind: "feature", status: "question", by: "planner", score: SCORE, ask: ASK } as const;
+      const { id } = await store.tasks.create(newTask({ ...fields, title: "Hide a person" }));
+      await answeredOld(store, id, "(a)");
+    });
+    const relay = async () => {
+      const told: string[] = [];
+      const problems: string[] = [];
+      const to = { ...entry(tmp("a6g-run-")), tasks } as RegistryEntry;
+      await relayAnswers(to, (text) => told.push(text) > 0, () => {}, (t) => problems.push(t)); // prettier-ignore
+      assert.deepEqual(problems, []);
+      return { told, status: await inStore(async (store) => (await store.tasks.get("1"))?.status) };
+    };
+    takeSignedOnly(true);
+    try {
+      const { told, status } = await relay();
+      assert.equal(status, "question");
+      assert.match(told.join(), /The operator answered what waits on them:[\s\S]*Hide a person/);
+    } finally {
+      takeSignedOnly(false);
+    }
+    assert.equal((await relay()).status, "approved");
   });
 
   test("settling is by the question's latest answer, and only while it still waits", async () => {

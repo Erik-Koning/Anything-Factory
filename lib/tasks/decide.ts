@@ -11,6 +11,7 @@ import { reviewOf } from "./decisions.ts";
 import {
   type ApprovalRules,
   type Actor,
+  type Approval,
   type Ask,
   askRefusal,
   BUILDS_NEEDED,
@@ -26,6 +27,7 @@ import {
   type Task,
   type Via,
 } from "./model.ts";
+import { rightRefusal } from "./organisation.ts";
 import { type Store, update } from "./store.ts";
 
 export type Decision = "approve" | "reject" | "research" | "escalate";
@@ -69,8 +71,11 @@ export async function decide(
     topic,
     principle,
     council = false,
+    approvals = [],
   }: {
     who: Actor;
+    // Whose yes this is, where the team's organisation says who may approve: the web app's to know, checked here.
+    approvals?: Approval[] | undefined;
     approval: ApprovalRules;
     // The principle that would settle the question and others like it (Ask.principle).
     principle?: string | undefined;
@@ -92,6 +97,10 @@ export async function decide(
   const all = await store.tasks.all();
   const task = all.find((t) => t.id === id.replace(/^#/, ""));
   if (!task) throw new Refused(`no task ${id}`);
+  if (who === OPERATOR) {
+    const withheld = rightRefusal(await store.organisation(), "proposals", approvals, nowIso(), { one: decision !== "approve" });
+    if (withheld) throw new Refused(withheld);
+  }
   const held = decision === "escalate" && council && who !== OPERATOR;
   const to = held ? "researching" : TO[decision];
   const via: Via = decision;
@@ -158,7 +167,10 @@ export async function decide(
     task.id,
     (t) =>
       decision === "approve"
-        ? move(t, to, via, who, ctx, { fields: { approval: { by: who, at: nowIso(), note: text } }, why: text || undefined })
+        ? move(t, to, via, who, ctx, {
+            fields: { approval: { by: who, at: nowIso(), note: text, ...(approvals.length ? { people: approvals } : {}) } },
+            why: text || undefined,
+          })
         : move(t, to, via, who, ctx, {
             fields: {
               notes: [...t.notes, { at: nowIso(), by: who, text }],

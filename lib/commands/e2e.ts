@@ -9,11 +9,13 @@
 //   a6g e2e done                 exit 0 only when the suite passed at the integration branch's head and every
 //                                journey has specs that passed
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LoadedTeam, Team } from "../config.ts";
 import { type Harness, journeysRequired, pagePlan, readHarness } from "../harness.ts";
 import { stateDir, workDir } from "../paths.ts";
+import { appFile, appIfAny, loadApp } from "../ready.ts";
 import { inTeam, teamSession } from "../session.ts";
 import {
   browserMissing,
@@ -21,7 +23,9 @@ import {
   lastSaid,
   passed as ok,
   reachedTests,
+  phoneSafari,
   runPlaywright,
+  suiteProjects,
   scrub,
   type SpecResult,
   specsOf,
@@ -29,9 +33,10 @@ import {
   type SuiteRecord,
 } from "../suite.ts";
 import { isWhole, notWhole, seatsFor, seatsOf, statesToProve } from "../tasks/journey.ts";
-import type { Task } from "../tasks/model.ts";
+import { landedAt, type Task } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { parseArgs, readJson, text as optionText, writeJson } from "../util.ts";
+import { readWalks, walked } from "../walks.ts";
 import { holdingApp } from "./pages.ts";
 
 const USAGE = "usage: a6g e2e run | try [files…] [--base <url>] | status | done";
@@ -98,6 +103,7 @@ export async function recordSuite(
     return { commit, at: new Date().toISOString(), ran: false, gaveWay: true, timedOut: false, status: null, specs: [], errors: ["it gave way partway"] };
   const specs = specsOf(ran.report, home);
   const missing = browserMissing(specs);
+  const projects = appIfAny(home)?.phoneSafari ? await suiteProjects(home, config) : null;
   const record: SuiteRecord = {
     commit,
     at: new Date().toISOString(),
@@ -111,6 +117,7 @@ export async function recordSuite(
       ...(ran.report?.errors ?? []).map((error) => scrub(error.message ?? "")),
       ...(!ran.report && !ran.timedOut ? [`no report: ${lastSaid(ran.tail)}`] : []),
     ].filter(Boolean),
+    ...(Array.isArray(projects) ? { phoneSafari: phoneSafari(projects) } : {}),
   };
   writeJson(historyFile(home), [record, ...suiteHistory(home)].slice(0, KEEP));
   return record;
@@ -184,17 +191,30 @@ export function statesUnproven(record: SuiteRecord, journey: Task): string | nul
 // The run that speaks for a journey: the newest recorded one at a commit holding all its done tasks' merges, whether
 // or not that run got to the end. An older pass never stands in for a newer run that didn't.
 export function runFor(home: string, journey: Task, all: Task[], history = suiteHistory(home)): SuiteRecord | null {
-  const merged = all.filter((t) => t.parent === journey.id && t.status === "done" && t.sha).map((t) => t.sha as string);
+  const merged = all.flatMap((t) => (t.parent === journey.id ? (landedAt(t, (sha) => contains(home, sha, "HEAD")) ?? []) : []));
   return history.find((record) => merged.every((sha) => contains(home, sha, record.commit))) ?? null;
 }
 
 // Why `journey` isn't proven done yet, or null when it is: its specs (unprovenIn, of the run that speaks for it), one
-// for each state of its record, and then the panel that uses it (journey.ts notWhole). The specs are asked for only on
-// a team whose journeys are required, and the rest only of a journey that has a record to keep.
+// for each state of its record; and then, where journeys are whole, the panel that uses it (journey.ts notWhole), or
+// where the operator's checklist turns walks on, its last two walks. A team has the one or the other (a6g check). The
+// specs are asked for only on a team whose journeys are required.
 export function journeyProofFor(home: string, team: Team): (journey: Task, all: Task[]) => string | null {
   const specs = specsProofFor(home, team);
-  return (journey, all) => specs(journey, all) ?? (team.journeys.whole ? notWhole(journey, all, seatsOf(Object.keys(team.roles))) : null);
+  return (journey, all) =>
+    specs(journey, all) ?? (team.journeys.whole ? notWhole(journey, all, seatsOf(Object.keys(team.roles))) : walksProof(home, journey, all));
 }
+function walksProof(home: string, journey: Task, all: Task[]): string | null {
+  if (!existsSync(appFile(home))) return null;
+  try {
+    if (!loadApp(home)?.walks) return null;
+  } catch {
+    return ".a6g/app.json doesn't hold up (a6g ready says why), so nothing says whether journeys need walks: the operator fixes it first";
+  }
+  const { missing } = walked(journey, all, readWalks(home), (ancestor, commit) => contains(home, ancestor, commit));
+  return missing && `${missing} (a6g walk status)`;
+}
+// Its specs' part (unprovenIn, of the run that speaks for it). Always null on a team whose journeys aren't required.
 export function specsProofFor(home: string, team: Team): (journey: Task, all: Task[]) => string | null {
   return (journey, all) => {
     if (!journeysRequired(home, team)) return null;

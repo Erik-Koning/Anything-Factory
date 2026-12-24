@@ -4,6 +4,7 @@
 // closes it. What comes of it is worked out by the close: a question every seat ranked the same way is recorded in the
 // decision log, flagged for the operator; any other is raised to them with each option's score and each seat's reasoning.
 import type { Team } from "../config.ts";
+import { kick } from "../dispatcher.ts";
 import { asOperator, teamSession } from "../session.ts";
 import { type Agreement, isReserved, leadDecides, releases, route, type Topic } from "../tasks/agreement.ts";
 import { answersOn } from "../tasks/answer.ts";
@@ -313,6 +314,7 @@ const open: Handler = async ({ team, store, who }, [id], options) => {
           : `It advises (${council.advises}): the close puts its ranking and reasoning with the question.`,
     ].join("\n")
   );
+  kick(team.name);
   return 0;
 };
 

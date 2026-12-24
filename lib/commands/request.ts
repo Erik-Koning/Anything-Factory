@@ -34,7 +34,7 @@ const commaList = (value: Options[string]): string[] =>
 function line(r: FeatureRequest & { fromRole?: string | null }, who: Stakeholder | null): string {
   const from = who ? `${who.name} <${who.email}>, ${who.role}` : r.from ? `${r.from}${r.fromRole ? `, ${r.fromRole}` : ""}` : "no stakeholder";
   const screened = r.screen ? ` [screened ${r.screen.verdict}]` : r.status === "new" || r.status === "researching" ? " [not screened]" : "";
-  return `${r.id.padEnd(5)} ${r.status.padEnd(11)} ${quoted(r.title)}  (${from})${screened}${r.tasks.length ? ` → tasks ${r.tasks.map((t) => `#${t}`).join(" ")}` : ""}`;
+  return `${r.id.padEnd(5)} ${r.status.padEnd(11)} ${quoted(r.title)}  (${from}${r.issue ? `, ${r.issue.key}` : ""})${screened}${r.tasks.length ? ` → tasks ${r.tasks.map((t) => `#${t}`).join(" ")}` : ""}`;
 }
 
 // A request as JSON, saying whose words its title and body are.

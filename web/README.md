@@ -37,6 +37,89 @@ page and server action asks there, and `tests/unit/access.test.ts` proves them. 
 stakeholder id and role only: names and emails live in the accounts and the stakeholder records, never in a task or a
 request (Article 8).
 
+## Organisations
+
+With none set up, every team is in one place, the admin holds every right, and nothing on the site speaks of
+organisations. An admin sets one up at `/organisation`, from a line on People; from then on the header links to it.
+
+- **Its admins may change its name** on its page. Its short name, which addresses and records use, stays. The change is in
+  its audit trail.
+- **An organisation has teams,** and a team is in one at most. Only the installation's admin says which: it's what one
+  organisation may see. A team in none is as it always was. Putting a team in takes its role from whoever has one on it
+  and isn't in the organisation; the form names them first (the installation's admins keep theirs). Someone given a role
+  on one of its teams since is on the organisation's page, "From outside, on its teams", to take off.
+- **People have a role in it, on all its teams:** its admin (everything on its teams and in the organisation, nothing
+  outside it), a member, a contributor, or a role it defines. **Groups** are people who belong together, with teams of
+  their own and, if you like, a role on those.
+- **Nobody gives a role that allows more than they may do themselves,** nor changes, takes out or erases someone who
+  may do more. A role that allows more than a member's takes a code to give, and so does each change to a group that has
+  such a role or holds a right. Taking someone out takes no code: with it go their groups, their rights and any role on
+  the organisation's teams. The last admin can't leave or step down until there's another.
+- **The operator's rights can be named people's** (`/organisation/<id>/access`): approving proposals, setting the
+  direction, changing the rules, allowing a commit, storing a secret, running the teams. Releasing to production can't
+  be named yet: its operator does it at the team's own terminal. Name people or groups for a right, and only they do it
+  on the organisation's teams, the installation's admin included. A right may ask for **two different people**: the
+  first yes waits under **Approvals** (`/approvals`, in the header while something waits) until a second of them gives
+  theirs, with an authenticator code, for a day at most. Those who may agree are emailed when it starts to wait, and whoever
+  asked if it's refused or runs out, as each of them chose (`/account/notifications`). How each of the last 30 days'
+  ended (done, turned down, run out, or refused by the team's Mac) stays on that page, for whoever asked and whoever could
+  have answered. The second is shown all of what it
+  would do; if that reads otherwise by the time they agree, it's asked for again. A right nobody is left to hold is held
+  by nobody: what would leave it so by hand is refused, and where a directory does it the right stays shut and the
+  organisation's admins are emailed. Pausing and stopping are never held back. Who said yes goes with the ask, and the
+  team's Mac checks it again (`lib/control-trust.ts`), as every command at the terminal does.
+- **It may lock rules** (`/organisation/<id>/rules`), each with a reason its teams read: who approves proposals, what no
+  agent may do, which models, which hosts, what code may hand off, what each team may spend a day or a week. A team may
+  be stricter, never looser: its Mac holds it to them within a minute (`lib/layers.ts`), and its settings page says
+  which hold and why.
+- **Its own sign-in** (`/organisation/<id>/sign-on`), with OpenID Connect or SAML, for the **domains it proves** with a
+  TXT record. Its people choose "Organisation" on the sign-in page and give their work address; it signs in nobody of
+  another domain. It may be **required**: a session begun another way then does nothing until it goes through it. Such a
+  session lasts a day. Whoever has an authenticator here is still asked for its code. Only an admin of the organisation
+  changes its domains, its provider or its directory, with a code, and every admin is emailed what changed and who
+  changed it. It vouches for its own organisation alone: an account with a part elsewhere too (another organisation, a
+  team outside this one, the installation) isn't signed in through it until its person allows that, on their account
+  page, from a session they opened another way; setting the provider up again asks them again. An API token stops when
+  its person's sign-in is due, as their browser does. **A linked Mac goes on running its teams** (it's a machine, and a
+  team mustn't stop overnight because nobody signed in), **but stops when its person is removed or turned off.** The
+  provider's client secret is kept sealed with `BETTER_AUTH_SECRET`: with a new one, set the provider up again. The
+  OpenID Connect request carries PKCE and a state tied to the browser, and no nonce, which `@better-auth/sso` doesn't
+  send: with a provider that ignores PKCE, the state alone holds the answer to the browser that asked.
+- **Its directory** (SCIM 2.0) can say who the people are: someone it turns off or deletes is signed out everywhere at
+  once and can't sign in again until it turns them back on, and their Macs' keys stop. Its groups fill the
+  organisation's groups you name for them, which nobody then fills by hand. It shuts out only an address in a domain the
+  organisation still has proven; anyone else it just takes out of the organisation. It may change the address of an
+  account it made, until that account has a part elsewhere too. Without a directory, someone who has left is out within
+  the day their session lasts.
+- **The installation's admins are nobody's to sign in, hold up or remove:** no provider or directory reaches their
+  accounts, so one that breaks, or is taken over, locks nobody out of the installation. That's the break-glass account.
+- The organisation keeps people by their account's id only; names and addresses stay in the accounts, as ever.
+- **An audit trail** (`/organisation/<id>/audit`), its own and one for each of its teams: what people did on the site and
+  what the team's Macs, code and agents did, each entry carrying the hash of the one before. "Check it now" finds one
+  that was changed, taken out, moved or cut off, against the last entry this site saw, which it keeps with the accounts,
+  where no Mac's connection reaches; what it found stays on the page. A team that moves starts a new part of its trail:
+  what's before stays with the organisation it had, which reads, exports and keeps it by its own days. It can be taken
+  away as JSON lines (`a6g audit verify --file` checks them) or CSV.
+  Kept for good, or the days you give. Nothing waits for it (`server/trail.ts`): an entry that can't be put in is in the
+  app's log, and counted in the trail. What was refused is in the installation's own audit log alone.
+- **A copy of everything, and deletion** (`/organisation/<id>/data`): what's kept of the organisation as JSON lines, and
+  of a person as JSON: what it holds of them, which is their roles, their groups and what they did there. Their ways of
+  signing in, sessions, machines and tokens, and erasing the account, are its admins' only for someone at an address in
+  a domain it has proven with no part elsewhere; otherwise they're the installation's admin's. **Erasing a person**
+  takes away their account, their ways in, their machines' keys, their part in every team and their name on each team's
+  record; what they wrote stays, and the trail, which has their account's id alone, still checks out. **Deleting an
+  organisation** is the installation admin's; it takes its teams' records too only when asked, and only when no Mac runs
+  them. Its own entry goes last: a deletion that stops half way is finished by asking again, and a new organisation of
+  the same name starts with nothing left over. Each takes a code, and says what it couldn't remove
+  (`server/records.ts`).
+- **What departments spend** (`/organisation/<id>/spend`): each group's teams, today, this week and over 30 days, with a
+  budget the group's teams share. At it each team's Mac pauses its team, as it does for the team's own; resuming one
+  doesn't get past it, raising the budget does.
+
+Everything is asked in one place, `server/access.ts`. `tests/unit/organisations.test.ts` fails when a page, server
+action or API route in the file tree asks nobody, and `tests/e2e/isolation.spec.ts` walks every one of them, and every
+Better Auth endpoint, as the admin of another organisation, and finds nothing to read or change.
+
 ## Pages
 
 - `/` Teams: the teams you can see, each a row that folds. Shut, it says the team's state and the same four figures
@@ -126,6 +209,9 @@ request (Article 8).
   kind `retire` or `restore` (and `a6g unregister` and `register` record them too); only the app reads them. Stopping,
   pausing and the rest stay beside the team's name. The machine-wide limit (`a6g subscriptions limit`) is set at the
   Mac's terminal: the Subscriptions page shows where it stops the teams.
+- `/t/<team>/map` Hand-offs (admins), from Settings: who does each hand-off, how much code does, and the team's own checks
+  and schedules, as its Mac last reported them. A change is tried on the team's history or saved with a code, and its Mac
+  checks it again and commits it. A step's command and a role's instructions are files in the repository, not typed here.
 - `/t/<team>/inbox` **Waiting on you** (admins), with its count on the tab, in the header on every page (all teams:
   `/inbox`), on the Teams page and at the top of the overview: each question the planner or the approver put to the
   operator, and each block raised to them (a block the team sorts out, or that waits on other tasks, isn't listed).
@@ -250,7 +336,7 @@ request (Article 8).
   account it has), change a role, remove from a team, ban and unban; everyone with an account, on a team or on none.
 - `/admin/audit` (admins): the audit log, newest first, filtered by what, how it went, who and IP address.
 - `/account/notifications`: what the person is emailed about, for each kind of event they could see in the app
-  (questions for them, what the team decided for them and flagged, blocked work, journeys done, a team pausing or
+  (questions for them, a second yes where an organisation asks for two, what the team decided for them and flagged, blocked work, journeys done, a team pausing or
   finishing, work merged, their requests, a Mac going quiet, a project that didn't start, the budget's warnings): at once, in a daily digest at the hour and time zone they choose (the
   browser's until they save one), or not at all; the teams they hear about; for admins, whether the digest also
   lists what still waits on them and how many of the team's flagged calls they haven't reviewed. Until they save,
@@ -309,6 +395,27 @@ the CDN like every other request, and their answers are never cached. Links and 
 (`machine_links`, `machines`), never in the task graphs the agents read. Linking, refusing, a token's issue, unlinking
 (a link a token's use ended too: copied, quiet too long, its person no longer allowed), a look past the limit, and a
 made-up token (once per address in 15 minutes) go in the audit log.
+
+**What the app asks of a Mac is signed.** The report's answer gives the Mac the public half of a key derived from
+`BETTER_AUTH_SECRET`, and every ask the app writes (a pause, a budget, an upgrade, a start, a deletion, whatever it is)
+carries its signature over the whole of it (`lib/tasks/signed.ts`). Allowing a commit, storing a secret and changing the
+hand-off map are refused without one, always. The rest are taken unsigned until the operator says, at that Mac's
+terminal, `a6g connect app --signed`: from then on the teams it leads act on nothing in the database but what this app
+signed and what was asked at that terminal, and say so in the team's log when something else turns up. A changed ask, a
+copy of an old one and one kept back are refused too, and a pause or a budget someone takes out of the database holds all
+the same (`lib/signed-asks.ts`). A new `BETTER_AUTH_SECRET` means a new key: such a Mac takes nothing from the app until
+it's linked again. A Mac that only works for a team led elsewhere takes the asks as they are, for its own builders.
+
+**What an organisation asks of its teams holds against the people on the site, always; against a team's own Mac, only with
+`--signed`.** A team's Mac has the database's credentials, so whoever has that Mac can write an approval, a holder's yes, or
+the organisation's own rules. With `--signed`, the app signs each approval given here and each version of the
+organisation's document, and that Mac works on nothing approved, and takes no rules, but those the app signed (an approval
+given on that Mac itself counts, as its team's approver gives them there). An answer in words isn't signed: the planner
+reads it as it reads the rest of the task graph, and it approves nothing by itself. An older version put back isn't taken, nor one
+that's gone: the last one holds, and the team's log and page say so. What was there when `--signed` was turned on is
+taken as it stood. Two things it doesn't find: an approval taken back here and then put back by hand on the same words, and
+a Mac whose own user takes `--signed` off. If it holds something it shouldn't, `--unsigned` and then `--signed` again
+starts from what's there.
 
 ## Signing up and signing in: two factors, new IP addresses, and the audit log
 
@@ -455,6 +562,7 @@ are in Mongo (team.json `tasks.store: "mongo"`), and the lead's watchdog keeps i
 | `ORIGIN_SECRET`                                            | served for real             | At least 32 characters, the same as the CDN sends in `x-a6g-origin`; requests without it are refused                  |
 | `AUDIT_RETENTION_DAYS`                                     | no (400)                    | How long the audit log keeps each event                                                                               |
 | `NOTIFY_EVERY_SECONDS`                                     | no (60)                     | How often the notifier looks for what to email; `0` turns notifications off                                           |
+| `SIGN_ON_ORIGINS`                                          | no                          | Origins of organisations' identity providers on a private network, with commas between: others there aren't reached   |
 | `NOTIFY_TIME_ZONE`                                         | no (`UTC`)                  | The daily digest's time zone for someone who hasn't chosen theirs (`America/Toronto`)                                 |
 
 `.env.local` is ignored by git. The connection string, the secret and the mail key are the app's, never a team's.
@@ -579,7 +687,8 @@ The operator deploys the app; teams never do (Article 7). `sst.config.ts` (SST 4
    ```
 
 6. **The indexes**, made once with an operator's database user (the app's own may not make any on the audit log):
-   `npm run create-indexes` with that user's `MONGODB_URI` and the stage's `AUTH_DATABASE` in the environment.
+   `npm run create-indexes` with that user's `MONGODB_URI` and the stage's `AUTH_DATABASE` in the environment. Run it
+   again after an upgrade that adds one: what's there already stays as it is.
 
 ### Deploying
 
@@ -593,6 +702,12 @@ and sign in. A later deploy builds the image again and moves Lightsail to the ne
 certificate and the distribution stay. `A6G_WEB_REGION` (`us-east-2`, where the account's organization allows Lightsail, SSM and ECR), `A6G_WEB_POWER` (`micro`) and
 `A6G_WEB_SCALE` (1) change where and how big it runs. The production stage is protected and retained: removing it
 takes an explicit change.
+
+**Before you deploy over an app from 0.8.37 or earlier,** give its database user what's new under Atlas below. It works
+without: teams, tasks and sign-in go on as they were, and Account → API tokens says which grant is missing. But an
+organisation takes `organisations`, `trail`, `trail_heads`, `approvals`, `trail_seen`, `trail_let_go` and `trail_parts`,
+and one with its own sign-in the rest: give them before you set one up. Then `npm run create-indexes`, again, as the
+operator.
 
 Things to know:
 
@@ -623,15 +738,28 @@ Things to know:
      its own: the app reads `decisions` under the database's `find`, and never writes there (the planner records a
      decision, and the watchdog writes a review onto it);
    - `createIndex` on `tasks`, `requests`, `stakeholders`, `cycles` and `controls` (the store asks for its index;
-     refused, it carries on).
+     refused, it carries on);
+   - for organisations, `insert`, `update` and `createIndex` on `organisations` (its index keeps a team in one of them;
+     refused, `npm run create-indexes` makes it). Without `insert` and `update` nothing else changes: setting one up is
+     refused. Once this user has seen one, it must go on reading them: pages say so and stop rather than show a team by
+     the rules of none. For its audit trail, `insert`, `update` and `createIndex` on `trail` and `trail_heads`, and `remove` on
+     `trail` if it's kept for a number of days only. Without them the site's part of the trail is missing, and the app's
+     log says so each time. To delete an organisation from the site, `remove` on `organisations`, `trail` and
+     `trail_heads`; to delete its teams' records with it, `remove` on each collection a team has here (`teams`, `tasks`,
+     `requests`, `stakeholders`, `counters`, `cycles`, `controls`, `decisions`, `usage`, `sealed`). Whatever it may not
+     remove, the page says is still there. Give those for the day you need them.
 
    On the accounts database (`a6g_web`): `find`, `insert`, `update` and `remove` on each of Better Auth's collections
    and the app's own (`user`, `session`, `account`, `verification`, `twoFactor`, `passkey`, `rateLimit`, `memberships`,
-   `request_counts`, `magic_link_sends`, `known_ips`, `ip_challenges`, `code_attempts`, the linked machines'
+   `approvals`, `api_tokens`, `request_counts`, `magic_link_sends`, `known_ips`, `ip_challenges`, `code_attempts`, the linked machines'
    `machine_links` and `machines`, and the notifier's `notification_prefs`, `notification_queue`, `notification_tests`
-   and `notifier`), and only `find` and `insert` on `audit`, so the app can't change or delete what it recorded, nor add
+   and `notifier`; the audit trail's `trail_seen`, `trail_let_go` and `trail_parts` (moving a team writes that and `organisations` in one
+   transaction); and for an organisation's own sign-in, `sign_on`, `sign_on_people`, `ssoProvider` and the directory's
+   `scimConnectionBinding`, `scimIdentityTombstone`, `scimSubject`, `scimUser`, `scimProjectionGrant`, `scimGroup` and
+   `scimGroupMember`), and only `find` and `insert` on `audit`, so the app can't change or delete what it recorded (an erased
+   person's address stays there until its events expire, unless you give `update` too), nor add
    an index that would expire it early (MongoDB's own expiry still removes old events). The indexes are an operator's to
-   make (`npm run create-indexes`); the app tries its own too and carries on when refused. Nothing else: no `remove` on
+   make (`npm run create-indexes`, again once an organisation has set up its own sign-in); the app tries its own too and carries on when refused. Nothing else: no other `remove` on
    `a6g`, nothing on other databases, no admin roles. Give it a long random password.
 
 2. **Network access**: Lightsail containers have no fixed outbound address, so allow `0.0.0.0/0`, and let the narrow

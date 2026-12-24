@@ -5,7 +5,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { Team } from "../config.ts";
+import { mapOf, missingChecks } from "../checks.ts";
+import { wordsOf } from "../handoffs.ts";
+import { isBlind, type Team } from "../config.ts";
+import { codeFollows } from "../dispatch.ts";
+import { kick, pausedNow, tell } from "../dispatcher.ts";
+import { loadHandoffs } from "../handoffs.ts";
+import { queueNote } from "../holds.ts";
 import { machineName } from "../machine.ts";
 import { boardDir, readRegistry } from "../paths.ts";
 import { secretDestination } from "../policies.ts";
@@ -16,6 +22,7 @@ import { agreementOf, describeHold, holdOf } from "../tasks/controls.ts";
 import { cameOf, COUNCIL_LIMITS, phaseOf } from "../tasks/council.ts";
 import { judgedFrom, overturnedOn } from "../tasks/decisions.ts";
 import { betterDiagram } from "../tasks/graph.ts";
+import { rightRefusal } from "../tasks/organisation.ts";
 import {
   ASK_LIMITS,
   type Ask,
@@ -24,6 +31,7 @@ import {
   BUILDS_NEEDED,
   blockRefusal,
   branchFor,
+  BUILT_KINDS,
   claimRank,
   claimRefusal,
   CLAIMS,
@@ -37,8 +45,12 @@ import {
   FOUNDATION,
   fromStakeholder,
   type Gate,
+  GAVE_BACK,
   headlineRefusal,
   heldHere,
+  heldLabel,
+  heldWords,
+  isHeld,
   journeyDue,
   localDay,
   type Kind,
@@ -71,36 +83,46 @@ import {
   UNAPPROVED,
   VERDICTS,
   withEvent,
+  WITHHELD,
 } from "../tasks/model.ts";
 import { asData, quoted } from "../untrusted.ts";
 import { blastRadius } from "../blast.ts";
-import { isWhole, newWhole, notReady, seatsOf, WALKER, wholeLine } from "../tasks/journey.ts";
+import { isWhole, newWhole, notReady, seatsOf, wholeLine } from "../tasks/journey.ts";
 import { ideasHeld } from "../release.ts";
 import { journeyProofFor } from "./e2e.ts";
 import { testLaneProblems } from "./harness.ts";
 import { branchRef, isLead, multiMachine, prepareBranch, pushTaskBranch, refreshCheckout, remoteOf } from "../tasks/machines.ts";
 import { claimMark, importBoard, inStep, leaseMinutes, markClaim, measurePace, openTeamStore } from "../tasks/ops.ts";
+import { criteriaFrom, criterionTag } from "../criteria.ts";
+import { builtWith, groupLabel, unnamed } from "../tasks/group.ts";
+import { prototypeLabel, prototypeLines, operatorPicks, thrownAway } from "../tasks/prototype.ts";
+import { group } from "./group.ts";
+import { prototype, sharesWork } from "./prototype.ts";
 import { writePace } from "../pace.ts";
 import { addTask, proposes } from "../tasks/add.ts";
 import { answer, waitsOnOperator } from "../tasks/answer.ts";
 import { type Decision, decide, escalationRule, OWN_CALL } from "../tasks/decide.ts";
 import { openStore, Refused, type Store, update } from "../tasks/store.ts";
+import { waitsOnYou, yourChecks } from "../tasks/your-checks.ts";
 import { git, gitOk, list, type Options, parseArgs, text as optionText } from "../util.ts";
 
 export const USAGE = `usage: a6g task <command>
   add "<title>" [--kind k] [--sev s] [--body "…" | --body-file f] [--area a] [--files p,q] [--parent id] [--after id,id] [--request rN]
-      [--decision dN] [--screen clear|risky --screen-note "…"]
+      [--decision dN] [--screen clear|risky --screen-note "…"] [--criterion "…"]…
       (a member's finding goes to triage; the planner's work is proposed; yours may be --approved)
       --screen: the planner's screen of a task made of a request, for what this task alone would need. A request
       screened risky asks for it on every task: a part that needs none of what made it risky is clear
       --decision: the team decision the work follows from (a6g decision list): work that exists, or changed, because of
       what the team decided in the operator's place. The graph draws the decision, dated, with this after it
+      --criterion: one thing that must be true for it to be done, once for each. The test that proves one is tagged
+      @criterion-<task>-<n>, and a6g harness check says which have none. On edit, they replace the list (none clears it)
       --kind design: the design check-in, which the planner raises to you once the foundation is built; until you've
       agreed it (answer it, or a6g task status <id> done), only scaffold and test-infra work is claimed
       the planner routes each task by what it asks, not only its kind: research that asks for ideas, an audit or a
       security sweep goes to the teammate for it (--area ideas marks an innovation pass for the innovator outright)
   list [--status s,t] [--kind k] [--all] [--claimable] [--json]   ·   show <id> [--json]   ·   graph [--out <file>] [--all]
-  note <id> "<text>"   ·   screen <id> clear|risky --note "…" (the planner: a stakeholder's words, before they're a proposal)
+  note <id> "<text>" [--for <role>] (that role's next member on the task gets it in its brief)   ·   hands-off <id> --reason "…"
+      (you or the planner: code starts and merges nothing for it until a6g task hands-on <id>)   ·   screen <id> clear|risky --note "…" (the planner: a stakeholder's words, before they're a proposal)
   stream <id> want --why "…"   ·   stream <id> concept --move "…" --record <file>   ·   stream <id> build concept|retreat [--note "…"]
       a thinking stream, for the few tasks where how it feels matters most: the planner marks one and says why, the
       innovator hands in a concept, and the planner settles which is built, the concept or its retreat. Until then
@@ -110,8 +132,15 @@ export const USAGE = `usage: a6g task <command>
       and how a change to stored data is undone. A feature marked for one isn't claimed until it's in
   bet <id> kept|changed|dropped "<what the number said>"   ·   bet <id> later --until <YYYY-MM-DD> "<why it can't be read yet>"
       (the planner) a new idea on the day the team said it would look
+  prototype <id> want --why "…" [--versions 3]   ·   prototype <id> pick <n>|none --why "…"   ·   prototype <id> off --reason "…"
+      for a big bet: throwaway versions, each on a branch that never merges, before it's built. You pick; until then
+      nobody claims the task. A builder makes one: prototype <id> start --idea "…", then
+      prototype <id> done <n> --see "<how to look at it>" --walk <file, a line each: did -> saw>
+  group <lead> <id> <id>…   ·   group <id> off
+      small related findings (size S, the same area or files, nothing to do with security) built on one branch and
+      reviewed once; a builder claims the lead, and the merge closes each on its own
   edit <id> [--title …] [--body … | --body-file f] [--kind k] [--sev s] [--area a] [--files p,q] [--parent id|none] [--after id,id|none]
-           [--decision dN|none] [--headline "…"] [--alone "<why it's part of no journey>"]
+           [--decision dN|none] [--headline "…"] [--alone "<why it's part of no journey>"] [--criterion "…"]…
   score <id> --pain N --reach N --revenue N --wow N --distribution N --leverage N --urgency N --risk N
              --confidence hunch|asks|data --size S|M|L|XL --why "…" [--asked "…" --simplify "…" --simplest "…" --headline "…"]
       where journeys are whole, a feature is part of one (edit <id> --parent) or says --alone "<why it's part of none>",
@@ -161,7 +190,7 @@ const need = (who: string, roles: string[], what: string): void => {
     throw new Refused(`${what} is the ${roles.join(" or the ")}'s${roles.includes("planner") ? "" : " (or the operator's)"}; you're the ${who}`);
 };
 
-interface Context {
+export interface Context {
   home: string;
   team: Team;
   run: string;
@@ -219,8 +248,8 @@ export function line(t: Task, all: Task[] = []): string {
   const due = whole ? ` (${whole.length > 60 ? `${whole.slice(0, 60)}…` : whole})` : journeyDue(t, all) ? " (due its verification)" : "";
   // A stakeholder's own title, quoted (lib/untrusted.ts).
   const title = theirWords(t) ? `${quoted(t.title)} (a stakeholder's words)` : t.title;
-  // Marked for a thinking stream, and where that stands.
-  const stream = streamLabel(t) ? ` ≈ ${streamLabel(t)}` : "";
+  // Held out of code's hands; marked for a thinking stream, for prototypes or as one of a group, and where that stands.
+  const stream = [heldLabel(t), streamLabel(t), prototypeLabel(t), groupLabel(t)].map((label) => (label ? ` ≈ ${label}` : "")).join("");
   return `#${pad(t.id, 4)} ${pad(t.status, 11)} ${pad(t.kind, 10)} ${pad(t.severity ?? "", 7)} ${pad(t.priority === null ? "" : `p${t.priority}`, 4)} ${title}${claim}${due}${stream}`;
 }
 
@@ -251,11 +280,15 @@ export function detail(t: Task): string {
   if (t.screen) out.push(screenLine(t.screen));
   else if (fromStakeholder(t)) out.push(`not screened yet (a6g task screen ${t.id} clear|risky --note "…")`);
   if (t.branch) out.push(`branch: ${t.branch}${t.sha ? ` at ${t.sha.slice(0, 9)}` : ""}`);
+  if (t.preview) out.push(`preview: ${t.preview.url} (at ${t.preview.sha.slice(0, 9)}, made-up data)`);
+  out.push(...yourChecks(t).map((c) => waitsOnYou(t, c)));
   if (t.claim) out.push(`claimed by the ${t.claim.role} on ${t.claim.machine} until ${t.claim.until}`);
   if (t.rounds) out.push(`review rounds with changes: ${t.rounds}`);
   if (t.ui !== null || t.critical.length) out.push(`touches: ${[t.ui ? "UI" : null, ...t.critical].filter(Boolean).join(", ") || "no UI"}`);
   const security = securityLine(t);
   if (security) out.push(security);
+  const held = heldWords(t);
+  if (held) out.push(held);
   const stream = streamLine(t);
   if (stream) out.push(stream);
   if (t.structure)
@@ -270,6 +303,12 @@ export function detail(t: Task): string {
     );
   if (t.gate?.alone) out.push(`belongs to no journey: ${t.gate.alone}`);
   if (isWhole(t)) out.push(`record: ${t.journey.record ? (notReady(t.journey) ?? "ready") : "none yet"} (a6g journey show ${t.id})`);
+  out.push(...prototypeLines(t));
+  if (t.group?.with?.length)
+    out.push(
+      `built with ${t.group.with.map((id) => `#${id}`).join(", ")}, on one branch with one review: read each (a6g task show <id>) and see each done by a commit that names it ("#<id>: …"). The merge closes only those`
+    );
+  else if (t.group) out.push(`grouped with #${t.group.lead}: built on its branch, and closed when that merges, if a commit there names it`);
   if (t.gate?.headline) out.push(`asks the operator: ${t.gate.headline}`);
   if (t.gate) out.push(`gate: asked ${t.gate.asked} · instead ${t.gate.simplify} · simplest ${t.gate.simplest}`);
   if (t.score)
@@ -321,6 +360,10 @@ export function detail(t: Task): string {
     out.push(
       `waits on ${t.wait.on.map((id) => `#${id}`).join(", ")}, then ${t.wait.then === "close" ? "closes (folded into them)" : "goes back to work"}`
     );
+  if (t.criteria?.length) {
+    out.push("", "done when (a test is tagged for each):");
+    out.push(...t.criteria.map((text, i) => `  ${i + 1}. ${text}  [${criterionTag(t.id, i + 1)}]`));
+  }
   if (theirs) out.push("", ...asData(t.from ? `stakeholder ${t.from}'s` : "a stakeholder's", t.title, t.body));
   else if (t.body) out.push("", t.body);
   // What was asked of the operator is said once, at the top: the note and the history entry that carry it again point there.
@@ -333,7 +376,7 @@ export function detail(t: Task): string {
 
 // --- Commands -----------------------------------------------------------------------------------------------------
 
-type Handler = (ctx: Context, positional: string[], options: Options) => Promise<number>;
+export type Handler = (ctx: Context, positional: string[], options: Options) => Promise<number>;
 
 // A task's own screen as it's added from a request: --screen clear|risky --screen-note "…".
 function screenOf(options: Options): { verdict: (typeof VERDICTS)[number]; note: string } | null {
@@ -343,14 +386,22 @@ function screenOf(options: Options): { verdict: (typeof VERDICTS)[number]; note:
   return { verdict, note: optionText(options["screen-note"]) ?? "" };
 }
 
+const criteriaOf = (options: Options): string[] | undefined => {
+  if (options["criterion"] === undefined) return undefined;
+  const criteria = criteriaFrom(list(options["criterion"]));
+  if (typeof criteria === "string") throw new Refused(criteria);
+  return criteria;
+};
+
 const add: Handler = async ({ team, store, who }, positional, options) => {
   if (who === "unknown") throw new Refused("only the team's members add tasks");
   const title = positional.join(" ").trim();
   if (!title) throw new Refused('give the task a title: a6g task add "<what should be true>"');
   const kind =
     oneOf(optionText(options["kind"]), KINDS, "--kind") ?? (proposes(who) || who === "innovator" || who === "business-lead" ? "feature" : "bug");
-  // A walker files what stopped it, in its journey: nothing else is its to add.
-  if (who === WALKER && !["bug", "ux"].includes(kind)) throw new Refused("a walker files what went wrong for it: --kind bug, or ux where it was unclear");
+  // A blind walker files what stopped it, in its journey: nothing else is its to add.
+  const blind = isBlind(team, who);
+  if (blind && !["bug", "ux"].includes(kind)) throw new Refused("a walker files what went wrong for it: --kind bug, or ux where it was unclear");
   const task = await addTask(
     store,
     team.name,
@@ -368,11 +419,12 @@ const add: Handler = async ({ team, store, who }, positional, options) => {
       decision: optionText(options["decision"]) ?? null,
       screen: screenOf(options),
       seats: team.journeys.whole ? seatsOf(Object.keys(team.roles)) : null,
+      criteria: criteriaOf(options) ?? [],
     },
     who
   );
-  if (who === WALKER) {
-    // A walker hears only that it's kept.
+  if (blind) {
+    // It hears only that it's kept.
     console.info(`kept as #${task.id}: name it with --found ${task.id} in your verdict`);
     return 0;
   }
@@ -391,7 +443,7 @@ const listTasks: Handler = async ({ home, team, store, who }, _positional, optio
   const kind = optionText(options["kind"]);
   if (kind) all = all.filter((t) => t.kind === kind);
   if (options["claimable"]) {
-    const role = CLAIMS[who] ? who : "builder";
+    const role = claims(team, who) ? who : "builder";
     const hold = holdOf(await store.controls.all());
     const held = ideasHeld(home, team, everything);
     all = all.filter((t) => !held?.holds(t) && claimRefusal(t, role, everything, hold) === null).sort(claimRank(everything));
@@ -459,13 +511,61 @@ const answerTask: Handler = async ({ team, store, who }, [id, ...rest], options)
   return 0;
 };
 
-const note: Handler = async ({ store, who }, [id, ...rest], options) => {
+const note: Handler = async ({ team, store, who }, [id, ...rest], options) => {
   if (who === "unknown") throw new Refused("only the team's members add notes");
   const text = saidIn(rest, options).trim();
   if (!text) throw new Refused('say what: a6g task note <id> "<text>"');
   const task = await getTask(store, id);
-  await update(store.tasks, task.id, (t) => withEvent({ ...t, notes: [...t.notes, { at: nowIso(), by: who, text }] }, who, "added a note"));
-  console.info(`task ${task.id}: note added`);
+  const to = optionText(options["for"]);
+  if (to !== undefined && !team.roles[to]) throw new Refused(`this team has no ${to} (${Object.keys(team.roles).join(", ")})`);
+  await update(store.tasks, task.id, (t) =>
+    withEvent(
+      { ...t, notes: [...t.notes, { at: nowIso(), by: who, text, ...(to ? { for: to } : {}) }] },
+      who,
+      to ? `left a note for the ${to}` : "added a note"
+    )
+  );
+  console.info(`task ${task.id}: note added${to ? ` for the ${to}` : ""}`);
+  return 0;
+};
+
+// A task taken out of code's hands, on a team whose map gives code some (lib/dispatcher.ts), and given back. Nothing
+// else about it changes: it's claimed by its number, reviewed and merged as whoever took it says. The planner moves it by
+// hand meanwhile, so it hears of a hold that somebody else set, or lifted.
+const tellOfHold = (run: string, who: string, text: string): void => {
+  if (who === "planner") return;
+  // A message would wake a team that's paused or at rest: there it's read with what the planner is woken with next.
+  if (pausedNow(run)) queueNote(run, text);
+  else tell(run, text);
+};
+const handsOff: Handler = async ({ team, run, store, who }, [id], options) => {
+  need(who, ["planner"], "taking a task out of code's hands");
+  const task = await getTask(store, id);
+  const reason = optionText(options["reason"])?.trim();
+  if (!reason) throw new Refused('say why: a6g task hands-off <id> --reason "…"');
+  if (task.status === "done" || task.status === "rejected") throw new Refused(`task ${task.id} is ${task.status}`);
+  await update(store.tasks, task.id, (t) =>
+    withEvent({ ...t, handsOff: { reason, by: who, at: nowIso() } }, who, `took it out of code's hands: ${reason}`)
+  );
+  tellOfHold(
+    run,
+    who,
+    `#${task.id} is held out of code's hands by the ${who}: ${reason.replace(/[.\s]+$/, "")}. Until it's given back (a6g task hands-on ${task.id}), code starts nobody on it and merges nothing of it: what it needs is yours to do by hand, as they asked. The team's own checks still run on it.`
+  );
+  kick(team.name);
+  console.info(
+    `task ${task.id}: code leaves it alone until a6g task hands-on ${task.id}; ${who === "planner" ? "you move" : "the planner is told, and moves"} it by hand meanwhile`
+  );
+  return 0;
+};
+const handsOn: Handler = async ({ team, run, store, who }, [id]) => {
+  need(who, ["planner"], "giving a task back to code");
+  const task = await getTask(store, id);
+  if (!task.handsOff) throw new Refused(`task ${task.id} wasn't taken out of code's hands`);
+  await update(store.tasks, task.id, (t) => withEvent({ ...t, handsOff: null }, who, GAVE_BACK));
+  tellOfHold(run, who, `#${task.id} isn't held any more: the ${who} gave it back, and code takes its hand-offs again. Leave them to it.`);
+  console.info(`task ${task.id}: code takes its hand-offs again`);
+  kick(team.name);
   return 0;
 };
 
@@ -697,6 +797,22 @@ const edit: Handler = async ({ team, store, who }, [id], options) => {
     if (decision !== "none" && !(await store.decisions.get(decision))) throw new Refused(`--decision: no decision ${decision} (a6g decision list)`);
     changes.decision = decision === "none" ? null : decision;
   }
+  // Meant for a role of the team's own, which alone claims it then, in its own lane; who builds it isn't what it is.
+  const role = optionText(options["role"]);
+  if (role !== undefined) {
+    const own = Object.entries(team.roles).flatMap(([id, lane]) => (lane.base === "writes" ? [id] : []));
+    if (role !== "none" && !own.includes(role))
+      throw new Refused(
+        own.length
+          ? `--role: ${own.join(", ")} (roles of this team's own that write), or none`
+          : `--role is for a role of the team's own that writes, and this team has none (team.json roles.<name>.base "writes"); its builders, testers and scaffolder take work by its kind`
+      );
+    if (role !== "none" && !BUILT_KINDS.includes(changes.kind ?? task.kind)) throw new Refused(`task ${task.id} is ${task.kind}, which nobody builds`);
+    if (["building", "review"].includes(task.status) || task.branch) throw new Refused(`task ${task.id} is begun: whoever began it finishes it`);
+    changes.role = role === "none" ? null : role;
+  }
+  const criteria = criteriaOf(options);
+  if (criteria) changes.criteria = criteria;
   // The ask on Decisions is how the operator reads the proposal, not what it is: a new one isn't approved again.
   const headline = gateHeadline(options);
   if (headline !== undefined) {
@@ -956,6 +1072,9 @@ async function judgedAsk(
           : "ending a journey is the operator's call at every level",
       agreement: control?.id ?? null,
     };
+  // So is which prototype is built (prototype.ts): the task is held until they've picked, so it's never left unasked.
+  if (routed.route !== "ask" && operatorPicks(task))
+    return { ...call, rule: "which prototype is built is the operator's pick at every level", agreement: control?.id ?? null };
   if (routed.route !== "ask")
     throw new Refused(
       `under the working agreement this one is yours to decide (${routed.rule}): decide it, and record it: a6g decision record "<the question>" --decided "…" --because "…" --topic ${call.topic} --stakes ${call.stakes} --confidence ${call.confidence} --task ${task.id}. (What only the operator knows or holds, a fact about their business, an account, a key, isn't a judgment to route: raise that as a block, a6g task status ${task.id} blocked --headline "…" --recommend "…" --reason "…".)`
@@ -978,6 +1097,12 @@ const setStatus: Handler = async ({ home, team, store, who }, [id, to], options)
       : `only the planner (or the operator) sets a task's status; the ${who} uses its own task commands`
     : (statusRefusal(task, target, who, all) ?? (target === "done" && task.kind === "journey" && who !== OPERATOR ? journeyProof(task, all) : null));
   if (refusal) throw new Refused(refusal);
+  // Approving it this way takes what a6g task approve takes, where the team's organisation says who may. So does putting
+  // work nobody approved where only approved work goes: from there it would come back as if it had been.
+  const past = target === "approved" || (target === "review" && (task.approval === null || task[WITHHELD] !== undefined));
+  const right = task.kind === "direction" ? "direction" : "proposals";
+  const withheld = who === OPERATOR && past ? rightRefusal(await store.organisation(), right, [], new Date().toISOString()) : null;
+  if (withheld) throw new Refused(withheld);
   // What the approver sent up is weighed before it moves: the approver is the check on the planner's proposals, so
   // the planner doesn't take back, reshape or drop alone what the approver thought the operator's. The council's close
   // settles it (and the task is the planner's to move again) or raises it.
@@ -1025,7 +1150,8 @@ const setStatus: Handler = async ({ home, team, store, who }, [id, to], options)
     throw new Refused("--topic, --stakes and --confidence are for raising a question: a6g task status <id> question …");
   // On a team with a council the planner's own questions reach the operator through it (a6g council close raises what
   // the council doesn't settle): never straight from here, where no seat has weighed them. Not the design check-in.
-  if (target === "question" && who === "planner" && task.kind !== "design" && team.roles["councillor"])
+  // Nor which prototype is built, which the operator picks having looked at them.
+  if (target === "question" && who === "planner" && task.kind !== "design" && !operatorPicks(task) && team.roles["councillor"])
     throw new Refused(
       `on this team a question goes to the council first: a6g council open ${task.id} --topic … --stakes … --confidence … --headline "…" --options "<an outcome> | <another>" --reason "…". What every seat ranks the same way it settles; the rest it raises to the operator itself, with each option's score. (What only the operator knows or holds, a fact, an account, a key, is a block: a6g task status ${task.id} blocked --headline "…" --recommend "…" --reason "…".)`
     );
@@ -1176,9 +1302,20 @@ const ask: Handler = async ({ home, team, store, who }, [id], options) => {
 
 // The verdicts on a proposal: the approver's and the operator's, and the planner's on a finding another member filed.
 // Who may give which, from where, is the move table's (lib/tasks/model.ts); each is checked again as it's written.
-const approve: Handler = async ({ team, store, who }, [id], options) => {
+const approve: Handler = async ({ home, team, store, who }, [id], options) => {
+  // The team's own checks on a proposal hold the approver, never the operator, who may approve what they like.
+  if (who !== OPERATOR) {
+    const map = mapOf(home, team);
+    if (map && Object.keys(map.checks).length) {
+      const t = await getTask(store, id);
+      const facts = { kind: t.kind, severity: t.severity, area: t.area, files: t.files };
+      const missing = missingChecks(home, team, map, "approved", `task:${t.id}`, facts, (words) => words === wordsOf(t));
+      if (missing.length) throw new Refused(`task ${t.id} isn't approved yet: ${missing.join("; ")}`);
+    }
+  }
   const task = await decide(store, id ?? "", "approve", { who, approval: team.approval, text: optionText(options["note"]) ?? "" });
   console.info(`task ${task.id}: approved`);
+  kick(team.name);
   return 0;
 };
 
@@ -1266,9 +1403,11 @@ const leaseMin = (team: Team): number => leaseMinutes(team.watchdog.stuckAfterMi
 
 const tooMany = (held: { waiting: number; most: number }): string =>
   `${held.waiting} merged task${held.waiting === 1 ? " waits" : "s wait"} to be promoted, so no new idea is started (team.json release.maxTasks is ${held.most}): the planner readies a release (a6g release status)`;
+// Who takes work from the graph: the claimants, and a role of the team's own that writes.
+const claims = (team: Team, who: string): boolean => Boolean(CLAIMS[who]) || team.roles[who]?.base === "writes";
 
 const claim: Handler = async ({ home, team, run, store, who }, [id], options) => {
-  if (!CLAIMS[who]) throw new Refused(`builders, testers and the scaffolder claim tasks; you're the ${who}`);
+  if (!claims(team, who)) throw new Refused(`builders, testers and the scaffolder claim tasks; you're the ${who}`);
   const worktree = toplevel();
   if (worktree === realpathSync(home)) throw new Refused("claim from your own worktree, not the team's checkout");
   const kind = oneOf(optionText(options["kind"]), KINDS, "--kind") as Kind | undefined;
@@ -1289,10 +1428,15 @@ const claim: Handler = async ({ home, team, run, store, who }, [id], options) =>
       // Approved work this role takes that the open design check-in holds (model.ts claimRefusal): said, so an idle
       // team's reports say why.
       const design = designOpen(all);
-      const held = design && all.some((t) => t.status === "approved" && CLAIMS[who]?.includes(t.kind) && !FOUNDATION.includes(t.kind));
-      const waits = held ? ` Approved work waits for the operator to agree the design (#${design.id}, ${design.status}).` : "";
+      const kinds = CLAIMS[who] ?? [];
+      const held = design && all.some((t) => t.status === "approved" && kinds.includes(t.kind) && !FOUNDATION.includes(t.kind));
+      const unproven = all.find((t) => t[WITHHELD] && t.status === "approved" && kinds.includes(t.kind));
+      const byHand = all.filter((t) => isHeld(t) && claimRefusal(t, who, all, hold) === null).map((t) => `#${t.id}`);
       const begun = ideas && all.some((t) => t.status === "approved" && ideas.holds(t)) ? ` ${tooMany(ideas)}.` : "";
-      console.info(`nothing to claim: no approved ${CLAIMS[who]?.join(", ")} task is free.${why}${waits}${begun} Say so in your report and stop.`);
+      const waits = `${held ? ` Approved work waits for the operator to agree the design (#${design.id}, ${design.status}).` : ""}${unproven ? ` ${unproven[WITHHELD]}.` : ""}${byHand.length ? ` ${byHand.join(", ")} ${byHand.length === 1 ? "is" : "are"} held out of code's hands: claimed only by number, by whoever was started on ${byHand.length === 1 ? "it" : "one"}.` : ""}${begun}`;
+      console.info(
+        `nothing to claim: no approved ${CLAIMS[who] ? kinds.join(", ") : `task meant for the ${who}`}${CLAIMS[who] ? " task" : ""} is free.${why}${waits} Say so in your report and stop.`
+      );
       return 3;
     }
     if (ideas?.holds(target)) throw new Refused(`#${target.id} is a new idea, and ${tooMany(ideas)}`);
@@ -1342,6 +1486,7 @@ const claim: Handler = async ({ home, team, run, store, who }, [id], options) =>
     const prepared = remoteBranches ? prepareBranch(worktree, team, branch, Boolean(written.branch)) : null;
     // A branch of this name already here, from a member whose claim ran out before it handed the task in: its work
     // is on it, so the next member continues it rather than starting over.
+    const together = builtWith(written.id, all);
     const leftover = !written.branch && !prepared && gitOk(worktree, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
     console.info(
       [
@@ -1351,6 +1496,11 @@ const claim: Handler = async ({ home, team, run, store, who }, [id], options) =>
           : written.branch || leftover
             ? `${leftover ? "An earlier member's" : "Its"} branch has the work so far: git checkout ${branch} (if git says another worktree uses it, git -C <that path> switch --detach first).`
             : `Your branch: git branch -m ${branch}`,
+        ...(together.length
+          ? [
+              `It's built with ${together.map((other) => `#${other}`).join(", ")}, on this one branch: read each (a6g task show <id>), do them all, and name each in the message of its commit ("#${together[0]}: …"). The merge closes only those a commit names.`,
+            ]
+          : []),
         `Done and committed: a6g task submit ${written.id}. Can't finish: a6g task release ${written.id} --blocked "<why>".`,
         "",
         detail(written),
@@ -1361,7 +1511,7 @@ const claim: Handler = async ({ home, team, run, store, who }, [id], options) =>
   throw new Refused("other members kept claiming the same tasks; try again");
 };
 
-const release: Handler = async ({ run, store, who }, [id], options) => {
+const release: Handler = async ({ team, run, store, who }, [id], options) => {
   const blocked = optionText(options["blocked"]);
   const to: Status = blocked ? "blocked" : "approved";
   // The claimant hands it back; the planner may free one whose member is gone (the move table).
@@ -1379,6 +1529,7 @@ const release: Handler = async ({ run, store, who }, [id], options) => {
   });
   if (worktree) rmSync(claimMark(run, worktree), { force: true });
   console.info(`task ${task.id}: ${to}`);
+  kick(team.name);
   return 0;
 };
 const toplevelOrNull = (): string | null => {
@@ -1393,7 +1544,7 @@ const toplevelOrNull = (): string | null => {
 const SECURITY_FILES_KEPT = 50;
 
 const submit: Handler = async ({ team, run, store, who }, [id]) => {
-  if (!CLAIMS[who]) throw new Refused(`builders, testers and the scaffolder submit what they built; you're the ${who}`);
+  if (!claims(team, who)) throw new Refused(`builders, testers and the scaffolder submit what they built; you're the ${who}`);
   const worktree = toplevel();
   const ctx = { all: [], machine: machineName(), worktree };
   const task = await getTask(store, id);
@@ -1407,8 +1558,15 @@ const submit: Handler = async ({ team, run, store, who }, [id]) => {
     throw new Refused(`the branch carries the task's number, so the merge closes it: git branch -m ${branchFor(task, who, team.branchPrefix)}`);
   if (git(worktree, "status", "--porcelain", "--untracked-files=normal") !== "") throw new Refused("commit your changes first, new files included");
   const base = baseRef(team, worktree);
+  const thrown = thrownAway([task], branch, (ref) => sharesWork(worktree, "HEAD", ref, base));
+  if (thrown) throw new Refused(thrown);
   if (Number(git(worktree, "rev-list", "--count", `${base}..HEAD`)) === 0)
     throw new Refused(`${branch} has nothing beyond ${team.branch}; release the task instead (a6g task release ${task.id} --blocked "…")`);
+  const left = task.group ? unnamed(task.id, await store.tasks.all(), git(worktree, "log", "--format=%B", `${base}..HEAD`)) : [];
+  if (left.length)
+    throw new Refused(
+      `${left.map((other) => `#${other}`).join(" and ")} ${left.length === 1 ? "is" : "are"} built on this branch too, and no commit names ${left.length === 1 ? "it" : "them"}: name each in the message of the commit that does it ("#${left[0]}: …"), or the merge won't close it. One that needs no change of its own can be named in the commit that settles it; one you can't do, say so in your report, and the planner takes it out of the group`
+    );
   const sha = git(worktree, "rev-parse", "HEAD");
   // Secrets don't leave the worktree (lib/secrets.ts): read here, before the branch is pushed or reviewed, and again by
   // the merge queue.
@@ -1436,11 +1594,18 @@ const submit: Handler = async ({ team, run, store, who }, [id]) => {
       );
   }
   // A rework builds on the round it was sent back with, never beside it (a rebase after a conflict starts afresh: the
-  // merge queue clears the round it sent back). The one other rework that doesn't: a round that held a secret, rebuilt
-  // without it.
+  // merge queue clears the round it sent back). The other rework that doesn't: a round that held a secret or a
+  // prototype's commits, rebuilt without them.
   const heldSecret = (round: string): boolean =>
     gitOk(worktree, "cat-file", "-e", `${round}^{commit}`) && leaksInWorktree(worktree, `${base}..${round}`).length > 0;
-  if (task.sha && task.sha !== sha && !gitOk(worktree, "merge-base", "--is-ancestor", task.sha, "HEAD") && !heldSecret(task.sha))
+  const heldPrototype = (round: string): boolean => thrownAway([task], branch, (ref) => sharesWork(worktree, round, ref, base)) !== null;
+  if (
+    task.sha &&
+    task.sha !== sha &&
+    !gitOk(worktree, "merge-base", "--is-ancestor", task.sha, "HEAD") &&
+    !heldSecret(task.sha) &&
+    !heldPrototype(task.sha)
+  )
     throw new Refused(`this branch doesn't hold the task's last round (${task.sha.slice(0, 9)}); start from it, then submit`);
   if (task.rounds > 0 && task.sha === sha)
     throw new Refused(`this is the commit the reviewer asked changes on (${sha.slice(0, 9)}); make the changes in its notes, then submit`);
@@ -1478,13 +1643,21 @@ const submit: Handler = async ({ team, run, store, who }, [id]) => {
     })
   );
   rmSync(claimMark(run, worktree), { force: true });
-  console.info(`task ${task.id}: submitted ${branch} at ${sha.slice(0, 9)}; the planner has it reviewed and merged.`);
+  let next = "the planner has it reviewed and merged";
+  try {
+    if (codeFollows(loadHandoffs(team.home, team), "task.submitted", task.id, { kind: task.kind, area: task.area, files: task.files }))
+      next = "its review starts by itself";
+  } catch {}
+  console.info(`task ${task.id}: submitted ${branch} at ${sha.slice(0, 9)}; ${next}.`);
+  kick(team.name);
   return 0;
 };
 
 // The lead: a task's branch as its submit pushed it, fetched for review, and the commit to review.
 const fetchBranch: Handler = async ({ home, team, store, who }, [id]) => {
-  if (!may(who, ["planner", "reviewer", "security-reviewer"])) throw new Refused("the planner and the reviewers fetch a task's branch");
+  // Whoever judges it: a role of the team's own that gives one of its checks, too.
+  const judges = ["planner", "reviewer", "security-reviewer", ...(team.roles[who]?.base === "judges" ? [who] : [])];
+  if (!may(who, judges)) throw new Refused("the planner and whoever judges a task's branch fetch it");
   const task = await getTask(store, id);
   if (!task.branch) throw new Refused(`task ${task.id} has no branch yet`);
   if (!multiMachine(team)) {
@@ -1581,16 +1754,20 @@ const migrateTasks: Handler = async ({ team, run, store, who }, _positional, opt
 
 // The options each subcommand reads.
 const OPTIONS: Record<string, string[]> = {
-  add: ["kind", "sev", "body", "body-file", "area", "files", "parent", "after", "request", "approved", "decision", "screen", "screen-note"],
+  add: ["kind", "sev", "body", "body-file", "area", "files", "parent", "after", "request", "approved", "decision", "screen", "screen-note", "criterion"],
   list: ["status", "kind", "all", "claimable", "json"],
   show: ["json"],
-  note: ["text"],
+  note: ["text", "for"],
+  "hands-off": ["reason"],
+  "hands-on": [],
   screen: ["note"],
   stream: ["why", "move", "record", "note", "reason"],
-  edit: ["title", "body", "body-file", "kind", "sev", "area", "files", "parent", "after", "headline", "decision", "alone"],
-  score: [...DIMENSIONS, "confidence", "size", "why", "asked", "simplify", "simplest", "headline", "alone", "measure", "goal", "until"],
   structure: ["reuse", "data", "note", "first", "reason"],
   bet: ["text", "until"],
+  prototype: ["why", "versions", "idea", "see", "walk", "reason"],
+  group: [],
+  edit: ["title", "body", "body-file", "kind", "sev", "area", "files", "parent", "after", "headline", "decision", "alone", "criterion", "role"],
+  score: [...DIMENSIONS, "confidence", "size", "why", "asked", "simplify", "simplest", "headline", "alone", "measure", "goal", "until"],
   status: [
     "reason",
     "recommend",
@@ -1628,10 +1805,14 @@ const COMMANDS: Record<string, Handler> = {
   list: listTasks,
   show,
   note,
+  "hands-off": handsOff,
+  "hands-on": handsOn,
   screen,
   stream,
   structure,
   bet,
+  prototype,
+  group,
   edit,
   score,
   status: setStatus,
@@ -1661,7 +1842,10 @@ export async function task(argv: string[]): Promise<number> {
     console.info(USAGE);
     return sub === "help" || sub === "--help" ? 0 : 2;
   }
-  const { positional, options } = parseArgs(rest, { booleans: ["all", "json", "claimable", "approved", "dry-run", "help", "recommended"] });
+  const { positional, options } = parseArgs(rest, {
+    booleans: ["all", "json", "claimable", "approved", "dry-run", "help", "recommended"],
+    repeat: ["criterion"],
+  });
   if (options["help"] === true) {
     console.info(USAGE);
     return 0;

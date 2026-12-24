@@ -129,7 +129,7 @@ export function dockerHealth(
         team: team.name,
         engine: pin ? shortLine(docker.label(pin), REPORT_LIMITS.text) : null,
         answers: up,
-        starts: how && "app" in how ? { app: how.app } : how ? { colima: how.args[1] ?? "default" } : null,
+        starts: how && "app" in how ? { app: how.app } : how?.command === "colima" ? { colima: how.args[1] ?? "default" } : null,
       };
     });
 }

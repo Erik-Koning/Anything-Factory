@@ -12,15 +12,16 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { reachSummary } from "../../lib/channels.ts";
-import { DEFAULT_MIN_QUEUE, instancesOf, ROLES } from "../../lib/config.ts";
+import { DEFAULT_MIN_QUEUE, instancesOf, isBlind } from "../../lib/config.ts";
 import { contactInForce, contactStatus } from "../../lib/contact.ts";
+import { readDispatchState } from "../../lib/dispatcher.ts";
 import { stateDir } from "../../lib/paths.ts";
 import { promptFile, promptStale, writePrompt } from "../../lib/prompts.ts";
 import { ideasHeld, unreleased } from "../../lib/release.ts";
 import { type HookInput, inTeam, teamSession } from "../../lib/session.ts";
 import { seatsOf } from "../../lib/tasks/journey.ts";
 import { betsDue } from "../../lib/tasks/model.ts";
-import { lastFinished, runningByInstance } from "../../lib/t3.ts";
+import { lastFinishedOf, runningByInstance } from "../../lib/members.ts";
 import { localTime, teamEnv } from "../../lib/util.ts";
 
 if (!inTeam()) process.exit(0);
@@ -46,7 +47,13 @@ const runCommand = (command: string): string => {
 const members = Object.keys(team.roles).filter((r) => r !== "planner");
 // Members at work by instance (a role's legacy instances too), read once per hook; null when T3 Code's database
 // couldn't be read.
-const counts = role === "planner" ? runningByInstance(members.flatMap((r) => instancesOf(team, r))) : null;
+const counts =
+  role === "planner"
+    ? runningByInstance(
+        run,
+        members.flatMap((r) => instancesOf(team, r))
+      )
+    : null;
 const atWork = (r: string): number => instancesOf(team, r).reduce((sum, id) => sum + (counts?.[id] ?? 0), 0);
 function slots() {
   if (!counts) return "Members running: unknown (T3 Code's database couldn't be read).";
@@ -93,7 +100,7 @@ async function graph(): Promise<string | null> {
             min: innovator.minQueue ?? DEFAULT_MIN_QUEUE,
             running: counts ? atWork("innovator") : null,
             budgetBound: pace?.waiting != null,
-            lastPass: lastFinished(instancesOf(team, "innovator")),
+            lastPass: lastFinishedOf(team, run, "innovator"),
           }
         : undefined;
       const business = team.roles["business-lead"] ? { running: counts ? atWork("business-lead") : null } : undefined;
@@ -119,7 +126,16 @@ async function graph(): Promise<string | null> {
       );
       return [
         clip(
-          summary(all, { approval: team.approval.mode, requests: await store.requests.all(), ideas, business, council, seats, unpromoted }),
+          summary(all, {
+            approval: team.approval.mode,
+            requests: await store.requests.all(),
+            ideas,
+            business,
+            council,
+            seats,
+            unpromoted,
+            roles: Object.keys(team.roles),
+          }),
           seats ? 3300 : 2500
         ),
         direction ? clip(direction, 1200) : null,
@@ -136,6 +152,16 @@ async function graph(): Promise<string | null> {
   }
 }
 
+// What code couldn't do yet, where it does the hand-offs (lib/dispatcher.ts): the planner sees what's stuck without asking.
+function dispatching(): string | null {
+  const state = readDispatchState(run);
+  if (!state || !["half", "on"].includes(state.mode)) return null;
+  if (state.error) return `Code's hand-offs have stopped: ${clip(state.error, 300)}. Until it's fixed, do them yourself, as your instructions say.`;
+  const stuck = state.waiting.slice(0, 5).map((w) => `${w.title}${w.task ? ` #${w.task}` : ""}: ${clip(w.why, 160)}`);
+  const more = state.waiting.length - stuck.length;
+  return `Code takes the routine hand-offs (What code does here, in your rules).${stuck.length ? ` It can't yet: ${stuck.join("; ")}${more > 0 ? `; and ${more} more (a6g dispatch)` : ""}.` : ""}`;
+}
+
 let context;
 if (event === "UserPromptSubmit") {
   const finished = merges();
@@ -146,6 +172,7 @@ if (event === "UserPromptSubmit") {
     finished.length ? `Merge queue results:\n${finished.join("\n")}` : null,
     existsSync(drain) ? `Draining for an environment reset: no new ${readFileSync(drain, "utf8").trim()} until a6g drain off.` : null,
     contactStatus(contactInForce(run, team.contact), run),
+    dispatching(),
     await graph(),
     paused,
   ]
@@ -153,7 +180,7 @@ if (event === "UserPromptSubmit") {
     .join("\n");
 } else {
   const parts = [
-    `You are the ${role} of ${ROLES[role]?.blind ? "an Anything Factory team" : `the ${team.title}`} (session ${input.session_id}, ${input.source ?? "startup"}, ${localTime()}).`,
+    `You are the ${role} of ${isBlind(team, role) ? "an Anything Factory team" : `the ${team.title}`} (session ${input.session_id}, ${input.source ?? "startup"}, ${localTime()}).`,
   ];
   if (promptStale(team, role, run)) {
     writePrompt(team, role, run);
@@ -175,6 +202,8 @@ if (event === "UserPromptSubmit") {
     const contact = contactStatus(contactInForce(run, team.contact), run);
     if (contact) parts.push(contact);
     parts.push(slots());
+    const code = dispatching();
+    if (code) parts.push(code);
     const tasks = await graph();
     if (tasks) parts.push(tasks);
     for (const { title, command } of team.context) parts.push(`${title}:\n${clip(runCommand(command), 2000)}`);

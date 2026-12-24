@@ -79,7 +79,8 @@ export async function seed(): Promise<World> {
   await shop.publish(
     settings("shop", "Shop", "finish", { technical: true, designCheckIn: false }, { name: "acme/storefront", url: "https://github.com/acme/storefront" })
   );
-  await shop.report({ state: "active", planner: "running", members: { builder: 1 }, at: nowIso() });
+  // Its Mac reads an organisation's rules, and was held to none at its last report.
+  await shop.report({ state: "active", planner: "running", members: { builder: 1 }, at: nowIso(), held: {} });
   const blog = storeFor("blog");
   await blog.publish(settings("blog", "Blog", "cycles"));
   await blog.report({ state: "idle", planner: null, members: {}, at: nowIso() });

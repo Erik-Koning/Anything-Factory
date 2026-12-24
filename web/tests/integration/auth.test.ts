@@ -213,7 +213,9 @@ test("what the app runs is what its judgement of Better Auth's advisories rests 
   const options: BetterAuthOptions = auth().options;
   assert.deepEqual(
     options.plugins?.map((plugin) => plugin.id),
-    ["admin", "two-factor", "passkey", "magic-link", "next-cookies"]
+    // sso and scim: read against every advisory published for them, samlify and fast-xml-parser by 2026-12-22, all of
+    // which end before the versions installed. Registering a provider over HTTP stays shut (sign-on.test.ts).
+    ["admin", "two-factor", "passkey", "magic-link", "sso", "sealed-provider", "scim", "next-cookies"]
   );
   // No secondary storage or cookie cache (revoked sessions), email change, social sign-in or trusted origins with wildcards.
   assert.equal(options.secondaryStorage, undefined);

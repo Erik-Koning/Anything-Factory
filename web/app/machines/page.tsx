@@ -30,7 +30,8 @@ export default async function MachinesPage({ searchParams }: { searchParams: Sea
       <h1>Machines</h1>
       <p className="lede">
         {everyone ? "Every machine linked to an account here, whose it is, and the teams each runs." : "Your machines, and the teams each runs."} A linked
-        machine reports every five minutes while its watchdog runs, and says when something on it needs you.
+        machine reports every five minutes while its watchdog runs, and says when something on it needs you. <Link href="/status">Status</Link> says in one
+        list what isn&apos;t working.
       </p>
       <Notice searchParams={searchParams} />
       {machines.length ? (

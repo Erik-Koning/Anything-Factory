@@ -23,7 +23,7 @@ const GATE_MS = 27 * 60_000;
 if (!inTeam()) process.exit(0);
 const input = JSON.parse(readFileSync(0, "utf8")) as HookInput;
 const { home, team, role } = teamSession({ cwd: input.cwd, agentType: input.agent_type });
-if (!CLAIMANTS.includes(role)) process.exit(0);
+if (!CLAIMANTS.includes(role) && team.roles[role]?.base !== "writes") process.exit(0);
 
 // The worktree the member works in; the hook's own cwd can be elsewhere.
 const cwd = process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? process.cwd();

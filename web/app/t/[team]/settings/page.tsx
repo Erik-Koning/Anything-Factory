@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { LockedRules } from "../../../../components/locked-rules.tsx";
+import { MODE_MEANS } from "../../../../components/map-words.ts";
 import { SitePanel } from "../../../../components/site-panel.tsx";
 import { BudgetForm, SpendTiles } from "../../../../components/spend-panel.tsx";
 import { SubscriptionsPanel } from "../../../../components/subscriptions-panel.tsx";
 import { Ago, Chip, Notice, param, type SearchParams } from "../../../../components/ui.tsx";
 import { WeekPace } from "../../../../components/week-pace.tsx";
 import { LEVEL_MEANS } from "../../../../../lib/tasks/agreement.ts";
-import { can } from "../../../../server/access.ts";
+import { deletes, seesRules } from "../../../../server/access.ts";
 import { readsAgreement } from "../../../../server/decided.ts";
 import { agreementOf, limitsOf, retiredOf } from "../../../../server/factory.ts";
+import { organisationOfTeam } from "../../../../server/organisations.ts";
 import { askedBy, offSite } from "../../../../server/views.ts";
 import { controlsFor, readAhead, teamFor } from "../team.ts";
 
@@ -25,8 +28,8 @@ export default async function SettingsPage({ params, searchParams }: { params: P
   // Which form a refused control reopens.
   const open = param((await searchParams)["open"]);
   const { viewer, team } = await teamFor(name);
-  const control = can(viewer, "team:control", team.name);
-  const retire = can(viewer, "team:retire", team.name);
+  const control = seesRules(viewer, team.name);
+  const retire = deletes(viewer, team.name);
   if (!control && !retire) notFound();
   const controls = await controlsFor(team.name);
   const limits = limitsOf(controls);
@@ -61,8 +64,13 @@ export default async function SettingsPage({ params, searchParams }: { params: P
           </p>
         </section>
       ) : null}
+      {control ? <LockedRules team={team} organisation={await organisationOfTeam(team.name)} /> : null}
       <section className="panel runs" aria-labelledby="runs">
         <h2 id="runs">How it runs</h2>
+        {team.status?.signedOnly ? (
+          <p className="small muted">Its Mac acts only on what this site signed, and on what&apos;s asked at its own terminal.</p>
+        ) : null}
+        {team.status?.rulesStale ? <p className="notice attention small">{team.status.rulesStale}.</p> : null}
         {control ? <SubscriptionsPanel team={team} controls={controls} open={open === "subscriptions"} /> : null}
         {control ? (
           <section className="part" id="agreement" aria-labelledby="agreement-h">
@@ -85,6 +93,27 @@ export default async function SettingsPage({ params, searchParams }: { params: P
               <p className="small">
                 <Link className="way" href={`${base}/agreement`}>
                   {readsAgreement(team) ? "What it asks you, how it has gone, and the form that changes it →" : "How it works, and how to upgrade →"}
+                </Link>
+              </p>
+            </div>
+          </section>
+        ) : null}
+        {control ? (
+          <section className="part" id="hand-offs" aria-labelledby="hand-offs-h">
+            <h3 id="hand-offs-h">Who does each hand-off</h3>
+            <div className="part-body">
+              <p className="small">
+                {team.status?.map ? (
+                  <>
+                    <Chip tone="">{team.status.map.pack}</Chip> {MODE_MEANS[team.status.map.mode]}
+                  </>
+                ) : (
+                  <span className="muted">The planner starts each member and queues each merge itself.</span>
+                )}
+              </p>
+              <p className="small">
+                <Link className="way" href={`${base}/map`}>
+                  What code does, what the planner decides, and the form that changes it →
                 </Link>
               </p>
             </div>

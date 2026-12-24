@@ -3,9 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { TeamInbox } from "../../../../components/inbox.tsx";
 import { Notice, QuietNote, type SearchParams } from "../../../../components/ui.tsx";
-import { can } from "../../../../server/access.ts";
+import { decides, holds, seesRules } from "../../../../server/access.ts";
 import { controlsFor } from "../../../../server/factory.ts";
-import { inbox } from "../../../../server/inbox.ts";
+import { doneByItsMac, inbox } from "../../../../server/inbox.ts";
 import { secretViewsOf } from "../../../../server/secrets.ts";
 import { quietSince } from "../../../../server/views.ts";
 import { readAhead, tasksOf, teamFor } from "../team.ts";
@@ -17,13 +17,14 @@ export default async function TeamInboxPage({ params, searchParams }: { params: 
   const { team: name } = await params;
   readAhead(name);
   const { viewer, team } = await teamFor(name);
-  if (!can(viewer, "proposals:decide", team.name)) notFound();
+  if (!decides(viewer, team.name)) notFound();
   const tasks = await tasksOf(team.name);
   const titles = new Map(tasks.map((t) => [t.id, t.title]));
   const quiet = quietSince(team);
+  const box = inbox(tasks);
   // Blocked work that waits on a secret, for an admin to set here.
   const secrets =
-    can(viewer, "team:control", team.name) && tasks.some((t) => t.status === "blocked" && t.ask?.secret)
+    holds(viewer, "secret", team.name) && tasks.some((t) => t.status === "blocked" && t.ask?.secret)
       ? await secretViewsOf(team.name, tasks, await controlsFor(team.name))
       : undefined;
   return (
@@ -49,12 +50,15 @@ export default async function TeamInboxPage({ params, searchParams }: { params: 
       {quiet ? <QuietNote last={quiet.last} /> : null}
       <TeamInbox
         team={team.name}
-        box={inbox(tasks)}
+        box={box}
         back={`/t/${team.name}/inbox`}
         titles={titles}
-        agreement={can(viewer, "team:control", team.name)}
+        agreement={seesRules(viewer, team.name)}
+        answers={holds(viewer, "proposals", team.name)}
+        allows={holds(viewer, "allow", team.name)}
         waits={quiet !== null}
         secrets={secrets}
+        controls={doneByItsMac(box) ? await controlsFor(team.name) : undefined}
       />
     </>
   );

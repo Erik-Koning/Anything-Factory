@@ -11,7 +11,7 @@
 import { sealedDigest } from "../../lib/tasks/signed.ts";
 import { machinesRunning, online } from "../../lib/fleet.ts";
 import type { Control } from "../../lib/tasks/controls.ts";
-import type { Task } from "../../lib/tasks/model.ts";
+import type { Approval, Task } from "../../lib/tasks/model.ts";
 import {
   CLOCK_SKEW_MINUTES,
   keyId,
@@ -23,7 +23,7 @@ import {
   type SecretOutcome,
   shownKeyId,
 } from "../../lib/tasks/sealed.ts";
-import { runsTeam, type TeamRole } from "./access.ts";
+import { runsTeam, type Viewer } from "./access.ts";
 import { Refused, storeFor } from "./factory.ts";
 import { linkedMachines, type Machine, ownersOf } from "./machines.ts";
 
@@ -40,7 +40,7 @@ export interface SecretLead {
   problem: string | null;
 }
 
-type Owner = { admin: boolean; teams: Readonly<Record<string, TeamRole>> };
+type Owner = Pick<Viewer, "admin" | "teams" | "given">;
 
 // The lead, from the linked machines and their owners, before the key's id is worked out. Pure.
 export function leadFrom(
@@ -141,7 +141,9 @@ export const SEALED_FORM_CHARS = 32 * 1024;
 // Mac it waits for.
 export async function setSecretFromWeb(
   team: string,
-  ask: { task: string; destination: string; kid: string; at: string; sealed: string; from: string },
+  // `yes`: whose it is, where the team's organisation says who stores a secret (approvals.ts). `waited`: it was sealed
+  // when the first person asked, and a second has agreed since.
+  ask: { task: string; destination: string; kid: string; at: string; sealed: string; from: string; yes?: () => Promise<Approval[]>; waited?: boolean },
   now = Date.now()
 ): Promise<{ control: Control; lead: SecretLead; task: Task }> {
   const store = storeFor(team);
@@ -166,21 +168,23 @@ export async function setSecretFromWeb(
   if (!sealed || sealed.kid !== lead.kid)
     throw new Refused("That didn't come sealed the way this page seals a secret: reload the page, then set it again.");
   const at = Date.parse(ask.at);
-  if (Number.isNaN(at) || Math.abs(now - at) > CLOCK_SKEW_MINUTES * 60_000)
+  if (Number.isNaN(at) || at - now > CLOCK_SKEW_MINUTES * 60_000 || now - at > (ask.waited ? SEALED_MINUTES : CLOCK_SKEW_MINUTES) * 60_000)
     throw new Refused("This device's clock is more than a quarter of an hour out: set it right, then set the secret again.");
   const open = secretsOf(await store.controls.all(), now).get(task.id);
   if (open && open.ask.destination === ask.destination && (open.outcome === "asked" || open.outcome === "started"))
     throw new Refused(`It was set already and waits for ${open.ask.machine}: it says here when it's stored.`);
-  const control = await store.controls.create(
-    secretControl(team, `web:${ask.from}`, {
+  const approvals = (await ask.yes?.()) ?? [];
+  const control = await store.controls.create({
+    ...secretControl(team, `web:${ask.from}`, {
       task: task.id,
       destination: ask.destination,
       machine: lead.machine,
       kid: lead.kid,
       at: ask.at,
       sealed: sealedDigest(sealed),
-    })
-  );
+    }),
+    ...(approvals.length ? { approvals } : {}),
+  });
   await store.sealed.put({
     control: control.id,
     team,

@@ -26,6 +26,7 @@ import type { LoadedTeam, Viewport } from "../config.ts";
 import { type PageCheck, type PagePlan, pagePlan, readHarness, SIGNED_OUT } from "../harness.ts";
 import { acquire } from "../lock.ts";
 import { FACTORY_ROOT, stateDir, workDir } from "../paths.ts";
+import { appIfAny, type Budgets } from "../ready.ts";
 import { teamSession } from "../session.ts";
 import { browserMissing, runPlaywright, specsOf } from "../suite.ts";
 import { readJson, writeJson } from "../util.ts";
@@ -36,10 +37,15 @@ interface ConsoleMessage {
   text(): string;
   location(): { url?: string } | undefined;
 }
+interface Asked {
+  sizes(): Promise<{ responseBodySize: number }>;
+  timing(): { requestStart: number; responseStart: number };
+}
 interface Tab {
   on(event: "pageerror", listener: (error: Error) => void): void;
   on(event: "console", listener: (message: ConsoleMessage) => void): void;
-  goto(url: string, options: { waitUntil: "load"; timeout: number }): Promise<{ status(): number } | null>;
+  on(event: "requestfinished", listener: (request: Asked) => void): void;
+  goto(url: string, options: { waitUntil: "load"; timeout: number }): Promise<{ status(): number; request(): Asked } | null>;
   url(): string;
   waitForTimeout(ms: number): Promise<void>;
   // A script's source, run as the debugger runs it: the page's content security policy has no say over it.
@@ -92,6 +98,9 @@ export interface PageRun {
   differs?: number;
   // The focus walk: how many of the page's keyboard stops it walked.
   focus?: { walked: number; stops: number };
+  // What it took to load, on a team with an app checklist: what was downloaded, and how long the server took to answer.
+  weightKb?: number;
+  responseMs?: number;
 }
 // One of those a page refuses: how the app refused them, or what's wrong (it served them the page, it answered
 // something else, or nothing could be told).
@@ -104,6 +113,14 @@ export interface PageResult {
   passed: boolean;
   runs: PageRun[];
   refusals?: Refusal[];
+  speed?: Speed;
+}
+// A page's weight (its heaviest view) and answer time (the middle one of its views: the first asks a cold server), and
+// which of the operator's budgets it's over (.a6g/app.json budgets).
+export interface Speed {
+  weightKb: number;
+  responseMs: number;
+  over: string[];
 }
 // Where a page ended for one sign-in state, or signed out: its status, and the path it ended at when that's another.
 interface Landing {
@@ -232,6 +249,19 @@ async function signIn(
   return problems;
 }
 
+export function speedOf(runs: Pick<PageRun, "weightKb" | "responseMs">[], budgets: Budgets | null): Speed | null {
+  const weights = runs.flatMap((run) => run.weightKb ?? []);
+  const answers = runs.flatMap((run) => run.responseMs ?? []).sort((a, b) => a - b);
+  if (!weights.length || !answers.length) return null;
+  const weightKb = Math.max(...weights);
+  const responseMs = answers[Math.floor((answers.length - 1) / 2)] as number;
+  const over = [
+    ...(budgets?.weightKb && weightKb > budgets.weightKb ? [`downloads ${weightKb} KB, over its budget of ${budgets.weightKb}`] : []),
+    ...(budgets?.responseMs && responseMs > budgets.responseMs ? [`answers in ${responseMs} ms, over its budget of ${budgets.responseMs}`] : []),
+  ];
+  return { weightKb, responseMs, over };
+}
+
 async function check(base: string, chosen: PageCheck[], outDir: string | null, dir: string): Promise<Record<string, PageResult>> {
   const missing = browserProblem();
   const chromium = factoryChromium() as unknown as { launch(): Promise<Browser> } | null;
@@ -254,6 +284,8 @@ async function check(base: string, chosen: PageCheck[], outDir: string | null, d
     { id: "phone", width: 390, height: 844, isMobile: true, deviceScaleFactor: 2 },
   ];
   const schemes = plan.schemes ?? ["light", "dark"];
+  // Weight and answer time are measured on a team with an app checklist; its budgets, where it sets some, are held.
+  const app = appIfAny(home);
   const signInProblems = await signIn(dir, base, statesOf(chosen));
   const browser = await chromium.launch();
   const results: Record<string, PageResult> = {};
@@ -322,6 +354,8 @@ async function check(base: string, chosen: PageCheck[], outDir: string | null, d
           const tab = await context.newPage();
           const errors: string[] = [];
           const consoleErrors: string[] = [];
+          const asks: Asked[] = [];
+          if (app) tab.on("requestfinished", (request) => asks.push(request));
           tab.on("pageerror", (error) => errors.push((String(error.message).split("\n")[0] ?? "").slice(0, 200)));
           tab.on("console", (message) => {
             if (message.type() !== "error") return;
@@ -337,6 +371,20 @@ async function check(base: string, chosen: PageCheck[], outDir: string | null, d
             const response = await tab.goto(asked.href, { waitUntil: "load", timeout: 120_000 });
             run.status = response?.status() ?? 0;
             await tab.waitForTimeout(plan.settleMs ?? 1500);
+            // Before anything below scrolls or asks for more: what a person waits for.
+            if (app && response) {
+              const sizes = await Promise.all(
+                asks.map((request) =>
+                  request.sizes().then(
+                    (size) => size.responseBodySize,
+                    () => 0
+                  )
+                )
+              );
+              const { requestStart, responseStart } = response.request().timing();
+              run.weightKb = Math.round(sizes.reduce((sum, size) => sum + Math.max(0, size), 0) / 1024);
+              run.responseMs = Math.max(0, Math.round(responseStart - requestStart));
+            }
             // A page is checked where it was asked for. One that ends at another path (a session the app refused
             // lands on its sign-in page) is photographed, and none of its checks are taken for this page's.
             const where = elsewhereOf(tab, asked);
@@ -414,7 +462,8 @@ async function check(base: string, chosen: PageCheck[], outDir: string | null, d
         if (light?.look === run.look)
           run.problems.push(`${run.scheme} looks the same as light: the harness manifest's set-up for ${run.scheme} doesn't switch this page`);
       }
-      results[page.id] = { passed: runs.every((run) => !run.problems.length), runs };
+      const speed = app && speedOf(runs, app.budgets);
+      results[page.id] = { passed: runs.every((run) => !run.problems.length) && !speed?.over.length, runs, ...(speed ? { speed } : {}) };
     }
 
     // Who each page refuses. The page is asked for as each of them, once, at the first size and scheme.
@@ -933,6 +982,10 @@ function print(results: Record<string, PageResult>): void {
         `  ${run.viewport}/${run.scheme}: ${run.problems.length ? run.problems.join("; ") : "ok"}${focus}${run.shot ? `  ${run.shot}` : ""}${differs}`
       );
     }
+    if (result.speed) {
+      const { weightKb, responseMs, over } = result.speed;
+      console.info(`  speed: ${over.length ? over.join("; ") : `${weightKb} KB, answered in ${responseMs} ms`}`);
+    }
     for (const refusal of result.refusals ?? []) console.info(`  refuses ${refusal.state}: ${refusal.problem ?? refusal.how}`);
   }
 }
@@ -972,10 +1025,40 @@ function rows(): { id: string; path: string; checks: string; ux: string; looks: 
       ux: uxFor(page, hash),
       looks: !keptLooks(STATE, page.id) ? "-" : different[page.id] ? "different" : "same",
       problems: current
-        ? [...result.runs.flatMap((run) => run.problems.map((problem) => `${run.viewport}/${run.scheme}: ${problem}`)), ...refusalProblems(result)]
+        ? [
+            ...result.runs.flatMap((run) => run.problems.map((problem) => `${run.viewport}/${run.scheme}: ${problem}`)),
+            ...(result.speed?.over ?? []),
+            ...refusalProblems(result),
+          ]
         : [],
     };
   });
+}
+
+// Where each of the team's pages stands, for the app checklist (lib/ready.ts): what fails or is due, and when the
+// oldest result was recorded.
+export function pagesNow(
+  checkout: string,
+  loaded: LoadedTeam
+): { checks: string[]; ux: string[]; speed: string[]; pages: number; at: string | null; uxAt: string | null } {
+  use(checkout, loaded);
+  const saved = readJson<{ pages: Record<string, SavedResult> }>(RESULTS, { pages: {} }).pages;
+  const now = rows();
+  const oldest = (times: (string | undefined)[]): string | null => times.flatMap((time) => time ?? []).sort()[0] ?? null;
+  return {
+    checks: now
+      .filter((row) => row.checks !== "pass")
+      .map((row) => `${row.id}: ${row.checks === "fail" ? (row.problems[0] ?? "fails") : `checks ${row.checks}`}`),
+    ux: now.filter((row) => row.ux !== "pass").map((row) => `${row.id}: ${row.ux}`),
+    speed: now.flatMap(({ id, checks }) => {
+      const speed = saved[id]?.speed;
+      if (!speed || checks === "not run" || checks === "stale") return [`${id}: not measured on its current source`];
+      return speed.over.map((over) => `${id} ${over}`);
+    }),
+    pages: now.length,
+    at: oldest(list.map((page) => saved[page.id]?.at)),
+    uxAt: oldest(list.map((page) => readJson<{ at?: string }>(join(STATE, "ux", `${page.id}.json`))?.at)),
+  };
 }
 
 // What the branch changed outside pages.allowedChanges, since pages.base (the team's base when it's left out).
@@ -1128,15 +1211,28 @@ export async function run(argv: string[]): Promise<number> {
   return 0;
 }
 
-// Checks the team's app for the chosen pages (all with none) and records the results: a6g pages run, and the merge
-// queue's check after merges (lib/commands/harness.ts), which holds the app itself.
-export async function recordPages(checkout: string, loaded: LoadedTeam, ids: string[] = []): Promise<Record<string, PageResult>> {
+// The file that signs a browser in to the team's app as one of the manifest's states, made again when it's old, or why
+// there's none: for a walk (lib/commands/walks.ts). The caller holds the app.
+export async function signedInAs(checkout: string, loaded: LoadedTeam, base: string, state: string): Promise<{ file: string } | { problem: string }> {
+  use(checkout, loaded);
+  const problem = (await signIn(home, base, [state]))[state];
+  return problem ? { problem } : { file: join(home, plan.auth?.states[state] ?? "") };
+}
+
+// Works on a team's own pages and results, as its checkout's manifest has them.
+function use(checkout: string, loaded: LoadedTeam): void {
   home = checkout;
   team = loaded;
   plan = pagePlan(team, readHarness(home).harness);
   STATE = stateDir(home);
   RESULTS = join(STATE, "pages.json");
   list = plan.list;
+}
+
+// Checks the team's app for the chosen pages (all with none) and records the results: a6g pages run, and the merge
+// queue's check after merges (lib/commands/harness.ts), which holds the app itself.
+export async function recordPages(checkout: string, loaded: LoadedTeam, ids: string[] = []): Promise<Record<string, PageResult>> {
+  use(checkout, loaded);
   const appUrl = plan.appUrl;
   if (!appUrl) throw new Error("team.json pages.appUrl (or environment.health) says where the team's app runs");
   const results = await holdingApp(home, "pages run", () => check(appUrl, pick(ids), join(workDir(home), "shots"), home));

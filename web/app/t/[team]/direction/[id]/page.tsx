@@ -7,7 +7,7 @@ import { CompassIcon } from "../../../../../components/direction-card.tsx";
 import { LocalDay } from "../../../../../components/local-moment.tsx";
 import { Chip } from "../../../../../components/ui.tsx";
 import { directionOptions, PROPOSAL_WORDS, TRIGGERS, VERDICT_WORDS } from "../../../../../../lib/tasks/direction.ts";
-import { can, TASK_ID } from "../../../../../server/access.ts";
+import { can, holds, TASK_ID } from "../../../../../server/access.ts";
 import { optionView } from "../../../../../server/council-view.ts";
 import { type Part, wordDiff } from "../../../../../server/direction-view.ts";
 import { storeFor } from "../../../../../server/factory.ts";
@@ -42,7 +42,7 @@ export default async function ProposalPage({ params }: { params: Promise<{ team:
   if (!can(viewer, "team:board", team.name) || !TASK_ID.test(id)) notFound();
   const task = await storeFor(team.name).tasks.get(id);
   if (!task || task.kind !== "direction" || !task.proposal) notFound();
-  const you = can(viewer, "proposals:decide", team.name);
+  const you = holds(viewer, "direction", team.name);
   const p = task.proposal;
   const d = p.draft;
   const back = (

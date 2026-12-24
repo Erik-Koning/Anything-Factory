@@ -7,7 +7,7 @@ import { LocalDay } from "../../../../components/local-moment.tsx";
 import { Chip } from "../../../../components/ui.tsx";
 import { directionSetting, directionWords } from "../../../../../lib/tasks/agreement.ts";
 import { openProposal, PROPOSAL_WORDS, proposalsOf, VERDICT_WORDS } from "../../../../../lib/tasks/direction.ts";
-import { can } from "../../../../server/access.ts";
+import { can, holds } from "../../../../server/access.ts";
 import { agreementOf } from "../../../../server/factory.ts";
 import { controlsFor, readAhead, tasksOf, teamFor } from "../team.ts";
 
@@ -20,7 +20,7 @@ export default async function DirectionPage({ params }: { params: Promise<{ team
   readAhead(name, "controls");
   const { viewer, team } = await teamFor(name);
   if (!can(viewer, "team:board", team.name)) notFound();
-  const you = can(viewer, "proposals:decide", team.name);
+  const you = holds(viewer, "direction", team.name);
   const [tasks, controls] = await Promise.all([tasksOf(team.name), controlsFor(team.name)]);
   const setting = directionSetting(agreementOf(controls).agreement, team.mode);
   const all = proposalsOf(tasks);

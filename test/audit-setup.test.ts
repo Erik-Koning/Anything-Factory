@@ -13,6 +13,7 @@ import { teamName } from "../lib/commands/init.ts";
 import { ASSERTION_PATTERN, normalize, type RawTeam } from "../lib/config.ts";
 import { detect, draftTeam } from "../lib/detect.ts";
 import { PACKAGE } from "../lib/paths.ts";
+import { encodePath } from "../lib/usage.ts";
 import { validator } from "./jsonschema.ts";
 
 const VERSION = PACKAGE.version;
@@ -100,7 +101,9 @@ describe("installing and pinning releases, on a machine of its own", () => {
     );
   });
 
-  test("doctor: an unknown T3 Code service PATH is a warning, not ok (#9)", async () => {
+  // The service's settings are read with macOS's own plutil.
+  const plutil = spawnSync("plutil", ["-help"]).error ? "no plutil here" : false;
+  test("doctor: an unknown T3 Code service PATH is a warning, not ok (#9)", { skip: plutil }, async () => {
     const lines = async () => (await launcher(["doctor"])).out;
     const unknown = await lines();
     assert.match(unknown, /^warn {2}T3 Code's service isn't a launchd job here/m);
@@ -407,6 +410,39 @@ describe("pages and metrics", { concurrency: true }, () => {
     assert.equal(result.code, 0, result.out);
     assert.match(result.out, /T3 project p1/);
   });
+
+  test("metrics counts the planner's turns that changed nothing, its ticks apart", async () => {
+    const home = makeRepo();
+    const own = tmp("a6g-metrics-home-");
+    const at = "2026-12-20T10:00:00.000Z";
+    let n = 0;
+    const user = (content: unknown) => ({ type: "user", timestamp: at, message: { content } });
+    const calls = (...blocks: { name: string; input: unknown }[]) => ({
+      type: "assistant",
+      timestamp: at,
+      message: { id: `m${++n}`, usage: { input_tokens: 1 }, content: blocks.map((block) => ({ type: "tool_use", ...block })) },
+    });
+    const bash = (command: string) => ({ name: "Bash", input: { command } });
+    const turns = [
+      [user("tick (2026-12-20 10:00)."), calls(bash("a6g task list | head -40")), calls(bash('a6g log "nothing to do"'))],
+      [user("tick (2026-12-20 10:10)."), calls(bash("a6g task show 4 && a6g merge a6g/b4-x --queue"))],
+      // A tool's answer and a summarised context open no turn.
+      [
+        user("tick (2026-12-20 10:20)."),
+        calls({ name: "Read", input: { file_path: "x" } }),
+        user([{ type: "tool_result", content: "ok" }]),
+        user("This session is being continued from a previous conversation that ran out of context."),
+        calls({ name: "mcp__t3-code__delegate_task", input: { title: "b4 · x" } }),
+      ],
+      [user("The operator says: how is it going?"), calls(bash("a6g status"))],
+    ];
+    const lines = [{ type: "agent-setting", agentSetting: "a6g:planner" }, ...turns.flat()].map((line) => JSON.stringify(line));
+    write(join(own, ".claude", "projects", encodePath(home)), { "s1.jsonl": `${lines.join("\n")}\n` });
+    const run = (...more: string[]) => a6g(["metrics", "--project", "p1", ...more], { cwd: home, env: { HOME: own } });
+    const { out } = await run();
+    assert.match(out, /The planner's turns: 4, and 2 of them \(50%\) changed nothing.* Of its 3 routine ticks, 1 changed nothing\./, out);
+    assert.deepEqual(JSON.parse((await run("--json")).out).planner, { turns: 4, idle: 2, ticks: 3, idleTicks: 1 });
+  });
 });
 
 describe("team.json: what normalize checks", { concurrency: true }, () => {
@@ -527,6 +563,23 @@ describe("team.json: what normalize checks", { concurrency: true }, () => {
       { ...base, roles: { planner: { limit: 3, compactAt: 100000 }, reviewer: { branch: "^r/" } } },
       { ...base, roles: { planner: {}, builder: { write: ["*"] }, tester: { write: ["^e2e/"] } } },
       { ...base, isolation: "user", watchdog: { tickEvery: "1.5h", stuckAfter: 0 } },
+      { ...base, board: "tasks", sandbox: true },
+      { ...base, sandbox: false },
+      { ...base, environment: { perBranch: { compose: "compose.yml", ports: ["APP_PORT"], range: "42000-42010", most: 1, hours: 2 } } },
+      {
+        ...base,
+        environment: {
+          perBranch: {
+            script: "sh up.sh",
+            database: { engine: "mongodb", snapshot: "/tmp/dev.archive", data: "scrubbed" },
+            migrate: "npm run migrate",
+            migrations: ["^migrations/"],
+            ports: ["DB_PORT"],
+            vars: { A: "${B}", MONGO_URL: "mongodb://localhost:${DB_PORT}/shop" },
+          },
+        },
+      },
+      { ...base, board: "tasks", sandbox: { image: "python:3.13-bookworm", memory: "8g", cpus: 3, pids: 512, ports: [3000] } },
       { ...base, factory: "dev" },
       { ...base, factory: "0.3.0" },
       { ...base, title: "" },
@@ -539,6 +592,14 @@ describe("team.json: what normalize checks", { concurrency: true }, () => {
       { ...base, security: { audit: false } },
     ];
     const rejected: Record<string, unknown>[] = [
+      { ...base, board: "tasks", sandbox: "yes" },
+      { ...base, environment: { perBranch: { compose: "../compose.yml" } } },
+      { ...base, environment: { perBranch: { compose: "c.yml", database: { engine: "oracle", snapshot: "s", data: "made-up" } } } },
+      { ...base, environment: { perBranch: { compose: "c.yml", database: { engine: "postgres", snapshot: "s", service: "db" } } } },
+      { ...base, environment: { perBranch: { compose: "c.yml", most: 0 } } },
+      { ...base, board: "tasks", sandbox: { memory: "lots" } },
+      { ...base, board: "tasks", sandbox: { cpus: 0 } },
+      { ...base, board: "tasks", sandbox: { ports: [70000] } },
       { name: "t" },
       { ...base, security: { audit: "weekly" } },
       { ...base, security: false },
@@ -583,7 +644,7 @@ describe("team.json: what normalize checks", { concurrency: true }, () => {
       { ...base, context: [{ title: "x" }] },
       { ...base, context: [["x"]] },
       { ...base, commandOwners: [{ rule: "x", roles: "planner" }] },
-      { ...base, commandOwners: [{ rule: "x", roles: ["wizard"] }] },
+      { ...base, commandOwners: [{ rule: "x", roles: ["a wizard"] }] },
       { ...base, commandOwners: [{ roles: ["planner"] }] },
       { ...base, commandOwners: [{ rule: "x" }] },
       { ...base, commandOwners: [["x"]] },
@@ -635,6 +696,8 @@ describe("team.json: what normalize checks", { concurrency: true }, () => {
     // and an older factory reading a newer file keeps working).
     const differ: [Record<string, unknown>, boolean, boolean][] = [
       [{ ...base, branch: "main" }, true, false],
+      // A role of the team's own is named there too, so a name the team has no role for is the loader's to refuse.
+      [{ ...base, commandOwners: [{ rule: "x", roles: ["wizard"] }] }, true, false],
       [{ ...base, branch: "next", protectedBranches: ["next"] }, true, false],
       [{ ...base, push: { branch: "main" } }, true, false],
       [{ ...base, pages: { list: [page, page] } }, true, false],

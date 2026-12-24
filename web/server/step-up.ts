@@ -10,7 +10,10 @@ export async function checkCode(userId: string, code: string, requestHeaders: He
   if (!(await takeCodeAttempt(userId))) return `That's ${CODE_TRIES} wrong codes: wait 15 minutes, then try again.`;
   try {
     await auth().api.verifyTOTP({ body: { code }, headers: requestHeaders });
-  } catch {
+  } catch (error) {
+    // An admin always has one; someone an organisation lets do this may not yet.
+    if ((error as { body?: { code?: string } }).body?.code === "TOTP_NOT_ENABLED")
+      return "Set up your authenticator on your account page first: this takes a code from it.";
     return "That code isn't right. Check the app's clock, and use the code it shows now.";
   }
   await clearCodeAttempts(userId);

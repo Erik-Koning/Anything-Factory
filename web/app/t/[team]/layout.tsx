@@ -9,7 +9,7 @@ import Link from "next/link";
 import { Working } from "../../../components/pixel-loader.tsx";
 import { Refresh } from "../../../components/refresh.tsx";
 import { Ago, Chip, QuietMark } from "../../../components/ui.tsx";
-import { can, roleIn, TEAM_PARAM, type Viewer } from "../../../server/access.ts";
+import { can, decides, deletes, holds, roleIn, runs, seesRules, TEAM_PARAM, type Viewer } from "../../../server/access.ts";
 import { allTeams, retiredOf } from "../../../server/factory.ts";
 import { waitingCount } from "../../../server/inbox.ts";
 import { activityOf, WORK_REFRESH_MIN, WORK_REFRESH_S, workingNow } from "../../../server/activity.ts";
@@ -19,21 +19,22 @@ import { proposalWaiting } from "../../../../lib/tasks/direction.ts";
 import { controlsFor, decisionsFor, tasksOf, teamFor } from "./team.ts";
 
 // A team's pages, by what the person may do there: the first part of the path after /t/<team>, and what opens it.
-// Adding a task has no tab: the board's button opens it. Nor has the working agreement: it's one of the settings, and
-// the Settings tab stays marked on its page. Nor has the direction: its key is at the top right of every page, and
-// stands out while a proposal waits on the operator.
+// Adding a task has no tab: the board's button opens it. Nor have the working agreement and who does each hand-off:
+// they're settings, and the Settings tab stays marked on their pages. Nor has the direction: its key is at the top right
+// of every page, and stands out while a proposal waits on the operator.
 const SECTIONS: [string, (viewer: Viewer, team: string) => boolean][] = [
   ["", () => true],
-  ["inbox", (v, t) => can(v, "proposals:decide", t)],
+  ["inbox", (v, t) => decides(v, t)],
   ["board", (v, t) => can(v, "team:board", t)],
   ["graph", (v, t) => can(v, "team:board", t)],
   ["requests", () => true],
   ["add", (v, t) => can(v, "tasks:add", t) || can(v, "tasks:suggest", t)],
-  ["proposals", (v, t) => can(v, "proposals:decide", t)],
+  ["proposals", (v, t) => holds(v, "proposals", t)],
   ["decided", (v, t) => can(v, "decisions:read", t)],
-  ["agreement", (v, t) => can(v, "team:control", t)],
+  ["agreement", (v, t) => seesRules(v, t)],
   ["direction", (v, t) => can(v, "team:board", t)],
-  ["settings", (v, t) => can(v, "team:control", t) || can(v, "team:retire", t)],
+  ["map", (v, t) => seesRules(v, t)],
+  ["settings", (v, t) => seesRules(v, t) || runs(v, t) || deletes(v, t)],
 ];
 const sectionsFor = (viewer: Viewer, team: string): string[] => SECTIONS.filter(([, open]) => open(viewer, team)).map(([s]) => s);
 
@@ -51,7 +52,7 @@ export default async function TeamLayout({ children, params }: { children: React
   const open = sectionsFor(viewer, team.name);
   const waiting = open.includes("inbox") ? waitingCount(tasks) : 0;
   // What the team decided and flagged, for those who review it: how many they haven't yet.
-  const reviews = can(viewer, "proposals:decide", team.name);
+  const reviews = holds(viewer, "proposals", team.name);
   const unreviewed = reviews && open.includes("decided") ? toReview(decisions, controls).length : 0;
   // Off the site: its pages still open from a link, and say so (components/site-panel.tsx puts it back).
   const retired = offSite(team, retiredOf(controls));
@@ -73,6 +74,7 @@ export default async function TeamLayout({ children, params }: { children: React
     // Decided for the operator: whoever reviews it reads "for you"; a member reads the same log.
     decided: reviews ? "Decided for you" : "Decision log",
     agreement: "Agreement",
+    map: "Hand-offs",
     settings: "Settings",
   };
   return (
@@ -88,12 +90,12 @@ export default async function TeamLayout({ children, params }: { children: React
         {/* The controls and the switcher: at the right of the name, or on a line of their own under it on a phone. */}
         <div className="team-tools">
           {/* A deleted team's own controls are gone with it: it's put back from its Settings, or by a6g register. */}
-          {can(viewer, "team:control", team.name) && retired?.kind !== "action" ? (
-            <TeamActions team={team} controls={controls} tasks={tasks} mayDelete={can(viewer, "team:retire", team.name)} />
+          {runs(viewer, team.name) && retired?.kind !== "action" ? (
+            <TeamActions team={team} controls={controls} tasks={tasks} mayDelete={deletes(viewer, team.name)} />
           ) : null}
           {/* Where the product goes next: a proposal waiting on the operator stands out here, on every page. */}
           {open.includes("direction") ? (
-            <DirectionKey team={team.name} waiting={proposalWaiting(tasks)} you={can(viewer, "proposals:decide", team.name)} />
+            <DirectionKey team={team.name} waiting={proposalWaiting(tasks)} you={holds(viewer, "direction", team.name)} />
           ) : null}
           {/* How it runs (its budget, subscriptions, agreement and place on the site), beside what's done to it: a
               mark alone, its name in its title, as the Settings tab under it says the word. */}
@@ -114,7 +116,7 @@ export default async function TeamLayout({ children, params }: { children: React
           <span>
             <b>Taken off the site</b> <Ago at={retired.at} />. It isn&apos;t on Teams or in Waiting on you, and nobody is emailed about it.
           </span>
-          {can(viewer, "team:retire", team.name) ? (
+          {deletes(viewer, team.name) ? (
             <Link className="button" href={`${base}/settings#site`}>
               Put it back
             </Link>
@@ -123,14 +125,14 @@ export default async function TeamLayout({ children, params }: { children: React
       ) : null}
       <Tabs
         links={open
-          .filter((s) => s !== "add" && s !== "agreement" && s !== "direction")
+          .filter((s) => !["add", "agreement", "direction", "map"].includes(s))
           .map((s) => ({
             href: s ? `${base}/${s}` : base,
             label: LABELS[s] ?? s,
             exact: s === "",
             count: s === "inbox" ? waiting : s === "decided" ? unreviewed : 0,
             // A task's page and adding one are the board's; the agreement is one of the settings.
-            also: s === "board" ? [`${base}/tasks`, `${base}/add`] : s === "settings" ? [`${base}/agreement`] : [],
+            also: s === "board" ? [`${base}/tasks`, `${base}/add`] : s === "settings" ? [`${base}/agreement`, `${base}/map`] : [],
           }))}
       />
       {children}

@@ -3,7 +3,8 @@
 // up, which is open: /sign-up and where its confirmation link lands; or to set a new password from an emailed link:
 // /forgot-password and /reset-password). The cookie
 // is only a hint here; every page and action checks the session itself (server/viewer.ts). The machines' endpoints
-// take no session: a machine asks for a code, or brings its own token (server/machine-api.ts).
+// take no session: a machine asks for a code, or brings its own token (server/machine-api.ts), as a program that uses
+// the API does (server/api-v1.ts).
 import { getSessionCookie } from "better-auth/cookies";
 import { type NextRequest, NextResponse } from "next/server";
 import { originAllowed } from "./server/origin-check.ts";
@@ -18,6 +19,8 @@ const OPEN = [
   // The outside uptime check's, through the CDN (app/api/health/deep).
   /^\/api\/health\/deep$/,
   /^\/api\/machines\/(link|token|report|self)$/,
+  // A program's, with a token of its person's (app/api/v1).
+  /^\/api\/v1\//,
 ];
 
 export function proxy(request: NextRequest): NextResponse {

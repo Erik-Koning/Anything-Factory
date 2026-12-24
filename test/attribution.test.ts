@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { commandsMove, fromCommand, fromPrompt, fromToolUse, promptText, REASON_WORDS, REASONS, toolTask } from "../lib/attribution.ts";
+import { changesSomething, commandsMove, fromCommand, fromPrompt, fromToolUse, promptText, REASON_WORDS, REASONS, toolTask } from "../lib/attribution.ts";
 import { collectUsage, transcriptDirs } from "../lib/usage.ts";
 
 describe("what a turn is for, from the message that opens it", () => {
@@ -248,4 +248,31 @@ describe("each dollar counted for a role and a task or a reason", () => {
     // Counted once: the next read adds nothing.
     assert.deepEqual(collectUsage({ run: w.run, team: "app", machine: "studio", dirs: w.dirs(), now }), []);
   });
+});
+
+test("what the planner only looks at changes nothing; whatever starts, moves or tells does", () => {
+  const bash = (command: string) => changesSomething("Bash", { command });
+  for (const command of [
+    "a6g task list --json | jq length",
+    "a6g task show 12",
+    "a6g ready",
+    "a6g ready --json",
+    "a6g council show 4; a6g decision list",
+    'a6g log "looked, nothing to do"',
+    "git log --oneline -5 && git diff a6g/next...a6g/b1-x",
+    "cat .a6g/brief.md",
+  ])
+    assert.equal(bash(command), false, command);
+  for (const command of [
+    "a6g task approve 12",
+    "cd /x && a6g merge a6g/b1-x --queue",
+    "a6g ready --file",
+    "a6g council open 4 --topic x",
+    "git -C /x commit -m y",
+    "a6g task show 12; a6g task note 12 'look again'",
+  ])
+    assert.equal(bash(command), true, command);
+  for (const tool of ["Read", "Grep", "mcp__t3-code__t3_thread_read"]) assert.equal(changesSomething(tool, {}), false, tool);
+  for (const tool of ["Edit", "Write", "mcp__t3-code__delegate_task", "mcp__t3-code__t3_thread_interrupt"])
+    assert.equal(changesSomething(tool, {}), true, tool);
 });

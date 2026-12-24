@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { answersOn, waitingSince, waitsOnOperator } from "../../lib/tasks/answer.ts";
 import { type Council, type Option, tally } from "../../lib/tasks/council.ts";
 import { type Note, OPERATOR, type Status, type Task } from "../../lib/tasks/model.ts";
+import { type YourCheck, yourChecks } from "../../lib/tasks/your-checks.ts";
 
 // One of the options a question offers ("(a) keep them hidden …"), as the answer form shows it. Where a council weighed
 // the question (lib/tasks/council.ts), also what it made of this option: its score, 0 to 100, from the seats' own
@@ -71,6 +72,8 @@ export interface Settled {
 export interface Inbox {
   questions: Waiting[];
   blocked: Waiting[];
+  // The team's own checks that are the operator's to give, the longest waiting first.
+  checks: { task: Task; check: YourCheck }[];
   // Answered, waiting for the planner to act.
   answered: Waiting[];
   settled: Settled[];
@@ -257,13 +260,23 @@ export function inbox(tasks: Task[], { now = Date.now(), settledDays = 7 } = {})
   return {
     questions: waiting.filter((w) => w.task.status === "question" && !w.answers.length).sort(oldestFirst),
     blocked: waiting.filter((w) => w.task.status === "blocked" && !w.answers.length).sort(oldestFirst),
+    checks: tasks
+      .flatMap((task) => yourChecks(task).map((check) => ({ task, check })))
+      .sort((a, b) => a.check.at.localeCompare(b.check.at) || Number(a.task.id) - Number(b.task.id)),
     answered: waiting.filter((w) => w.answers.length).sort((a, b) => (a.answers.at(-1)?.at ?? "").localeCompare(b.answers.at(-1)?.at ?? "")),
     settled,
   };
 }
 
 // How many things wait on the operator now (answered ones are the planner's).
-export const waitingCount = (tasks: Task[]): number => tasks.filter((t) => waitsOnOperator(t) && !answersOn(t).length).length;
+export const waitingCount = (tasks: Task[]): number =>
+  tasks.reduce((n, t) => n + Number(waitsOnOperator(t) && !answersOn(t).length) + yourChecks(t).length, 0);
+// Whether something in it is done by the team's Mac once it's given here (a check, a commit allowed), so its card says how
+// the last ask went.
+export const doneByItsMac = (box: Pick<Inbox, "questions" | "blocked" | "checks">): boolean =>
+  box.checks.length > 0 || [...box.questions, ...box.blocked].some((w) => w.task.ask?.allow);
+// The same count of one team's inbox.
+export const openIn = (box: Pick<Inbox, "questions" | "blocked" | "checks">): number => box.questions.length + box.blocked.length + box.checks.length;
 
 // Whether an answer from the form is the team's recommendation as it stood: the recommendation itself, or the option it
 // names, with nothing added. The hints on the working agreement count these (lib/tasks/decisions.ts): a condition or a

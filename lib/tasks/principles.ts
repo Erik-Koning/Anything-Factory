@@ -12,7 +12,8 @@ import type { Topic } from "./agreement.ts";
 import type { Control } from "./controls.ts";
 import { firstOf } from "./council.ts";
 import { type DecisionRecord, reviewOf } from "./decisions.ts";
-import { type Actor, ASK_LIMITS, nowIso, OPERATOR, Refused, type Task } from "./model.ts";
+import { type Actor, type Approval, ASK_LIMITS, nowIso, OPERATOR, Refused, type Task } from "./model.ts";
+import { rightRefusal } from "./organisation.ts";
 import { type Store, update } from "./store.ts";
 
 export interface Principle {
@@ -83,8 +84,10 @@ export function confirmedPrinciple(given: string | true | undefined, proposed: s
 
 // The operator withdraws principle `id`: the team stops deciding by it from now on (what it settled stands, and is
 // theirs to review). Throws a Refused saying why when it can't.
-export async function withdrawPrinciple(store: Store, id: string, who: Actor): Promise<Principle> {
+export async function withdrawPrinciple(store: Store, id: string, who: Actor, approvals: Approval[] = []): Promise<Principle> {
   if (who !== OPERATOR) throw new Refused("only the operator withdraws a principle they confirmed");
+  const withheld = rightRefusal(await store.organisation(), "proposals", approvals, nowIso(), { one: true });
+  if (withheld) throw new Refused(withheld);
   const wanted = id.trim().toLowerCase();
   if (!isPrincipleId(wanted)) throw new Refused(`a principle is named p<the task it came from>, as a6g principle list shows them; "${id}" isn't one`);
   const task = await store.tasks.get(wanted.slice(1));

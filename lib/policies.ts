@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import type { Team } from "./config.ts";
+import { onLinux } from "./platform/index.ts";
 import { onDisk } from "./util.ts";
 import { lines, NAMES_ONLY, parseShell, type ShellCommand, SUBSTITUTED, unwrap, withoutExcludes } from "./shell.ts";
 
@@ -17,7 +18,7 @@ import { lines, NAMES_ONLY, parseShell, type ShellCommand, SUBSTITUTED, unwrap, 
 // xargs, …), with or without a path (./node_modules/.bin/vercel). Package runners in front of it (npx, pnpm dlx,
 // bunx, …) don't hide it. `grep vercel` is not a deploy, and neither is a quoted 'vercel deploy' in a message.
 export const START = String.raw`(?:^|[;&|(\x60]|\$\()\s*(?:\w+=\S*\s+)*(?:(?:env|nohup|time|exec|xargs|nice|caffeinate(?:\s+-\w+)*|timeout\s+\S+|(?:ba|z)?sh\s+-\w*c\w*)\s+(?:-\S+\s+)*)*(?:\S*/)?`;
-const VIA = String.raw`(?:(?:npx|bunx|pnpm(?:\s+(?:dlx|exec))?|yarn(?:\s+dlx)?|bun(?:\s+x)?|npm\s+exec(?:\s+--)?)\s+(?:-\S+\s+)*(?:\S*/)?)?`;
+export const VIA = String.raw`(?:(?:npx|bunx|pnpm(?:\s+(?:dlx|exec))?|yarn(?:\s+dlx)?|bun(?:\s+x)?|npm\s+exec(?:\s+--)?)\s+(?:-\S+\s+)*(?:\S*/)?)?`;
 export const END = String.raw`(?=$|[\s;&|)\x60])`;
 // A tool may carry a version (npx vercel@latest).
 const AT = String.raw`(?:@[\w.^~<>=-]+)?`;
@@ -43,6 +44,9 @@ export interface Policy {
   // Commands the policy must stop: a6g check and the tests prove each one is refused.
   examples: string[];
   default: PolicyState;
+  // One that came after teams had their rules: nothing is said of it until a team's file names it, so a team that
+  // changes nothing reads what it always has.
+  later?: true;
   summary: string;
   reason: string;
   // Over a command without its free text: mostly a command word in command position.
@@ -674,6 +678,17 @@ export const POLICIES: Policy[] = [
       sub("go", "get"),
     ],
   },
+  // What the factory's code does, not what a member may type: unlocked, code puts a branch in review up as a preview
+  // with the operator's own commands (.a6g/release.json, lib/release/previews.ts). Members still deploy nothing.
+  {
+    id: "previews",
+    later: true,
+    examples: [],
+    default: "deny",
+    summary: "previews: the factory's code puts a branch in review up for the team to look at, with your own commands and made-up data only",
+    reason: `this team has no previews. ${ASK}`,
+    rules: [],
+  },
 ];
 
 // --- Where the team may reach -----------------------------------------------------------------------------------
@@ -851,9 +866,11 @@ export function webRefusal(team: Pick<Team, "policies" | "hosts">, tool: string,
   return null;
 }
 
+// Options may stand before a6g release's verb, which has to be said out: a variable there could hold any of them.
+export const OPTIONS_FIRST = String.raw`(?:--team(?:=|\s+)\S+\s+|--(?!team)[\w-]+(?:=\S+|\s+[^-$\s]\S*)?\s+)*`;
 // The factory's own commands, which only a person (or the setup agent, for check, register and start) runs.
 export const OPERATOR_COMMANDS = new RegExp(
-  `${START}a6g\\s+(?:init|register|sync|upgrade|self-install|watchdog|start|pause|resume|budget|agreement|subscriptions|rotate|stop|unregister|connect|disconnect|ditto|serve)${END}`
+  `${START}a6g\\s+(?:init|register|sync|upgrade|self-install|watchdog|start|pause|resume|budget|agreement|subscriptions|rotate|stop|unregister|backup|restore|support|connect|disconnect|mcp|ditto|serve|audit|bench|versions\\s+use|dispatch\\s+(?:run|report|step)|release\\s+${OPTIONS_FIRST}(?:promote|rollback|trust|watch|down|secret|preview|rehearse|collect|(?!-)\\S*[$\x60]\\S*))${END}`
 );
 
 // An env file named in a command it reads or writes. Not in what only lists names (ls -la .env*), and not in what
@@ -869,6 +886,14 @@ const namesEnvFile: Matcher = {
 
 // The variables a member is known by, which its T3 instance sets.
 const IDENTITY = String.raw`A6G_(?:TEAM|ROLE|HOME_DIR|RUN|SETUP|HOME|VERSION)`;
+
+// What a machine running Linux has besides, where these name what they do on a Mac to nothing: there they're the words
+// of a container's setup or a file of the project's, as they always were.
+const ON_LINUX: [Matcher, string][] = [
+  [word("systemd-run|loginctl"), "the machine's services and T3 threads are managed by the watchdog and the planner's tools, not by commands."],
+  [/\brm\s+-[a-zA-Z]*r[a-zA-Z]*\s+(-[a-zA-Z]+\s+)*(\/root|\/home\/[^/\s]+)\/?(\s|$)/, "that would delete far too much."],
+  [/\bsecret-tool\s+(?:lookup|search|store|clear|lock)\b/, "credentials are never read or changed by the team."],
+];
 
 // Never unlocked.
 export const CORE: [Matcher, string][] = [
@@ -913,6 +938,7 @@ export const CORE: [Matcher, string][] = [
     ),
     "a member's identity is its instance's A6G_ variables; no command sets, unsets or clears them.",
   ],
+  ...(onLinux ? ON_LINUX : []),
 ];
 
 // The secret files no agent reads or writes, by the file tools or the shell, as regexes over a path.
@@ -925,7 +951,12 @@ export const SECRET_FILES = [
   // operator (Article 8). Anything in that folder, by any path or glob that names it.
   /\.private\/stakeholders(\/|$)/,
   /(^|\/)stakeholders\/s\d+\.json$/,
+  // A whole team in a file, its stakeholders with it (a6g backup).
+  /\.a6g-backup$/,
+  /(^|\/)\.a6g\/backups(\/|$)/,
   /\.(pem|p12|key)$/,
+  // The factory's own keys on Linux (lib/platform/linux.ts), beside the .key file that opens them.
+  ...(onLinux ? [/(^|\/)secrets\.enc$/] : []),
   /(^|\/)\.ssh\//,
   /(^|\/)\.npmrc$/,
   /(^|\/)\.netrc$/,
@@ -948,6 +979,10 @@ export const isSecretWord = (word: string, exists: (word: string) => boolean): b
 export function policyStates(team: Pick<Team, "policies">): (Policy & { state: PolicyState })[] {
   return POLICIES.map((policy) => ({ ...policy, state: team.policies?.[policy.id] ?? policy.default }));
 }
+// The ones a team is told of: all but a later one its file doesn't name.
+export const saidPolicies = (team: Pick<Team, "policies">): (Policy & { state: PolicyState })[] =>
+  policyStates(team).filter((policy) => !policy.later || team.policies?.[policy.id] !== undefined);
+export const allows = (team: Pick<Team, "policies">, id: string): boolean => policyStates(team).some((p) => p.id === id && p.state === "allow");
 
 // Commands no policy should stop: check (and the tests) use these to catch a rule that's too broad.
 export const ALLOWED_EXAMPLES = [

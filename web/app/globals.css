@@ -866,6 +866,26 @@ dialog.dialog:modal {
     display: block;
   }
 }
+/* A row of eight or more (an admin's, once there are organisations) is as wide as the bar ever gets: its links sit
+   closer, the name goes at any width, and the menu comes sooner. */
+.top .main-nav:has(> a:nth-child(8)) > a {
+  padding: 0 9px;
+}
+.top .main-nav:has(> a:nth-child(9)) > a {
+  padding: 0 7px;
+}
+.top-inner:has(.main-nav > a:nth-child(8)) > .who > span:first-child {
+  display: none;
+}
+@media (max-width: 1240px) {
+  .top .main-nav:has(> a:nth-child(8)),
+  .top-inner:has(.main-nav > a:nth-child(8)) > .who {
+    display: none;
+  }
+  .top-inner:has(.main-nav > a:nth-child(8)) .main-menu {
+    display: block;
+  }
+}
 main {
   max-width: 1240px;
   margin: 0 auto;
@@ -1365,6 +1385,11 @@ details.answered-key > p {
   text-overflow: ellipsis;
   vertical-align: bottom;
   white-space: nowrap;
+}
+/* A value to copy out whole wraps instead: cut short, it couldn't be read. */
+.facts dd > code.key {
+  overflow: visible;
+  white-space: normal;
 }
 /* A fact whose value leads with a picture (who's at work): the label on the value's middle, not under it. */
 .facts > dt:has(+ dd .px),
@@ -1933,8 +1958,33 @@ code.path {
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
 }
+/* A code only some roles take, asked for once one of them is chosen. */
+.code-part {
+  display: none;
+}
+form:has(option[data-code]:checked) .code-part {
+  display: grid;
+}
+.role-pick:has(option[data-code]:checked) {
+  flex-wrap: wrap;
+}
+.role-pick .code-part {
+  flex-basis: 100%;
+  margin-top: 8px;
+}
 .on-team {
   font-weight: 600;
+}
+/* A name, and what's done to it, at the ends of one line. */
+.row-with-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+.row-with-key > * {
+  margin: 0;
 }
 /* Banning, at the row's right: a line to open, and its form under it once it's open. */
 .their-access {
@@ -5921,11 +5971,17 @@ main:has(> .sign-in) {
 .sign-in-bar .segmented:has(> label:nth-child(3)) {
   --n: 3;
 }
+.sign-in-bar .segmented:has(> label:nth-child(4)) {
+  --n: 4;
+}
 .sign-in-bar .segmented:has(> label:nth-child(2) > input:checked) {
   --i: 1;
 }
 .sign-in-bar .segmented:has(> label:nth-child(3) > input:checked) {
   --i: 2;
+}
+.sign-in-bar .segmented:has(> label:nth-child(4) > input:checked) {
+  --i: 3;
 }
 .sign-in-bar .segmented::before {
   content: "";
@@ -7288,6 +7344,14 @@ ol.setup > li > * {
   .sign-in-bar .segmented span {
     padding-inline: 6px;
   }
+  /* Four ways fit across a phone without their marks: the raised key says which is chosen. */
+  .sign-in-bar .segmented:has(> label:nth-child(4)) span {
+    padding-inline: 2px;
+    font-size: clamp(11px, 3.4vw, 13.5px);
+  }
+  .sign-in-bar .segmented:has(> label:nth-child(4)) span::before {
+    display: none;
+  }
   .sign-in-fields {
     flex-direction: column;
   }
@@ -7884,4 +7948,37 @@ h2.direction-headline {
 .level-graph .as-root .react-flow__node[data-id^="proposed:"] .as-node__team {
   background: var(--direction);
   color: var(--surface);
+}
+
+/* A team's map of hand-offs (components/map-form.tsx): each one's edge says who does it, code in the app's blue, the
+   planner in the violet of what the team decides itself, and whoever else in amber, as what waits on someone. */
+.map-rules > li {
+  padding-left: 14px;
+  background: linear-gradient(var(--by, var(--k-question)), var(--by, var(--k-question))) 0 14px / var(--lit) calc(100% - 28px) no-repeat;
+}
+.map-rules > li:first-child {
+  background-position: 0 0;
+  background-size: var(--lit) calc(100% - 14px);
+}
+.map-rules > li[data-by="code"] {
+  --by: var(--k-task);
+}
+.map-rules > li[data-by="planner"] {
+  --by: var(--k-decision);
+}
+.map-rules > li > * + * {
+  margin-top: 4px;
+}
+.map-rules details > .stack {
+  margin-top: 10px;
+  max-width: 34rem;
+}
+/* What's changed so far and the keys that save it stay in reach of the rule being changed. */
+.map-save {
+  position: sticky;
+  bottom: 8px;
+  z-index: 2;
+  max-height: 60vh;
+  overflow: auto;
+  box-shadow: var(--float);
 }

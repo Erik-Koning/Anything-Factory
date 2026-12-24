@@ -10,8 +10,10 @@
 // write through the team's server actions.
 import Link from "next/link";
 import { phaseOf } from "../../lib/tasks/council.ts";
+import type { Control } from "../../lib/tasks/controls.ts";
 import { OPERATOR, type Task } from "../../lib/tasks/model.ts";
-import { type Inbox, type Settled, shownAs, type Waiting } from "../server/inbox.ts";
+import { type Inbox, openIn, type Settled, shownAs, type Waiting } from "../server/inbox.ts";
+import { GiveCheck } from "./give-check.tsx";
 import { AllowCommit } from "./allow-commit.tsx";
 import { AnswerForm } from "./answer-form.tsx";
 import { opening, pointsOf, sentencesOf, unlabelled, unlettered, whyLead, yesOf } from "./ask-text.ts";
@@ -33,28 +35,36 @@ const approvable = (t: Task): boolean => t.kind !== "research" && Boolean(t.scor
 // `waits`: no Mac runs the team now (server/views.ts quietSince), so an answer waits for one instead of reaching the
 // planner within a minute. `answered`: the answered items follow, folded (Waiting on you across teams gathers them at
 // the foot of the page instead). `secrets`: blocked work that waits on a secret, by task, with where it goes and the
-// Mac it's sealed to (server/secrets.ts), for an admin to set it here.
+// Mac it's sealed to (server/secrets.ts), for an admin to set it here. `controls`: the team's, for how a check given or a
+// commit allowed here went.
 export function TeamInbox({
   team,
   box,
   back,
   titles,
   agreement = false,
+  answers = true,
+  allows = true,
   waits = false,
   answered = true,
   secrets,
+  controls,
 }: {
   team: string;
   box: Inbox;
   back: string;
   titles: ReadonlyMap<string, string>;
   agreement?: boolean;
+  // Whether the viewer answers the questions, and allows a commit one carries: an organisation may give each to others.
+  answers?: boolean;
+  allows?: boolean;
   waits?: boolean;
   answered?: boolean;
   secrets?: ReadonlyMap<string, SecretView>;
+  controls?: readonly Control[] | undefined;
 }) {
   const base = `/t/${team}`;
-  const open = box.questions.length + box.blocked.length;
+  const open = openIn(box);
   // A direction proposal is answered on its own review page: its card leads, apart from the questions.
   const directions = box.questions.filter((w) => w.task.kind === "direction");
   // One list: blocked work first, then what holds up the most work, then the longest waiting (server/inbox.ts's order).
@@ -88,6 +98,9 @@ export function TeamInbox({
           </p>
         </div>
       ) : null}
+      {box.checks.map(({ task, check }) => (
+        <GiveCheck key={`${task.id}-${check.check}`} team={team} task={task} check={check} answers={answers} controls={controls ?? []} />
+      ))}
       {directions.map((w) => (
         <DirectionCard key={w.task.id} team={team} task={w.task} you />
       ))}
@@ -103,8 +116,11 @@ export function TeamInbox({
               back={back}
               titles={titles}
               agreement={agreement}
+              answers={answers}
+              allows={allows}
               waits={waits}
               secret={secrets?.get(w.task.id) ?? null}
+              controls={controls ?? []}
             />
           ))}
         </ol>
@@ -202,8 +218,11 @@ function WaitingItem({
   back,
   titles,
   agreement,
+  answers,
+  allows,
   waits,
   secret,
+  controls,
 }: {
   team: string;
   base: string;
@@ -213,9 +232,12 @@ function WaitingItem({
   back: string;
   titles: ReadonlyMap<string, string>;
   agreement: boolean;
+  answers: boolean;
+  allows: boolean;
   waits: boolean;
   // The secret it waits on, to set here (TeamInbox).
   secret: SecretView | null;
+  controls: readonly Control[];
 }) {
   const t = w.task;
   const fromNote = w.question.by !== null;
@@ -369,21 +391,23 @@ function WaitingItem({
       ) : null}
       {/* A key only the operator holds: set here, before any answer in words. */}
       {secret ? <SecretPanel team={team} id={t.id} view={secret} /> : null}
-      <AnswerForm
-        team={team}
-        id={t.id}
-        back={back}
-        choices={choices}
-        recommendation={w.recommendation}
-        shown={shownAs(w)}
-        waits={waits}
-        mark={<CouncilIcon />}
-        principle={w.recommendationFrom === "asked" ? w.principle : null}
-        asks={asks}
-        because={proposes ? undefined : (said ?? undefined)}
-      />
+      {answers ? (
+        <AnswerForm
+          team={team}
+          id={t.id}
+          back={back}
+          choices={choices}
+          recommendation={w.recommendation}
+          shown={shownAs(w)}
+          waits={waits}
+          mark={<CouncilIcon />}
+          principle={w.recommendationFrom === "asked" ? w.principle : null}
+          asks={asks}
+          because={proposes ? undefined : (said ?? undefined)}
+        />
+      ) : null}
       {/* A branch held for checking less: allowing its commit is one more answer, next to the usual ones. */}
-      <AllowCommit team={team} task={t} />
+      {allows ? <AllowCommit team={team} task={t} controls={controls} /> : null}
       <details className="layer">
         <summary>
           <span className="shut">More detail</span>

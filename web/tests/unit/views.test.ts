@@ -3,9 +3,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type FeatureRequest, MERGE, newTask, type Status, type Task } from "../../../lib/tasks/model.ts";
-import { budgetControl, type Control, pauseControl, restoreControl, resumeControl, retireControl, settledControl } from "../../../lib/tasks/controls.ts";
-import type { TeamState } from "../../../lib/tasks/teams.ts";
 import {
+  budgetControl,
+  type Control,
+  mapControl,
+  pauseControl,
+  restoreControl,
+  resumeControl,
+  retireControl,
+  settledControl,
+} from "../../../lib/tasks/controls.ts";
+import type { MapView } from "../../../lib/tasks/map.ts";
+import type { ReleasesState, TeamState } from "../../../lib/tasks/teams.ts";
+import {
+  actionSaid,
   askedBy,
   axis,
   controlSaid,
@@ -21,6 +32,7 @@ import {
   proposals,
   quietSince,
   rejectionOf,
+  releasesShown,
   requestState,
 } from "../../server/views.ts";
 
@@ -301,6 +313,40 @@ test("no Mac runs a team its lead hasn't reported for 15 minutes, or ever, 15 mi
   assert.deepEqual(quietSince({ status: null }, now), { last: null }, "never heard from, and nothing says it's new");
 });
 
+test("a team's releases are shown as its Mac last said, less what's been dealt with since, and nothing for a team that says nothing of them", () => {
+  const now = Date.parse("2026-11-13T12:00:00.000Z");
+  const ago = (min: number): string => new Date(now - min * 60_000).toISOString();
+  const releases: ReleasesState = {
+    live: { id: "r2", commit: "a".repeat(40), at: ago(60), machine: "studio", how: "live" },
+    last: [],
+    previews: [
+      { shows: "a6g/b1-x", task: "1", sha: "b".repeat(40), at: ago(9), state: "up", url: "https://b1.example.com" },
+      { shows: "a6g/b2-y", task: "2", sha: "b".repeat(40), at: ago(9), state: "up", url: "javascript:alert(1)" },
+    ],
+    faults: ["7", "8", null].map((task, i) => ({ id: `f${i}`, title: "No total", count: 1, last: ago(5), task })),
+    rehearsals: [],
+  };
+  const team = (at: string, more: Partial<TeamState> = {}) => ({ status: { state: "active", planner: null, members: {}, at, ...more } as TeamState });
+  const tasks = [
+    { id: "7", status: "done" as const },
+    { id: "8", status: "building" as const },
+  ];
+  assert.equal(releasesShown({ status: null }, tasks, now), null);
+  assert.equal(releasesShown(team(ago(1)), tasks, now), null);
+  const shown = releasesShown(team(ago(1), { releases }), tasks, now);
+  assert.deepEqual([shown?.live, shown?.quiet], [releases.live, null]);
+  assert.deepEqual(
+    shown?.previews.map((p) => p.url),
+    ["https://b1.example.com", null],
+    "only an address of the web's is one to open"
+  );
+  assert.deepEqual(
+    shown?.faults.map((f) => f.id),
+    ["f1", "f2"]
+  );
+  assert.deepEqual(releasesShown(team(ago(50), { releases }), tasks, now)?.quiet, { last: ago(50) });
+});
+
 test("taking a team off the site and putting it back read in their own words, and aren't pauses waiting to apply", () => {
   const off = { ...retireControl("shop", "web:s1", "a trial"), id: "k1", version: 1 } as Control;
   const back = { ...restoreControl("shop", "operator"), id: "k2", version: 1 } as Control;
@@ -327,6 +373,18 @@ test("an ask to interrupt the team's work, and to allow a commit, say what they 
     ),
     ["Asked to stop the team and interrupt its work", "Asked to allow a6g/b12-drop at 3f9c2e1d0 to check less (#12)"]
   );
+  // The team's own branch carries what someone pushed there of its rules.
+  const rules = control(actionControl("shop", "web:s1", "allow", "read it", undefined, { ...allow, branch: "a6g/next" }));
+  assert.equal(controlSaid(rules), "Asked to allow a6g/next at 3f9c2e1d0 to change the team's rules (#12)");
   // An ask to allow carries its commit only when it's one.
   assert.equal(control(actionControl("shop", "web:s1", "wake", "", undefined, allow)).allow, undefined);
+});
+
+test("a change to a team's map names the hand-offs it changes, by their titles where the team's Mac has said them", () => {
+  const ask = { base: "0123abcd", rules: { merge: { by: "planner" as const } } };
+  const said = (only: object): string => actionSaid(mapControl("shop", "web:s1", { ...ask, ...only }) as Control);
+  assert.equal(said({}), "Asked to change who does each hand-off: merge: the planner takes it");
+  assert.equal(said({ only: "try" }), "Asked to try a change to who does each hand-off: merge: the planner takes it");
+  const view = { pack: "flow", packs: [], mode: "on", rules: [{ id: "merge", title: "Queue the merge" }] } as unknown as MapView;
+  assert.match(actionSaid(mapControl("shop", "web:s1", ask) as Control, view), /: Queue the merge: the planner takes it$/);
 });

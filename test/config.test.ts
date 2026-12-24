@@ -16,6 +16,7 @@ import {
   TeamError,
   type RawTeam,
 } from "../lib/config.ts";
+import { inShort } from "../lib/util.ts";
 
 const norm = (raw: RawTeam | Record<string, unknown>) => normalize({ name: "fixture", branch: "a6g/next", ...raw } as RawTeam, "");
 
@@ -200,4 +201,11 @@ describe("config", () => {
     assert.throws(() => loadTeam(home), /name:/);
     assert.equal(loadTeam(home, { strict: false }).problems.length, 1);
   });
+});
+
+test("a settings file's mistakes said in one line name what's wrong, not only the file", () => {
+  assert.equal(inShort(new TeamError("team.json", ["roles: none"])), "team.json: roles: none");
+  assert.equal(inShort(new TeamError("team.json", ["roles: none", "gate: none"])), "team.json: roles: none (and 1 more)");
+  assert.equal(inShort(new Error("it broke\nat a line")), "it broke");
+  assert.equal(inShort("said:"), "said:");
 });

@@ -72,7 +72,7 @@ export function filedAs(task: Pick<Task, "by" | "body">): Filed | null {
   const at = task.by === MERGE ? task.body.lastIndexOf(MARK) : -1;
   if (at < 0) return null;
   const key = task.body.slice(at + MARK.length);
-  if (/^verify:(page|access|spec):|^verify:app\)/.test(key)) return "failures";
+  if (/^verify:(page|speed|access|spec):|^verify:app\)/.test(key)) return "failures";
   if (key.startsWith("gap:")) return "gaps";
   if (key.startsWith("audit:")) return "advisories";
   if (/^verify:(flaky|less):|^verify:(pages|suite)\)/.test(key)) return "checks";

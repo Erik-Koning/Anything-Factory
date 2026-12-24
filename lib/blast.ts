@@ -6,12 +6,13 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
+import { type Language, languagesOf } from "./blast-languages.ts";
 
 export interface BlastRadius {
   base: string; // the base it was compared with
   ref: string; // the ref examined
   changed: string[]; // files changed in base...ref (git diff --name-only --no-renames -z), repo-relative
-  importers: string[]; // tracked JS/TS files that import a changed file, up to two levels, excluding changed
+  importers: string[]; // tracked source files that import a changed file, up to two levels, excluding changed
   related: string[]; // files that usually change together with a changed file (git history), excluding changed and importers
   tests: string[]; // test files among changed ∪ importers ∪ related, plus tracked test files whose name stem matches a changed file's stem
   ui: boolean; // any changed file is UI
@@ -59,7 +60,7 @@ const isUi = (path: string): boolean =>
   !isTest(path) &&
   !SERVER.test(path) &&
   (UI_FILE.test(path) || STYLE.test(path) || COMPONENT.test(path) || (UI_SEGMENT.test(path) && TEMPLATE.test(path)));
-const isSource = (path: string): boolean => SOURCE_EXTENSIONS.includes(posix.extname(path));
+export const isSource = (path: string): boolean => SOURCE_EXTENSIONS.includes(posix.extname(path));
 
 // The factory's own security paths: code that says who someone is, what they may do, or what moves money. By the words
 // in a path, so that useAuth.ts, AuthProvider.tsx, sign-in/ and stripe_webhook.py all count and author.ts doesn't.
@@ -143,6 +144,8 @@ export function blastRadius(
     critical?: string[];
     security?: { paths: string[]; builtIn: boolean };
     touches?: boolean;
+    // The languages beside JavaScript and TypeScript too (team.json's "blast": "all").
+    every?: boolean;
     maxSources?: number;
   }
 ): BlastRadius {
@@ -158,7 +161,9 @@ export function blastRadius(
   const full = !options.touches;
   const tracked = full ? nul(git("ls-files", "-z")) : [];
   const { importers, truncated } =
-    full && changed.length ? importersOf(top, changed, tracked, options.maxSources ?? MAX_SOURCES) : { importers: [], truncated: false };
+    full && changed.length
+      ? importersOf(top, options.every ? baseCommit : null, changed, tracked, options.maxSources ?? MAX_SOURCES)
+      : { importers: [], truncated: false };
 
   let related: string[] = [];
   if (full && changed.length) {
@@ -168,6 +173,7 @@ export function blastRadius(
     related = sorted(coChanged(log, changed).filter((file) => !near.has(file) && atRef.has(file)));
   }
 
+  const stem = (file: string): string => stemOf(file, options.every === true);
   const stems = new Set(changed.map(stem).filter(Boolean));
   const tests = sorted([...[...changed, ...importers, ...related].filter(isTest), ...tracked.filter((file) => isTest(file) && stems.has(stem(file)))]);
 
@@ -209,8 +215,16 @@ interface Imports {
 // The tracked source files that import a changed file, or import one that does: two levels, no further, since past
 // that nearly everything imports nearly everything. A barrel isn't a level: what imports it is at its level, as if it
 // imported what the barrel passes on. Only the files whose text names a file a level looks for are read (one git grep
-// per level, and per barrel found), at most maxSources of them; truncated when there were more.
-function importersOf(top: string, changed: string[], tracked: string[], maxSources: number): { importers: string[]; truncated: boolean } {
+// per language, level, and barrel found), at most maxSources of them; truncated when there were more. `base` is where a
+// file the change deleted is read from, since the other languages' importers name what it declared; null to read
+// JavaScript and TypeScript alone.
+function importersOf(
+  top: string,
+  base: string | null,
+  changed: string[],
+  tracked: string[],
+  maxSources: number
+): { importers: string[]; truncated: boolean } {
   // An import can name any tracked file (a stylesheet, a JSON file), or a changed one the checkout no longer has.
   const known = new Set([...tracked, ...changed]);
   const sources = new Set(tracked.filter(isSource));
@@ -218,6 +232,7 @@ function importersOf(top: string, changed: string[], tracked: string[], maxSourc
   const read = new Map<string, Imports>();
   const seen = new Set(changed);
   let truncated = false;
+  const others = readOthers(top, base, changed, known);
   // The files not seen yet that import one of `files`. A file is read once, though it may be a candidate again.
   const importersAmong = (files: string[]): string[] => {
     const wanted = new Set(files);
@@ -234,6 +249,22 @@ function importersOf(top: string, changed: string[], tracked: string[], maxSourc
         read.set(file, imports);
       }
       if ([...imports.targets].some((target) => wanted.has(target))) found.push(file);
+    }
+    for (const language of others.languages) {
+      const own = files.filter((file) => language.extensions.includes(posix.extname(file)));
+      if (!own.length) continue;
+      const { names, imports } = language.look(own);
+      for (const file of others.grep(names, language.extensions)) {
+        if (seen.has(file)) continue;
+        if (!read.has(file)) {
+          if (read.size >= maxSources) {
+            truncated = true;
+            continue;
+          }
+          read.set(file, { targets: new Set(), barrel: language.barrel(file, others.code(language, file)) });
+        }
+        if (imports(file, others.code(language, file))) found.push(file);
+      }
     }
     return found;
   };
@@ -255,11 +286,46 @@ function importersOf(top: string, changed: string[], tracked: string[], maxSourc
   return { importers: sorted(found), truncated };
 }
 
+// Every file that one of `files` imports, in JavaScript and Python, which name files (lib/dead-code.ts). Null for more
+// files than are read.
+export function importedBy(top: string, tracked: string[], files: string[]): Set<string> | null {
+  if (files.length > MAX_SOURCES) return null;
+  const known = new Set(tracked);
+  const lookup: Lookup = { top, known, packages: readPackages(top, tracked), aliases: new Map() };
+  const text = (file: string): string => readText(top, file) ?? "";
+  const python = languagesOf(["x.py"], { known, text, grep: () => [] })[0];
+  const targets = (file: string): Iterable<string> =>
+    isSource(file) ? readImports(file, lookup).targets : (python?.targets?.(file, python.code(text(file))) ?? []);
+  return new Set(files.flatMap((file) => [...targets(file)]));
+}
+
+// What the languages beside JavaScript need of the checkout. A changed file it no longer has is read as the base has it.
+function readOthers(top: string, base: string | null, changed: string[], known: Set<string>) {
+  const texts = new Map<string, string>();
+  const text = (file: string): string => {
+    let found = texts.get(file) ?? readText(top, file);
+    if (found === undefined) {
+      const old = spawnSync("git", ["show", `${base}:${file}`], { cwd: top, encoding: "utf8", maxBuffer: MAX_BUFFER });
+      found = old.status === 0 ? old.stdout : "";
+    }
+    texts.set(file, found);
+    return found;
+  };
+  const codes = new Map<string, string>();
+  const code = (language: Language, file: string): string => {
+    const found = codes.get(file) ?? language.code(text(file));
+    codes.set(file, found);
+    return found;
+  };
+  const grep = (names: string[], extensions: string[]): string[] => grepFiles(top, [...new Set(names)].filter(Boolean), extensions);
+  return { languages: base === null ? [] : languagesOf(changed, { known, text, grep }), code, grep };
+}
+
 // The tracked source files in the checkout with one of `names` in them, as fixed strings, not patterns: one git grep
 // rather than reading every file, since a file that names nothing it might import can't import it.
-function grepFiles(top: string, names: string[]): string[] {
+function grepFiles(top: string, names: string[], extensions = SOURCE_EXTENSIONS): string[] {
   if (!names.length) return [];
-  const pathspecs = SOURCE_EXTENSIONS.map((extension) => `*${extension}`);
+  const pathspecs = extensions.map((extension) => `*${extension}`);
   return nul(gitOut(top, ["grep", "--no-color", "-l", "-z", "-F", "-f", "-", "--", ...pathspecs], names.join("\n")));
 }
 
@@ -615,12 +681,15 @@ function coChanged(log: string, changed: string[]): string[] {
   return related;
 }
 
-// A file's name without its extensions or a test suffix (invoice.test.ts and invoice-spec.js are both invoice), and
+// A file's name without its extensions or what marks a test (invoice.test.ts and invoice-spec.js are both invoice), and
 // an index file's is its folder's name (billing/index.ts is billing): what a test of it is usually called.
-function stem(path: string): string {
+function stemOf(path: string, every: boolean): string {
   const name = posix.basename(path);
   const dot = name.indexOf(".");
   let bare = (dot === -1 ? name : name.slice(0, dot)).replace(/[_-](test|spec)$/, "");
-  if (bare === "index") bare = posix.basename(posix.dirname(path));
+  // The other languages' ways: test_invoice.py, InvoiceTest.java, InvoiceTests.cs.
+  if (every && /\.py$/.test(name)) bare = bare.replace(/^test_/, "");
+  if (every && /\.(?:java|kt|swift|cs|php)$/.test(name)) bare = bare.replace(/(?<=.)Tests?$/, "");
+  if (bare === "index" || (every && bare === "__init__" && /\.pyi?$/.test(name))) bare = posix.basename(posix.dirname(path));
   return bare === "." ? "" : bare.toLowerCase();
 }

@@ -145,6 +145,26 @@ describe("the watchdog while everything waits on the operator", () => {
     }
   });
 
+  test("once a day with quiet ticks, and as soon as something is the planner's again", async () => {
+    const { w, ticked } = await world([task({ id: "1" }), task({ id: "3", status: "done" })]);
+    const look = async (min: number, planner: string[]): Promise<number> => {
+      ticked(min);
+      const state = { at: new Date().toISOString(), mode: "on", quiet: true, pack: "flow", map: "x", waiting: [], planner, plannerSince: "" };
+      write(w.run, { "dispatch.json": state });
+      const before = ticks(w).length;
+      assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
+      return ticks(w).length - before;
+    };
+    try {
+      assert.equal(await look(61, []), 0, "not each hour");
+      assert.equal(await look(1441, []), 1);
+      assert.match(ticks(w).at(-1) ?? "", /daily: everything open waits for the operator's answers or decisions/);
+      assert.equal(await look(61, ["1 new requests"]), 1);
+    } finally {
+      await w.close();
+    }
+  });
+
   test("it keeps its pace with work the team can move, or where the approver decides the proposals", async () => {
     for (const [tasks, approval] of [
       [[task({ id: "1" }), task({ id: "2", status: "approved" })], OPERATOR_APPROVES],

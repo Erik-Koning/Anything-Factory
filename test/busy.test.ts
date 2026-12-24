@@ -4,7 +4,7 @@ import { baseTeam, write } from "./helpers.ts";
 import { fakeWorld } from "./fake-t3.ts";
 import assert from "node:assert/strict";
 import { cpus } from "node:os";
-import { readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 
@@ -63,6 +63,84 @@ describe("a machine too busy to start members", () => {
       assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
       assert.equal(ticks(w).length, 1);
       assert.doesNotMatch(ticks(w)[0] ?? "", /too busy/);
+    } finally {
+      await w.close();
+    }
+  });
+});
+
+// Where code does the routine and the team's map asks for quiet ticks, the planner is ticked for what waits for it.
+describe("quiet ticks", () => {
+  test("nothing waiting: hourly; something new waiting: at once, and once; a stale or failed dispatcher: as every team", async () => {
+    const w = await fakeWorld(baseTeam());
+    write(w.run, { "planner-thread": "mcp:planner\n" });
+    w.thread({ id: "mcp:planner", instance: "a6g-fixture-planner" });
+    const ticks = () => w.calls().filter((c) => /thread send mcp:planner tick/.test(c));
+    const look = async (ticked: number, planner: string[], over: Record<string, unknown> = {}): Promise<number> => {
+      const stamp = join(w.run, ".stamp-tick");
+      writeFileSync(stamp, "");
+      utimesSync(stamp, new Date(Date.now() - ticked * 60_000), new Date(Date.now() - ticked * 60_000));
+      const state = { at: new Date().toISOString(), mode: "on", quiet: true, pack: "flow", map: "x", waiting: [], planner, plannerSince: "", ...over };
+      write(w.run, { "dispatch.json": state });
+      const before = ticks().length;
+      assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
+      return ticks().length - before;
+    };
+    try {
+      assert.equal(await look(30, []), 0, "nothing waits");
+      assert.equal(await look(61, []), 1, "an hour on");
+      assert.equal(await look(30, ["triage #4"]), 1, "something waits");
+      assert.match(ticks().at(-1) ?? "", /yours to do: triage #4/);
+      assert.equal(await look(30, ["triage #4"]), 0, "the same thing, already told");
+      assert.equal(await look(30, ["triage #4", "blocked #7 1"]), 1, "something more");
+      assert.equal(await look(30, [], { at: new Date(Date.now() - 20 * 60_000).toISOString() }), 1, "the dispatcher hasn't looked lately");
+      assert.equal(await look(30, [], { error: "the map doesn't load" }), 1, "or couldn't");
+      assert.equal(await look(30, [], { quiet: false }), 1, "a map that doesn't ask for quiet ticks");
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("code that can't do its hand-offs: the planner is told they're its own, and the operator what's wrong, once", async () => {
+    const w = await fakeWorld(baseTeam());
+    try {
+      write(w.run, { "planner-thread": "mcp:planner\n" });
+      w.thread({ id: "mcp:planner", instance: "a6g-fixture-planner" });
+      const state = (at: number, more = {}) => {
+        const on = { mode: "on", quiet: true, pack: "flow", map: "x", waiting: [], planner: [], plannerSince: "" };
+        writeFileSync(join(w.run, "dispatch.json"), JSON.stringify({ ...on, at: new Date(at).toISOString(), ...more }));
+      };
+      const said = () => w.calls().filter((c) => /Code isn't doing the hand-offs/.test(c));
+      const alerts = () => w.calls().filter((c) => /osascript.*Code has stopped doing this team's hand-offs/s.test(c));
+      const since = (min: number) =>
+        utimesSync(join(w.run, ".dispatch-trouble"), new Date(Date.now() - min * 60_000), new Date(Date.now() - min * 60_000));
+      const look = async () => assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
+
+      // A look that fails is made again within a minute: nobody hears of the first.
+      state(Date.now(), { error: '.a6g/handoffs.json: schedules.scan.by: "code", "planner"' });
+      await look();
+      assert.deepEqual([said().length, alerts().length], [0, 0]);
+      since(11);
+      state(Date.now(), { error: '.a6g/handoffs.json: schedules.scan.by: "code", "planner"' });
+      await look();
+      assert.equal(said().length, 1);
+      assert.match(said()[0] ?? "", /schedules\.scan\.by.*Until it does again, they're yours/s);
+      assert.equal(alerts().length, 1, w.calls().join("\n"));
+      state(Date.now(), { error: "the same" });
+      await look();
+      assert.equal(said().length, 1, "told once, not each minute");
+
+      // Put right, and then a dispatcher that doesn't look any more.
+      state(Date.now());
+      await look();
+      assert.equal(existsSync(join(w.run, ".dispatch-trouble")), false);
+      utimesSync(join(w.run, ".stamp-dispatch-trouble"), 0, 0);
+      state(Date.now() - 20 * 60_000);
+      await look();
+      since(11);
+      state(Date.now() - 20 * 60_000);
+      await look();
+      assert.match(said()[1] ?? "", /it hasn't looked since/);
     } finally {
       await w.close();
     }

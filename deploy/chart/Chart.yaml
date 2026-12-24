@@ -1,0 +1,7 @@
+apiVersion: v2
+name: anything-factory
+description: The web app of Anything Factory and, where you want one in the cluster, a team's lead.
+type: application
+version: 0.1.0
+# The release the images were made of.
+appVersion: "0.8.37"

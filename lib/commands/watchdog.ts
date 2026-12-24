@@ -23,13 +23,16 @@ import { applySecrets } from "../secret-set.ts";
 import { machineSealKey } from "../seal-key.ts";
 import { loadTeam } from "../config.ts";
 import { applyReviews } from "../reviews.ts";
-import { appSettings, cleaned, forgetLink, hasAppLink, readAppLink, sendReport } from "../app.ts";
+import { appSettings, cleaned, forgetLink, hasAppLink, readAppLink, sendReport, signedOnly } from "../app.ts";
 import { type Channel, channels, failingSend, outboxMessage, recordSend, type Replies, type Reply } from "../channels.ts";
+import { keepRules, rulesStale, tellRefused } from "../control-trust.ts";
+import { firstLook, forgetTrusted, keepTrusted } from "../signed-asks.ts";
 import { type Contact, contactInForce, DEFAULT_CONTACT, type MessageKind, messageKind, nextAllowed, recordSent, registeredContact } from "../contact.ts";
 import { answers as dockerAnswers, DOCKER_APPS, startEngine } from "../docker.ts";
 import { HEARTBEAT_FILE, heartbeatSettings, hostOf, ping } from "../heartbeat.ts";
 import { doctorDue, machineHealth, noteT3, startDoctor } from "../machine-health.ts";
-import { budgetCheck } from "../budget.ts";
+import { sweepTeamEnvs } from "../branch-env.ts";
+import { budgetCheck, budgetedGroups, capsFor, capsNow } from "../budget.ts";
 import { findLoops, HELD, lastStep, loopLimitsOf, stopWords, type TaskLoop, teamStopWords, type TeamLoop } from "../loops.ts";
 import {
   applyControls,
@@ -46,14 +49,27 @@ import {
   writeLimits,
 } from "../holds.ts";
 import { PLANNER_TAG } from "../labels.ts";
+import { keptOrganisation } from "../organisation.ts";
+import { inForce } from "../layers.ts";
+import { chatChannels } from "../connect/chat.ts";
+import { kickConnections } from "../connect/run.ts";
+import { type DispatchState, dispatchTrouble, kick, readDispatchState } from "../dispatcher.ts";
+import { RELEASE } from "../release/faults.ts";
+import { mindReleases } from "../release/promote.ts";
+import { releases } from "../release/record.ts";
+import { mindRehearsals, rehearsing } from "../release/rehearse.ts";
+import { releasesOf } from "../release/standing.ts";
 import { machineBusy } from "../load.ts";
+import { mapView, noteMapVersion } from "../maps.ts";
+import type { MapView } from "../tasks/map.ts";
 import { machineProjects, projectsSetting, takeOrders, underHome } from "../orders.ts";
 import { driver } from "../tasks/mongo.ts";
 import { readUri } from "../tasks/mongoUri.ts";
 import { acquireSlot } from "../lock.ts";
 import { A6G_HOME, entryOf, PACKAGE, readRegistry, type RegistryEntry, teamsDir } from "../paths.ts";
+import { platform } from "../platform/index.ts";
 import { operatorOnly } from "../session.ts";
-import { type MachineReport, type MachineSubscription, type MachineTeam, REPORT_LIMITS } from "../fleet.ts";
+import { type MachineReport, type MachineSubscription, type MachineTeam, ONLINE_MIN, REPORT_LIMITS } from "../fleet.ts";
 import { plain } from "../untrusted.ts";
 import { machineName } from "../machine.ts";
 import {
@@ -68,7 +84,7 @@ import {
   settledControl,
   warningControl,
 } from "../tasks/controls.ts";
-import { claimRefusal, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, waitsOnlyOnOperator, withEvent } from "../tasks/model.ts";
+import { claimedUnnamed, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, waitsOnlyOnOperator, withEvent } from "../tasks/model.ts";
 import { blendedWeek, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
 import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
 import {
@@ -80,6 +96,7 @@ import {
   nearLimit,
   noteLimitHits,
   observeSubscriptions,
+  paidByUse,
   subscriptionLimits,
   subscriptionsReport,
   subscriptionState,
@@ -89,13 +106,18 @@ import { collectUsage, transcriptDirsByAccount } from "../usage.ts";
 import { expireClaims } from "../tasks/ops.ts";
 import { openStore, type Store, update } from "../tasks/store.ts";
 import type { TeamState } from "../tasks/teams.ts";
+import { countsNow, quietNow, waitingNow } from "../members.ts";
 import * as t3 from "../t3.ts";
-import { answers, die, hash, readJson, which, writeFileAtomic, writeJson } from "../util.ts";
+import { actingAs, noteStart, tendTeamTrail } from "../trail.ts";
+import { answers, die, hash, QUIET, readJson, which, writeFileAtomic, writeJson } from "../util.ts";
 import { ideasHeld } from "../release.ts";
 import { settleTeamWaits } from "../waits.ts";
+import { leased } from "../lead.ts";
+import { releasedSince, releaseNow } from "../release-elsewhere.ts";
+import { keepLead, ownOf } from "../takeover.ts";
+import { mindBackups } from "./backup.ts";
 
 const LABEL = "ca.a6g.watchdog";
-const PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
 const GLOBAL_LOG = join(A6G_HOME, "watchdog.log");
 // When the last full run started; the minute-by-minute runs between full ones apply controls only.
 const FULL_RUN = join(A6G_HOME, ".stamp-full-run");
@@ -104,10 +126,7 @@ const FULL_EVERY_MIN = 4.5;
 const HEALTH_PATIENCE_MS = 45_000;
 const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 
-function notify(title: string, text: string): void {
-  const clean = (s: string) => String(s).replaceAll('"', "'");
-  spawnSync("osascript", ["-e", `display notification "${clean(text)}" with title "${clean(title)}"`], { stdio: "ignore" });
-}
+const { notify } = platform;
 const minutesSince = (path: string): number => (existsSync(path) ? (Date.now() - statSync(path).mtimeMs) / 60_000 : Number.POSITIVE_INFINITY);
 
 // An alert through each connected channel too: the same one at most every 6 hours per channel (stamped in dir), so a
@@ -642,7 +661,7 @@ export function machineReport(): MachineReport {
 }
 
 // When the watchdog's last full run began, or null when it hasn't run one.
-function lastFullRun(): string | null {
+export function lastFullRun(): string | null {
   try {
     return new Date(statSync(FULL_RUN).mtimeMs).toISOString();
   } catch {
@@ -671,7 +690,7 @@ async function reportThisMachine(glog: (text: string) => void): Promise<void> {
   try {
     if (!appSettings() && !hasAppLink()) return;
     const link = readAppLink();
-    if (!link) return failed("this machine's link to the web app isn't in the Keychain any more: a6g connect app links it again");
+    if (!link) return failed(`this machine's link to the web app isn't in the ${platform.vault} any more: a6g connect app links it again`);
     try {
       if (doctorDue()) startDoctor();
     } catch (error) {
@@ -686,7 +705,10 @@ async function reportThisMachine(glog: (text: string) => void): Promise<void> {
     }
     if (!sent.unlinked) return failed(`couldn't report this machine to the web app: ${sent.problem}`);
     forgetLink();
-    glog("the web app no longer knows this machine (unlinked there, or quiet too long), so it stops reporting: a6g connect app links it again");
+    glog(
+      "the web app no longer knows this machine (unlinked there, or quiet too long), so it stops reporting: a6g connect app links it again" +
+        (signedOnly() ? ". It takes only signed asks, so until then nothing asked there reaches its teams" : "")
+    );
   } catch (error) {
     failed(`couldn't report this machine to the web app: ${cleaned((error as Error).message)}`);
   }
@@ -721,9 +743,19 @@ function operatorDecides(home: string): boolean {
   }
 }
 
-async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[], seen: Set<string>): Promise<void> {
-  const { run, title } = entry;
-  const w: Partial<RegistryEntry["watchdog"]> = entry.watchdog ?? {};
+// The settings the team's organisation holds it to, for the web app: each with the looser value of its own file, or null.
+function heldSettings(home: string): Record<string, unknown> {
+  try {
+    const locked = Object.entries(inForce(loadTeam(home, { strict: false }).layers)).filter(([, s]) => s.lock);
+    return Object.fromEntries(locked.map(([setting, s]) => [setting, s.refused.find((r) => r.by.name === "team")?.value ?? null]));
+  } catch {
+    return {};
+  }
+}
+
+async function watchTeam(registered: RegistryEntry, reach: Channel[], replies: Reply[], seen: Set<string>): Promise<void> {
+  const { run, title } = registered;
+  const w: Partial<RegistryEntry["watchdog"]> = registered.watchdog ?? {};
   const log = (text: string) => appendFileSync(join(run, "watchdog.log"), `${stamp()} ${text}\n`);
   // true when <name> hasn't fired within <minutes>, and marks it fired.
   const oncePer = (name: string, minutes: number): boolean => {
@@ -735,11 +767,39 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
   // What needs the operator: on this Mac, and through each channel they've connected.
   const alert = async (kind: string, text: string): Promise<void> => {
     notify(title, text);
-    for (const said of await alertChannels(reach, run, kind, `[${title}] ${text}`, `${text}\n\na6g status ${entry.name} shows the team.`, entry.name))
+    for (const said of await alertChannels(
+      reach,
+      run,
+      kind,
+      `[${title}] ${text}`,
+      `${text}\n\na6g status ${registered.name} shows the team.`,
+      registered.name
+    ))
       log(said);
   };
   mkdirSync(join(run, "heartbeat"), { recursive: true });
   mkdirSync(join(run, "outbox"), { recursive: true });
+  // The branches' own environments that are done with, however far this gets for the team.
+  const sweep = async (): Promise<void> => {
+    try {
+      // One that can't be taken down (its engine is off, on a paused team) is tried each minute, and said once an hour.
+      for (const said of await sweepTeamEnvs(registered)) if (/ is down: /.test(said) || oncePer(`branch-envs-${hash(said).slice(0, 12)}`, 60)) log(said);
+    } catch (error) {
+      if (oncePer("branch-envs", 60)) log(`couldn't look at the branches' environments: ${(error as Error).message}`);
+    }
+  };
+  // Where several machines may lead, whether this one does now (lib/takeover.ts). One that only stands by does no more.
+  const entry = await keepLead(registered, { log, alert, once: oncePer });
+  if (!entry) return sweep();
+  if (entry.worker && entry.standsBy === "waits") {
+    // What it led before may still be finishing here: what that used counts, and its worktrees are tidied.
+    await trackUsage(entry, (text) => oncePer("usage-untracked", 60) && log(text), log);
+    pruneWorktrees(entry);
+    await sweep();
+    return trimLog(run);
+  }
+  // The team in one file, on its schedule (lib/commands/backup.ts), whether it's paused or not.
+  await mindBackups(entry, { log, alert, once: oncePer });
   // The operator's new pauses, resumes and budgets first (lib/holds.ts), so the rest of the run sees them.
   await applyTeamControls(entry, log, (text) => oncePer("controls-unread", 60) && log(text));
   // What the team used since the last run, from this machine's transcripts, and what it has spent.
@@ -769,7 +829,9 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
   await liftAtReset(entry, log, alert);
   // Where the team stands, for the web app (lib/tasks/teams.ts): the lead reports it every run, paused or not.
   if (entry.tasks?.store === "mongo" && !entry.worker) await reportState(entry, run, (text) => oncePer("state-unreported", 60) && log(text));
-  if (existsSync(join(run, "paused"))) return;
+  // Its audit trail, where it keeps one (lib/trail.ts).
+  await tendTeamTrail(entry, { log, say: async (kind, text) => void (oncePer(kind, 60) && (await alert(kind, text))) });
+  if (existsSync(join(run, "paused"))) return sweep();
 
   // Claims whose lease ran out go back to approved, for another member (lib/tasks/ops.ts); and what's waiting, which
   // wakes an idle cycles team or a finished one.
@@ -790,7 +852,7 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
         // A finished team wakes only for work from outside it, the operator's or a stakeholder's: what its own members or
         // its planner's nightly re-check write waits for that tick.
         const finished = existsSync(join(run, "complete"));
-        const fromOutside = (t: Task): boolean => [OPERATOR, "stakeholder"].includes(t.history.at(-1)?.by ?? t.by);
+        const fromOutside = (t: Task): boolean => [OPERATOR, "stakeholder", RELEASE].includes(t.history.at(-1)?.by ?? t.by);
         const fresh = (await store.requests.all()).filter((r) => r.status === "new");
         unsorted = fresh.length;
         const requests = fresh.filter((r) => r.updatedAt > since).length;
@@ -832,6 +894,7 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
       if (oncePer("worker-failed", 60)) log(`couldn't fill the worker's slots: ${(error as Error).message}`);
     }
     pruneWorktrees(entry);
+    await sweep();
     trimLog(run);
     return;
   }
@@ -872,6 +935,7 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
       title: plannerTitle,
     });
     if (id) {
+      noteStart(entry, run, { role: "planner", thread: id });
       writeFileSync(threadFile, `${id}\n`);
       log(`started planner thread ${id} (${why})`);
     } else {
@@ -939,7 +1003,7 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
     .map((f) => minutesSince(join(run, "heartbeat", f)));
   const updated = thread.updatedAt ? (Date.now() - Date.parse(thread.updatedAt)) / 60_000 : Number.POSITIVE_INFINITY;
   const quiet = Math.round(Math.min(updated, ...beats));
-  const members = t3.childCounts(planner);
+  const members = countsNow(run, planner);
   // A graceful hold: once nothing it lets finish can move, the team pauses and the operator gets the report.
   const progressed = graph
     ? progressHold(
@@ -980,8 +1044,8 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
     return;
   }
   // A member waiting on a person is named for that, with how long, and not as quiet (lib/t3.ts waitingChildren).
-  const waitingMembers = t3.waitingChildren(planner, MEMBER_WAITS_MIN);
-  const quietMembers = t3.quietChildren(planner, w.stuckAfterMin ?? 45).filter((title) => !waitingMembers.some((member) => member.title === title));
+  const waitingMembers = waitingNow(run, planner, MEMBER_WAITS_MIN);
+  const quietMembers = quietNow(run, planner, w.stuckAfterMin ?? 45).filter((title) => !waitingMembers.some((member) => member.title === title));
   // One T3 Code left queued with nothing running (lib/t3.ts stalled) is ticked like an idle one: a message starts its
   // next turn, and nothing else will.
   const stalledQueue = t3.stalled(thread);
@@ -989,6 +1053,25 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
   log(
     `planner ${standing} (quiet ${quiet} min); members ${members.map((r) => `${r.instance}:${r.n}`).join(" ") || "none"}${quietMembers.length ? `; quiet members: ${quietMembers.join("; ")}` : ""}${waitingMembers.length ? `; members waiting on a person: ${waitingMembers.map((member) => `${member.title} (${member.min} min)`).join("; ")}` : ""}`
   );
+
+  // The planner's rules leave to code what the map gives it. While code can't do it, the planner does, and the operator is
+  // told what's wrong: nobody would otherwise start a review or a merge, or say so.
+  const trouble = dispatchTrouble(run);
+  const troubled = join(run, DISPATCH_TROUBLE);
+  if (!trouble) rmSync(troubled, { force: true });
+  else if (!existsSync(troubled)) writeFileSync(troubled, "");
+  else if (minutesSince(troubled) >= TROUBLED_MIN && oncePer("dispatch-trouble", 240)) {
+    log(`code isn't doing its hand-offs: ${trouble}`);
+    tellPlanner(
+      run,
+      planner,
+      `Code isn't doing the hand-offs this team's map gives it (${trouble}). Until it does again, they're yours, as they are for a team with no map: start the reviews, queue the merges and start the builders that are due. The operator has been told.`
+    );
+    await alert(
+      "dispatch",
+      `Code has stopped doing this team's hand-offs: ${trouble}. The planner was told to do them until it's put right. a6g dispatch ${entry.name} says more.`
+    );
+  }
 
   // A foundation that waits for the operator's word on its design leaves the team nothing to build, and their answer
   // reaches the planner within a minute by itself (lib/answers.ts): the tick slows to an hour, so waiting costs little.
@@ -1000,6 +1083,10 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
   // The same once everything open waits on the operator, their answers to its questions and, where they decide every
   // proposal, their decisions on its proposals: both reach the planner within a minute by themselves (lib/answers.ts).
   const awaitsOperator = graph !== null && unsorted === 0 && members.every((r) => r.n === 0) && waitsOnlyOnOperator(graph, operatorDecides(entry.home));
+  // How often one that waits on the operator alone is ticked: hourly, or once a day where the map asks for quiet ticks and
+  // nothing at all is the planner's.
+  const alone = quietState(run)?.planner.length === 0 ? 1440 : Math.max(60, w.tickEveryMin ?? 10);
+  const often = alone === 1440 ? "daily" : "hourly";
   // The machine, which other teams share, past what it can run (lib/load.ts): the guard starts no member then, so a tick
   // says so rather than have the planner try one role after another, and a routine one isn't sent while its own members
   // are at work (their reports wake it).
@@ -1043,20 +1130,24 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
       log("nightly tick");
   } else if (awaitsDesign) {
     if (
-      ((envNote && oncePer("env-down", 30)) || oncePer("tick", Math.max(60, w.tickEveryMin ?? 10))) &&
-      t3.threadSend(planner, tickText(", hourly: the team waits for the operator's word on the design"))
+      ((envNote && oncePer("env-down", 30)) || oncePer("tick", alone)) &&
+      t3.threadSend(planner, tickText(`, ${often}: the team waits for the operator's word on the design`))
     )
-      log("hourly tick (the design check-in waits for the operator)");
+      log(`${often} tick (the design check-in waits for the operator)`);
   } else if (awaitsOperator) {
     if (
-      ((envNote && oncePer("env-down", 30)) || oncePer("tick", Math.max(60, w.tickEveryMin ?? 10))) &&
-      t3.threadSend(planner, tickText(", hourly: everything open waits for the operator's answers or decisions"))
+      ((envNote && oncePer("env-down", 30)) || oncePer("tick", alone)) &&
+      t3.threadSend(planner, tickText(`, ${often}: everything open waits for the operator's answers or decisions`))
     )
-      log("hourly tick (everything open waits for the operator)");
-  } else if (busy && !envNote && members.some((r) => r.n > 0)) {
-    if (oncePer("busy-no-tick", 30)) log(`no tick: this Mac is busy (${busy}) and members are at work; their reports wake the planner`);
-  } else if ((envNote && oncePer("env-down", 30)) || oncePer("tick", w.tickEveryMin ?? 10)) {
-    log(t3.threadSend(planner, tickText()) ? `tick (planner was ${standing})` : "couldn't send a tick");
+      log(`${often} tick (everything open waits for the operator)`);
+  } else if (busy && !envNote && !quietState(run) && members.some((r) => r.n > 0)) {
+    // (Where code starts the members they report to nobody, and a quiet tick is only for what waits.)
+    if (oncePer("busy-no-tick", 30)) log(`no tick: ${platform.here} is busy (${busy}) and members are at work; their reports wake the planner`);
+  } else if (envNote ? oncePer("env-down", 30) || oncePer("tick", w.tickEveryMin ?? 10) : oncePer("tick", tickWait(run, w.tickEveryMin ?? 10))) {
+    const waits = quietState(run);
+    const sent = t3.threadSend(planner, tickText(waits?.planner.length ? `, yours to do: ${waits.planner.slice(0, 12).join("; ")}` : ""));
+    if (sent && waits) writeFileSync(join(run, TICKED), hash(waits.planner));
+    log(sent ? `tick (planner was ${standing})` : "couldn't send a tick");
   }
   if (quietMembers.length && oncePer("stuck-members", 60)) notify(title, `Members quiet for ${w.stuckAfterMin ?? 45}+ min: ${quietMembers.join("; ")}`);
   // A member's request for a person is the planner's to clear: it's told once the request has waited MEMBER_WAITS_MIN,
@@ -1074,13 +1165,44 @@ async function watchTeam(entry: RegistryEntry, reach: Channel[], replies: Reply[
     );
 
   pruneWorktrees(entry);
+  await sweep();
 
+  noteMap(entry);
+  kick(entry.name);
+  kickConnections(entry.name);
   // The planner's outbox: a notification on this Mac, and the message itself through each connected channel, as often
   // as the team's contact setting allows.
-  await sendOutbox(reach, join(run, "outbox"), title, entry.name, log, contactInForce(run, registeredContact(entry.contact)), (text) =>
-    notify(title, text)
+  await sendOutbox(
+    [...reach, ...chatChannels(entry.name)],
+    join(run, "outbox"),
+    title,
+    entry.name,
+    log,
+    contactInForce(run, registeredContact(entry.contact)),
+    (text) => notify(title, text)
   );
   trimLog(run);
+}
+
+// A team whose map asks for quiet ticks (lib/dispatcher.ts), whoever does its hand-offs: its planner is ticked for what
+// waits for it, as soon as that changes, and hourly otherwise. Null for any other team, and while the
+// dispatcher's last look is old or failed: then it's ticked as every team is.
+const TICKED = ".ticked-for";
+const QUIET_FRESH_MIN = 15;
+const QUIET_TICK_MIN = 60;
+// Since when code hasn't been doing its hand-offs, and how long before the planner and the operator are told: a look
+// that fails once is made again within a minute.
+const DISPATCH_TROUBLE = ".dispatch-trouble";
+const TROUBLED_MIN = 10;
+const quietState = (run: string): DispatchState | null => {
+  const state = readDispatchState(run);
+  return state?.quiet && !state.error && Date.now() - Date.parse(state.at) < QUIET_FRESH_MIN * 60_000 ? state : null;
+};
+function tickWait(run: string, every: number): number {
+  const state = quietState(run);
+  if (!state) return every;
+  const last = existsSync(join(run, TICKED)) ? readFileSync(join(run, TICKED), "utf8") : "";
+  return state.planner.length && hash(state.planner) !== last ? every : Math.max(every, QUIET_TICK_MIN);
 }
 
 // How lately something must have happened in a retired planner's thread for the watchdog to look whether it's at work.
@@ -1120,7 +1242,13 @@ function trimLog(run: string): void {
 // graceful pause wakes it; a pause "now" only reaches one in the middle of a turn. A team whose tickets live on a
 // GitHub board has no controls (a6g pause still pauses it). Resolves to whether any was applied.
 export async function applyTeamControls(entry: RegistryEntry, log: (text: string) => void, problem: (text: string) => void): Promise<boolean> {
-  if (!entry.tasks || entry.worker) return false;
+  if (!entry.tasks) return false;
+  if (entry.worker) {
+    // While another machine leads, asks are made and approvals given that this one never sees: made the lead again by
+    // team.json, it takes them as it finds them, and taking over by itself, only what's signed (lib/takeover.ts).
+    forgetTrusted(entry.run);
+    return false;
+  }
   let controls: Control[];
   // The operator's reviews of decisions are written onto their records while the store is open (lib/reviews.ts); one
   // that can't be written now waits for the next run, and never keeps a pause from applying.
@@ -1132,7 +1260,16 @@ export async function applyTeamControls(entry: RegistryEntry, log: (text: string
   try {
     const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
     try {
-      controls = await store.controls.all();
+      // The team's organisation, kept where the guard and the settings read it (lib/organisation.ts), and the asks that
+      // aren't acted on, said once each (lib/control-trust.ts).
+      const standing = await keepRules(store, entry.run);
+      if (standing) log(standing);
+      const at = new Date().toISOString();
+      const sifted = await store.sifted?.();
+      controls = sifted?.kept ?? (await store.controls.all());
+      for (const line of sifted ? await tellRefused(entry.run, entry.name, store, sifted.refused, sifted.gone) : []) log(line);
+      const trusts = sifted && keepTrusted(entry.name, entry.run, controls, firstLook(entry.run) ? await store.tasks.all() : [], at);
+      if (trusts) log(trusts);
       try {
         reviews = await applyReviews(entry.run, store, controls);
       } catch (error) {
@@ -1220,6 +1357,22 @@ export async function applyTeamControls(entry: RegistryEntry, log: (text: string
   return applied.log.length + moved.length + reviews.log.length + acted.length > 0;
 }
 
+// A release under way whose job is gone (lib/release/promote.ts), and a rehearsal's backup: on a paused team too, since
+// people are using it, and on a machine that no longer leads, since it's from here that it went live. What goes wrong
+// here keeps nothing else from its turn, the lead's lease first of all.
+// A plain worker that led once only takes away what a rehearsal of its own left, which no other machine knows of.
+function mindReleaseHere(entry: RegistryEntry, log: (text: string) => void): void {
+  try {
+    if (!releases(entry.home).length && !rehearsing(entry.home)) return;
+    const ground = { home: entry.home, run: entry.run, team: loadTeam(entry.home, { strict: false }) };
+    for (const said of [...(builds(entry) ? [] : mindReleases(ground)), ...mindRehearsals(ground)]) log(said);
+  } catch (error) {
+    log(`release: what's under way couldn't be looked after: ${(error as Error).message}`);
+  }
+}
+
+const builds = (entry: RegistryEntry): boolean => Boolean(entry.worker) && !entry.standsBy;
+
 // Between full runs, every minute: only the operator's new controls and answers, so a pause, a resume or an answer from
 // the web app reaches the team within a minute, not at the next full run. A team another run is busy with waits for it.
 // And the web app's asks to start a project, so one is picked up within a minute too.
@@ -1232,13 +1385,24 @@ async function applyControlsOnce(): Promise<void> {
   await takeProjectAsks(reach, glog);
   const names = existsSync(teamsDir) ? readdirSync(teamsDir).filter((f) => f.endsWith(".json")) : [];
   for (const name of names.map((f) => f.replace(/\.json$/, ""))) {
-    const entry = readRegistry(name);
-    if (!entry?.tasks || entry.worker || !existsSync(entry.run)) continue;
-    const release = await acquireSlot([join(entry.run, ".watch.lock")], { waitMin: 0, holder: "watchdog" });
+    const registered = readRegistry(name);
+    if (!registered?.tasks || !existsSync(registered.run) || (builds(registered) && !rehearsing(registered.home))) continue;
+    const release = await acquireSlot([join(registered.run, ".watch.lock")], { waitMin: 0, holder: "watchdog" });
     if (!release) continue;
     try {
-      const log = (text: string) => appendFileSync(join(entry.run, "watchdog.log"), `${stamp()} ${text}\n`);
-      if ((await applyTeamControls(entry, log, () => {})) && entry.tasks.store === "mongo") await reportState(entry, entry.run, () => {});
+      const log = (text: string) => appendFileSync(join(registered.run, "watchdog.log"), `${stamp()} ${text}\n`);
+      const alert = async (kind: string, text: string): Promise<void> => {
+        notify(registered.title, text);
+        for (const said of await alertChannels(reach, registered.run, kind, `[${registered.title}] ${text}`, text, name)) log(said);
+      };
+      // Before who leads is looked at: a store that can't be reached, or another machine's lead, changes nothing in it.
+      mindReleaseHere(registered, log);
+      if (builds(registered)) continue;
+      const entry = await keepLead(registered, { log, alert, once: () => false });
+      if (!entry?.tasks || entry.worker) continue;
+      const asked = await applyTeamControls(entry, log, () => {});
+      // Which release people have, at once: the next lead knows of it only from here.
+      if (entry.tasks.store === "mongo" && (asked || releasedSince(entry, statSync(FULL_RUN).mtimeMs))) await reportState(entry, entry.run, () => {});
       const file = join(entry.run, "planner-thread");
       const planner = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
       if (!existsSync(join(entry.run, "paused"))) await settleTeamWaits(entry, log, () => {});
@@ -1249,6 +1413,10 @@ async function applyControlsOnce(): Promise<void> {
           log,
           () => {}
         );
+      // The hand-offs the team's map gives code (lib/dispatcher.ts): a job of its own, so a minute's run stays short.
+      kick(name);
+      // And its connections to other tools (lib/connect/run.ts), where it has any.
+      kickConnections(name);
     } finally {
       release();
     }
@@ -1291,7 +1459,10 @@ async function trackUsage(entry: RegistryEntry, problem: (text: string) => void,
       if (days.length) await store.usage.publish(days);
       // A worker applies none of the operator's controls, but keeps the team's budget for its limits on each
       // subscription (lib/steer.ts); only the lead holds the team to it.
-      if (entry.worker) writeLimits(entry.run, limitsOf(await store.controls.all()));
+      if (entry.worker) {
+        writeLimits(entry.run, limitsOf(await store.controls.all()));
+        await keepRules(store, entry.run);
+      }
       const now = new Date();
       const limits = readLimits(entry.run);
       const from = limits ? [dayOf(new Date(limits.since)), weekOf(now)].sort()[0] : "0000-00-00";
@@ -1332,13 +1503,18 @@ async function enforceBudget(
   alert: (kind: string, text: string) => Promise<void>
 ): Promise<void> {
   const limits = readLimits(entry.run);
-  if (!limits || !entry.tasks || entry.worker) return;
+  if (!entry.tasks || entry.worker) return;
+  // What its organisation lets it spend too; a pause one of those made may end though there's no limit left.
+  const organisation = keptOrganisation(entry.name, entry.run);
+  const capped = capsFor(organisation, spend).length > 0 || budgetedGroups(organisation, entry.name).length > 0;
+  if (!limits && !capped && readHold(entry.run)?.by !== "budget") return;
   let made: Control | null = null;
   let move: ReturnType<typeof budgetCheck>;
   try {
     const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
     try {
-      move = budgetCheck(entry.name, limits, spend, await store.controls.all(), await store.tasks.all(), existsSync(join(entry.run, "paused")));
+      const caps = await capsNow(store, organisation, entry.name, spend);
+      move = budgetCheck(entry.name, limits, spend, await store.controls.all(), await store.tasks.all(), existsSync(join(entry.run, "paused")), caps);
       if (move.control) made = await store.controls.create(move.control);
     } finally {
       await store.close();
@@ -1350,7 +1526,11 @@ async function enforceBudget(
   // Each warning once: on this Mac and through its channels, and in the team's store, where the web app emails it to
   // those who chose to hear of the budget (lib/tasks/controls.ts warningControl).
   const fresh: { key: string; text: string }[] = [];
-  for (const { key, text } of move.warn) {
+  for (const { key, text: usual } of move.warn) {
+    const text =
+      key === "budget-unmeasured" && paidByUse(entry.name)
+        ? "The team's budget is in shares of a subscription, and everything it runs on is paid by use, with no week to take a share of: nothing holds its spending until you give the budget in dollars (a6g budget)."
+        : usual;
     const mark = join(entry.run, `.${key.replace(/[^\w-]/g, "-")}`);
     if (existsSync(mark)) continue;
     writeFileSync(mark, "");
@@ -1510,7 +1690,7 @@ function teamState(entry: RegistryEntry, run: string): TeamState {
   const pending = readHold(run);
   const hold = pending && !pending.settledAt && pending.scope !== "now";
   const members: Record<string, number> = {};
-  if (planner) for (const { instance, n } of t3.childCounts(planner)) members[instance.startsWith(prefix) ? instance.slice(prefix.length) : instance] = n;
+  if (planner) for (const { instance, n } of countsNow(run, planner)) members[instance.startsWith(prefix) ? instance.slice(prefix.length) : instance] = n;
   if (entry.worker)
     for (const [role, threads] of Object.entries(readJson<WorkerThreads>(join(run, "worker-threads.json"), {})))
       members[role] = threads.filter(({ id }) => workerBusy(id)).length;
@@ -1522,7 +1702,18 @@ function teamState(entry: RegistryEntry, run: string): TeamState {
     members,
     // The lead applies the operator's choice of subscriptions, so it's the one that says what there is to choose; and
     // it ends a pause asked to end at the usage limit's reset.
-    ...(entry.worker ? {} : { subscriptions: subscriptionsOf(entry), untilReset: true }),
+    ...(entry.worker
+      ? {}
+      : {
+          subscriptions: subscriptionsOf(entry),
+          untilReset: true,
+          held: heldSettings(entry.home),
+          map: mapOfTeam(entry),
+          ...(signedOnly() ? { signedOnly: true } : {}),
+          ...releaseOfTeam(entry),
+          ...(leased(entry.tasks) ? { own: ownOf(entry.name, run) } : {}),
+          ...(rulesStale(entry.run) ? { rulesStale: rulesStale(entry.run) as string } : {}),
+        }),
     at: new Date().toISOString(),
   };
 }
@@ -1537,13 +1728,42 @@ function subscriptionsOf(entry: RegistryEntry): NonNullable<TeamState["subscript
   }
 }
 
+// Which release people have, and from which machine, on a team whose lead may change; the same way.
+function releaseOfTeam(entry: RegistryEntry): Pick<TeamState, "release"> {
+  try {
+    const release = releaseNow(entry);
+    return release ? { release } : {};
+  } catch {
+    return {};
+  }
+}
+
+// The version of its map a team has now, kept whoever changed the file (lib/maps.ts).
+function noteMap(entry: RegistryEntry): void {
+  try {
+    noteMapVersion(entry.home, entry.run, loadTeam(entry.home, { strict: false }));
+  } catch {
+    // A file that can't be read was never in force; a6g check and the dispatcher say what's wrong with it.
+  }
+}
+
+// The team's map of hand-offs, the same way.
+function mapOfTeam(entry: RegistryEntry): MapView | null {
+  try {
+    return mapView(entry.home, entry.run, loadTeam(entry.home, { strict: false }));
+  } catch {
+    return null;
+  }
+}
+
 // The lead's report of where the team stands; `log` says when Mongo didn't take it (at most hourly).
 async function reportState(entry: RegistryEntry, run: string, log: (text: string) => void): Promise<void> {
   const state = teamState(entry, run);
   try {
     const store = await openStore({ name: entry.name, tasks: entry.tasks as NonNullable<RegistryEntry["tasks"]> }, run);
     try {
-      await store.report(state);
+      const releases = entry.worker ? null : await releasesOf(entry, (id) => store.tasks.get(id)).catch(() => null);
+      await store.report({ ...state, ...(releases ? { releases } : {}) });
     } finally {
       await store.close();
     }
@@ -1567,6 +1787,8 @@ async function interruptWorkers(entry: RegistryEntry, log: (text: string) => voi
   const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
   let controls: Control[];
   try {
+    // What the team's organisation holds it to holds here too.
+    await keepRules(store, entry.run);
     controls = await store.controls.all();
   } finally {
     await store.close();
@@ -1602,7 +1824,7 @@ async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void
     const recent = (started[role] ?? []).filter(({ at }) => Date.now() - Date.parse(at) < WORKER_WINDOW_MIN * 60_000);
     const running = (started[role] ?? []).filter(({ id }) => workerBusy(id));
     const limit = entry.limits[role] ?? 0;
-    const claimable = all.filter((t) => !skip?.(t) && claimRefusal(t, role, all, hold) === null).length;
+    const claimable = all.filter((t) => !skip?.(t) && claimedUnnamed(t, role, all, hold)).length;
     const n = Math.min(limit - running.length, limit - recent.length, claimable);
     const kept = [...new Map([...running, ...recent].map((thread) => [thread.id, thread])).values()];
     for (let i = 0; i < n; i++) {
@@ -1612,7 +1834,10 @@ async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void
         title: `${entry.title} · ${role} (${machineName()})`,
         worktree: entry.branch ?? "HEAD",
       });
-      if (id) kept.push({ id, at: new Date().toISOString() });
+      if (id) {
+        noteStart(entry, entry.run, { role, thread: id });
+        kept.push({ id, at: new Date().toISOString() });
+      }
       log(
         id
           ? `started a ${role} (${id}) for the ${claimable} approved task${claimable === 1 ? "" : "s"} it could claim`
@@ -1659,7 +1884,9 @@ export function pruneWorktrees(entry: RegistryEntry): void {
     if (!path.startsWith(`${entry.worktreesDir}/`) || !existsSync(path) || existsSync(join(run, "keep", basename(path)))) continue;
     const work = workIn(path);
     if (work) kept.push(`${basename(path)}: ${work}`);
-    else if (spawnSync("git", ["-C", entry.home, "-c", "status.showUntrackedFiles=all", "worktree", "remove", path], { stdio: "ignore" }).status === 0)
+    else if (
+      spawnSync("git", [...QUIET, "-C", entry.home, "-c", "status.showUntrackedFiles=all", "worktree", "remove", path], { stdio: "ignore" }).status === 0
+    )
       freed++;
     else kept.push(`${basename(path)}: git worktree remove refused`);
   }
@@ -1680,21 +1907,30 @@ export function keptWorktrees(run: string): string[] {
 }
 
 function workIn(path: string): string | null {
+  // A member's files: git starts nothing that's among them.
   // Untracked files count whatever the repository's or the user's git settings say (status.showUntrackedFiles=no).
-  const status = spawnSync("git", ["-C", path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], { encoding: "utf8" });
+  const status = spawnSync("git", [...QUIET, "-C", path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], {
+    encoding: "utf8",
+  });
   if (status.status !== 0) return "git couldn't read it";
   if (status.stdout.trim()) return "uncommitted or untracked files";
-  if (spawnSync("git", ["-C", path, "symbolic-ref", "-q", "HEAD"], { stdio: "ignore" }).status !== 0) {
-    const refs = spawnSync("git", ["-C", path, "for-each-ref", "--contains", "HEAD", "--count=1", "refs/heads", "refs/remotes"], { encoding: "utf8" });
+  if (spawnSync("git", [...QUIET, "-C", path, "symbolic-ref", "-q", "HEAD"], { stdio: "ignore" }).status !== 0) {
+    const refs = spawnSync("git", [...QUIET, "-C", path, "for-each-ref", "--contains", "HEAD", "--count=1", "refs/heads", "refs/remotes"], {
+      encoding: "utf8",
+    });
     if (refs.status !== 0 || !refs.stdout.trim()) return "commits on a detached HEAD that no branch has";
   }
   return null;
 }
 
-// The plist runs the installed current version from ~/.a6g, which launchd can read.
+// The job runs the installed current version from ~/.a6g, which launchd can read.
 export function ensureWatchdog(): void {
-  if (!existsSync(PLIST)) install();
+  if (!watchdogInstalled()) install();
 }
+// A container has no scheduler: a loop of its own runs the watchdog there and says so (deploy/lead/run.sh), and nothing is
+// installed. Whether it still does is read from its last run.
+const looped = (): boolean => process.env.A6G_WATCHDOG === "loop";
+export const watchdogInstalled = (): boolean => looped() || platform.schedules.installed(LABEL);
 
 // The node that runs this, by a path that outlives an upgrade of it (Homebrew's /opt/homebrew/bin/node, not its
 // versioned Cellar path, which brew upgrade removes), when one leads to the same binary.
@@ -1706,10 +1942,11 @@ function stableNode(): string {
       return false;
     }
   };
-  return [which("node"), "/opt/homebrew/bin/node", "/usr/local/bin/node"].find(same) ?? process.execPath;
+  return [which("node"), ...platform.nodePaths].find(same) ?? process.execPath;
 }
 
 function install(): void {
+  if (looped()) return console.info("a6g: this container's own loop runs the watchdog (A6G_WATCHDOG=loop), so nothing is installed");
   const node = stableNode();
   const entry = entryOf(join(A6G_HOME, "current"));
   if (!existsSync(entry)) die(`no installed version at ${dirname(dirname(entry))}; run a6g self-install first`);
@@ -1718,47 +1955,29 @@ function install(): void {
     dirname(which("t3") ?? join(homedir(), ".local/bin/t3")),
     join(homedir(), ".local/bin"),
     ...DOCKER_APPS.map(({ bin }) => bin),
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
-    "/usr/bin",
-    "/bin",
-    "/usr/sbin",
-    "/sbin",
+    ...platform.binFolders,
   ];
-  mkdirSync(dirname(PLIST), { recursive: true });
-  writeFileSync(
-    PLIST,
-    `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>${LABEL}</string>
-  <key>ProgramArguments</key>
-  <array><string>${node}</string><string>${entry}</string><string>watchdog</string><string>run</string></array>
-  <key>WorkingDirectory</key><string>${A6G_HOME}</string>
-  <key>EnvironmentVariables</key>
-  <dict><key>PATH</key><string>${[...new Set(path)].join(":")}</string><key>A6G_HOME</key><string>${A6G_HOME}</string><key>NODE_COMPILE_CACHE</key><string>${join(A6G_HOME, "current", ".cache")}</string><key>A6G_NODE_CACHE</key><string>1</string><key>A6G_LAUNCHD</key><string>1</string></dict>
-  <key>StartInterval</key><integer>60</integer>
-  <key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>${join(A6G_HOME, "watchdog.launchd.log")}</string>
-  <key>StandardErrorPath</key><string>${join(A6G_HOME, "watchdog.launchd.log")}</string>
-</dict>
-</plist>
-`
-  );
-  const domain = `gui/${process.getuid?.()}`;
-  spawnSync("launchctl", ["bootout", `${domain}/${LABEL}`], { stdio: "ignore" });
-  // Right after a bootout, launchd can still be tearing the job down and refuse it ("5: Input/output error").
-  let loaded = spawnSync("launchctl", ["bootstrap", domain, PLIST], { encoding: "utf8" });
-  for (let tries = 0; loaded.status !== 0 && tries < 5; tries++) {
-    spawnSync("sleep", ["1"]);
-    loaded = spawnSync("launchctl", ["bootstrap", domain, PLIST], { encoding: "utf8" });
-  }
-  if (loaded.status !== 0) die(`launchctl couldn't load ${PLIST}: ${loaded.stderr.trim()}`);
+  const problem = platform.schedules.install({
+    label: LABEL,
+    command: [node, entry, "watchdog", "run"],
+    cwd: A6G_HOME,
+    // A6G_LAUNCHD, whoever runs the job: it's how a run knows it's the scheduled one.
+    env: {
+      PATH: [...new Set(path)].join(":"),
+      A6G_HOME,
+      NODE_COMPILE_CACHE: join(A6G_HOME, "current", ".cache"),
+      A6G_NODE_CACHE: "1",
+      A6G_LAUNCHD: "1",
+    },
+    everySeconds: 60,
+    log: join(A6G_HOME, `watchdog.${platform.schedules.name}.log`),
+  });
+  if (problem) die(problem);
   console.info(`a6g: watchdog installed (${LABEL}, every minute for controls and every 5 for the rest, runs ${entry})`);
 }
 
-export const watchdogLoaded = (): boolean => spawnSync("launchctl", ["print", `gui/${process.getuid?.()}/${LABEL}`], { stdio: "ignore" }).status === 0;
+export const watchdogLoaded = (): boolean =>
+  looped() ? Date.now() - Date.parse(lastFullRun() ?? "1970-01-01") < ONLINE_MIN * 60_000 : platform.schedules.loaded(LABEL);
 
 export async function watchdog(argv: string[]): Promise<number> {
   switch (argv[0] ?? "run") {
@@ -1768,11 +1987,11 @@ export async function watchdog(argv: string[]): Promise<number> {
       return 0;
     case "remove":
       operatorOnly("watchdog remove");
-      spawnSync("launchctl", ["bootout", `gui/${process.getuid?.()}/${LABEL}`], { stdio: "ignore" });
-      rmSync(PLIST, { force: true });
+      platform.schedules.remove(LABEL);
       console.info("a6g: watchdog removed");
       return 0;
     case "run":
+      actingAs("watchdog");
       // launchd runs this every minute: the operator's controls and answers every time, and the full run every five. The
       // controls and answers go first on a full run too: launchd starts no run while one is still going, so when full
       // runs are slow (a database that carries little, a health check that waits) each one follows the last with no

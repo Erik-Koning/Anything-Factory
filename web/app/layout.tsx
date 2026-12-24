@@ -5,9 +5,11 @@ import { type ReactNode, Suspense } from "react";
 import { MainNav } from "../components/main-nav.tsx";
 import { NavProgress } from "../components/nav-progress.tsx";
 import { Toaster } from "../components/toaster.tsx";
-import { blocked, can } from "../server/access.ts";
+import { asksFor, settledFor } from "../server/approvals.ts";
+import { blocked, decides, visibleOrganisations } from "../server/access.ts";
 import { allTeams, pausedTeams, tasksFor } from "../server/factory.ts";
 import { waitingCount } from "../server/inbox.ts";
+import { organisations } from "../server/organisations.ts";
 import { getViewer, type Person } from "../server/viewer.ts";
 import { RememberName } from "./remember-name.tsx";
 import { SignOutButton } from "./sign-out-button.tsx";
@@ -46,7 +48,7 @@ export const viewport: Viewport = {
 async function waitingFor(viewer: Person): Promise<number> {
   try {
     const [every, paused] = await Promise.all([allTeams(), pausedTeams()]);
-    const teams = every.filter((team) => can(viewer, "proposals:decide", team.name) && !paused.has(team.name));
+    const teams = every.filter((team) => decides(viewer, team.name) && !paused.has(team.name));
     const counts = await Promise.all(teams.map(async (team) => waitingCount(await tasksFor(team.name))));
     return counts.reduce((n, count) => n + count, 0);
   } catch {
@@ -78,7 +80,14 @@ function Who({ viewer }: { viewer: Person }) {
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const viewer = await getViewer();
   const signedIn = viewer !== null && !blocked(viewer);
-  const waiting = signedIn && viewer.admin ? waitingFor(viewer) : 0;
+  // Whoever decides for a team has something waiting on them: the admin, and whom an organisation lets decide on its own.
+  const settles = signedIn && (viewer.admin || Object.keys(viewer.given?.teams ?? {}).some((team) => decides(viewer, team)));
+  const waiting = settles ? waitingFor(viewer) : 0;
+  // What waits for a second person's yes, or was settled lately: nothing, and no link, where no organisation asks for one.
+  const asks = signedIn ? await asksFor(viewer).catch(() => []) : [];
+  const approvals = asks.length > 0 || (signedIn && (await settledFor(viewer).catch(() => [])).length > 0);
+  // Nobody hears of organisations until there's one they've a part in.
+  const theirs = signedIn ? visibleOrganisations(viewer, await organisations()) : [];
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable}`}>
       <body>
@@ -98,7 +107,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
               <MainNav
                 links={[
                   { href: "/", label: "Teams" },
-                  ...(viewer.admin ? [{ href: "/inbox", label: "Waiting on you", count: waiting }] : []),
+                  ...(settles ? [{ href: "/inbox", label: "Waiting on you", count: waiting }] : []),
+                  ...(approvals ? [{ href: "/approvals", label: "Approvals", count: asks.filter((a) => a.by !== viewer.userId).length }] : []),
                   { href: "/machines", label: "Machines" },
                   { href: "/subscriptions", label: "Subscriptions" },
                   ...(viewer.admin
@@ -107,6 +117,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
                         { href: "/admin/audit", label: "Audit" },
                       ]
                     : []),
+                  ...(theirs.length ? [{ href: "/organisation", label: theirs.length === 1 && !viewer.admin ? "Organisation" : "Organisations" }] : []),
                   { href: "/account", label: "Account" },
                 ]}
                 who={<Who viewer={viewer} />}

@@ -10,9 +10,10 @@
 // operator's, in team.json; and a branch that narrows what the manifest checks needs the operator's approval
 // (narrowing, lib/commands/merge.ts).
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { PageSpec, PagesSettings, Team } from "./config.ts";
+import { textIn } from "./inside.ts";
 
 export const HARNESS_FILE = ".a6g/harness.json";
 export const SCHEME_NAMES = ["light", "dark"];
@@ -211,7 +212,7 @@ export function harnessSource(dir: string, ref?: string): string | null {
     const shown = spawnSync("git", ["show", `${ref}:${HARNESS_FILE}`], { cwd: dir, encoding: "utf8" });
     return shown.status === 0 ? shown.stdout : null;
   }
-  return existsSync(join(dir, HARNESS_FILE)) ? readFileSync(join(dir, HARNESS_FILE), "utf8") : null;
+  return existsSync(join(dir, HARNESS_FILE)) ? textIn(dir, join(dir, HARNESS_FILE)) : null;
 }
 
 // The manifest, read as harnessSource finds it. Null with no problems when there's none.

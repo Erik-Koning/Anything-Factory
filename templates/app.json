@@ -1,0 +1,368 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Erik-Koning/Anything-Factory/main/schema/app.schema.json",
+  "lines": {
+    "journeys": {
+      "group": "works",
+      "level": "preview",
+      "title": "Every journey has end-to-end tests, and they pass",
+      "proof": "journeys",
+      "needs": "a run of the suite at the head in which every journey's tests pass (a6g e2e run, or the merge queue's check)"
+    },
+    "walked": {
+      "group": "works",
+      "level": "launch",
+      "title": "Every journey was walked twice in a row with nothing major found",
+      "proof": "walks",
+      "needs": "a walker walks each journey as different people, on a phone and a desktop, until two walks in a row find nothing major",
+      "days": 45,
+      "kinds": ["web-app", "site"]
+    },
+    "states": {
+      "group": "works",
+      "level": "launch",
+      "title": "Every journey was seen empty, slow, offline and failing",
+      "proof": "states",
+      "needs": "a walk of each journey that looks at it with nothing in it yet, on a slow connection, with none, and with the app's requests failing",
+      "days": 90,
+      "kinds": ["web-app", "site"]
+    },
+    "criteria": {
+      "group": "works",
+      "level": "launch",
+      "title": "Every acceptance criterion has a test that shows it",
+      "proof": "criteria",
+      "needs": "a test for each criterion of each task, tagged @criterion-<task>-<n>, that passes (a6g harness check lists those with none)"
+    },
+    "asserts": {
+      "group": "works",
+      "level": "preview",
+      "title": "Every end-to-end test checks something",
+      "proof": "asserts",
+      "needs": "an assertion in each test named, on what the person would see if it worked"
+    },
+    "phone-safari": {
+      "group": "works",
+      "level": "launch",
+      "title": "Every journey passes in Safari on a phone",
+      "proof": "phone-safari",
+      "needs": "a project for it in the suite's configuration (Playwright's WebKit, as an iPhone), and every journey's tests passing in it",
+      "kinds": ["web-app", "site"]
+    },
+    "no-findings": {
+      "group": "works",
+      "level": "preview",
+      "title": "No blocker or major finding is open",
+      "proof": "findings",
+      "needs": "every blocker and major finding fixed, or rejected with a reason"
+    },
+    "access": {
+      "group": "safe",
+      "level": "preview",
+      "title": "A test shows one person is refused another's records",
+      "proof": "access",
+      "needs": "a passing test tagged @access in the suite: signed in as one person, going after another's record",
+      "kinds": ["web-app", "api"]
+    },
+    "secrets": {
+      "group": "safe",
+      "level": "preview",
+      "title": "No live key or secrets file is in the code",
+      "proof": "secrets",
+      "needs": "the key taken out and replaced at its provider, since a key that was committed is known"
+    },
+    "sweep": {
+      "group": "safe",
+      "level": "launch",
+      "title": "The security reviewer swept who can reach what",
+      "proof": "sweep",
+      "needs": "a sweep of the whole app that passes (a6g verdict sweep app pass), on a team with a security reviewer",
+      "days": 30
+    },
+    "packages": {
+      "group": "safe",
+      "level": "launch",
+      "title": "Nothing that ships has a known vulnerability at high or critical",
+      "proof": "packages",
+      "needs": "the package audit (after merges) with nothing it named still open",
+      "days": 14
+    },
+    "licences": {
+      "group": "safe",
+      "level": "launch",
+      "title": "Every package that ships has a licence the app may use",
+      "proof": "licences",
+      "needs": "each package named replaced, or allowed in .a6g/app.json (licences.allow) once someone has read its licence"
+    },
+    "rate-limits": {
+      "group": "safe",
+      "level": "launch",
+      "title": "Sign-in, forms and costly calls are limited per person",
+      "proof": "task",
+      "needs": "limits on sign-in, on every form anyone can send and on what costs money, with a test that the limit answers",
+      "file": {
+        "kind": "feature"
+      }
+    },
+    "headers": {
+      "group": "safe",
+      "level": "launch",
+      "title": "The live app sends the security headers",
+      "proof": "evidence",
+      "needs": "a check of the app where it's hosted: its content security policy, transport security, framing and referrer headers"
+    },
+    "weight": {
+      "group": "fast",
+      "level": "launch",
+      "title": "Every page is within its weight and answer budgets",
+      "proof": "weight",
+      "needs": "budgets in .a6g/app.json, and every page checked within them (a6g pages run)",
+      "kinds": ["web-app", "site"]
+    },
+    "load-test": {
+      "group": "fast",
+      "level": "launch",
+      "title": "The app holds up at the busiest hour you expect",
+      "proof": "evidence",
+      "needs": "a load test at the expected peak against a copy of the live app, with the slowest answers and the errors it gave",
+      "days": 90
+    },
+    "slow-queries": {
+      "group": "fast",
+      "level": "enterprise",
+      "title": "No query is slow at the size the data will reach",
+      "proof": "evidence",
+      "needs": "the slowest queries, read from the live database or a copy at its expected size, each under its limit",
+      "days": 30
+    },
+    "accessible": {
+      "group": "usable",
+      "level": "preview",
+      "title": "Every page passes its checks on phone and desktop, WCAG 2.2 AA as far as a script can tell",
+      "proof": "pages",
+      "needs": "every page checked on its current source and passing (a6g pages run)",
+      "kinds": ["web-app", "site"]
+    },
+    "looked-at": {
+      "group": "usable",
+      "level": "launch",
+      "title": "Someone looked at every page on phone and desktop, its words too, and passed it",
+      "proof": "ux",
+      "needs": "a UX verdict of pass on every page's current source (a6g verdict ux)",
+      "kinds": ["web-app", "site"]
+    },
+    "help": {
+      "group": "usable",
+      "level": "launch",
+      "title": "People can find help inside the app",
+      "proof": "task",
+      "needs": "help where people get stuck: what to do next in plain words, and a way to reach someone",
+      "kinds": ["web-app", "site"],
+      "file": {
+        "kind": "feature"
+      }
+    },
+    "languages": {
+      "group": "usable",
+      "level": "enterprise",
+      "title": "The app reads right in every language it's offered in",
+      "proof": "task",
+      "needs": "every page's words in each language the app is offered in, dates and money too; leave this line out if there's one",
+      "kinds": ["web-app", "site"],
+      "file": {
+        "kind": "feature"
+      }
+    },
+    "monitoring": {
+      "group": "runs",
+      "level": "launch",
+      "title": "Someone is told when the app is down",
+      "proof": "evidence",
+      "needs": "a check from outside that asks the live app, and an alert it sent that arrived",
+      "days": 90
+    },
+    "errors": {
+      "group": "runs",
+      "level": "launch",
+      "title": "The app's errors come back as tasks, the same ones together",
+      "proof": "evidence",
+      "needs": "errors of the live app collected, and one made on purpose that became a task",
+      "days": 90
+    },
+    "backups": {
+      "group": "runs",
+      "level": "launch",
+      "title": "A backup was restored, not only made",
+      "proof": "evidence",
+      "needs": "the live data's latest backup restored into a copy, and its records counted against the original",
+      "days": 90
+    },
+    "migrations": {
+      "group": "runs",
+      "level": "launch",
+      "title": "Changes to the data are tried on a copy first",
+      "proof": "evidence",
+      "needs": "every change to the data's shape run on a copy of the live data before the live one",
+      "kinds": ["web-app", "api"]
+    },
+    "rollback": {
+      "group": "runs",
+      "level": "launch",
+      "title": "Going back a version was tried",
+      "proof": "evidence",
+      "needs": "the live app moved back a version and forward again, with the time it took",
+      "days": 90
+    },
+    "cost": {
+      "group": "runs",
+      "level": "launch",
+      "title": "What the app costs each month is known",
+      "proof": "evidence",
+      "needs": "last month's bill, or the estimate for the first one, by service",
+      "days": 45
+    },
+    "privacy-notice": {
+      "group": "lawful",
+      "level": "launch",
+      "title": "The privacy notice says what the app does with people's data",
+      "proof": "person",
+      "needs": "someone who knows the law where the app is offered reads the notice against what the app keeps"
+    },
+    "terms": {
+      "group": "lawful",
+      "level": "launch",
+      "title": "The terms were read by someone who can answer for them",
+      "proof": "person",
+      "needs": "a lawyer, or whoever answers for the business, reads the terms people agree to"
+    },
+    "data-export": {
+      "group": "lawful",
+      "level": "launch",
+      "title": "A person can get a copy of their data",
+      "proof": "task",
+      "needs": "an export of everything the app keeps about a person, that they can ask for themselves",
+      "kinds": ["web-app", "api"],
+      "file": {
+        "kind": "feature"
+      }
+    },
+    "data-deletion": {
+      "group": "lawful",
+      "level": "launch",
+      "title": "A person can have their data deleted",
+      "proof": "task",
+      "needs": "deletion of a person's data everywhere it's kept, with what has to stay and why",
+      "kinds": ["web-app", "api"],
+      "file": {
+        "kind": "feature"
+      }
+    },
+    "retention": {
+      "group": "lawful",
+      "level": "launch",
+      "title": "Data is kept only as long as it's needed",
+      "proof": "task",
+      "needs": "how long each kind of data is kept, and the job that deletes what's past it",
+      "kinds": ["web-app", "api"],
+      "file": {
+        "kind": "feature"
+      }
+    },
+    "consent": {
+      "group": "lawful",
+      "level": "launch",
+      "title": "People agree before anything that needs their agreement",
+      "proof": "task",
+      "needs": "consent asked before tracking and marketing messages, kept with its date, and as easy to take back",
+      "file": {
+        "kind": "feature"
+      }
+    },
+    "agreements": {
+      "group": "lawful",
+      "level": "enterprise",
+      "title": "A buyer's lawyer will find what they ask for",
+      "proof": "person",
+      "needs": "a lawyer reads the data processing agreement, the list of services that see customers' data, and where the data is kept"
+    },
+    "admin": {
+      "group": "operable",
+      "level": "launch",
+      "title": "You can see and run the app without a developer",
+      "proof": "task",
+      "needs": "an admin view: who uses it, what they made, and the few changes you make by hand today",
+      "kinds": ["web-app", "api"],
+      "file": {
+        "kind": "feature"
+      }
+    },
+    "support": {
+      "group": "operable",
+      "level": "launch",
+      "title": "You can help a person who's stuck",
+      "proof": "task",
+      "needs": "finding a person, seeing what they see, and putting right what usually goes wrong, each time on the record",
+      "kinds": ["web-app", "api"],
+      "file": {
+        "kind": "feature"
+      }
+    },
+    "runbook": {
+      "group": "operable",
+      "level": "launch",
+      "title": "What to do when it breaks is written down",
+      "proof": "task",
+      "needs": "a runbook: what can go wrong, how it shows, what to do, and who to call",
+      "file": {
+        "kind": "chore"
+      }
+    },
+    "audit-trail": {
+      "group": "operable",
+      "level": "enterprise",
+      "title": "Who did what, and when, is kept",
+      "proof": "task",
+      "needs": "an audit trail of sign-ins, changes to who can do what, and changes to records, that nobody can edit",
+      "kinds": ["web-app", "api"],
+      "file": {
+        "kind": "feature"
+      }
+    },
+    "documentation": {
+      "group": "operable",
+      "level": "enterprise",
+      "title": "The app is documented for the people who use and connect to it",
+      "proof": "task",
+      "needs": "a guide for each kind of user, and the API's reference where there is one",
+      "file": {
+        "kind": "chore"
+      }
+    },
+    "usage": {
+      "group": "learning",
+      "level": "launch",
+      "title": "Each feature's use is measured against its goal",
+      "proof": "evidence",
+      "needs": "for each feature: what it was for, the number that would show it, and the number so far",
+      "days": 45
+    },
+    "feedback": {
+      "group": "learning",
+      "level": "launch",
+      "title": "People can say what's wrong from inside the app",
+      "proof": "task",
+      "needs": "a way to send feedback from any page, that arrives as a request the team reads",
+      "kinds": ["web-app", "site"],
+      "file": {
+        "kind": "feature"
+      }
+    },
+    "unused": {
+      "group": "learning",
+      "level": "enterprise",
+      "title": "What nobody uses is proposed for removal",
+      "proof": "evidence",
+      "needs": "the features nobody used this quarter, each proposed for removal or kept with a reason",
+      "days": 120
+    }
+  }
+}

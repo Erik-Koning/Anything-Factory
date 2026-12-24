@@ -31,7 +31,7 @@ import {
 import { GUARDED_TOPICS } from "../../../../../lib/tasks/council.ts";
 import { calibrationHints, checkIns, councilTightened } from "../../../../../lib/tasks/decisions.ts";
 import { principlesOf } from "../../../../../lib/tasks/principles.ts";
-import { can } from "../../../../server/access.ts";
+import { holds, seesRules } from "../../../../server/access.ts";
 import { agreementHistory, agreementPending, hintSays, levelsRead, messagesFields, readsAgreement, topicRows, toYou } from "../../../../server/decided.ts";
 import { agreementOf } from "../../../../server/factory.ts";
 import { askedBy } from "../../../../server/views.ts";
@@ -105,7 +105,7 @@ export default async function AgreementPage({ params, searchParams }: { params: 
   const { team: name } = await params;
   readAhead(name, "decisions", "controls");
   const { viewer, team } = await teamFor(name);
-  if (!can(viewer, "team:control", team.name)) notFound();
+  if (!seesRules(viewer, team.name)) notFound();
   const [controls, decisions, tasks] = await Promise.all([controlsFor(team.name), decisionsFor(team.name), tasksOf(team.name)]);
   const { agreement, control } = agreementOf(controls);
   const reads = readsAgreement(team);
@@ -142,7 +142,7 @@ export default async function AgreementPage({ params, searchParams }: { params: 
   const principles = principlesOf(tasks, decisions, controls);
   const inForce = principles.filter((p) => !p.ended);
   const ended = principles.filter((p) => p.ended);
-  const decides = can(viewer, "proposals:decide", team.name);
+  const decides = holds(viewer, "proposals", team.name);
   return (
     <>
       <Notice searchParams={searchParams} />

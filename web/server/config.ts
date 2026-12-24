@@ -28,6 +28,9 @@ export interface WebConfig {
   // someone who hasn't chosen theirs.
   notifyEverySeconds: number;
   notifyTimeZone: string;
+  // Identity providers this server may reach though they aren't on the public internet (a company's own, on its
+  // network): their origins. Any other must be public, over https (sign-on-provider.ts).
+  signOnOrigins: string[];
 }
 
 const DATABASE = /^[\w-]{1,60}$/;
@@ -74,6 +77,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): WebConfig {
   const notifyTimeZone = env.NOTIFY_TIME_ZONE || "UTC";
   if (notifyTimeZone !== "UTC" && !Intl.supportedValuesOf("timeZone").includes(notifyTimeZone))
     problems.push("NOTIFY_TIME_ZONE: a time zone such as America/Toronto");
+  const signOnOrigins = (env.SIGN_ON_ORIGINS ?? "").split(/[\s,]+/).filter(Boolean);
+  if (signOnOrigins.some((origin) => !/^https?:\/\/[^/\s*?]+$/.test(origin)))
+    problems.push("SIGN_ON_ORIGINS: origins such as https://login.internal.example, separated by commas");
   if (problems.length) throw new Error(`The web app's environment isn't set:\n- ${problems.join("\n- ")}`);
   return {
     mongoUri,
@@ -90,6 +96,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): WebConfig {
     auditDays,
     notifyEverySeconds,
     notifyTimeZone,
+    signOnOrigins,
   };
 }
 

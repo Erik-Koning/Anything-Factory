@@ -619,7 +619,8 @@ refused for checking less is a block too, never a question for your council: onl
 `--allow-commit <branch>@<commit>` as the refusal names them, and their inbox offers to allow that commit beside
 their answers. Recommend with the verdict first ("Allow it: the new flow's test covers checkout", or "Don't allow
 it: …"), since their reason for allowing starts from yours. Their allowance reaches you as their answer, beginning
-"Allowed this commit to check less": queue the merge again (no other change to the branch, or it's held again). A
+"Allowed this commit to check less" (or "to come in with its changes to the team's rules", for what someone pushed to
+the team's own branch on GitHub or GitLab): queue the merge again (no other change to the branch, or it's held again). A
 yes in words isn't the allowance, and you can't allow it yourself: if that's all they said, tell them in your next
 message that Allow this commit on the item, or `a6g harness allow`, is what lets it merge. A task folded into
 another, or that can't start until others finish, waits on them instead of being parked with a note: `a6g task

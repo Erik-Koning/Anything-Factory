@@ -1,9 +1,11 @@
 // What the pages show of a team's graph, worked out from the factory's documents (never stored).
-import { claimRank, type FeatureRequest, journeyDue, MERGE, type Status, type Task } from "../../lib/tasks/model.ts";
+import { allowsRules, claimRank, type FeatureRequest, journeyDue, MERGE, type Status, type Task } from "../../lib/tasks/model.ts";
 import { ACTION_WORDS, type Control, describeHold, isTeamAction } from "../../lib/tasks/controls.ts";
 import { ONLINE_MIN } from "../../lib/fleet.ts";
 import type { UsageDay } from "../../lib/tasks/spend.ts";
-import type { TeamState } from "../../lib/tasks/teams.ts";
+import { mapAskWords, type MapView } from "../../lib/tasks/map.ts";
+import { checkAskWords } from "../../lib/tasks/your-checks.ts";
+import type { ReleasesState, TeamState } from "../../lib/tasks/teams.ts";
 
 // How many tasks are where, in words a contributor reads (journeys aren't counted: they group tasks).
 export const PROGRESS: { label: string; statuses: Status[] }[] = [
@@ -198,12 +200,17 @@ export const operatorPaused = (controls: Control[]): boolean =>
     .some((c) => c.kind === "pause" && Boolean(c.scope) && c.by !== "budget" && c.by !== "loops" && c.by !== "watchdog");
 
 // What an action asked for, as a line of a list begins (lib/tasks/controls.ts ACTION_WORDS); allowing a commit names it.
-export const actionSaid = (c: Control): string =>
+// `map`: the team's map as its Mac last reported it, which gives a changed hand-off its title.
+export const actionSaid = (c: Control, map: MapView | null = null): string =>
   c.action === "allow" && c.allow
-    ? `Asked to allow ${c.allow.branch} at ${c.allow.sha.slice(0, 9)} to check less (#${c.allow.task})`
-    : isTeamAction(c.action)
-      ? ACTION_WORDS[c.action].asked
-      : "Asked the team's Mac to do something";
+    ? `Asked to allow ${c.allow.branch} at ${c.allow.sha.slice(0, 9)} ${allowsRules(c.allow) ? "to change the team's rules" : "to check less"} (#${c.allow.task})`
+    : c.action === "check" && c.check
+      ? `Said ${checkAskWords(c.check)} (#${c.check.task})`
+      : c.action === "map" && c.map
+        ? `Asked to ${c.map.only === "try" ? "try a change to who does each hand-off" : "change who does each hand-off"}: ${mapAskWords(c.map, map).join("; ")}`
+        : isTeamAction(c.action)
+          ? ACTION_WORDS[c.action].asked
+          : "Asked the team's Mac to do something";
 
 // When no Mac runs the team now: its lead reports its state on every full watchdog run (about every five minutes), so
 // none for ONLINE_MIN minutes, or none at all that long after it was published, means none does. `last` is when it was
@@ -221,6 +228,17 @@ export function quietSince(team: { status: { at: string } | null; publishedAt?: 
 // its Mac puts it back.
 export const offSite = (team: { status: { at: string } | null }, retired: Control | null): Control | null =>
   retired && (retired.kind === "action" || !(team.status?.at && team.status.at > retired.at)) ? retired : null;
+
+// Whether a team's Mac runs a factory version from before organisations: it reads none of an organisation's rules, nor
+// whose yes an ask carries. One that hasn't reported yet isn't known to.
+export const beforeOrganisations = (team: { status: Pick<TeamState, "held"> | null }): boolean => team.status !== null && team.status.held === undefined;
+// Those among `names`, by title, for the pages that say what holds an organisation's teams.
+export const unheld = (teams: readonly { name: string; title: string; status: Pick<TeamState, "held"> | null }[], names: readonly string[]): string[] =>
+  teams.filter((t) => names.includes(t.name) && beforeOrganisations(t)).map((t) => t.title || t.name);
+export const unheldWords = (titles: readonly string[], to: string): string => {
+  const one = titles.length === 1;
+  return `${titles.join(", ")} ${one ? "isn't" : "aren't"} held to ${to} yet: ${one ? "its Mac runs" : "their Macs run"} a factory version from before this. Upgrade ${one ? "it" : "them"} first.`;
+};
 
 // Who asked for a control, in words.
 export const askedBy = (by: string): string =>
@@ -259,3 +277,26 @@ export function axis(max: number): { top: number; ticks: number[] } {
 }
 
 export { dollars } from "../../lib/tasks/spend.ts";
+
+// What the overview shows of how the team's app reaches its people, or null for a team that says nothing of it: as its
+// lead last reported, `quiet` where no Mac has said since; the faults less those whose task has been closed meanwhile;
+// and an address only where it's one of the web's.
+export interface ReleasesShown extends ReleasesState {
+  quiet: { last: string | null } | null;
+}
+const CLOSED: Status[] = ["done", "rejected"];
+export function releasesShown(
+  team: { status: TeamState | null; publishedAt?: string | null },
+  tasks: Pick<Task, "id" | "status">[],
+  now = Date.now()
+): ReleasesShown | null {
+  const said = team.status?.releases;
+  if (!said) return null;
+  const closed = new Set(tasks.flatMap((t) => (CLOSED.includes(t.status) ? [t.id] : [])));
+  return {
+    ...said,
+    previews: said.previews.map((p) => ({ ...p, url: p.url && /^https?:\/\//i.test(p.url) ? p.url : null })),
+    faults: said.faults.filter((f) => !f.task || !closed.has(f.task)),
+    quiet: quietSince(team, now),
+  };
+}

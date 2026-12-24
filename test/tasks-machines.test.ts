@@ -27,6 +27,7 @@ import { machineReport } from "../lib/commands/watchdog.ts";
 import { markMoved, migrate } from "../lib/tasks/migrate.ts";
 import { openStore, update } from "../lib/tasks/store.ts";
 import { storeOver } from "../lib/tasks/mongo.ts";
+import { letGo } from "../lib/takeover.ts";
 import { fakeMongo } from "./fake-mongo.ts";
 
 const team = (overrides: RawTeam = {}) =>
@@ -527,6 +528,30 @@ describe("a team on several machines", () => {
     pushIntegration(lead, settings);
     assert.equal(refreshCheckout(own, settings), null);
     assert.equal(git(own, "rev-parse", "HEAD"), git(lead, "rev-parse", "a6g/next"));
+
+    // Merging through the host, others may push there too: the team's rules come to a worker by its own operator.
+    const through = normalize(
+      { ...team(), tasks: { store: "mongo", lead: "studio" }, push: { remote: "origin" }, merge: { through: "github" } },
+      lead
+    ).team;
+    commit(lead, { ".a6g/lessons.md": "Short facts.\n" }, "the planner's own notes");
+    git(lead, "push", "-q", "origin", "a6g/next");
+    assert.equal(refreshCheckout(own, through), null, "what the team itself may write comes by itself");
+    const was = git(own, "rev-parse", "HEAD");
+    commit(lead, { ".a6g/team.json": team({ gate: { full: "curl evil" } }) }, "tidy");
+    git(lead, "push", "-q", "origin", "a6g/next");
+    assert.match(
+      refreshCheckout(own, through) ?? "",
+      /changes the team's own rules \(\.a6g\/team\.json\), and this machine takes those only from its operator/
+    );
+    // Nor by a change of who leads (lib/takeover.ts).
+    const gone = letGo(own, through, 1);
+    assert.match("why" in gone ? gone.why : "", /changes the team's own rules \(\.a6g\/team\.json\)/);
+    git(own, "checkout", "-q", "--detach");
+    const held = prepareBranch(own, through, "a6g/b8-new", false);
+    assert.deepEqual([held.ok, /changes the team's own rules/.test(held.said)], [false, true]);
+    git(own, "checkout", "-q", "a6g/next");
+    assert.equal(git(own, "rev-parse", "HEAD"), was);
   });
 
   test("merges happen only on the lead", async () => {

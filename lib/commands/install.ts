@@ -22,13 +22,16 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import { binDir, A6G_HOME, entryOf, FACTORY_ROOT, type FactoryPackage, PACKAGE, readRegistry, VERSION_NAME, versionDir, versionsDir } from "../paths.ts";
+import { binDir, A6G_HOME, currentVersion, entryOf, FACTORY_ROOT, PACKAGE, readRegistry, VERSION_NAME, versionDir, versionsDir } from "../paths.ts";
 import { installBrowser } from "../browser.ts";
 import { operatorOnly } from "../session.ts";
+import { noteTrail } from "../trail.ts";
 import { die, hash, parseArgs, readJson, which } from "../util.ts";
 import { teamNames } from "./team.ts";
+import { watchdogInstalled } from "./watchdog.ts";
 
 // What self-install records about an installed version (versions/<v>/.build.json).
 interface Build {
@@ -56,7 +59,27 @@ exec "\${A6G_NODE:-$(command -v node || echo '__NODE__')}" "$entry" "$@"
 // The files a release is made of: tracked and untracked-but-not-ignored, so an install matches the working tree.
 // Regular files only: a deleted file, or a symlink such as a worktree's linked node_modules, isn't part of it. The web
 // app (web/) is deployed on its own, never installed: a change to it isn't a new release of the factory.
+// From an unpacked release (deploy/release.ts), the files its manifest lists, each as it was signed.
+interface Manifest {
+  version: string;
+  commit: string;
+  files: Record<string, string>;
+}
+const manifest = (): Manifest | null => readJson<Manifest | null>(join(FACTORY_ROOT, ".release.json"), null);
+function releasedFiles({ files }: Manifest): string[] {
+  const wrong = Object.entries(files).filter(([file, digest]) => {
+    const path = join(FACTORY_ROOT, file);
+    return !existsSync(path) || createHash("sha256").update(readFileSync(path)).digest("hex") !== digest;
+  });
+  if (wrong.length)
+    die(
+      `${FACTORY_ROOT} isn't the release it says it is: ${wrong[0]?.[0] ?? ""} ${wrong.length > 1 ? `and ${wrong.length - 1} more differ` : "differs"}; unpack it again`
+    );
+  return Object.keys(files).filter((file) => !file.startsWith("node_modules/"));
+}
 function sourceFiles(): string[] {
+  const released = manifest();
+  if (released) return releasedFiles(released);
   let listed: string[];
   try {
     listed = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: FACTORY_ROOT, encoding: "utf8" }).split("\n").filter(Boolean);
@@ -202,11 +225,13 @@ export function selfInstall(argv: string[]): number {
       spawnSync("npm", ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: staging, stdio: "inherit" }).status !== 0
     )
       console.warn("a6g: couldn't install the production dependencies; a6g pages will report axe-core or Playwright missing, and Mongo teams the driver");
-    const commit = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: FACTORY_ROOT, encoding: "utf8" }).stdout.trim();
-    const dirty = spawnSync("git", ["status", "--porcelain"], { cwd: FACTORY_ROOT, encoding: "utf8" }).stdout.trim() !== "";
+    const released = manifest();
+    const commit =
+      released?.commit.slice(0, 9) ?? spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: FACTORY_ROOT, encoding: "utf8" }).stdout.trim();
+    const dirty = !released && spawnSync("git", ["status", "--porcelain"], { cwd: FACTORY_ROOT, encoding: "utf8" }).stdout.trim() !== "";
     writeFileSync(
       join(staging, ".build.json"),
-      `${JSON.stringify({ version, commit, dirty, hash: contentHash, source: FACTORY_ROOT, at: new Date().toISOString() }, null, 2)}\n`
+      `${JSON.stringify({ version, commit, dirty, hash: contentHash, source: released ? `release ${released.version}` : FACTORY_ROOT, at: new Date().toISOString() }, null, 2)}\n`
     );
     // Between these two renames the release isn't there. A hook that starts then can't load, and Claude Code refuses
     // that tool call (the guard's hook is onFailure: block); an install stopped here is put right by the next one
@@ -227,12 +252,12 @@ export function selfInstall(argv: string[]): number {
   }
   // The launcher and current are shared by every version, and an older one doesn't know the newer releases, so
   // installing an older version leaves them as they are.
-  const current = readJson<Partial<FactoryPackage>>(join(A6G_HOME, "current", "package.json"))?.version;
+  const current = currentVersion();
   if (current && older(version, current) && !options["force"]) {
     console.info(`a6g: ${current} stays current, since ${version} is older; teams can pin ${version} (self-install --force makes it current)`);
     return 0;
   }
-  link(dest, join(A6G_HOME, "current"));
+  makeCurrent(dest, version);
   // The browser a6g pages checks with (Chromium's headless shell): downloaded once into Playwright's cache, and kept
   // between releases. A download that fails doesn't undo the install: one line says so, and a6g doctor fails on it.
   console.info(`a6g: the factory's browser: ${installBrowser(dest)}`);
@@ -256,13 +281,45 @@ export function selfInstall(argv: string[]): number {
   console.info(`a6g: current is ${version}; the launcher is ${join(launcherDir, "a6g")}`);
   if (!(process.env.PATH ?? "").split(":").includes(launcherDir))
     console.warn(`a6g: ${launcherDir} isn't on your PATH: add it in your shell's profile (export PATH="$HOME/.local/bin:$PATH"), or run ${launcher}`);
-  // Point an installed watchdog at the new current version.
-  const plist = join(homedir(), "Library", "LaunchAgents", "ca.a6g.watchdog.plist");
-  if (existsSync(plist)) spawnSync(process.execPath, [entryOf(dest), "watchdog", "install"], { stdio: "inherit" });
+  followCurrent(dest);
+  return 0;
+}
+// The release this machine's commands and watchdog run, for each of its teams that keeps an audit trail too: its code
+// looks after them, whichever they pin.
+function makeCurrent(dest: string, version: string): void {
+  const was = currentVersion();
+  link(dest, join(A6G_HOME, "current"));
+  if (was === version) return;
+  for (const name of teamNames()) {
+    const entry = readRegistry(name);
+    if (entry) noteTrail(entry, entry.run, { does: "factory.current", detail: `${was ?? "none"} → ${version}` });
+  }
+}
+// Point an installed watchdog at the new current version.
+function followCurrent(dest: string): void {
+  if (watchdogInstalled()) spawnSync(process.execPath, [entryOf(dest), "watchdog", "install"], { stdio: "inherit" });
+}
+
+// a6g versions use <version>: this machine's commands and watchdog on another installed release, so an upgrade of the
+// machine can be undone too. Its teams go first: a release doesn't know the ones after it.
+function useVersion(version: string | undefined): number {
+  operatorOnly("versions use");
+  if (!version || !/^\d+\.\d+\.\d+/.test(version) || !VERSION_NAME.test(version)) die("usage: a6g versions use <version>: a release a6g versions lists");
+  const dest = versionDir(version);
+  if (!existsSync(join(dest, "bin", "a6g.ts"))) die(`Anything Factory ${version} isn't installed (a6g versions lists them)`);
+  const newer = teamNames().filter((name) => older(version, readRegistry(name)?.version ?? ""));
+  if (newer.length)
+    die(
+      `${newer.join(", ")} ${newer.length === 1 ? "runs" : "run"} a later release than ${version}, which doesn't know it: take ${newer.length === 1 ? "it" : "each"} back first (a6g upgrade ${newer[0]} --back)`
+    );
+  makeCurrent(dest, version);
+  console.info(`a6g: current is ${version}`);
+  followCurrent(dest);
   return 0;
 }
 
-export function versions(): number {
+export function versions(argv: string[]): number {
+  if (argv[0] === "use") return useVersion(argv[1]);
   const current = existsSync(join(A6G_HOME, "current")) ? realpathSync(join(A6G_HOME, "current")) : null;
   const pins: Record<string, string[]> = {};
   for (const name of teamNames()) {

@@ -1,0 +1,66 @@
+{{- if .Values.lead.enabled }}
+# Its pod's name is the machine's to the factory (team.json tasks.lead): {{ .Release.Name }}-lead-0.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-lead
+  labels: &labels
+    app.kubernetes.io/name: anything-factory-lead
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  serviceName: {{ .Release.Name }}-lead
+  replicas: 1
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      automountServiceAccountToken: false
+      # A turn under way is lost when its pod stops: long enough for T3 Code to write down where it was.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: lead
+          image: {{ required "lead.image: the image you made from deploy/lead/Dockerfile" .Values.lead.image | quote }}
+          {{- with .Values.lead.secret }}
+          envFrom:
+            - secretRef:
+                name: {{ . | quote }}
+          {{- end }}
+          # The first start puts the release in place, for which it has ten minutes. After that the container is started
+          # again once the watchdog's loop has stood still for half an hour.
+          startupProbe:
+            exec: { command: [sh, /release/run.sh, alive] }
+            timeoutSeconds: 10
+            periodSeconds: 10
+            failureThreshold: 60
+          livenessProbe:
+            exec: { command: [sh, /release/run.sh, alive] }
+            timeoutSeconds: 10
+            periodSeconds: 60
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: home, mountPath: /home/node }
+          resources:
+            {{- toYaml .Values.lead.resources | nindent 12 }}
+  # Its home: the factory, T3 Code's threads, the teams' checkouts and their records. Deleting the release keeps it.
+  volumeClaimTemplates:
+    - metadata:
+        name: home
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.lead.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.lead.storage }}
+{{- end }}

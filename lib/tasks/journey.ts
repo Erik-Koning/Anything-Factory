@@ -146,6 +146,10 @@ export const newWhole = (seats: string[]): JourneyWhole => ({ edition: 1, record
 export const isWhole = (t: Pick<Task, "kind" | "journey">): t is Task & { journey: JourneyWhole } =>
   t.kind === "journey" && Boolean(t.journey) && !t.journey?.off;
 
+// The ones begun or to be, and not closed: they're finished before anything new is thought of.
+export const unfinishedWhole = (t: Task): t is Task & { journey: JourneyWhole } =>
+  isWhole(t) && ["triage", "proposed", "approved", "building", "review"].includes(t.status);
+
 // --- The seats ----------------------------------------------------------------------------------------------------
 
 export const WALKER = "walker";

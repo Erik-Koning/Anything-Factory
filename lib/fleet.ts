@@ -79,6 +79,8 @@ export interface ReportAnswer {
   access_token?: string;
   // The public half of the key the web app signs the operator's asks with (lib/tasks/signed.ts), which the Mac keeps.
   control_key?: string;
+  // That it signs every ask it makes, not only those that always were: absent from a version of it that doesn't.
+  signs?: "all";
 }
 // RFC 8628 section 3.5: still waiting, asking too often, refused by the person, expired, or never issued (or gone).
 export type LinkError = "authorization_pending" | "slow_down" | "access_denied" | "expired_token" | "invalid_request" | "invalid_grant";

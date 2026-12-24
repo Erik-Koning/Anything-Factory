@@ -7,8 +7,8 @@ import { writeJson } from "../util.ts";
 import { type Doc, Refused } from "./model.ts";
 import type { Collection, Store } from "./store.ts";
 
-const NAMES = ["tasks", "requests", "stakeholders", "cycles", "controls", "decisions"] as const;
-export type Counts = Record<(typeof NAMES)[number], number>;
+export const COLLECTIONS = ["tasks", "requests", "stakeholders", "cycles", "controls", "decisions"] as const;
+export type Counts = Record<(typeof COLLECTIONS)[number], number>;
 
 // Where a file store says it moved to, if it did.
 export const movedMark = (run: string): string => join(run, "tasks", ".moved.json");
@@ -24,24 +24,27 @@ export function movedTo(run: string): { to: string; at: string } | null {
 // How many documents each collection holds.
 export async function countsOf(store: Store): Promise<Counts> {
   const counts = {} as Counts;
-  for (const name of NAMES) counts[name] = (await store[name].all()).length;
+  for (const name of COLLECTIONS) counts[name] = (await store[name].all()).length;
   return counts;
 }
 
 // Copies everything in `from` into `to`, which must hold nothing of the team's, and checks that it all arrived.
 export async function migrate(from: Store, to: Store): Promise<Counts> {
   const there = await countsOf(to);
-  const taken = NAMES.filter((name) => there[name] > 0);
+  const taken = COLLECTIONS.filter((name) => there[name] > 0);
   if (taken.length)
     throw new Refused(`the ${to.kind} store already has this team's ${taken.map((name) => `${name} (${there[name]})`).join(", ")}; nothing was copied`);
-  for (const name of NAMES) {
+  for (const name of COLLECTIONS) {
     const target = to[name] as Collection<Doc>;
     for (const { id, version: _version, ...fields } of await (from[name] as Collection<Doc>).all())
       if (!(await target.createAs(id, fields))) throw new Refused(`${name} ${id} is taken in the ${to.kind} store; copying stopped there`);
   }
+  // The form the data is in goes with it (lib/data.ts).
+  const mark = await from.data.read();
+  if (mark) await to.data.write(mark, await to.data.read());
   const copied = await countsOf(to);
   const expected = await countsOf(from);
-  const short = NAMES.filter((name) => copied[name] !== expected[name]);
+  const short = COLLECTIONS.filter((name) => copied[name] !== expected[name]);
   if (short.length) throw new Refused(`the copy is short: ${short.map((name) => `${name} ${copied[name]} of ${expected[name]}`).join(", ")}`);
   return copied;
 }

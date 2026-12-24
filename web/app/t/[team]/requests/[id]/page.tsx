@@ -38,6 +38,13 @@ export default async function RequestPage({ params, searchParams }: { params: Pr
         </div>
         <p className="small muted">
           from {senderLabel(viewer, team.name, sender, ownId)} · sent <Ago at={request.createdAt} /> · updated <Ago at={request.updatedAt} />
+          {/* The issue it came from, in the operator's own tracker (a6g connect jira, linear or issues). */}
+          {request.issue && /^https?:\/\//.test(request.issue.url) ? (
+            <>
+              {" "}
+              · from <a href={request.issue.url}>{request.issue.key}</a>
+            </>
+          ) : null}
         </p>
         {request.body ? <p className="text">{request.body}</p> : <p className="empty">No description.</p>}
         {/* Why the planner turned it down, under what was asked. */}

@@ -13,6 +13,7 @@
 // subscriptions and the working agreement the ask named, a pause when it asked to wait, and a6g start. Each step
 // is said to the web app as a control of kind `starting` under the team's name; a step that fails says why, and what to
 // run here when only that will do. Everything the steps print goes to ~/.a6g/orders/<team>.log.
+import { platform } from "../platform/index.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -39,8 +40,9 @@ import {
   refusalOf,
   underHome,
 } from "../orders.ts";
-import { FACTORY_ROOT } from "../paths.ts";
+import { defaultRunDir, FACTORY_ROOT } from "../paths.ts";
 import { operatorOnly } from "../session.ts";
+import { trustMade, unprovenStart } from "../signed-asks.ts";
 import { accounts, setTeamUses, teamUses } from "../subscriptions.ts";
 import { DEFAULT_AGREEMENT } from "../tasks/agreement.ts";
 import { agreementControl, budgetControl, holdOf, pauseControl, resumeControl, startingControl, type StartState } from "../tasks/controls.ts";
@@ -206,7 +208,7 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     );
   const github = deps.github ?? (() => githubAccount());
   const checked = startFrom(state.ask);
-  const refusal = "problem" in checked ? checked.problem : refusalOf(checked, team, deps.setting, github);
+  const refusal = "problem" in checked ? checked.problem : (unprovenStart(state.control) ?? refusalOf(checked, team, deps.setting, github));
   if ("problem" in checked || refusal) {
     await say("refused", refusal);
     console.info(`a6g: refused to start ${team}: ${refusal}`);
@@ -249,7 +251,7 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     }
     if (fromGithub && !existsSync(join(repo, ".git"))) {
       // As this machine's GitHub account: cloned when it can push to it, its fork otherwise.
-      const who = github() ?? "this Mac's GitHub account";
+      const who = github() ?? `${platform.here}'s GitHub account`;
       const seen = gh(deps.setting.dir, ["api", `repos/${fromGithub.full}`]);
       const info = seen.code === 0 ? jsonOf<{ full_name?: string; archived?: boolean; permissions?: Record<string, boolean> }>(seen.out) : null;
       if (!info)
@@ -323,7 +325,7 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     const origin = () => sh("git", ["remote", "get-url", "origin"], { cwd: repo });
     // On GitHub too, under this machine's account, when asked: made from what's here, and pushed.
     if ("create" in ask.repo && ask.repo.publish && origin().code !== 0) {
-      const who = github() ?? "this Mac's GitHub account";
+      const who = github() ?? `${platform.here}'s GitHub account`;
       const made = gh(repo, ["repo", "create", name, `--${ask.repo.publish}`, "--source", repo, "--remote", "origin", "--push"], 10);
       if (made.code !== 0)
         throw new Stop(
@@ -448,16 +450,18 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     // Set up, then wait for the operator: the pause, by whoever asked, is there before the team is, so no run of the
     // watchdog starts it first; a6g start then leaves it paused.
     // An earlier try's pause to wait goes when this ask says to start at once.
+    // Made here, from the ask as it was checked: a machine that takes only signed asks takes these (lib/signed-asks.ts).
+    const make = async (control: Parameters<typeof deps.store.controls.create>[0]) =>
+      trustMade(defaultRunDir(team), await deps.store.controls.create(control));
     const held = holdOf(await deps.store.controls.all());
-    if (ask.hold && !held) await deps.store.controls.create(pauseControl([], team, { scope: "now", by: state.control.by, note: WAIT_NOTE }));
-    if (!ask.hold && held?.note === WAIT_NOTE)
-      await deps.store.controls.create(resumeControl(team, state.control.by, "Asked again, to start as soon as it's set up"));
+    if (ask.hold && !held) await make(pauseControl([], team, { scope: "now", by: state.control.by, note: WAIT_NOTE }));
+    if (!ask.hold && held?.note === WAIT_NOTE) await make(resumeControl(team, state.control.by, "Asked again, to start as soon as it's set up"));
     const registered = a6g(["register", checkout], checkout);
     if (registered.code !== 0)
       throw new Stop("a6g register didn't take it.", tail(registered.out), ...registerByHand(registered.out, checkout, team, here));
-    if (ask.limits) await deps.store.controls.create(budgetControl(team, state.control.by, { ...ask.limits, since: new Date().toISOString() }));
+    if (ask.limits) await make(budgetControl(team, state.control.by, { ...ask.limits, since: new Date().toISOString() }));
     // How readily it asks the operator, as they chose: the working agreement, by them.
-    if (ask.level) await deps.store.controls.create(agreementControl(team, state.control.by, { ...DEFAULT_AGREEMENT, level: ask.level }));
+    if (ask.level) await make(agreementControl(team, state.control.by, { ...DEFAULT_AGREEMENT, level: ask.level }));
     const started = a6g(["start", team], checkout);
     if (started.code !== 0)
       throw new Stop("The team is registered, but didn't start.", tail(started.out), `To start it yourself, on ${here}:`, `a6g start ${team}`);

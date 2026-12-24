@@ -5,7 +5,7 @@
 // and the guard holds the planner's starts to what it allows (lib/guard.ts).
 import { join } from "node:path";
 import type { Hold, Limits } from "./tasks/controls.ts";
-import { CLAIMS, claimRank, claimRankFor, claimRefusal, sentBack, type Size, SIZES, type Task } from "./tasks/model.ts";
+import { CLAIMS, claimRank, claimRankFor, claimRefusal, isHeld, sentBack, type Size, SIZES, type Task } from "./tasks/model.ts";
 import { dayOf, dollars, limitDollars, limitWords, type Spend, type UsageDay, weekOf } from "./tasks/spend.ts";
 import { readJson, writeJson } from "./util.ts";
 
@@ -40,6 +40,8 @@ export interface Start {
   size: Size;
   // What it adds to the work under way: its estimate, or nothing for a task going back to its own branch.
   cost: number;
+  // Held out of code's hands, so only a claim that names it takes it.
+  held?: true;
 }
 export interface Pace {
   unitCost: number;
@@ -119,7 +121,8 @@ export function roomOf(spend: Spend | null, limits: Limits | null, now = new Dat
 
 const ids = (starts: Start[]): string => starts.map((s) => `#${s.id}`).join(", ");
 // A task going back to its branch is named in the brief: an unnamed claim takes the next in order.
-const est = (s: Start): string => `#${s.id} (${s.size}, ${s.cost ? `about ${dollars(s.cost)}` : "back to its branch: name it in the brief"})`;
+const est = (s: Start): string =>
+  `#${s.id} (${s.size}, ${s.cost ? `about ${dollars(s.cost)}${s.held ? "; held out of code's hands: name it in the brief" : ""}` : "back to its branch: name it in the brief"})`;
 
 export function pace({ all, days, spend, limits, running, slots, hold = null, skip = () => false, now = new Date() }: PaceInput): Pace {
   const { unitCost, basis } = unitCostOf(all, days);
@@ -134,7 +137,8 @@ export function pace({ all, days, spend, limits, running, slots, hold = null, sk
   // that doesn't fit holds the queue: nothing new behind it starts. Work sent back to its own branch (a rebase, or
   // changes asked for) is in the work under way already, and finishing it is what the budget waits for, so it goes back
   // whatever is left, behind that task too.
-  const roles = Object.keys(slots).filter((role) => CLAIMS[role]);
+  // A role of the team's own has a slot here only when it writes, and takes what's meant for it.
+  const roles = Object.keys(slots);
   const free = Object.fromEntries(roles.map((role) => [role, Math.max(0, (slots[role] ?? 0) - (running?.[role] ?? 0))]));
   let graph = all;
   let committed = underWay;
@@ -152,7 +156,10 @@ export function pace({ all, days, spend, limits, running, slots, hold = null, sk
       })
       .sort((x, y) => rank(x.t, y.t))[0];
     if (!next) break;
-    const start = { id: next.t.id, role: next.role, size: sizeOf(next.t), cost: sentBack(next.t) ? 0 : costOf(next.t) };
+    const start: Start = {
+      ...{ id: next.t.id, role: next.role, size: sizeOf(next.t), cost: sentBack(next.t) ? 0 : costOf(next.t) },
+      ...(isHeld(next.t) ? { held: true } : {}),
+    };
     if (room && start.cost > 0 && committed + start.cost > room.left) {
       waiting = start;
       continue;

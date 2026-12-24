@@ -15,6 +15,7 @@ import { startJob } from "./actions.ts";
 import { applied, firstUse, markApplied, whoAsked } from "./holds.ts";
 import { machineName } from "./machine.ts";
 import type { RegistryEntry } from "./paths.ts";
+import { platform } from "./platform/index.ts";
 import { secretDestination } from "./policies.ts";
 import { controlKey } from "./app.ts";
 import { keychainVault, sealPrivateKey, type Vault } from "./seal-key.ts";
@@ -24,7 +25,7 @@ import { OPERATOR, Refused } from "./tasks/model.ts";
 import { CLOCK_SKEW_MINUTES, keyId, SEALED_MINUTES, type SealBinding, SealError, unseal } from "./tasks/sealed.ts";
 import { sealedDigest, signatureMark, signedBy } from "./tasks/signed.ts";
 import { openStore, type Store } from "./tasks/store.ts";
-import { worktreesDir } from "./t3.ts";
+import { runner } from "./runner.ts";
 import { plain } from "./untrusted.ts";
 import { readJson, writeJson } from "./util.ts";
 
@@ -84,7 +85,7 @@ export function trustedPath(home: string, path = process.env.PATH ?? ""): string
       return p;
     }
   };
-  const theirs = [real(home), real(worktreesDir(home))].map((dir) => `${dir}${sep}`.toLowerCase());
+  const theirs = [real(home), real(runner.worktrees(home))].map((dir) => `${dir}${sep}`.toLowerCase());
   const inside = (p: string): boolean => {
     const at = `${real(p)}${sep}`.toLowerCase();
     return theirs.some((prefix) => at.startsWith(prefix));
@@ -173,7 +174,7 @@ export async function setSecret(
     return {
       outcome: "failed",
       said: appKey
-        ? "It isn't signed by the web app this Mac is linked to, so nothing was opened or stored. Set it again from the web app."
+        ? `It isn't signed by the web app ${platform.here} is linked to, so nothing was opened or stored. Set it again from the web app.`
         : `${machine} hasn't the web app's key for the operator's asks yet (its next report fetches it), so nothing was opened or stored. Set it again in a few minutes.`,
     };
   }
@@ -220,7 +221,7 @@ async function settle(
   const key = sealPrivateKey(vault);
   if (!key)
     return failed(
-      `${machine} has no key for secrets in its Keychain any more, so it can't open this one. Its next report makes one; then ${again.toLowerCase()}`
+      `${machine} has no key for secrets in its ${platform.vault} any more, so it can't open this one. Its next report makes one; then ${again.toLowerCase()}`
     );
   const binding: SealBinding = { team: entry.name, task: ask.task, destination: ask.destination, at: ask.at, kid: ask.kid };
   const own = await keyId(key);
@@ -263,6 +264,8 @@ async function settle(
     await answer(store, ask.task, {
       who: OPERATOR,
       text: `Set from the web app: ${machine} stored it with ${ask.destination}. Carry on with the work it was blocking.`,
+      approvals: control.approvals,
+      under: { right: "secret", at: control.at },
     });
   } catch (error) {
     if (!(error instanceof Refused)) throw error;

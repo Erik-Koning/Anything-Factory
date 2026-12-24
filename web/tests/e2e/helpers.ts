@@ -148,3 +148,80 @@ export async function refusalOf(action: string): Promise<string> {
 }
 // What a server action's redirect says went wrong (?error=…), or "" when it went to no error.
 export const errorOf = (response: APIResponse): string => new URL(response.headers()["location"] ?? "/", state().baseURL).searchParams.get("error") ?? "";
+
+// --- Organisations (organisations.spec.ts, isolation.spec.ts): set up for one file's tests, and gone after them. ------
+
+// The task graphs' database as it is now, put back by calling what this returns, with `emails`' accounts gone and
+// every collection the seeded world hasn't got emptied: the other tests' world has no organisations. The roles on teams
+// and the linked Macs too, since a team put in an organisation takes them from whoever isn't in it.
+export async function keepWorld(emails: string[]): Promise<() => Promise<void>> {
+  const { graph, accounts } = await databases();
+  const before = new Map<string, object[]>();
+  for (const { name } of await graph.listCollections().toArray()) before.set(name, await graph.collection(name).find({}).toArray());
+  const theirs = ["memberships", "machines"];
+  const roles = new Map<string, object[]>();
+  for (const name of theirs) roles.set(name, await accounts.collection(name).find({}).toArray());
+  return async () => {
+    for (const { name } of await graph.listCollections().toArray()) {
+      await graph.collection(name).deleteMany({});
+      const docs = before.get(name);
+      if (docs?.length) await graph.collection(name).insertMany(docs);
+    }
+    await accounts.collection("user").deleteMany({ email: { $in: emails } });
+    for (const { name } of await accounts.listCollections().toArray())
+      if (["approvals", "sign_on", "sign_on_people", "ssoProvider", "trail_parts", "trail_seen", ...theirs].includes(name) || name.startsWith("scim"))
+        await accounts.collection(name).deleteMany({});
+    for (const [name, docs] of roles) if (docs.length) await accounts.collection(name).insertMany(docs);
+    await accounts.collection("account").deleteMany({ providerId: /^org-/ });
+  };
+}
+
+// Someone with an authenticator, no admin, whose sign-ins from `ip` are confirmed.
+export interface Enrolled {
+  id: string;
+  email: string;
+  password: string;
+  totpURI: string;
+}
+export async function enrolled(email: string, name: string, ip = DEFAULT_IP): Promise<Enrolled> {
+  const { createAdmin } = await import("../../server/bootstrap.ts");
+  const { auth } = await import("../../server/auth.ts");
+  const { rememberIp } = await import("../../server/known-ips.ts");
+  const made = await createAdmin({ email, name });
+  const { internalAdapter } = await auth().$context;
+  const user = (await internalAdapter.findUserByEmail(email))?.user;
+  if (!user) throw new Error(`no account for ${email}`);
+  await internalAdapter.updateUser(user.id, { role: "user" });
+  await rememberIp(user.id, ip, "confirmed by email");
+  return { id: user.id, email, password: made.password, totpURI: made.totpURI };
+}
+export async function signInAs(page: Page, person: Enrolled): Promise<void> {
+  await page.goto("/sign-in");
+  await signInWith(page, "Password");
+  const form = page.getByRole("group", { name: "With your password" });
+  await form.getByLabel("Email").fill(person.email);
+  await form.getByLabel("Password").fill(person.password);
+  await form.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { name: "Your authenticator's code" })).toBeVisible();
+  await page.getByLabel("6-digit code").fill(await freshCode(page, person.totpURI));
+  await page.getByRole("button", { name: "Verify" }).click();
+  await expect(page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
+}
+
+// A page as a phone shows it: nothing wider than the screen, in light and in dark, where the background is dark.
+export async function readsOnAPhone(page: Page, path: string): Promise<void> {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.goto(path);
+    await expect(page.locator("main h1").first()).toBeVisible();
+    // Every part of the page open, as someone working through it would have it.
+    await page.evaluate(() => document.querySelectorAll("main details").forEach((d) => d.setAttribute("open", "")));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} is no wider than a phone`).toBeLessThanOrEqual(390);
+    const [r = 0, g = 0, b = 0] = await page.evaluate(() => (getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g) ?? []).map(Number));
+    expect((r + g + b) / 3 < 100, `${path} in ${colorScheme}`).toBe(colorScheme === "dark");
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  if (size) await page.setViewportSize(size);
+}

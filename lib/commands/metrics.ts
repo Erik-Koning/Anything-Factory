@@ -1,7 +1,8 @@
 // a6g metrics [--quality | --spend] [--since <ISO time>] [--until …] [--team <name>] [--json]
 //
 // What a team has cost, per role: agents (T3 threads), runs (T3 turns: one wake of the planner, one task of a
-// member), model requests and tool calls (from the Claude transcripts), tokens and wall time. Two sources that
+// member), model requests and tool calls (from the Claude transcripts), tokens and wall time; and how many of the planner's
+// turns changed nothing, its routine ticks apart (map ticks "quiet" is there to save those). Two sources that
 // should agree: T3 Code's database (per-turn token usage) and the transcripts under each subscription's login (~/.claude/projects).
 //
 // --quality: how the merged work went instead (lib/quality.ts), from the team's tasks, the suite's recorded runs and
@@ -11,7 +12,7 @@
 // each role's by the task or the reason it was for; the costliest tasks by role; and what had no task, by reason.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { REASON_WORDS } from "../attribution.ts";
+import { changesSomething, fromPrompt, promptText, REASON_WORDS } from "../attribution.ts";
 import { roleForInstance, roleOfAgent } from "../config.ts";
 import { readRegistry } from "../paths.ts";
 import { describeQuality, quality } from "../quality.ts";
@@ -21,7 +22,7 @@ import { isLead } from "../tasks/machines.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { dollars, spendBreakdown } from "../tasks/spend.ts";
 import { transcriptDirsByAccount } from "../usage.ts";
-import { turns as t3Turns, worktreesDir } from "../t3.ts";
+import { runner } from "../runner.ts";
 import { suiteHistory } from "./e2e.ts";
 
 interface RoleRow {
@@ -45,11 +46,12 @@ type Counted = Omit<RoleRow, "agents" | "sessions"> & { agents: number; sessions
 // A line of a Claude Code transcript (the fields counted here).
 interface TranscriptLine {
   type?: string;
+  isMeta?: boolean;
   agentSetting?: string;
   timestamp?: string;
   message?: {
     id?: string;
-    content?: { type?: string }[];
+    content?: string | { type?: string; name?: string; input?: unknown }[];
     usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; output_tokens?: number };
   };
 }
@@ -196,7 +198,7 @@ export function run(args: string[]): number | Promise<number> {
   }
 
   // --- T3 Code's database ------------------------------------------------------------------------------------
-  const turns = t3Turns(project, since, until);
+  const turns = runner.usage(project, since, until);
 
   const byRole: Record<string, RoleRow> = {};
   const row = (role: string): RoleRow => {
@@ -227,19 +229,31 @@ export function run(args: string[]): number | Promise<number> {
   }
 
   // --- Claude transcripts: the loop checkout and the T3 worktrees made from it. --------------------------------
-  const worktrees = worktreesDir(home);
+  const worktrees = runner.worktrees(home);
   // Every transcript folder for the loop checkout or a worktree made from it, including worktrees the watchdog has
   // already removed (their transcripts stay in ~/.claude/projects), under every subscription's login. No transcripts
   // yet (Claude Code hasn't run on this machine, or under this HOME): T3 Code's counts stand alone.
   const dirs = Object.values(transcriptDirsByAccount(home, worktrees, loginDirs())).flat();
   const sinceMs = Date.parse(since);
   const untilMs = Date.parse(until);
+  const planner = { turns: 0, idle: 0, ticks: 0, idleTicks: 0 };
   for (const dir of dirs) {
     for (const name of readdirSync(dir).filter((file) => file.endsWith(".jsonl"))) {
       const path = join(dir, name);
       if (statSync(path).mtimeMs < sinceMs) continue;
       let role: string | null = null;
       const seen = new Set<string>();
+      // The turn being read: whether a tick opened it, and whether anything came of it.
+      let turn: { tick: boolean; moved: boolean } | null = null;
+      const ends = (): void => {
+        if (turn && role === "planner") {
+          planner.turns++;
+          if (turn.tick) planner.ticks++;
+          if (!turn.moved) planner.idle++;
+          if (turn.tick && !turn.moved) planner.idleTicks++;
+        }
+        turn = null;
+      };
       const tally: Tally = { requests: 0, toolCalls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
       for (const line of readFileSync(path, "utf8").split("\n")) {
         if (!line) continue;
@@ -250,10 +264,19 @@ export function run(args: string[]): number | Promise<number> {
           continue;
         }
         if (entry.type === "agent-setting") role = roleOfAgent(entry.agentSetting);
-        if (entry.type !== "assistant" || !entry.message?.id) continue;
         const at = Date.parse(entry.timestamp ?? "");
+        const opens = entry.type === "user" && !entry.isMeta ? promptText(entry.message?.content) : null;
+        const reason = opens === null ? null : fromPrompt(opens, "planner").reason;
+        // (A context that was summarised goes on with the turn it was in.)
+        if (opens !== null && reason !== "compaction") {
+          ends();
+          if (at >= sinceMs && at < untilMs) turn = { tick: reason === "tick", moved: false };
+        }
+        if (entry.type !== "assistant" || !entry.message?.id) continue;
         if (at < sinceMs || at >= untilMs) continue;
-        tally.toolCalls += (entry.message.content ?? []).filter((block) => block.type === "tool_use").length;
+        const calls = Array.isArray(entry.message.content) ? entry.message.content.filter((block) => block.type === "tool_use") : [];
+        tally.toolCalls += calls.length;
+        if (turn && calls.some((call) => changesSomething(call.name ?? "", call.input))) turn.moved = true;
         if (seen.has(entry.message.id)) continue; // one request streams several lines with the same id
         seen.add(entry.message.id);
         const usage = entry.message.usage ?? {};
@@ -263,6 +286,7 @@ export function run(args: string[]): number | Promise<number> {
         tally.cacheWrite += usage.cache_creation_input_tokens ?? 0;
         tally.output += usage.output_tokens ?? 0;
       }
+      ends();
       if (!role || !tally.requests) continue; // not a loop agent (no --agent), or nothing in the window
       const r = row(role);
       r.sessions.add(name);
@@ -308,7 +332,7 @@ export function run(args: string[]): number | Promise<number> {
   );
 
   if (args.includes("--json")) {
-    console.info(JSON.stringify({ project, since, until, roles: rows, total }, null, 2));
+    console.info(JSON.stringify({ project, since, until, roles: rows, total, planner }, null, 2));
     return 0;
   }
   const k = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
@@ -334,5 +358,9 @@ export function run(args: string[]): number | Promise<number> {
   console.info(
     `Input = uncached prompt tokens; cache read/write are prompt tokens served from or written to the prompt cache. T3's own count of all prompt tokens: ${k(total.tInput)}, output ${k(total.tOutput)}.`
   );
+  if (planner.turns)
+    console.info(
+      `The planner's turns: ${planner.turns}, and ${planner.idle} of them (${Math.round((100 * planner.idle) / planner.turns)}%) changed nothing: they started nobody, and moved no task, file or branch.${planner.ticks ? ` Of its ${planner.ticks} routine ticks, ${planner.idleTicks} changed nothing.` : ""}`
+    );
   return 0;
 }

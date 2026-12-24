@@ -16,7 +16,14 @@ test("package.json pins every Better Auth package exactly", () => {
     "package.json"
   );
   const pinned = Object.entries({ ...dependencies, ...devDependencies }).filter(([name]) => isBetterAuth(name));
-  assert.deepEqual(pinned.map(([name]) => name).sort(), ["@better-auth/core", "@better-auth/mongo-adapter", "@better-auth/passkey", "better-auth"]);
+  assert.deepEqual(pinned.map(([name]) => name).sort(), [
+    "@better-auth/core",
+    "@better-auth/mongo-adapter",
+    "@better-auth/passkey",
+    "@better-auth/scim",
+    "@better-auth/sso",
+    "better-auth",
+  ]);
   for (const [name, version] of pinned) assert.equal(version, VERSION, name);
 });
 
@@ -24,12 +31,19 @@ test("the lockfile resolves one version of Better Auth, transitive and nested co
   const { packages } = json<{ packages: Record<string, { version?: string }> }>("package-lock.json");
   const copies = Object.entries(packages).filter(([path]) => isBetterAuth(path.split("node_modules/").at(-1) ?? ""));
   const names = copies.map(([path]) => path);
-  for (const expected of ["better-auth", "@better-auth/core", "@better-auth/mongo-adapter", "@better-auth/passkey"])
+  for (const expected of [
+    "better-auth",
+    "@better-auth/core",
+    "@better-auth/mongo-adapter",
+    "@better-auth/passkey",
+    "@better-auth/scim",
+    "@better-auth/sso",
+  ])
     assert.ok(names.includes(`node_modules/${expected}`), `${expected} is in the lockfile`);
   for (const [path, { version }] of copies) assert.equal(version, VERSION, path);
 });
 
 test("what's installed is that version", () => {
-  for (const name of ["better-auth", "@better-auth/core", "@better-auth/mongo-adapter", "@better-auth/passkey"])
+  for (const name of ["better-auth", "@better-auth/core", "@better-auth/mongo-adapter", "@better-auth/passkey", "@better-auth/scim", "@better-auth/sso"])
     assert.equal(json<{ version: string }>(join("node_modules", name, "package.json")).version, VERSION, name);
 });

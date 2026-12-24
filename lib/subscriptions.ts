@@ -22,6 +22,7 @@
 // subscription; one whose week or five-hour window is used up is closed until it resets, as T3 Code treats a used-up
 // window. Each team's roles run on the subscriptions the operator listed for them (subscriptions/use.json), in order:
 // the watchdog keeps each role on an open one (lib/steer.ts). Readings and estimates: subscriptions/state.json.
+import { platform } from "./platform/index.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
@@ -33,6 +34,7 @@ import { fallbackModel, familyOf, MODEL_ALIASES, modelName, modelTitle, newerTha
 import { A6G_HOME, PACKAGE, readRegistry, teamsDir } from "./paths.ts";
 import { modelKey } from "./prices.ts";
 import { dayOf, OWN_LOGIN, round } from "./tasks/spend.ts";
+import { modelBarred, type Route } from "./routes.ts";
 import { type AccountUsage, allTranscriptDirs, collectHours, emptyTally, type Tally, TALLY_FIELDS } from "./usage.ts";
 import { readJson, writeJson } from "./util.ts";
 
@@ -43,6 +45,8 @@ export interface Account {
   // Its own Claude account (its id) and the address it signs in with: the one it was added with, or its first reading's.
   login?: string | null;
   email?: string | null;
+  // Claude by another way than a subscription's login (lib/routes.ts): paid by use, with no limits to read.
+  route?: Route;
 }
 
 // A window of a subscription's usage: how much is used, 0 to 100, and when it resets.
@@ -158,6 +162,13 @@ export const subscriptionLimits = (): Record<string, SubscriptionLimit> => readJ
 export const setSubscriptionLimits = (limits: Record<string, SubscriptionLimit>): void => writeJson(limitsFile, limits);
 export const teamUses = (): Record<string, TeamUse> => readJson<Record<string, TeamUse>>(useFile, {});
 export const setTeamUses = (uses: Record<string, TeamUse>): void => writeJson(useFile, uses);
+
+// Whether everything a team may run on is paid by use (lib/routes.ts): there's no subscription's week then for a budget
+// to be a share of.
+export function paidByUse(team: string, list = accounts()): boolean {
+  const names = Object.values(teamUses()[team] ?? {}).flat();
+  return names.length > 0 && names.every((name) => list.find((a) => a.name === name)?.route);
+}
 
 // An account's Claude Code config folder: its own, or this Mac's (~/.claude).
 export const configDirOf = (account: Account): string => account.configDir ?? join(homedir(), ".claude");
@@ -382,6 +393,7 @@ export function observeSubscriptions(now = new Date(), alerts?: SignInAlert[]): 
   const list = accounts();
   const held: Record<string, string> = {};
   for (const account of list) {
+    if (account.route) continue;
     const configDir = configDirOf(account);
     const was = state.held?.[account.name];
     // No Claude Code here (or not under this home): nothing to read.
@@ -469,9 +481,9 @@ export interface Gate {
   // When it opens again, as far as the readings say.
   until: string | null;
   // What closed it, without the figures that change with each reading: "used", "limit", "all", "budget" (the team's
-  // own on it), "account" (its folder signed in to another account than its own) or "unknown" (no subscription of that
-  // name here).
-  kind?: "used" | "limit" | "all" | "budget" | "account" | "unknown";
+  // own on it), "account" (its folder signed in to another account than its own), "model" (the team may not run the
+  // role's model on it: lib/routes.ts) or "unknown" (no subscription of that name here).
+  kind?: "used" | "limit" | "all" | "budget" | "account" | "model" | "unknown";
 }
 
 const OPEN: Gate = { open: true, exhausted: false, room: true, why: null, until: null };
@@ -560,6 +572,8 @@ export function chooseFor(
     state: SubscriptionState;
     limits: Record<string, SubscriptionLimit>;
     closedFor?: Record<string, string>;
+    // Why one role can't run on a subscription, whatever that allows the others (barredOn).
+    barred?: (role: string, name: string) => string | null;
     now?: Date;
   }
 ): Choice {
@@ -570,7 +584,7 @@ export function chooseFor(
     if (!g) {
       const closedFor = ctx.closedFor?.[name];
       g = !names.includes(name)
-        ? { ...OPEN, open: false, room: false, why: `${name} isn't a subscription on this Mac (a6g subscriptions add)`, kind: "unknown" }
+        ? { ...OPEN, open: false, room: false, why: `${name} isn't a subscription on ${platform.here} (a6g subscriptions add)`, kind: "unknown" }
         : closedFor
           ? { ...OPEN, open: false, room: false, why: closedFor, kind: "budget" }
           : gate(name, ctx.state, ctx.limits, names, ctx.now);
@@ -582,24 +596,36 @@ export function chooseFor(
   for (const role of roles) {
     const list = listFor(ctx.use, role, ctx.accounts);
     const now = current[role] ?? null;
+    const gateFor = (name: string): Gate => {
+      const g = gateOf(name);
+      const barred = g.open ? ctx.barred?.(role, name) : null;
+      return barred ? { ...OPEN, open: false, room: false, why: barred, kind: "model" } : g;
+    };
     if (!list.length) {
       choice.roles[role] = null;
       continue;
     }
-    const chosen = choose(list, now, gateOf);
+    const chosen = choose(list, now, gateFor);
     if (chosen) {
       choice.roles[role] = chosen;
       continue;
     }
     // None open: it stays where it is (nothing of it starts), and waits for the first to open.
     choice.roles[role] = now;
-    const shut = list.map((name) => gateOf(name));
+    const shut = list.map((name) => gateFor(name));
     const until = shut.flatMap((g) => (g.until ? [g.until] : [])).sort()[0] ?? null;
     choice.waiting[role] = { why: shut.map((g) => g.why).join("; "), until, key: list.map((name, i) => `${name}:${shut[i]?.kind ?? "closed"}`).join(",") };
   }
   choice.gates = Object.fromEntries(gates);
   return choice;
 }
+
+// Which of a team's roles can't run on a subscription for the model they run on (lib/routes.ts modelBarred).
+export const barredOn =
+  (team: string, models: Record<string, string | null | undefined>, list = accounts()) =>
+  (role: string, name: string): string | null =>
+    modelBarred(name, list.find((a) => a.name === name)?.route, team, models[role]);
+export const routeFolders = (list = accounts()): string[] => list.flatMap((a) => (a.route && a.configDir ? [a.configDir] : []));
 
 // A role on another model than its own for now: the subscription it runs on has used up its own model's weekly limit
 // (Fable's, on some plans), so it runs on that model's fallback (lib/models.ts FALLBACKS) until the limit resets, or a
@@ -613,8 +639,9 @@ export interface Fallback {
   until: string | null;
   why: string;
   // "claude-code": this Mac's Claude Code is too old for the role's own model (lib/claude-code.ts), until it's updated;
-  // left out, the subscription's own limit for that model is used up.
-  cause?: "claude-code";
+  // "organisation": the team's organisation doesn't allow the role's own model (lib/layers.ts); left out, the
+  // subscription's own limit for that model is used up.
+  cause?: "claude-code" | "organisation";
 }
 
 // "default's", "sales'".

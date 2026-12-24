@@ -1,0 +1,386 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Erik-Koning/Anything-Factory/main/schema/handoffs.schema.json",
+  "title": "Anything Factory hand-offs",
+  "description": "Who does each hand-off on a team, and its own checks, schedules and steps: .a6g/handoffs.json, holding only what differs from its pack (templates/packs/). docs/team.md explains it; lib/handoffs.ts enforces it, and also checks what needs two keys at once (an action that doesn't answer the event, a judgment given to code).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "extends": {
+      "enum": ["classic", "flow", "fast", "regulated", "upkeep"],
+      "description": "The pack it starts from. classic (the default): exactly how a team works without a map. flow: code does the routine starts and merges. fast: high-risk merges and ideas too. regulated: a person agrees to risky work before it merges. upkeep: classic, with package updates and unused code filed once a week."
+    },
+    "pin": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{12}$",
+      "description": "The pack's own hash: a version of the factory that changes the pack is refused until you've looked (a6g handoffs try <pack>, which says the new one) and pinned that (a6g handoffs use <pack>)."
+    },
+    "title": {
+      "type": "string"
+    },
+    "for": {
+      "type": "string"
+    },
+    "version": {
+      "type": "integer"
+    },
+    "mode": {
+      "enum": ["off", "shadow", "half", "on"],
+      "description": "off: the planner does every hand-off. shadow: it still does, and code writes down what it would have done (a6g dispatch report). half: code takes its hand-offs on odd-numbered tasks. on: on every task."
+    },
+    "ticks": {
+      "enum": ["all", "quiet"],
+      "description": "quiet: the planner is ticked only when something waits for it, and hourly (once a day while everything open waits for you). In this file it holds in every mode; a pack's own starts once code does its share (half or on)."
+    },
+    "handoffs": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,39}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/handoff"
+      },
+      "description": "By name. One the pack has keeps what you don't set, and null takes a value away; a new one needs title, from, to, on, do and by."
+    },
+    "checks": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,39}$"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/check"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "The team's own checks: something more that must hold on the exact commit before it merges, or on a proposal before it's approved. null takes a pack's away."
+    },
+    "schedules": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,39}$"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/schedule"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "Hand-offs set off by time. null takes a pack's away."
+    },
+    "steps": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,39}$"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/step"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "The team's own commands, run by code in a throwaway copy with no network but the hosts listed. null takes a pack's away."
+    }
+  },
+  "$defs": {
+    "handoff": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A few words, for the diagram."
+        },
+        "from": {
+          "enum": ["triage", "proposed", "approved", "building", "review", "merging", "done"]
+        },
+        "to": {
+          "enum": ["triage", "proposed", "approved", "building", "review", "merging", "done"]
+        },
+        "on": {
+          "enum": [
+            "request.added",
+            "task.suggested",
+            "task.added",
+            "research.ready",
+            "ideas.low",
+            "work.arrived",
+            "direction.due",
+            "direction.answered",
+            "feature.unread",
+            "proposals.waiting",
+            "task.proposed",
+            "task.researching",
+            "council.wanted",
+            "council.opened",
+            "council.scored",
+            "question.raised",
+            "question.answered",
+            "decision.overturned",
+            "stream.wanted",
+            "stream.concept",
+            "design.ready",
+            "task.ready",
+            "lease.expired",
+            "member.stopped",
+            "member.waiting",
+            "member.quiet",
+            "task.submitted",
+            "security.needed",
+            "review.changes",
+            "rounds.spent",
+            "verdicts.passed",
+            "merge.conflict",
+            "task.rebased",
+            "merge.timedout",
+            "merge.refused",
+            "merge.weaker",
+            "merge.landed",
+            "checks.failed",
+            "test.flaky",
+            "wait.over",
+            "journey.due",
+            "journey.unwalked",
+            "journey.proven",
+            "cycle.due",
+            "finish.holds",
+            "preview.wanted",
+            "preview.over",
+            "fault.new"
+          ],
+          "description": "task.added: a finding, an idea or a request arrives; ideas.low: fewer ideas wait than the team's minimum; task.proposed: work is proposed; question.raised: the team asks you something; task.ready: approved work is free to start and a place is open; task.submitted: a task is handed in; task.rebased: a rebased branch comes back with its change untouched; member.stopped: a member stops without handing in; review.changes: a reviewer asks for changes; rounds.spent: a task reaches its limit of review rounds; verdicts.passed: every approval it needs holds on the same commit; merge.conflict: a merge conflicts; merge.timedout: a merge times out behind others; merge.refused: the merge queue refuses a branch for any other reason; merge.landed: a merge lands; cycle.due: a cycle's work is done; and, for a team with .a6g/release.json, preview.wanted: a branch in review has no preview yet; preview.over: a preview's branch is merged or dropped; fault.new: something goes wrong in the live app."
+        },
+        "do": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^(decide|queue merge|log|notify|tell planner|wake planner|write it|move it|free it|file it|close it|(make|remove) preview|collect|rehearse (restore|rollback)|file (flags|updates|dead code)|start [a-z][a-z0-9-]*|run [a-z][a-z0-9-]*|ask operator|ask (person|group):.+)$",
+            "description": "What is done: an action, start <role>, run <step>, or ask operator."
+          }
+        },
+        "by": {
+          "enum": ["code", "planner", "approver", "operator"],
+          "description": "Who acts. Events that need judgment can't be code's."
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/condition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only the work this describes: every condition holds."
+        },
+        "unless": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/condition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Work the planner takes instead, though it's code's: one condition is enough."
+        },
+        "wakeAfterMin": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Code tries again each minute; the planner is told after this many."
+        },
+        "wakeAfterTries": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "The planner is told after this many tries."
+        },
+        "note": {
+          "type": ["string", "null"],
+          "maxLength": 2000
+        },
+        "brief": {
+          "type": ["string", "null"],
+          "maxLength": 2000,
+          "description": "Added to what a member started by it is told."
+        }
+      }
+    },
+    "condition": {
+      "description": "Every condition here must hold; any value in a list will do.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": ["feature", "bug", "ux", "test", "test-infra", "scaffold", "chore", "research", "journey", "design", "direction"]
+          }
+        },
+        "severity": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": ["blocker", "major", "minor"]
+          }
+        },
+        "area": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "path": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Files whose path starts with one of these."
+        },
+        "risk": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": ["low", "medium", "high"]
+          },
+          "description": "The reviewer's word, so only known once a branch is approved."
+        },
+        "ui": {
+          "type": "boolean",
+          "description": "Whether it changes a page."
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "before": {
+          "enum": ["approved", "merging"]
+        },
+        "do": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^(decide|queue merge|log|notify|tell planner|wake planner|write it|move it|free it|file it|close it|(make|remove) preview|collect|rehearse (restore|rollback)|file (flags|updates|dead code)|start [a-z][a-z0-9-]*|run [a-z][a-z0-9-]*|ask operator|ask (person|group):.+)$",
+            "description": "What is done: an action, start <role>, run <step>, or ask operator."
+          }
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/condition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only the work this describes: every condition holds."
+        },
+        "brief": {
+          "type": ["string", "null"],
+          "maxLength": 2000,
+          "description": "Added to what a member started by it is told."
+        },
+        "note": {
+          "type": ["string", "null"],
+          "maxLength": 2000
+        }
+      }
+    },
+    "schedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "every": {
+          "type": "string",
+          "pattern": "^([1-9]\\d{0,3}\\s*(m|h)|day|week|cycle|[1-9]\\d{0,2} merges)$",
+          "description": "30m, 6h, day, week, cycle, or 10 merges; 15m at the least."
+        },
+        "do": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^(decide|queue merge|log|notify|tell planner|wake planner|write it|move it|free it|file it|close it|(make|remove) preview|collect|rehearse (restore|rollback)|file (flags|updates|dead code)|start [a-z][a-z0-9-]*|run [a-z][a-z0-9-]*|ask operator|ask (person|group):.+)$",
+            "description": "What is done: an action, start <role>, run <step>, or ask operator."
+          }
+        },
+        "by": {
+          "enum": ["code", "planner"]
+        },
+        "brief": {
+          "type": ["string", "null"],
+          "maxLength": 2000,
+          "description": "Added to what a member started by it is told."
+        },
+        "note": {
+          "type": ["string", "null"],
+          "maxLength": 2000
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The command, run with sh in a copy of the commit. A6G_BRANCH, A6G_SHA and A6G_TASK say what it's about."
+        },
+        "gives": {
+          "enum": ["check", "findings", "note"],
+          "description": "check: its exit code is the verdict. findings: a JSON object a line, {title, body, severity}, filed in triage. note: its last lines."
+        },
+        "timeLimitMin": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        },
+        "network": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The hosts it may reach; none without them."
+        },
+        "note": {
+          "type": ["string", "null"],
+          "maxLength": 2000
+        }
+      }
+    }
+  }
+}

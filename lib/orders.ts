@@ -17,6 +17,7 @@ import { appSettings } from "./app.ts";
 import { type MachineProjects, REPORT_LIMITS } from "./fleet.ts";
 import { machineName } from "./machine.ts";
 import { A6G_HOME, FACTORY_ROOT, readRegistry } from "./paths.ts";
+import { unprovenStart } from "./signed-asks.ts";
 import { accounts, subscriptionState } from "./subscriptions.ts";
 import { startingControl, startOf, type StartState } from "./tasks/controls.ts";
 import { type MongoClientLike, storeOver } from "./tasks/mongo.ts";
@@ -325,7 +326,7 @@ export async function takeOrders(deps: {
     const of = state.control.id;
     if (state.step === "waiting") {
       const checked = startFrom(state.ask);
-      const refusal = "problem" in checked ? checked.problem : refusalOf(checked, team, setting);
+      const refusal = "problem" in checked ? checked.problem : (unprovenStart(state.control) ?? refusalOf(checked, team, setting));
       if (refusal || "problem" in checked) {
         await say({ of, step: "refused", problem: refusal });
         deps.log(`refused the web app's ask to start ${team}: ${refusal}`);

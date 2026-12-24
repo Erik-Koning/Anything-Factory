@@ -1,15 +1,22 @@
 "use client";
 import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
-import { authClient, problemOf } from "../auth-client.ts";
+import { authClient, problemOf, throughOrganisation } from "../auth-client.ts";
 import { lastFirstName } from "../first-name.ts";
 import { TeamAtWork } from "./team-at-work.tsx";
 
 type Step = "choose" | "sent" | "code";
-type Method = "link" | "password" | "passkey";
+type Method = "link" | "password" | "passkey" | "organisation";
 
 // The ways in, in the toggle's order: its word there, the heading over what it takes, what to know, and its button.
-const METHODS: { id: Method; label: string; title: string; about: string; go: string }[] = [
+interface Way {
+  id: Method;
+  label: string;
+  title: string;
+  about: string;
+  go: string;
+}
+const METHODS: Way[] = [
   {
     id: "link",
     label: "Email link",
@@ -32,12 +39,21 @@ const METHODS: { id: Method; label: string; title: string; about: string; go: st
     go: "Sign in with a passkey",
   },
 ];
+// Beside them once an organisation here has a sign-in of its own (server/sign-on.ts).
+const ORGANISATION: Way = {
+  id: "organisation",
+  label: "Organisation",
+  title: "Through your organisation",
+  about: "Your company's own sign-in, found by your work address. You come back here signed in.",
+  go: "Go to its sign-in",
+};
 
 // The sign-in page under the top bar: a team at work drawn on the sheet, what the page is asking at the foot of it,
 // and a bar along the bottom that holds the way in as one group, read from the left: what the chosen way takes (and
 // anything that went wrong), then the toggle, its fields and its button on one line. `problem` is what the page was
 // opened with (a link that didn't work), said until the next try.
-export function SignInForm({ next, problem: opened }: { next: string; problem: string | null }) {
+export function SignInForm({ next, problem: opened, organisations }: { next: string; problem: string | null; organisations: boolean }) {
+  const ways = organisations ? [...METHODS, ORGANISATION] : METHODS;
   const [step, setStep] = useState<Step>("choose");
   const [method, setMethod] = useState<Method>("link");
   const [email, setEmail] = useState("");
@@ -50,7 +66,7 @@ export function SignInForm({ next, problem: opened }: { next: string; problem: s
   // so the greeting comes once the page is up.
   const [name, setName] = useState<string | null>(null);
   useEffect(() => setName(lastFirstName()), []);
-  const how = METHODS.find(({ id }) => id === method) ?? METHODS[0]!;
+  const how = ways.find(({ id }) => id === method) ?? METHODS[0]!;
   const done = () => window.location.assign(next);
   const attempt = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -79,6 +95,7 @@ export function SignInForm({ next, problem: opened }: { next: string; problem: s
         if (result?.error) throw new Error(problemOf(result.error, "No passkey signed you in."));
         return done();
       }
+      if (method === "organisation") return throughOrganisation(email.trim(), next);
       if (method === "link") {
         const { error } = await authClient.signIn.magicLink({ email: email.trim(), callbackURL: next, errorCallbackURL: "/sign-in" });
         if (error) throw new Error(problemOf(error, "That didn't send; try again."));
@@ -188,7 +205,7 @@ export function SignInForm({ next, problem: opened }: { next: string; problem: s
                 <fieldset>
                   <legend className="sr">Sign in with</legend>
                   <div className="segmented">
-                    {METHODS.map(({ id, label }) => (
+                    {ways.map(({ id, label }) => (
                       <label key={id}>
                         <input
                           type="radio"
@@ -256,7 +273,7 @@ export function SignInForm({ next, problem: opened }: { next: string; problem: s
                     "Verify"
                   ) : (
                     <span className="sign-in-go">
-                      {METHODS.map(({ id, go }) => (
+                      {ways.map(({ id, go }) => (
                         <span key={id} className={id === method ? undefined : "off"} aria-hidden={id === method ? undefined : true}>
                           {go}
                         </span>

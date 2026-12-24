@@ -83,6 +83,8 @@ describe("passing answers to the planner", () => {
       ask: { reason: "only you can", recommendation: "unblock it", by: "planner", at: "2026-11-01T00:00:00.000Z" },
     });
     await answer(store, b.id, { who: OPERATOR, text: "unblock with the staging key" });
+    // Its order is by the millisecond.
+    await new Promise((done) => setTimeout(done, 5));
     await answer(store, a.id, { who: OPERATOR, text: "(a)" });
     const tasks = await store.tasks.all();
     const pending = answersSince(tasks, "2000-01-01T00:00:00.000Z");

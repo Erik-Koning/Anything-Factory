@@ -4,16 +4,17 @@ import { DirectionCard } from "../../../components/direction-card.tsx";
 import { originFor } from "../../../components/graph-key.tsx";
 import { AtWork, PlannerState } from "../../../components/pixel-loader.tsx";
 import { TaskGraph } from "../../../components/task-graph.tsx";
+import { ReleasesPanel } from "../../../components/releases-panel.tsx";
 import { SpendPanel } from "../../../components/spend-panel.tsx";
 import { controlsToSay, TeamControls } from "../../../components/team-controls.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../../components/ui.tsx";
 import { WeekPace } from "../../../components/week-pace.tsx";
-import { can } from "../../../server/access.ts";
+import { can, decides, holds, runs } from "../../../server/access.ts";
 import { originsFor } from "../../../server/origin.ts";
 import { activityOf, workingNow } from "../../../server/activity.ts";
 import { limitsOf, storeFor, usageOf } from "../../../server/factory.ts";
 import { waitingCount } from "../../../server/inbox.ts";
-import { journeys, merges, progress } from "../../../server/views.ts";
+import { journeys, merges, progress, releasesShown } from "../../../server/views.ts";
 import { proposalAccepted, proposalWaiting } from "../../../../lib/tasks/direction.ts";
 import { queuedView } from "../../../../lib/tasks/graph.ts";
 import { controlsFor, decisionsFor, readAhead, tasksOf, teamFor } from "./team.ts";
@@ -24,7 +25,7 @@ export default async function OverviewPage({ params, searchParams }: { params: P
   const { team: name } = await params;
   readAhead(name, "controls", "decisions");
   const { viewer, team } = await teamFor(name);
-  const control = can(viewer, "team:control", team.name);
+  const control = runs(viewer, team.name);
   const [tasks, cycles, controls, decisions] = await Promise.all([
     tasksOf(team.name),
     team.mode === "cycles" ? storeFor(team.name).cycles.all() : Promise.resolve([]),
@@ -42,10 +43,11 @@ export default async function OverviewPage({ params, searchParams }: { params: P
   const activity = activityOf(team);
   const details = can(viewer, "team:board", team.name);
   const shownJourneys = journeys(tasks);
-  const waiting = can(viewer, "proposals:decide", team.name) ? waitingCount(tasks) : 0;
+  const waiting = decides(viewer, team.name) ? waitingCount(tasks) : 0;
   // Where the product goes next: a proposal waiting on the operator, or one they accepted that's in force, first.
   const proposal = details ? (proposalWaiting(tasks) ?? proposalAccepted(tasks)) : null;
   const queued = details ? queuedView(tasks).queued.length : 0;
+  const releases = details ? releasesShown(team, tasks) : null;
   // What wakes an idle or finished team: new work, from whoever may give it some.
   const adds = can(viewer, "tasks:add", team.name) ? "add a task" : can(viewer, "tasks:suggest", team.name) ? "suggest a task" : null;
   const asks = can(viewer, "requests:send", team.name);
@@ -94,7 +96,7 @@ export default async function OverviewPage({ params, searchParams }: { params: P
   return (
     <>
       <Notice searchParams={searchParams} />
-      {proposal ? <DirectionCard team={team.name} task={proposal} you={can(viewer, "proposals:decide", team.name)} /> : null}
+      {proposal ? <DirectionCard team={team.name} task={proposal} you={holds(viewer, "direction", team.name)} /> : null}
       {waiting ? (
         <div className="notice attention inline">
           <span>
@@ -204,8 +206,8 @@ export default async function OverviewPage({ params, searchParams }: { params: P
               tasks={tasks}
               working={workingNow(tasks, team)}
               decisions={decisions}
-              origin={originFor(can(viewer, "proposals:decide", team.name), (await originsFor(team.name, viewer)).of)}
-              you={can(viewer, "proposals:decide", team.name)}
+              origin={originFor(holds(viewer, "proposals", team.name), (await originsFor(team.name, viewer)).of)}
+              you={holds(viewer, "proposals", team.name)}
               taskHref={details ? (t) => `/t/${team.name}/tasks/${t.id}` : undefined}
               decisionHref={(d) => `/t/${team.name}/decided?all=yes#${d.id}`}
             />
@@ -222,6 +224,9 @@ export default async function OverviewPage({ params, searchParams }: { params: P
       ) : (
         journeysPanel
       )}
+
+      {/* What people have of it, for a team that says how its app reaches them. */}
+      {releases ? <ReleasesPanel team={team.name} shown={releases} /> : null}
 
       {/* Under the work, for its admins: where its controls stand, when there's something to say of them, then what it
           spent. What it may spend, the subscriptions it runs on, the agreement and its place on the site are on

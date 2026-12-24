@@ -38,6 +38,27 @@ export function gitOk(cwd: string, ...args: string[]): boolean {
   return spawnSync("git", args, { cwd, stdio: "ignore" }).status === 0;
 }
 
+// Git over files someone else wrote: a member's worktree, a branch's checkout, the merge's scratch worktree. A
+// repository may keep its hooks among its own files (core.hooksPath .husky) or name a program there that watches them
+// (core.fsmonitor), and git here runs both as the operator. So there it runs neither: QUIET goes before git's own
+// arguments, and quietly() makes the environment of a process whose every git keeps to it.
+const NO_PROGRAMS = [
+  ["core.hooksPath", "/dev/null"],
+  ["core.fsmonitor", "false"],
+] as const;
+export const QUIET: string[] = NO_PROGRAMS.flatMap(([name, value]) => ["-c", `${name}=${value}`]);
+export const quietGit = (cwd: string, ...args: string[]): string => git(cwd, ...QUIET, ...args);
+export const quietGitOk = (cwd: string, ...args: string[]): boolean => gitOk(cwd, ...QUIET, ...args);
+export function quietly(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const from = Number(env["GIT_CONFIG_COUNT"]) || 0;
+  const next: NodeJS.ProcessEnv = { ...env, GIT_CONFIG_COUNT: String(from + NO_PROGRAMS.length) };
+  for (const [i, [name, value]] of NO_PROGRAMS.entries()) {
+    next[`GIT_CONFIG_KEY_${from + i}`] = name;
+    next[`GIT_CONFIG_VALUE_${from + i}`] = value;
+  }
+  return next;
+}
+
 // The variables by which a program tells an AI agent started it (the ones @vercel/detect-agent reads). Claude Code
 // sets CLAUDECODE and AI_AGENT, and everything a member or the factory starts inherits them. Next.js 16.4 reads them
 // too: under an agent, `next dev` and `next build` stop once with exit 1 to show an upgrade notice meant for the agent.
@@ -93,6 +114,14 @@ export function minutes(value: unknown, fallback: number): number {
   if (!match) throw new Error(`not a duration: ${value} (use 45m, 6h or 2d)`);
   const unit = { m: 1, min: 1, h: 60, d: 1440 } as const;
   return Number(match[1]) * unit[(match[2] ?? "m") as keyof typeof unit];
+}
+
+// An error in one line. A settings file's own (lib/config.ts ConfigError) names the file on its first and what's wrong
+// with it below, so its first line alone says nothing.
+export function inShort(error: unknown): string {
+  const [first = "", ...rest] = String((error as Error | null)?.message ?? error).split("\n");
+  const more = first.endsWith(":") ? rest.map((line) => line.trim().replace(/^- /, "")).filter(Boolean) : [];
+  return more.length ? `${first} ${more[0]}${more.length > 1 ? ` (and ${more.length - 1} more)` : ""}` : first;
 }
 
 export const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

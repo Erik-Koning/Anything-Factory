@@ -4,7 +4,7 @@
 // they make any, the defaults for their role on each team apply. The emails are written here too (pure), and the
 // notifier (notifier.ts) sends them.
 import { authDb } from "./db.ts";
-import type { TeamRole } from "./access.ts";
+import { nearestRole, type TeamRole, type Viewer } from "./access.ts";
 import { EVENT_KINDS, type EventKind, type TeamEvent } from "./events.ts";
 
 export const MODES = ["now", "digest", "off"] as const;
@@ -14,6 +14,7 @@ export const MODE_LABEL: Record<Mode, string> = { now: "At once", digest: "In th
 
 export const KIND_TEXT: Record<EventKind, { label: string; hint: string }> = {
   question: { label: "Questions for you", hint: "The team raised something to you: a decision, or work only you can unblock." },
+  approval: { label: "A second yes", hint: "Someone asks for what takes two people, and you may agree; or yours was refused, or ran out." },
   decided: { label: "Decided for you", hint: "The team made a call in your place and flagged it for you to review." },
   blocked: { label: "Blocked work", hint: "A task stopped on something the team sorts out itself." },
   journey: { label: "Journeys done", hint: "A journey's tasks are built and verified." },
@@ -26,10 +27,12 @@ export const KIND_TEXT: Record<EventKind, { label: string; hint: string }> = {
 };
 
 // What each role hears of until they choose: admins what needs them at once and the rest in the digest; members and
-// contributors what they'd follow on the overview, and a member a Mac of theirs going quiet.
+// contributors what they'd follow on the overview, and a member a Mac of theirs going quiet. Whoever may give a second yes
+// hears of it at once, since it waits a day at most.
 const DEFAULTS: Record<"admin" | TeamRole, Record<EventKind, Mode>> = {
   admin: {
     question: "now",
+    approval: "now",
     decided: "digest",
     blocked: "digest",
     journey: "now",
@@ -42,6 +45,7 @@ const DEFAULTS: Record<"admin" | TeamRole, Record<EventKind, Mode>> = {
   },
   member: {
     question: "off",
+    approval: "now",
     decided: "off",
     blocked: "digest",
     journey: "now",
@@ -54,6 +58,7 @@ const DEFAULTS: Record<"admin" | TeamRole, Record<EventKind, Mode>> = {
   },
   contributor: {
     question: "off",
+    approval: "now",
     decided: "off",
     blocked: "off",
     journey: "digest",
@@ -137,6 +142,7 @@ type Titles = ReadonlyMap<string, string>;
 
 const SUBJECT: Record<EventKind, (e: TeamEvent) => string> = {
   question: (e) => `Question for you: ${e.title}`,
+  approval: (e) => e.title,
   decided: (e) => `Decided for you: ${e.title}`,
   blocked: (e) => `Blocked: ${e.title}`,
   journey: (e) => e.title,
@@ -178,9 +184,11 @@ export function nowMail(events: TeamEvent[], titles: Titles, base: string): Mail
           ? "Agree with it, or overturn it"
           : first.kind === "start"
             ? "See it, and ask again"
-            : first.kind === "budget"
-              ? "See the budget"
-              : "See it";
+            : first.kind === "approval"
+              ? "See it under Approvals"
+              : first.kind === "budget"
+                ? "See the budget"
+                : "See it";
     return {
       subject: `[${where[0]}] ${SUBJECT[first.kind](first)}`,
       text: [SUBJECT[first.kind](first), first.detail, `${action}: ${link}`, footer(base)].filter(Boolean).join("\n\n"),
@@ -206,6 +214,7 @@ export function nowMail(events: TeamEvent[], titles: Titles, base: string): Mail
 
 export interface StillWaiting {
   team: string;
+  // "question", "blocked", or "check" for one of the team's own checks that's theirs to give.
   items: { id: string; title: string; status: string; since: string }[];
 }
 // The calls a team made for them and flagged that they haven't reviewed yet.
@@ -229,7 +238,10 @@ export function digestMail(events: TeamEvent[], waiting: StillWaiting[], titles:
         "Waiting on you:",
         ...waiting.flatMap((w) => [
           ...(waiting.length > 1 ? [`${teamOf(titles, w.team)}:`] : []),
-          ...w.items.map((i) => `- #${i.id} ${i.title} (${i.status === "question" ? "a question" : "blocked"}, since ${i.since.slice(0, 10)})`),
+          ...w.items.map(
+            (i) =>
+              `- #${i.id} ${i.title} (${i.status === "question" ? "a question" : i.status === "check" ? "your check" : "blocked"}, since ${i.since.slice(0, 10)})`
+          ),
         ]),
         `Answer them: ${base}/inbox`,
       ].join("\n")
@@ -286,8 +298,11 @@ export const hourLabel = (hour: number): string => `${String(hour).padStart(2, "
 // --- Whose settings, and test emails -------------------------------------------------------------------------------
 
 // The role a person's settings default to: the one that hears the most of their roles.
-export const widestRole = (viewer: { admin: boolean; teams: Readonly<Record<string, TeamRole>> }): "admin" | TeamRole =>
-  viewer.admin ? "admin" : Object.values(viewer.teams).includes("member") ? "member" : "contributor";
+export function widestRole(viewer: Pick<Viewer, "admin" | "teams" | "given">): "admin" | TeamRole {
+  if (viewer.admin) return "admin";
+  const theirs = [...Object.keys(viewer.teams), ...Object.keys(viewer.given?.teams ?? {})].map((team) => nearestRole(viewer, team));
+  return theirs.includes("admin") ? "admin" : theirs.includes("member") ? "member" : "contributor";
+}
 
 interface HourCount {
   _id: string;

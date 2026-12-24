@@ -5,7 +5,7 @@
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_MIN_QUEUE, instancesOf, type Team } from "./config.ts";
-import { lastFinished, runningByInstance } from "./t3.ts";
+import { lastFinishedOf, runningByInstance } from "./members.ts";
 import { directionSetting } from "./tasks/agreement.ts";
 import { agreementOf } from "./tasks/controls.ts";
 import type { DirectionState } from "./tasks/direction.ts";
@@ -23,7 +23,7 @@ export async function directionStateOf(
   const ids = innovator ? instancesOf(team, "innovator") : [];
   let atWork = running;
   if (atWork === undefined) {
-    const counts = ids.length ? runningByInstance(ids) : null;
+    const counts = ids.length ? runningByInstance(run, ids) : null;
     atWork = counts ? ids.reduce((sum, id) => sum + (counts[id] ?? 0), 0) : null;
   }
   const idle = join(run, "idle");
@@ -32,7 +32,7 @@ export async function directionStateOf(
     mode: team.mode,
     min: innovator ? (innovator.minQueue ?? DEFAULT_MIN_QUEUE) : null,
     running: atWork,
-    lastPass: innovator ? lastFinished(ids) : null,
+    lastPass: innovator ? lastFinishedOf(team, run, "innovator") : null,
     budgetBound,
     cycles: await store.cycles.all(),
     idleSince: existsSync(idle) ? statSync(idle).mtime.toISOString() : null,

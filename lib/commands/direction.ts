@@ -26,7 +26,7 @@ import {
   readDirection,
   VERDICT_WORDS,
 } from "../tasks/direction.ts";
-import { OPERATOR, type Task } from "../tasks/model.ts";
+import { OPERATOR, type Task, WITHHELD } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { Refused, type Store } from "../tasks/store.ts";
 import { git, type Options, parseArgs, text as optionText } from "../util.ts";
@@ -159,6 +159,7 @@ const done: Handler = async ({ home, team, store, who }, [id]) => {
   const task = await getProposal(store, id);
   if (task.status !== "approved" || !task.proposal?.answer?.wording)
     throw new Refused(`#${task.id} is ${task.status}: only a proposal the operator accepted is written into the direction`);
+  if (task[WITHHELD]) throw new Refused(task[WITHHELD]);
   const branch = git(home, "rev-parse", "--abbrev-ref", "HEAD");
   if (branch !== team.branch) throw new Refused(`the team's checkout is on ${branch}, not its integration branch ${team.branch}`);
   const release = await acquire(home, "merge", { waitMin: 30, holder: `a6g direction done ${task.id}`, onWait: (text) => console.error(`lock: ${text}`) });

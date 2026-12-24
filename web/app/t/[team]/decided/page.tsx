@@ -5,7 +5,7 @@ import { DecidedItem } from "../../../../components/decided.tsx";
 import { Notice, param, type SearchParams } from "../../../../components/ui.tsx";
 import { checkIns } from "../../../../../lib/tasks/decisions.ts";
 import { lineage } from "../../../../../lib/tasks/graph.ts";
-import { can } from "../../../../server/access.ts";
+import { can, holds, seesRules } from "../../../../server/access.ts";
 import { type Decided, decidedLog, readsAgreement } from "../../../../server/decided.ts";
 import { controlsFor, decisionsFor, readAhead, tasksOf, teamFor } from "../team.ts";
 
@@ -23,8 +23,8 @@ export default async function DecidedPage({ params, searchParams }: { params: Pr
   readAhead(name, "decisions", "controls");
   const { viewer, team } = await teamFor(name);
   if (!can(viewer, "decisions:read", team.name)) notFound();
-  const review = can(viewer, "proposals:decide", team.name);
-  const agreement = can(viewer, "team:control", team.name);
+  const review = holds(viewer, "proposals", team.name);
+  const agreement = seesRules(viewer, team.name);
   const everything = param((await searchParams)["all"]) === "yes";
   const [decisions, controls, tasks] = await Promise.all([decisionsFor(team.name), controlsFor(team.name), tasksOf(team.name)]);
   const log = decidedLog(decisions, controls);

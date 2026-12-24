@@ -22,7 +22,7 @@ import {
   tasksIn,
   underWay,
 } from "../../lib/tasks/graph.ts";
-import { journeyDue, type Task } from "../../lib/tasks/model.ts";
+import { heldLabel, journeyDue, type Task } from "../../lib/tasks/model.ts";
 import { LocalDay } from "./local-moment.tsx";
 import { PixelLoader } from "./pixel-loader.tsx";
 import { Ago } from "./ui.tsx";
@@ -284,6 +284,7 @@ export function GraphSteps({
                 ) : null}
                 {originOf(t) === "operator" ? "" : ` · ${origin(t)}`}
                 {t.claim ? ` · ${heldWords(t.claim, onNow(t))}` : ""}
+                {heldLabel(t) ? ` · ${heldLabel(t)}` : ""}
                 {(about.get(t.id) ?? []).map((words, i) => (
                   <span key={i}> · {words}</span>
                 ))}

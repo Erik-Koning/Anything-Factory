@@ -4,6 +4,7 @@
 // those older than a day aren't passed on (the planner reads them on its own wakes).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { signedOnly } from "./app.ts";
 import type { Reply } from "./channels.ts";
 import type { RegistryEntry } from "./paths.ts";
 import { answer, answerKey, answerOutcome, answersMessage, answersSince, decisionsMessage, decisionsSince, settleAnswered } from "./tasks/answer.ts";
@@ -30,8 +31,10 @@ export async function relayAnswers(
       tasks = await store.tasks.all();
       // An answer that takes the option marked as building or dropping its task moves it (lib/tasks/answer.ts). One
       // given through a web app from before 0.8.23 left it where it was: it's moved here, once, before the planner
-      // hears, so the planner hears of approved work and not of an answer to act on.
-      const moves = unpassed(tasks).filter((a) => answerOutcome(a.task, a.note));
+      // hears, so the planner hears of approved work and not of an answer to act on. Not on a Mac that takes only what
+      // the web app signed: an answer isn't signed, and this would make it an approval of this Mac's own.
+      const unsigned = entry.tasks.store === "mongo" && signedOnly();
+      const moves = unsigned ? [] : unpassed(tasks).filter((a) => answerOutcome(a.task, a.note));
       for (const { task } of moves) {
         const moved = await settleAnswered(store, task.id);
         if (moved)

@@ -29,6 +29,7 @@ import { normalize, TEAM_NAME } from "../config.ts";
 import { detect, draftTeam, hasApp } from "../detect.ts";
 import { MODEL_ID, modelId } from "../models.ts";
 import { FACTORY_ROOT, PACKAGE, versionDir } from "../paths.ts";
+import { platform } from "../platform/index.ts";
 import { operatorOnly } from "../session.ts";
 import * as t3 from "../t3.ts";
 import { mongoStore } from "../tasks/mongo.ts";
@@ -155,7 +156,7 @@ export async function init(argv: string[]): Promise<number> {
     }
     if (taken)
       die(
-        `the name ${name} is taken in MongoDB: ${taken}. Choose another with --name${asked === undefined ? ", or keep its tasks on this Mac with --store files" : ""}`
+        `the name ${name} is taken in MongoDB: ${taken}. Choose another with --name${asked === undefined ? `, or keep its tasks on ${platform.here} with --store files` : ""}`
       );
   }
 
@@ -269,8 +270,8 @@ export async function init(argv: string[]): Promise<number> {
   if (asked === undefined)
     console.info(
       store === "mongo"
-        ? "a6g: its tasks go in MongoDB (this Mac is connected: a6g connect mongo), so the web app shows the team; --store files keeps them on this Mac"
-        : "a6g: its tasks stay in files on this Mac, so the web app won't show the team; a6g connect mongo, then --store mongo, puts them where it does"
+        ? `a6g: its tasks go in MongoDB (${platform.here} is connected: a6g connect mongo), so the web app shows the team; --store files keeps them on ${platform.here}`
+        : `a6g: its tasks stay in files on ${platform.here}, so the web app won't show the team; a6g connect mongo, then --store mongo, puts them where it does`
     );
   if (draft.operator?.designCheckIn)
     console.info("a6g: nothing is built here yet, so the draft team builds the foundation, then checks its design with you before any feature");

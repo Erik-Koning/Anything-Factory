@@ -1,11 +1,13 @@
-import { baseTeam, commit, a6g, git, makeRepo, ROOT, write } from "./helpers.ts";
+import { A6G, a6g, baseTeam, commit, git, makeRepo, ROOT, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { startOf } from "../lib/lock.ts";
 import { fileStore } from "../lib/tasks/files.ts";
+import { newTask, type Task } from "../lib/tasks/model.ts";
+import { checkDue, markQueued } from "../lib/verify.ts";
 
 // Each checkout's run folder beside it (the default is the team's name, which every fixture shares).
 const merge = (home: string, ...args: string[]) => a6g(["merge", ...args], { cwd: home, env: { A6G_HOME_DIR: home, A6G_RUN: `${home}-run` } });
@@ -26,6 +28,24 @@ function branch(home: string, name: string, files: Record<string, unknown>, from
   git(home, "checkout", "-q", "a6g/next");
   return sha;
 }
+
+// A task in review on a branch of its own that its reviewer approved.
+async function handedIn(home: string, files: Record<string, unknown>, fields: Partial<Task> = {}): Promise<{ id: string; name: string; sha: string }> {
+  const { tasks } = fileStore(`${home}-run`, "fixture");
+  const task = await tasks.create({ ...newTask({ team: "fixture", title: "Work", kind: "bug", status: "approved", by: "planner" }), ...fields } as Task);
+  const name = `a6g/b${task.id}-work`;
+  const sha = branch(home, name, files);
+  await tasks.replace({ ...task, status: "review", branch: name, sha });
+  assert.equal((await approve(home, name)).code, 0);
+  return { id: task.id, name, sha };
+}
+// What git runs in the team's checkout the moment a merge has moved it, and before a6g hears that it did.
+const onceMerged = (home: string, script: string): string => {
+  const hook = join(home, ".git/hooks/post-merge");
+  write(home, { ".git/hooks/post-merge": `#!/bin/sh\n[ "$(pwd -P)" = "${realpathSync(home)}" ] || exit 0\n${script}\n` });
+  chmodSync(hook, 0o755);
+  return hook;
+};
 
 describe("merge queue", { concurrency: true }, () => {
   test("a builder branch needs an approval of its exact tip", async () => {
@@ -513,5 +533,136 @@ describe("merge queue", { concurrency: true }, () => {
     const pushed = await merge(home, "--push");
     assert.equal(pushed.code, 0, pushed.out);
     assert.equal(await taskStatus(home, "4"), "done");
+  });
+
+  test("a merge killed after it moved the branch, and before it closed its task, is finished when it's queued again", async () => {
+    const home = makeRepo(baseTeam({ board: "tasks" }));
+    const { id, name, sha } = await handedIn(home, { "src/kept.ts": "export const k = 1;\n" });
+    const before = tip(home);
+    const hook = onceMerged(home, `kill -9 "$(ps -o ppid= -p $PPID | tr -d ' ')"`);
+    const killed = await merge(home, name);
+    assert.notEqual(killed.code, 0, killed.out);
+    rmSync(hook);
+    assert.equal(git(home, "rev-parse", "a6g/next^2"), sha, "it had landed");
+    assert.equal(await taskStatus(home, id), "review", "and its task was left open");
+    assert.ok(!existsSync(join(home, ".a6g/run/state/merges", `${name.replaceAll("/", "_")}.json`)), "with nothing said of it");
+
+    const landed = tip(home);
+    const again = await merge(home, name);
+    assert.equal(again.code, 0, again.out);
+    assert.equal(await taskStatus(home, id), "done");
+    assert.equal(tip(home), landed, "merged once");
+    assert.deepEqual([record(home, name).result, record(home, name).sha], ["merged", landed.slice(0, 7)]);
+    assert.match(record(home, name).message, new RegExp(`had it already, from an earlier merge .* was ${before.slice(0, 7)}\\. Closed: ${id}\\.`));
+
+    // Closed, there's nothing to finish; nor on a branch that has built nothing, made where another's merge is.
+    assert.equal((await merge(home, name)).code, 2);
+    assert.match(record(home, name).message, /has nothing that a6g\/next doesn't/);
+    const { tasks } = fileStore(`${home}-run`, "fixture");
+    const fresh = await tasks.create(newTask({ team: "fixture", title: "Next", kind: "bug", status: "approved", by: "planner" }) as Task);
+    git(home, "branch", `a6g/b${fresh.id}-next`, sha);
+    await tasks.replace({ ...fresh, status: "review", branch: `a6g/b${fresh.id}-next`, sha });
+    assert.equal((await merge(home, `a6g/b${fresh.id}-next`)).code, 2);
+    assert.equal(await taskStatus(home, fresh.id), "review");
+  });
+
+  test("what a merge is held to is asked again once its gate passed: the team's own checks, a hold on its task", async () => {
+    const flip = join(tmp("a6g-flip-"), "flip.sh");
+    const roles = { ...baseTeam().roles, privacy: { base: "judges" as const, summary: "Reads for what leaks" } };
+    const map = { extends: "classic", mode: "on", checks: { legal: { title: "Legal", before: "merging", do: ["start privacy"] } } };
+    const home = makeRepo(baseTeam({ board: "tasks", roles, gate: { full: `sh ${flip}`, quick: "true" } }), {
+      ".a6g/roles/privacy.md": "Look for what leaks.\n",
+      ".a6g/handoffs.json": map,
+    });
+    const told = (role: string) => ({ A6G_HOME_DIR: home, A6G_RUN: `${home}-run`, A6G_TEAM: "fixture", A6G_ROLE: role, A6G_NO_DISPATCH: "1" });
+    const legal = (branch: string, sha: string, verdict: string) => [
+      "verdict",
+      "check",
+      "legal",
+      branch,
+      verdict,
+      "--sha",
+      sha,
+      "--note",
+      "It leaks names",
+    ];
+    const during = (role: string, args: string[], extra = {}) => {
+      const env = Object.entries({ ...told(role), ...extra }).map(([key, value]) => `${key}='${value}'`);
+      writeFileSync(flip, `cd '${home}' && ${env.join(" ")} '${process.execPath}' '${A6G}' ${args.map((arg) => `'${arg}'`).join(" ")}\n`);
+    };
+    const ready = async (file: string) => {
+      const at = await handedIn(home, { [file]: "export {};\n" });
+      const passed = await a6g(legal(at.name, at.sha, "pass"), { cwd: home, env: { ...told("privacy"), A6G_BASE: "judges" } });
+      assert.equal(passed.code, 0, passed.out);
+      return at;
+    };
+    const before = tip(home);
+    const leaks = await ready("src/leaks.ts");
+    during("privacy", legal(leaks.name, leaks.sha, "issues"), { A6G_BASE: "judges" });
+    const refused = await merge(home, leaks.name);
+    assert.equal(refused.code, 2, refused.out);
+    assert.match(record(home, leaks.name).message, /hasn't passed the team's own checks: "Legal" found issues: It leaks names; nothing was merged/);
+
+    const held = await ready("src/held.ts");
+    during("planner", ["task", "hands-off", held.id, "--reason", "finance looks first"]);
+    const stopped = await merge(home, held.name);
+    assert.equal(stopped.code, 2, stopped.out);
+    assert.match(record(home, held.name).message, /is held out of code's hands by the planner: finance looks first .*; nothing was merged/);
+    assert.equal(tip(home), before);
+    // Queued by hand with the hold there, it was meant to merge all the same; code's own merge of it isn't.
+    writeFileSync(flip, "");
+    const code = await a6g(["merge", held.name], { cwd: home, env: told("dispatcher") });
+    assert.equal(code.code, 2, code.out);
+    assert.match(record(home, held.name).message, /is held out of code's hands/);
+    const byHand = await merge(home, held.name);
+    assert.equal(byHand.code, 0, byHand.out);
+    assert.equal(await taskStatus(home, held.id), "done");
+  });
+
+  test("a merge whose tasks couldn't be reached to close is remembered, and a6g merge --push closes them", async () => {
+    const home = makeRepo(baseTeam({ board: "tasks" }));
+    const { id, name } = await handedIn(home, { "src/late.ts": "export const l = 1;\n" });
+    const tasks = join(`${home}-run`, "tasks");
+    const hook = onceMerged(home, `mv "${tasks}" "${tasks}.away" && : > "${tasks}"`);
+    const merged = await merge(home, name);
+    rmSync(hook);
+    assert.equal(merged.code, 0, merged.out);
+    assert.match(merged.out, /merged, but couldn't close the tasks/);
+    rmSync(tasks);
+    renameSync(`${tasks}.away`, tasks);
+    assert.equal(await taskStatus(home, id), "review");
+    const pushed = await merge(home, "--push");
+    assert.equal(pushed.code, 0, pushed.out);
+    assert.equal(await taskStatus(home, id), "done");
+    assert.ok(!existsSync(join(`${home}-run`, "unpushed.json")));
+  });
+
+  test("a queued merge killed after it landed still has its check: the next one to end runs it", async () => {
+    // The after-merge command runs once the branch landed and its task closed, and before the check is marked due.
+    const home = makeRepo(baseTeam({ board: "tasks", afterMerge: "[ -f stop-here ] && kill -9 $(cat stop-here) || true" }), {
+      ".gitignore": "stop-here\n",
+    });
+    const state = join(home, ".a6g/run/state");
+    const mark = (branch: string) => join(state, "merges/pending", `${branch.replaceAll("/", "_")}.json`);
+    const first = await handedIn(home, { "src/due.ts": "export const d = 1;\n" });
+    const next = await handedIn(home, { "FAILS.md": "x\n" });
+    // As a6g merge --queue starts one: marked as queued by its process.
+    const queued = (branch: string): Promise<number | null> =>
+      new Promise((done) => {
+        const env = { ...process.env, A6G_HOME_DIR: home, A6G_RUN: `${home}-run`, A6G_MERGE_QUEUED: "1", A6G_MERGE_MARK: mark(branch) };
+        const child = spawn(process.execPath, [A6G, "merge", branch], { cwd: home, env, stdio: "ignore" });
+        assert.ok(child.pid);
+        markQueued(mark(branch), child.pid);
+        if (branch === first.name) writeFileSync(join(home, "stop-here"), String(child.pid));
+        child.on("close", (code) => done(code));
+      });
+    assert.equal(await queued(first.name), null, "killed");
+    assert.deepEqual([await taskStatus(home, first.id), checkDue(home)], ["done", null], "landed, and no check due");
+    rmSync(join(home, "stop-here"));
+    git(home, "commit", "-q", "--allow-empty", "-m", "since");
+    write(home, { "README.md": "edited, so the next is refused\n" });
+    assert.equal(await queued(next.name), 2);
+    assert.match(readFileSync(join(state, "verify.log"), "utf8"), /[0-9a-f]{9} nothing to check\n$/);
+    assert.deepEqual([checkDue(home), existsSync(mark(first.name))], [null, false]);
   });
 });

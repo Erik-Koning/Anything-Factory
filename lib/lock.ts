@@ -13,6 +13,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wri
 import { uptime } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { locksDir } from "./paths.ts";
+import { boxed } from "./sandbox/boxed.ts";
 import { teamEnv } from "./util.ts";
 
 export const TIMED_OUT = 75;
@@ -163,6 +164,23 @@ export function releaseSlot(slot: string, token: string): void {
   rmSync(gone, { recursive: true, force: true });
 }
 
+// Does a short piece of work that only one process may do at a time, and waits for it here: for a file every process of
+// the factory reads, changes and writes back.
+export function alone<T>(slot: string, work: () => T, waitMs = 15_000): T {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const token = takeSlot(slot);
+    if (token)
+      try {
+        return work();
+      } finally {
+        releaseSlot(slot, token);
+      }
+    if (Date.now() > until) throw new Error(`another process has held ${slot} for ${Math.round(waitMs / 1000)} seconds`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  }
+}
+
 // Waits for one of the slot directories in `paths`; resolves to a release function, or null when none came free in
 // waitMin minutes.
 export async function acquireSlot(
@@ -202,6 +220,11 @@ export async function acquire(
   return acquireSlot(paths, { waitMin, holder, onWait: () => onWait?.(`waiting for a ${name} slot (${slots} in use)`) });
 }
 
+// What a member in a container runs under a team's lock is its own code, and the whole team waits for it. It's stopped
+// after as long as a member's command may take at all (lib/config.ts MEMBER_COMMAND_MIN), and the lock is given back a
+// moment later, whether it heeded that or not.
+export const MEMBER_HOLD = { mostMin: 120, endMs: 20_000 };
+
 // Runs a command while holding a slot; resolves to its exit code (TIMED_OUT when no slot came free, after calling
 // onTimeout, so a caller can tell that from a command that exits 75). With stdio pipes, onOutput receives what the
 // command prints.
@@ -235,16 +258,32 @@ export async function withLock(
   }
   return new Promise<number>((done) => {
     // What runs under a team's lock is the team's own (its gate, its app, its after-merge step), never an agent.
-    const child = spawn(command[0] ?? "", command.slice(1), { stdio, env: teamEnv(env), ...(cwd === undefined ? {} : { cwd }) });
+    // For a member in a container it runs there, and the lock is held here.
+    const [program = "", ...args] = boxed(command, cwd, env);
+    const child = spawn(program, args, { stdio, env: teamEnv(env), ...(cwd === undefined ? {} : { cwd }) });
     if (onOutput) for (const stream of [child.stdout, child.stderr]) stream?.on("data", onOutput);
     const forward = (signal: NodeJS.Signals) => child.kill(signal);
+    const { mostMin, endMs } = MEMBER_HOLD;
+    const timers = process.env.A6G_BOX
+      ? [
+          setTimeout(() => {
+            console.error(`lock: stopped after ${mostMin} minutes, the longest a member may hold the team's ${name}`);
+            child.kill("SIGTERM");
+          }, mostMin * 60_000),
+          setTimeout(() => child.kill("SIGKILL"), mostMin * 60_000 + endMs),
+        ]
+      : [];
+    const over = (): void => {
+      timers.forEach(clearTimeout);
+      release();
+    };
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, forward);
     child.on("exit", (code, signal) => {
-      release();
+      over();
       done(code ?? (signal ? 1 : 0));
     });
     child.on("error", (error) => {
-      release();
+      over();
       console.error(`lock: ${error.message}`);
       done(127);
     });

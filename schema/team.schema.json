@@ -39,9 +39,11 @@
         "innovator",
         "business-lead",
         "approver",
+        "councillor",
         "walker",
         "architect",
-        "councillor"
+        "releaser",
+        "responder"
       ]
     },
     "id": {
@@ -190,6 +192,86 @@
           "exclusiveMinimum": 0
         }
       }
+    },
+    "ownRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "enum": ["reads", "judges", "writes"],
+          "description": "What it can do. reads: looks, and files findings. judges: gives one of the team's own checks (.a6g/handoffs.json). writes: takes the tasks meant for it (a6g task edit <id> --role <name>), on its own branch, only in its write paths."
+        },
+        "summary": {
+          "$ref": "#/$defs/text",
+          "description": "What it's for, in a few words, for the planner."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "At most this many at once."
+        },
+        "write": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "const": "*"
+              },
+              {
+                "$ref": "#/$defs/regex"
+              }
+            ]
+          },
+          "description": "Paths the role may write; \"*\" for anything."
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/regex"
+          },
+          "description": "Paths the role may never write."
+        },
+        "mcp": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          },
+          "description": "Outside tools the role may call."
+        },
+        "model": {
+          "$ref": "#/$defs/model",
+          "description": "The model the role runs on. Left out: the team's model, else Fable for the planner, the innovator, the business lead and the scaffolder, and Opus for the rest."
+        }
+      },
+      "required": ["base"],
+      "description": "A role of the team's own. What it does is yours to write, in .a6g/roles/<name>.md.",
+      "if": {
+        "properties": {
+          "base": {
+            "const": "writes"
+          }
+        }
+      },
+      "then": {
+        "required": ["write"],
+        "properties": {
+          "write": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    "anyRole": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/roleName"
+        },
+        {
+          "type": "string",
+          "pattern": "^(?=.{2,30}$)[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*$",
+          "description": "A role of the team's own (roles.<name>.base)."
+        }
+      ]
     }
   },
   "properties": {
@@ -315,6 +397,19 @@
             }
           ],
           "description": "The always-on machine (its name from a6g connect mongo --machine) that runs the planner and merges, when the team runs on several."
+        },
+        "trail": {
+          "type": "boolean",
+          "description": "true: keep an audit trail of what people, code, agents and machines do (a6g audit). A team in an organisation always has one."
+        },
+        "standby": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,40}$" },
+          "description": "Machines that may lead when tasks.lead stops: by a6g start <team> --take-over there, or on their own with takeOverAfter. Only one ever leads."
+        },
+        "takeOverAfter": {
+          "$ref": "#/$defs/duration",
+          "description": "How long after the lead was last heard from a machine in tasks.standby takes over on its own (at least 10m). Left out, only by your command."
         }
       }
     },
@@ -405,7 +500,9 @@
       "properties": {
         "roles": {
           "type": "array",
-          "items": { "$ref": "#/$defs/roleName" },
+          "items": {
+            "$ref": "#/$defs/roleName"
+          },
           "description": "The roles that read it. Only roles that work in the team's checkout: your grant is bound to that folder, so a builder, tester or scaffolder, each in a worktree of its own, can't be named. Left out: the planner and the innovator."
         },
         "notes": {
@@ -429,6 +526,10 @@
       },
       "description": "Paths whose changes get the full review whatever their size."
     },
+    "blast": {
+      "enum": ["all"],
+      "description": "Which files a6g blast follows imports in. \"all\": Python, Go, Ruby, Java, Kotlin, C#, PHP and Rust too. Left out: JavaScript and TypeScript."
+    },
     "branchPrefix": {
       "$ref": "#/$defs/text"
     },
@@ -438,7 +539,9 @@
     },
     "roles": {
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": {
+        "$ref": "#/$defs/ownRole"
+      },
       "required": ["planner"],
       "properties": {
         "planner": {
@@ -486,10 +589,6 @@
         "approver": {
           "$ref": "#/$defs/role"
         },
-        "walker": {
-          "$ref": "#/$defs/role",
-          "description": "Walks a finished journey as one person in it, told only who they are and what they want, in the factory's own browser (a6g walk). The guard keeps it from the repository, the task graph and the team's documents. Works only where journeys.whole is true."
-        },
         "architect": {
           "$ref": "#/$defs/role",
           "description": "Says what work that extends the product should build on, what is refactored first and how a change to the data is undone, before anyone claims it; and judges whether what merged for a journey fits. Writes no code. Works only where journeys.whole is true."
@@ -497,7 +596,22 @@
         "councillor": {
           "$ref": "#/$defs/role",
           "description": "The council's members: a question the working agreement would ask is weighed first by a few of them, each from one seat. One they all rank the same way is decided and flagged for the operator; the rest reach the operator with each option's score. The limit (5) is a full council."
+        },
+        "walker": {
+          "$ref": "#/$defs/role",
+          "description": "Walks one journey through the running app as one person, with a goal and never the code. Where journeys.whole is true, it's one of the people in the journey's record, told only who they are and what they want, in the factory's own browser. Otherwise its walks count toward a journey where .a6g/app.json turns walks on. A team walks one way or the other."
+        },
+        "releaser": {
+          "$ref": "#/$defs/role",
+          "description": "Prepares each release where .a6g/release.json says how production is reached: what people get, what it changes, how it's undone. Only you put one live."
+        },
+        "responder": {
+          "$ref": "#/$defs/role",
+          "description": "Looks into what goes wrong in the live app (.a6g/release.json): makes a fault happen again in a test, which the factory runs before it's a task."
         }
+      },
+      "propertyNames": {
+        "pattern": "^(?=.{2,30}$)[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*$"
       }
     },
     "review": {
@@ -542,6 +656,62 @@
         "concurrency": {
           "type": "integer",
           "minimum": 1
+        },
+        "ci": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/text"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": {
+                    "$ref": "#/$defs/text"
+                  },
+                  "app": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]*$",
+                    "description": "The GitHub app that makes the check, by its name in github.com/apps/<app>. Left out: GitHub Actions."
+                  },
+                  "status": {
+                    "type": "boolean",
+                    "description": "Take a commit status of this name. Whoever may write to the repository can make one."
+                  }
+                }
+              }
+            ]
+          },
+          "description": "The host's checks that pass on the exact commit before it merges: a name is one of the host's own CI (GitHub Actions, or the project's GitLab pipelines). Only with merge.through."
+        },
+        "ciFiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/regex"
+          },
+          "description": "Regexes over paths: more files that the checks in gate.ci are made of, such as the scripts they run. A branch that changes one needs the operator (a6g harness allow)."
+        }
+      }
+    },
+    "merge": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How a branch that passed everything lands.",
+      "properties": {
+        "through": {
+          "enum": ["local", "github", "gitlab"],
+          "description": "local (the default): the factory merges on this machine. github, gitlab: as a pull request on the host the team's remote is on, under the host's own rules too."
+        },
+        "repo": {
+          "$ref": "#/$defs/text",
+          "description": "The repository there (owner/name), where the remote's address doesn't say."
+        },
+        "wait": {
+          "$ref": "#/$defs/duration",
+          "description": "How long a merge waits there for checks and approvals (default 1h)."
         }
       }
     },
@@ -561,6 +731,33 @@
         },
         "needsDocker": {
           "type": "boolean"
+        },
+        "perBranch": {
+          "description": "An environment of each branch's own, on request (a6g env up --branch): docs/branch-environments.md",
+          "type": "object",
+          "properties": {
+            "compose": { "type": "string", "pattern": "^(?![/~])(?!(.*/)?\\.\\.(/|$))." },
+            "script": { "type": "string", "minLength": 1 },
+            "ports": { "type": "array", "items": { "type": "string", "pattern": "^(?!A6G_)[A-Za-z_][A-Za-z0-9_]*$" } },
+            "range": { "type": "string", "pattern": "^\\d{4,5}-\\d{4,5}$" },
+            "vars": { "type": "object", "additionalProperties": { "type": "string" } },
+            "database": {
+              "type": "object",
+              "required": ["engine", "snapshot", "data"],
+              "properties": {
+                "engine": { "enum": ["postgres", "mysql", "mongodb", "sqlite"] },
+                "snapshot": { "type": "string", "minLength": 1 },
+                "data": { "enum": ["made-up", "scrubbed"] },
+                "service": { "type": "string", "minLength": 1 },
+                "file": { "type": "string", "pattern": "^(?![/~])(?!(.*/)?\\.\\.(/|$))." }
+              }
+            },
+            "migrate": { "type": "string", "minLength": 1 },
+            "migrations": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "most": { "type": "integer", "minimum": 1 },
+            "hours": { "type": "integer", "minimum": 1 },
+            "timeLimitMin": { "type": "integer", "minimum": 1 }
+          }
         }
       }
     },
@@ -689,8 +886,8 @@
       "additionalProperties": false,
       "properties": {
         "audit": {
-          "type": "boolean",
-          "description": "Whether the check after merges runs the package manager's audit of what ships (npm audit --omit=dev, pnpm audit --prod) when a lockfile changed, and weekly, and files each package with an advisory at high or critical. It sends the registry the names and versions of the packages. Default true."
+          "enum": [true, false, "all"],
+          "description": "Whether the check after merges runs the package manager's audit of what ships (npm audit --omit=dev, pnpm audit --prod) when a lockfile changed, and weekly, and files each package with an advisory at high or critical. It sends the registry the names and versions of the packages. \"all\" audits the lockfiles of Python, Go, Ruby, Java, Rust, PHP and C# too, each through its own tool where that's installed. Default true."
         },
         "paths": {
           "type": "array",
@@ -710,7 +907,7 @@
       "type": "object",
       "additionalProperties": false,
       "propertyNames": {
-        "enum": ["deploy", "cloud", "hosted-data", "publish", "github", "messages", "payments", "dependencies"]
+        "enum": ["deploy", "cloud", "hosted-data", "publish", "github", "messages", "payments", "dependencies", "previews"]
       },
       "patternProperties": {
         ".*": {
@@ -770,7 +967,7 @@
               "roles": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/$defs/roleName"
+                  "$ref": "#/$defs/anyRole"
                 }
               },
               "reason": {
@@ -787,7 +984,7 @@
               {
                 "type": "array",
                 "items": {
-                  "$ref": "#/$defs/roleName"
+                  "$ref": "#/$defs/anyRole"
                 }
               },
               {
@@ -846,6 +1043,24 @@
     "worktreeSetup": {
       "$ref": "#/$defs/textOrNull"
     },
+    "backup": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "every": { "$ref": "#/$defs/duration", "description": "How often the watchdog writes one (at least 1h; default 1d)." },
+            "keep": { "type": "integer", "minimum": 1, "description": "How many are kept (default 14): the oldest goes once the newest is checked." },
+            "to": {
+              "type": "string",
+              "description": "A folder by its whole path or from your home folder (~/…), best on another disk. Left out: ~/.a6g/backups/<team>."
+            }
+          }
+        }
+      ],
+      "description": "The team in one file, on a schedule (a6g backup). Left out, only when you run it."
+    },
     "watchdog": {
       "type": "object",
       "additionalProperties": false,
@@ -884,6 +1099,22 @@
     },
     "isolation": {
       "enum": ["strict", "user"]
+    },
+    "sandbox": {
+      "description": "Each member the planner starts runs in a container of its own: true, or its settings",
+      "anyOf": [
+        { "type": "boolean" },
+        {
+          "type": "object",
+          "properties": {
+            "image": { "type": "string", "pattern": "^[a-zA-Z0-9][\\w.\\-/:]*(?:@sha256:[0-9a-f]{64})?$" },
+            "memory": { "type": "string", "pattern": "^[1-9]\\d*[mg]$" },
+            "cpus": { "type": "integer", "minimum": 1 },
+            "pids": { "type": "integer", "minimum": 64 },
+            "ports": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 65535 } }
+          }
+        }
+      ]
     },
     "startPrompt": {
       "$ref": "#/$defs/textOrNull"

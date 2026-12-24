@@ -9,6 +9,7 @@
 // lane passes only where git ignores it, asked once for all of a call's paths.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
@@ -21,14 +22,29 @@ import {
   normalize as normalizeTeam,
   roleForInstance,
   type Team,
-  ROLES,
+  isBlind,
+  type OwnBase,
+  STANDING_BRIEF,
+  throughHost,
 } from "./config.ts";
 import { contactInForce, messageKind, waitReason } from "./contact.ts";
 import { LIGHT_ROLES, machineBusy } from "./load.ts";
 import { paceAllowance } from "./pace.ts";
-import { A6G_HOME } from "./paths.ts";
+import { A6G_HOME, handoffsFile, releaseFile } from "./paths.ts";
 import { issueCreateLabels, PLANNER_LABEL, PLANNER_TAG } from "./labels.ts";
-import { brokenRule, commandRules, END, isSecretFile, isSecretWord, OPERATOR_COMMANDS, START, storeOf, webRefusal } from "./policies.ts";
+import {
+  brokenRule,
+  commandRules,
+  END,
+  isSecretFile,
+  isSecretWord,
+  OPERATOR_COMMANDS,
+  OPTIONS_FIRST,
+  START,
+  storeOf,
+  VIA,
+  webRefusal,
+} from "./policies.ts";
 import { type HookInput, inSetup, inTeam, setupRole, teamSession } from "./session.ts";
 import {
   expandPath,
@@ -38,6 +54,7 @@ import {
   NAMES_ONLY,
   operands,
   parseShell,
+  programsOf,
   shellTakes,
   runsCode,
   type ShellCommand,
@@ -46,10 +63,22 @@ import {
   withoutExcludes,
 } from "./shell.ts";
 import { fallbackOf, waitRefusal } from "./steer.ts";
+import { ledElsewhere } from "./lead.ts";
+import { isLead, leadName } from "./tasks/machines.ts";
 import { CLAIMANTS } from "./tasks/model.ts";
 import { accounts, untilWords } from "./subscriptions.ts";
-import { runningByInstance, startedByInstance, T3_HOME, TOOLS } from "./t3.ts";
+import { membersNow, runningByInstance, startedByInstance, taskIn } from "./members.ts";
+import { T3_HOME, TOOLS } from "./t3.ts";
 import { escapeRegex, onDisk } from "./util.ts";
+import { isWalker, walkerRefusal } from "./walker.ts";
+
+// This runs on every tool call of every member, so what only some teams have a use for (a map, a release.json) or some
+// calls (a member's start) is loaded when it comes to that. One that doesn't load throws, which refuses the call, as
+// when the guard itself doesn't (plugin/hooks/guard.ts).
+const load = createRequire(import.meta.url);
+const checks = (): typeof import("./checks.ts") => load("./checks.ts") as typeof import("./checks.ts");
+const releases = (): typeof import("./release/layer.ts") => load("./release/layer.ts") as typeof import("./release/layer.ts");
+const trail = (): typeof import("./trail.ts") => load("./trail.ts") as typeof import("./trail.ts");
 
 // What the guard says when it refuses a call; the hook turns it into exit 2.
 export class Refusal extends Error {
@@ -592,9 +621,57 @@ function checkIgnore(dir: string, paths: string[]): string[] {
   return out.split("\0").filter(Boolean);
 }
 
+const PACKAGE_TASK = /(?:^|[\s;&|])(?:npm|pnpm|yarn|bun)\s+(?:-\S+\s+)*(?:run(?:-script)?\s+)?(?:-\S+\s+)*([\w:.-]+)/;
+const REACHES = "that command reaches production or its data (.a6g/release.json): the operator runs it, and members only prepare a release (Article 7).";
+// The commands release.json reaches production and its data with, run by hand: the operator's, whoever wrote the script
+// (Article 7). By the script's own name, however it's started; reading it is anyone's.
+function productionCommands(home: string): [RegExp, string[], string][] {
+  if (!existsSync(releaseFile(home))) return [];
+  const rules = releases().releaseOf(home);
+  const commands = [
+    rules?.production?.deploy,
+    rules?.production?.rollback,
+    ...(rules?.backup ? [rules.backup.make, rules.backup.restore, rules.backup.check, rules.backup.remove] : []),
+  ].filter((command): command is string => Boolean(command));
+  if (!commands.length) return [];
+  const SHELL = String.raw`(?:(?:ba|z|da)?sh|node|tsx|ts-node|bun|deno(?:\s+run)?|python3?|ruby|perl|php|source|\.)`;
+  const RUNS = String.raw`${VIA}(?:${SHELL}\s+(?:-\S+\s+(?:(?!-)[\w@./-]+\s+)?)*)?(?:\S*/)?`;
+  const named = commands.flatMap((command) => [
+    ...programsOf(command),
+    ...command.split(/[\s;&|"']+/).filter((word) => /\.(?:[cm]?[jt]s|sh|bash|zsh|py|rb|php|pl)$/.test(word)),
+  ]);
+  const scripts = [...new Set(named.map((path) => basename(path)))];
+  // A script of package.json's, however it's called for: npm run x, pnpm x.
+  const tasks = commands
+    .flatMap((command) => command.match(PACKAGE_TASK)?.[1] ?? [])
+    .filter((name) => !/^(?:exec|dlx|x|ci|i|install|add|create)$/.test(name));
+  const whole = commands.map((command) =>
+    command
+      .trim()
+      .split(/\s+/)
+      .map(escapeRegex)
+      .join(String.raw`\s+`)
+  );
+  return [
+    [
+      new RegExp(
+        `${START}(?:${[
+          ...scripts.map((name) => `${RUNS}${escapeRegex(name)}`),
+          ...tasks.map((name) => String.raw`(?:npm|pnpm|yarn|bun)\s+(?:-\S+\s+)*(?:run(?:-script)?\s+)?(?:-\S+\s+)*${escapeRegex(name)}`),
+          ...whole,
+        ].join("|")})(?=$|[\\s;&|)'"])`
+      ),
+      [],
+      REACHES,
+    ],
+  ];
+}
+
 // The commands only some roles run: [regex over a command line, roles allowed, reason].
 function ownedCommands(team: Team): [RegExp, string[], string][] {
   const a6g = (subcommands: string) => new RegExp(`${START}a6g\\s+(?:${subcommands})${END}`);
+  // The team's own roles built on a base (lib/config.ts OWN_BASES).
+  const own = (base: OwnBase): string[] => Object.keys(team.roles).filter((role) => team.roles[role]?.base === base);
   // The environment script itself, called by its path (scripts/loop/env.sh reset), is the planner's too.
   const script =
     String(team.environment.script ?? "")
@@ -611,6 +688,12 @@ function ownedCommands(team: Team): [RegExp, string[], string][] {
     [a6g("pages\\s+run"), ["planner"], "the planner records page results; use a6g pages shots to check anything yourself."],
     [a6g("e2e\\s+run"), ["planner"], "the planner records the suite's results; use a6g e2e try to run it yourself."],
     [a6g("complete"), ["planner"], "the planner marks the work complete, once the finish line holds."],
+    [
+      a6g(String.raw`ready\b[^;&|]*\s--(?:check|file)(?:=\S*)?`),
+      ["planner"],
+      "the planner runs the app checklist's registered checks and files its open lines; a6g ready alone shows where it stands.",
+    ],
+    [a6g(String.raw`ready\b[^;&|]*\s--init(?:=\S*)?`), [], "the app checklist (.a6g/app.json) is the operator's to start and to change (Article 12)."],
     [a6g("harness\\s+allow"), [], "allowing a branch that checks less is the operator's call (Article 5): say why in your report."],
     [
       a6g("task\\s+(?:edit|score|status|import|screen|pace)"),
@@ -630,7 +713,7 @@ function ownedCommands(team: Team): [RegExp, string[], string][] {
       ["planner", "architect"],
       "the architect says what a task builds on; note what you know of it on the task (a6g task note).",
     ],
-    [a6g("release\\s+settings"), [], "the names production has set are the operator's to give."],
+    [a6g(`release\\s+${OPTIONS_FIRST}settings`), [], "the names production has set are the operator's to give."],
     [a6g("task\\s+ask"), ["planner", "approver"], "the planner and the approver raise tasks to the operator, with why and what they recommend."],
     [
       a6g("decision\\s+(?:record|note)"),
@@ -649,14 +732,50 @@ function ownedCommands(team: Team): [RegExp, string[], string][] {
       ["approver", ...(team.approval.findings === "planner" ? ["planner"] : [])],
       "the approver (or the operator) decides on proposals, and nobody approves their own (Article 4).",
     ],
-    [a6g("task\\s+(?:claim|release|submit)"), [...CLAIMANTS, "planner"], "builders, testers and the scaffolder claim, release and submit tasks."],
+    [
+      a6g("task\\s+(?:claim|release|submit)"),
+      [...CLAIMANTS, ...own("writes"), "planner"],
+      "builders, testers and the scaffolder claim, release and submit tasks.",
+    ],
     [a6g("request\\s+(?:add|reject|screen)|cycle\\s+close"), ["planner"], "the planner takes in and screens feature requests, and closes cycles."],
     [a6g("request\\s+note"), ["planner", "approver"], "the planner and the approver note what they found about a request."],
-    [a6g("task\\s+fetch"), ["planner", "reviewer", "security-reviewer"], "the planner and the reviewers fetch a task's branch from the remote."],
+    [
+      a6g("task\\s+fetch"),
+      ["planner", "reviewer", "security-reviewer", ...own("judges")],
+      "the planner and the reviewers fetch a task's branch from the remote.",
+    ],
+    [a6g("task\\s+group"), ["planner"], "the planner groups small findings to be built together."],
+    [
+      a6g("task\\s+prototype\\s+#?\\d+\\s+(?:want|pick|off)"),
+      ["planner"],
+      "the planner asks for prototypes and calls them off, and records the operator's pick once they've answered.",
+    ],
+    [a6g("task\\s+prototype\\s+#?\\d+\\s+(?:start|done)"), ["builder"], "a builder makes a prototype."],
     [a6g("request\\s+stakeholders"), [], "the stakeholders' names and addresses are the operator's to see (Article 8)."],
     [a6g("task\\s+migrate"), [], "moving the task graph between stores is the operator's."],
     [a6g("verdict\\s+review"), ["reviewer"], "only a reviewer records a review (Article 4)."],
     [a6g("verdict\\s+security"), ["security-reviewer"], "only the security reviewer records a security review (Article 4)."],
+    // Where journeys are whole, every seat of a journey's panel may use the product as anyone in it (a6g walk start --as).
+    ...(team.journeys.whole
+      ? []
+      : [
+          [a6g("walk\\s+(?:start|look|data|record)"), ["walker"], "only a walker walks a journey; a6g walk status shows where each stands."] as [
+            RegExp,
+            string[],
+            string,
+          ],
+        ]),
+    [
+      a6g(`release\\s+${OPTIONS_FIRST}(?:prepare|ready|drop)`),
+      ["planner", "releaser"],
+      "the planner and the releaser prepare a release; only the operator puts one live (Article 7).",
+    ],
+    [
+      a6g(`release\\s+${OPTIONS_FIRST}fault\\s+\\S+\\s+(?:reproduced|unexplained)`),
+      ["responder", "planner"],
+      "the responder looks into a live fault, or the planner where there is none.",
+    ],
+    [a6g("verdict\\s+sweep"), ["security-reviewer"], "only the security reviewer records a sweep (Article 4)."],
     [a6g("verdict\\s+ux"), ["ux-specialist"], "only the UX specialist records a UX verdict (Article 4)."],
     ...(script
       ? [
@@ -667,6 +786,7 @@ function ownedCommands(team: Team): [RegExp, string[], string][] {
           ] as [RegExp, string[], string],
         ]
       : []),
+    ...productionCommands(team.home),
     ...(Array.isArray(team.commandOwners) ? team.commandOwners : []).map(({ rule, roles, reason }): [RegExp, string[], string] => [
       new RegExp(rule),
       list(roles),
@@ -766,7 +886,7 @@ export function check(input: HookInput): void {
     } else session = teamSession({ cwd: input.cwd, agentType: input.agent_type });
   } catch (error) {
     // A team whose rules don't load can still read what holds no secrets, never write or run anything.
-    if (fileReads()) return checkReads();
+    if (fileReads() && !isWalker()) return checkReads();
     return refuse(
       `the team's rules don't load, so nothing runs until the operator fixes them: ${String((error as Error).message)
         .split("\n")
@@ -784,6 +904,16 @@ export function check(input: HookInput): void {
   // A role the team doesn't have (a native subagent such as Explore, a misconfigured instance, a subagent of the
   // setup agent) writes nothing.
   const readOnly = setup ? role !== "setup" : !lane || lane.readOnly;
+  // Whether the team's map has the factory's code start members (lib/dispatcher.ts).
+  const codeStarts = (): boolean => {
+    if (!existsSync(handoffsFile(home))) return false;
+    try {
+      const map = checks().mapOf(home, team);
+      return map?.mode === "on" || map?.mode === "half";
+    } catch {
+      return false;
+    }
+  };
   const paused = (): boolean => run !== null && existsSync(join(run, "paused"));
   const PAUSED = "the operator paused the team: merge nothing and start no members until a6g resume. Finish your turn.";
   const nonEmpty = (path: string | undefined): path is string => Boolean(path);
@@ -803,6 +933,8 @@ export function check(input: HookInput): void {
     process.env.CLAUDE_CONFIG_DIR,
     ...logins,
     run ?? undefined,
+    // What's kept beside it, out of its members' sight (lib/tasks/files.ts privateDir).
+    run ? `${run}.private` : undefined,
   ]
     .filter(nonEmpty)
     .map(canonical);
@@ -863,6 +995,8 @@ export function check(input: HookInput): void {
       if (!/^\.a6g\//.test(rel)) refuse("setup writes only the team's .a6g/ folder; the repository itself is the team's to change, once it runs.");
       return null;
     }
+    // The planner's standing briefs, where the factory's code starts members who read them.
+    if (role === "planner" && STANDING_BRIEF.test(rel) && codeStarts()) return null;
     // A folder that holds factory files (rm -rf .a6g) is one of them.
     if (factoryWrite(team, role, rel) || (rel !== "" && !factoryPath(rel) && factoryPath(`${rel}/`)))
       refuse(`${rel} is the team's rules or the factory's own files, which the operator changes (Article 12).`);
@@ -925,6 +1059,10 @@ export function check(input: HookInput): void {
     const push = team.push;
     if (role !== "planner" || !push) refuse(`${push ? "only the planner pushes" : "this team pushes nothing"}; everything stays on this machine.`);
     if (!push) return;
+    // What lands there lands through the host, checks and all.
+    const host = throughHost(team);
+    if (host && push.branch === team.branch)
+      refuse(`${team.branch} changes only through ${host}'s merges: your own commits go with the next one (a6g merge).`);
     if (rest.length !== 2 || rest[0] !== push.remote || rest[1] !== push.branch)
       refuse(`the planner pushes only ${push.branch}: git push ${push.remote} ${push.branch}.`);
     if (push.everyMin) {
@@ -1026,17 +1164,25 @@ export function check(input: HookInput): void {
   // (.a6g/run/state), and that the work is complete (the run folder's marker). A program's own code writes a file
   // where no rule here reads a path, so a command that runs code and names one of them is refused, whatever the code
   // does with it. A seatbelt (README, Known limits): a path put together in the code gets through.
+  // So are the operator's own files in the factory's folder on this machine: the answers that came in and wait to be
+  // used, who may ask what (tokens, connections, channels, asks to start a team), and which teams there are.
   const PROOFS = /\.a6g\/run\/(?:state|locks|merge)(?![\w.-])/i;
+  const THEIRS = "(?:connections|orders|teams|(?:mcp|app|email|whatsapp|machine|subscriptions)\\.json)(?![\\w.-])";
+  const OPERATORS = new RegExp(`(?:\\.a6g|A6G_HOME\\}?|${A6G_HOME.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})/+${THEIRS}`, "i");
   const marker = run ? `${basename(dirname(run))}/${basename(run)}/complete` : null;
   function checkProofs(command: ShellCommand): void {
     if (!runsCode(command.words)) return;
     const text = [...command.words, ...command.fed].join("\n");
-    const named = PROOFS.exec(text)?.[0] ?? (marker !== null && text.includes(marker) ? "the complete marker" : null);
+    const named = PROOFS.exec(text)?.[0] ?? OPERATORS.exec(text)?.[0] ?? (marker !== null && text.includes(marker) ? "the complete marker" : null);
     const cwd = canonical(command.cwd);
-    const within = ["state", "locks", "merge"].some((dir) => inside(cwd, join(work, dir))) || (run !== null && inside(cwd, run));
+    const within =
+      ["state", "locks", "merge"].some((dir) => inside(cwd, join(work, dir))) ||
+      cwd === canonical(A6G_HOME) ||
+      ["connections", "orders", "teams"].some((dir) => inside(cwd, canonical(join(A6G_HOME, dir)))) ||
+      (run !== null && inside(cwd, run));
     if (named === null && !within) return;
     refuse(
-      `this runs a program's code ${named ? `that names ${named}` : "in the factory's own folder"}, and the factory's records (what ran, what passed, what was allowed, that the work is complete) are written by its commands only. To read one, use cat, jq or grep, or pipe it in (cat <file> | python3 -c …).`
+      `this runs a program's code ${named ? `that names ${named}` : "in the factory's own folder"}, and the factory's records (what ran, what passed, what was allowed or answered, that the work is complete) are written by its commands only. To read one, use cat, jq or grep, or pipe it in (cat <file> | python3 -c …).`
     );
   }
 
@@ -1074,6 +1220,7 @@ export function check(input: HookInput): void {
     const commands = parseShell(raw, start);
     const rules = setup ? commandRules(team).filter(({ rule }) => rule !== OPERATOR_COMMANDS) : commandRules(team);
     const owned = setup ? [] : ownedCommands(team);
+    const production = setup ? [] : productionCommands(team.home);
     // Shell writes outside the lane, which pass only if git ignores them; and where GIT_DIR or GIT_WORK_TREE was
     // exported to.
     const unsure: string[] = [];
@@ -1085,6 +1232,12 @@ export function check(input: HookInput): void {
       if (readOnly && storeOf(command))
         refuse("a read-only role stores no secrets: say which one is needed in your report, and the planner gives it to a member who builds.");
       for (const line of lines(command)) for (const [rule, roles, reason] of owned) if (rule.test(line) && !roles.includes(role)) refuse(reason);
+      // A script handed to a shell on its standard input runs like any: cat scripts/back.sh | sh.
+      if (production.length && /^(?:(?:ba|z|da)?sh|node|python3?|ruby|perl|php)$/.test(basename(command.words[0] ?? ""))) {
+        const before = commands[commands.indexOf(command) - 1]?.words ?? [];
+        for (const path of [...command.reads, ...(basename(before[0] ?? "") === "cat" ? before.slice(1) : [])])
+          for (const [rule, , reason] of production) if (rule.test(`sh ${path}`)) refuse(reason);
+      }
       checkSecrets(command);
       checkProofs(command);
       // The command that actually runs, its wrappers (timeout, env, a6g lock … --) taken off.
@@ -1132,12 +1285,20 @@ export function check(input: HookInput): void {
         refuse(
           `the team doesn't use T3 Code's ${name}: members start through delegate_task, within the team's limits, and nothing is scheduled, reconfigured or asked of the operator outside the factory's rules (Articles 2, 6 and 7).`
         );
-      if (tool === TOOLS.delegate) checkDelegate();
+      if (tool === TOOLS.delegate) {
+        checkDelegate();
+        // It starts now: into the audit trail, on a team that keeps one (lib/trail.ts).
+        const target = (args.target ?? args) as { providerInstanceId?: string; model?: string };
+        if (run) trail().noteStart(team, run, { role: roleForInstance(team, target.providerInstanceId ?? "") ?? "unknown", model: target.model });
+      }
       // A message to a member starts its turn again: one the operator's stop interrupted stays stopped until they resume.
       if (name === "t3_thread_send" && paused())
         refuse("the operator paused the team: a message to a member would start it again, so send none until a6g resume. Finish your turn.");
       return;
     }
+    // The factory's own server (a6g mcp) acts as the operator, so no lane may have it, whatever team.json lists.
+    if (/__factory_[a-z_]+$/.test(tool))
+      refuse("the factory's MCP server acts as the operator, so it's never a member's: use a6g task, a6g request and the rest.");
     const allowed = setup ? [] : (lane?.mcp ?? []);
     if (!allowed.includes(tool)) refuse(`the team doesn't use ${tool}; outside tools stay off${allowed.length ? ` except ${allowed.join(", ")}` : ""}.`);
     if (/__(send_message|create_draft|send_email|send|reply|forward)$/.test(tool)) {
@@ -1167,6 +1328,7 @@ export function check(input: HookInput): void {
   // while the environment resets, and nothing at all while the operator has the team paused.
   function checkDelegate(): void {
     if (paused()) refuse(PAUSED);
+    if (ledElsewhere(team)) refuse(`${leadName(team)} leads the team now, and its planner starts its members: start none here, and finish your turn.`);
     const target = args.target;
     // Members on another machine are started by that machine's watchdog, which holds its own limits.
     if (typeof target === "object" && target !== null && (target as Record<string, unknown>).environmentId !== undefined)
@@ -1208,16 +1370,21 @@ export function check(input: HookInput): void {
     const drain = join(work, "state", "drain");
     if (existsSync(drain) && readFileSync(drain, "utf8").split(/\s+/).includes(childRole))
       refuse(`the environment is draining for a reset; start no ${childRole} until a6g drain off.`);
+    // One the factory's code has started already, on the same task: a second would do the same work. The task is the one
+    // the title or the brief names first; others are only mentioned.
+    const forTask = [args.title, args.prompt, args.message, args.task].map((x) => (typeof x === "string" ? taskIn(x) : null)).find(Boolean);
+    const twin = run && forTask ? membersNow(run)?.find((m) => m.atWork && m.role === childRole && m.task === forTask) : undefined;
+    if (twin) refuse(`the factory's code has a ${childRole} on #${twin.task} already (${twin.title}); a6g dispatch shows what it has under way.`);
     const limit = child?.limit ?? 0;
     const ids = instancesOf(team, childRole);
-    const counts = runningByInstance(ids);
+    const counts = runningByInstance(run ?? "", ids);
     if (!counts) return; // T3's database unreadable: don't stop the team on the guard's own blind spot
     const running = Object.values(counts).reduce((sum, n) => sum + n, 0);
     if (running >= limit) refuse(`${running} ${childRole} members are running and the limit is ${limit}; start the next one when one finishes.`);
     // The budget's pace (lib/pace.ts), as the planner's context last worked it out: how many new members the budget can
     // finish the work of. Counted as starts since then, not heads: a member that finishes frees a slot, not the money.
     const paced = run ? paceAllowance(run, childRole) : null;
-    const ever = paced ? startedByInstance(ids) : null;
+    const ever = paced ? startedByInstance(run ?? "", ids) : null;
     if (paced && ever) {
       const started = Object.values(ever).reduce((sum, n) => sum + n, 0) - paced.started;
       if (started >= paced.allow)
@@ -1229,7 +1396,7 @@ export function check(input: HookInput): void {
 
   // --- A walker ------------------------------------------------------------------------------------------------
 
-  // A blind role (lib/config.ts ROLES) meets the product as the person it plays would, so it's kept from everything the
+  // A blind walker (lib/config.ts isBlind) meets the product as the person it plays would, so it's kept from everything the
   // team knows: it walks, says what happened, files what stopped it, and looks at its own screenshots. A list of what it
   // may do, not of what it may not: whatever is new stays shut.
   const BLIND =
@@ -1263,7 +1430,14 @@ export function check(input: HookInput): void {
 
   // -------------------------------------------------------------------------------------------------------------
 
-  if (!setup && ROLES[role]?.blind) checkBlind();
+  // A walker has only the app, whatever else its call would pass: one whose journeys are whole by the list above, and
+  // any other by lib/walker.ts. By the instance's own role as well, so its subagents are held to it.
+  const blind = !setup && (isBlind(team, role) || isBlind(team, process.env.A6G_ROLE ?? ""));
+  if (!setup && !blind && (isWalker() || role === "walker")) {
+    const why = walkerRefusal({ tool, args, start, work, canonical });
+    if (why) refuse(why);
+  }
+  if (blind) checkBlind();
   else if (tool === "Bash" || tool === "Monitor") checkCommand(String(args.command ?? ""));
   else if (WRITE_TOOLS.includes(tool)) checkWrite(String(args.file_path ?? args.notebook_path ?? ""));
   else if (tool === "Read" || tool === "Grep") checkReads();

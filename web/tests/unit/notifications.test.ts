@@ -15,6 +15,7 @@ import {
   warningControl,
 } from "../../../lib/tasks/controls.ts";
 import type { StartAsk } from "../../../lib/tasks/start.ts";
+import { askedFor } from "../../../lib/tasks/your-checks.ts";
 import { AUDIENCE, budgetEvents, EVENT_KINDS, eventsOf, startEvent, stateEvent, type TeamEvent } from "../../server/events.ts";
 import {
   digestMail,
@@ -77,6 +78,41 @@ test("eventsOf: questions, blocks, merges and journeys done, since a time, not t
     eventsOf("shop", [asked, stuck], [], "2000-01-01T00:00:00.000Z").map((e) => e.id),
     events.filter((e) => e.kind === "question" || e.kind === "blocked").map((e) => e.id)
   );
+});
+
+test("eventsOf: a check of the team's own that's the operator's is news once it's asked for, and leads to where it's given", () => {
+  const asked = {
+    check: "legal",
+    title: "Legal",
+    before: "approved" as const,
+    subject: "task:9",
+    sha: "words",
+    brief: "Is it ours to promise?",
+    at: "2026-12-20T10:00:00.000Z",
+  };
+  const t = task("proposed", { title: "Refunds in a day" });
+  const waits = { ...t, yourChecks: [asked] };
+  const of = (one: Task, since = "2026-12-20T00:00:00.000Z") => eventsOf("shop", [one], [], since);
+  const [event, ...rest] = of(waits);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([event?.kind, event?.title, event?.path], ["question", `#${t.id} Legal`, `/t/shop/inbox#check-shop-${t.id}-legal`]);
+  assert.equal(event?.detail, `"Refunds in a day" waits for your check before it is approved. Is it ours to promise?`);
+  assert.deepEqual(of(waits, "2026-12-21T00:00:00.000Z"), [], "said once");
+  const given = { verdict: "pass" as const, of: "words", note: "", by: OPERATOR, at: "2026-12-20T11:00:00.000Z" };
+  assert.deepEqual(of({ ...waits, checks: { legal: given } }), [], "and not once it's given");
+  // Asked again (another machine leads now, and its record of the answer isn't there): it's theirs to give again.
+  const again = { ...asked, at: "2026-12-20T12:00:00.000Z" };
+  const second = askedFor({ ...waits, checks: { legal: given } }, again);
+  assert.notEqual(of(second)[0]?.id, event?.id);
+  assert.equal(of(second).length, 1);
+  const mail = digestMail(
+    [],
+    [{ team: "shop", items: [{ id: t.id, title: "Legal: Refunds in a day", status: "check", since: asked.at }] }],
+    new Map(),
+    "https://a.b",
+    "today"
+  );
+  assert.match(mail.text, /Legal: Refunds in a day \(your check, since 2026-12-20\)/);
 });
 
 test("eventsOf: a block raised to the operator, or an ask added later, is a question for them, with the recommendation", () => {
@@ -270,7 +306,7 @@ test("eventsOf: a call the team made for the operator and flagged is news once, 
   assert.doesNotMatch(eventsOf("shop", [], [], "2000-01-01T00:00:00.000Z", [decision({ undo: "" })])[0]?.detail ?? "", /To undo it/);
   assert.deepEqual(eventsOf("shop", [], [], "2000-01-01T00:00:00.000Z"), []);
   assert.equal(AUDIENCE.decided, "proposals:decide");
-  assert.deepEqual([...EVENT_KINDS], ["question", "decided", "blocked", "journey", "team", "merged", "request", "machine", "start", "budget"]);
+  assert.deepEqual([...EVENT_KINDS], ["question", "approval", "decided", "blocked", "journey", "team", "merged", "request", "machine", "start", "budget"]);
 });
 
 test("a flagged call goes in an admin's digest by default and to nobody else; choices saved before the kind existed fall back to the role's", () => {

@@ -21,6 +21,7 @@ export function ActionForm({
   children,
   className,
   keepOpen = false,
+  keepValues = false,
   label,
 }: {
   action: (form: FormData) => Promise<ActionResult>;
@@ -28,6 +29,8 @@ export function ActionForm({
   className?: string;
   // Leave the dialog or open part it's in open after a success.
   keepOpen?: boolean;
+  // Leave what's filled in as it stands after a success, but for the code: for a form that shows its own state.
+  keepValues?: boolean;
   label?: string;
 }) {
   const [pending, start] = useTransition();
@@ -63,7 +66,8 @@ export function ActionForm({
       }
       came.current = { focus: null };
       if (result.ok) toast(result.ok);
-      form.reset();
+      if (keepValues) for (const code of form.querySelectorAll<HTMLInputElement>('input[name="code"]')) code.value = "";
+      else form.reset();
       if (!keepOpen) {
         form.closest("dialog")?.close();
         form.closest("details")?.removeAttribute("open");

@@ -1,0 +1,28 @@
+# The images are yours: nothing is published. web/Dockerfile and deploy/lead/Dockerfile make them.
+web:
+  enabled: true
+  image: ""
+  # The address people open, https in front of it. The proxy there must send two headers: the viewer's address in
+  # `ipHeader`, and x-a6g-origin with the Secret's ORIGIN_SECRET, without which the app refuses a request.
+  url: ""
+  ipHeader: x-a6g-viewer-ip
+  # A Secret you made, with MONGODB_URI, BETTER_AUTH_SECRET, ORIGIN_SECRET, and RESEND_API_KEY or the three SES_ ones.
+  secret: ""
+  # More of the environment that isn't secret: web/server/config.ts reads it.
+  env: {}
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+# One pod, whose machine name (team.json tasks.lead) is <this chart's release>-lead-0. A team has one lead, and a second pod would only wait for its lease (docs/administrators.md, "Taking over").
+lead:
+  enabled: false
+  image: ""
+  # A Secret whose keys become its environment, such as ANTHROPIC_API_KEY. Left out: sign in once, in the pod.
+  secret: ""
+  storage: 50Gi
+  storageClass: ""
+  resources:
+    requests: { cpu: "2", memory: 8Gi }
+    limits: { memory: 16Gi }

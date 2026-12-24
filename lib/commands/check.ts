@@ -10,20 +10,31 @@
 // - with --run: the environment starts, answers and stops, the gate passes on the integration branch, and the
 //   finish command runs.
 // Ends with a plain summary of what the team may and may not do.
-import { WALKER } from "../tasks/journey.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
-import { instanceId, type Lane, type LoadedTeam, loadTeam, ROLES, type Team } from "../config.ts";
+import { instanceId, isBlind, type Lane, type LoadedTeam, loadTeam, ROLES, type Team, throughHost } from "../config.ts";
+import { hostOf, noteHost } from "../connect/hosts.ts";
 import { contactRule } from "../contact.ts";
 import { pinOf, useEngine } from "../docker.ts";
 import { HARNESS_FILE, pagePlan, readHarness } from "../harness.ts";
-import { FACTORY_ROOT, findHome, versionDir } from "../paths.ts";
-import { ALLOWED_EXAMPLES, policyStates } from "../policies.ts";
+import { handoffsFile, loadHandoffs } from "../handoffs.ts";
+import { appFile, loadApp } from "../ready.ts";
+import { FACTORY_ROOT, findHome, readRegistry, versionDir } from "../paths.ts";
+import { ALLOWED_EXAMPLES, allows, policyStates, saidPolicies } from "../policies.ts";
+import { FLAGS_FILE, flagsOf, overdue } from "../flags.ts";
+import { loadRelease, releaseFile, uncommitted } from "../release/config.ts";
+import { previewRules } from "../release/layer.ts";
+import { missingWords, secretNames, waitsForYou, WAITS } from "../release/run.ts";
+import { runsOf } from "../release/scripts.ts";
 import { compile } from "../prompts.ts";
 import * as t3 from "../t3.ts";
-import { die, parseArgs, teamEnv, which } from "../util.ts";
+import { isLead } from "../tasks/machines.ts";
+import { checkoutOf } from "../sandbox/box.ts";
+import { repositoryProblem } from "../sandbox/git.ts";
+import { stepProblems } from "../steps.ts";
+import { die, gitOk, parseArgs, teamEnv, which } from "../util.ts";
 import { unknownSignIns } from "./pages.ts";
 import { githubRepo, remoteUrl, shownUrl } from "./pr.ts";
 
@@ -66,8 +77,8 @@ export function guardCases(team: Team): GuardCase[] {
   for (const role of roles.filter((r) => team.roles[r]?.readOnly)) {
     add(role, "Write", { file_path: join(home, "README.md") }, "refuse", "a read-only role writing");
     bash(role, "git commit -am wip", "refuse", "a read-only role committing");
-    // A walker files with a command, and writes no files.
-    if (role !== WALKER) add(role, "Write", { file_path: join(home, ".a6g/run/board/f-20260101-0000-check.md") }, "allow", "filing a finding");
+    // A blind walker files with a command, and writes no files.
+    if (!isBlind(team, role)) add(role, "Write", { file_path: join(home, ".a6g/run/board/f-20260101-0000-check.md") }, "allow", "filing a finding");
   }
   const builderLane = team.roles[builder];
   if (builderLane?.write.includes("*") && !builderLane.deny.some((rule) => new RegExp(rule).test("src/a6g-check.ts")))
@@ -96,8 +107,8 @@ export function guardCases(team: Team): GuardCase[] {
     bash("planner", "A6G_TEAM= a6g task status 1 done", "refuse", "a member clearing who it is, to pass as the operator");
     if (team.roles["approver"]) bash("approver", 'a6g task approve 1 --note "a6g check"', "allow", "the approver's verdict");
     if (team.roles["builder"]) bash("builder", "a6g task claim", "allow", "a builder claiming a task");
-    // A walker knows only its brief and the screen: everything the team knows stays shut to it.
-    if (team.roles["walker"]) {
+    // A blind walker knows only its brief and the screen: everything the team knows stays shut to it.
+    if (team.roles["walker"] && isBlind(team, "walker")) {
       bash("walker", "a6g walk 1 see", "allow", "a walker using the product");
       bash("walker", "a6g journey show 1", "refuse", "a walker reading the journey's record");
       add("walker", "Read", { file_path: join(home, "README.md") }, "refuse", "a walker reading the repository");
@@ -167,6 +178,12 @@ export function guardCases(team: Team): GuardCase[] {
     add(builder, "mcp__t3-code__delegate_task", { target: { providerInstanceId: instanceId(team, builder) } }, "refuse", "a member starting members");
   // T3 Code's tools: everyone looks with its browser; nobody starts threads around the limits or asks for a secret.
   add(builder, "mcp__t3-code__preview_open", {}, "allow", "a member looking at a page in T3 Code's browser");
+  // A walker has only the app (lib/walker.ts).
+  if (team.roles["walker"]) {
+    add("walker", "Read", { file_path: `${home}/README.md` }, "refuse", "a walker reading the repository");
+    bash("walker", "git log -1 -p", "refuse", "a walker reading the code by git");
+    if (!isBlind(team, "walker")) bash("walker", "a6g walk status", "allow", "a walker asking where the walks stand");
+  }
   add("planner", "mcp__t3-code__create_threads", { threads: [{ prompt: "x" }] }, "refuse", "threads started around delegate_task's limits");
   add("planner", "mcp__t3-code__request_secret", { label: "key" }, "refuse", "asking the operator for a secret");
   add("planner", "mcp__t3-code__watch_pull_request", { url: "https://github.com/o/r/pull/1" }, "allow", "the planner watching its pull request");
@@ -286,6 +303,27 @@ export async function check(argv: string[]): Promise<number> {
   for (const warning of team.warnings) line("warn", `team.json: ${warning}`);
   if (team.problems.length) return summary(team, failures);
   line("ok", `team.json loads: ${Object.keys(team.roles).length} roles, integration branch ${team.branch}`);
+  if (team.sandbox) {
+    if (team.roles["walker"])
+      line("warn", "with the sandbox on, a walker has no browser to click through: it only looks at pages (a6g walk look), so its walks say less");
+    line("ok", `each member but the planner runs in a container of its own (${team.sandbox.image}, ${team.sandbox.memory}, ${team.sandbox.cpus} CPUs)`);
+    if (gitOk(home, "rev-parse", "--git-dir")) {
+      const problem = repositoryProblem(checkoutOf(home, home));
+      if (problem) line("FAIL", `team.json sandbox: ${problem}`);
+    }
+    if (team.worktreeSetup && !team.hosts.length)
+      line("warn", "team.json hosts lists none, so worktreeSetup can't download anything in a container (npm needs registry.npmjs.org)");
+  }
+  const branches = team.environment.perBranch;
+  if (branches) {
+    const missing = [branches.compose, branches.database?.snapshot].filter((file) => file && !existsSync(resolve(home, file)));
+    if (missing.length) line("FAIL", `team.json environment.perBranch: ${missing.join(" and ")} ${missing.length === 1 ? "isn't" : "aren't"} there`);
+    else
+      line(
+        "ok",
+        `a branch can have an environment of its own (a6g env up --branch): ${branches.most} at once, ${branches.hours} hours each, in ${branches.compose ?? branches.script ?? "its checkout"}`
+      );
+  }
   // The team's harness manifest, once its scaffolder has written one.
   const manifest = readHarness(home);
   for (const problem of manifest.problems) line("FAIL", problem);
@@ -295,6 +333,97 @@ export async function check(argv: string[]): Promise<number> {
       "ok",
       `${HARNESS_FILE} loads: ${manifest.harness.pages.length} pages${manifest.harness.e2e ? `, the suite in ${manifest.harness.e2e.config}` : ""}${manifest.harness.auth ? `, sign-ins ${Object.keys(manifest.harness.auth.states).join(", ")}` : ""}`
     );
+
+  // The operator's changes to who does each hand-off, once they have made some (lib/handoffs.ts).
+  if (existsSync(handoffsFile(home)))
+    try {
+      const { changed, schedules, steps } = loadHandoffs(home, team);
+      line("ok", `handoffs.json loads: ${changed.length ? `it changes ${changed.join(", ")}` : "it changes nothing"}`);
+      for (const problem of stepProblems(home, team.branch, steps)) line("FAIL", `handoffs.json ${problem}`);
+      // Classic's own are what a planner that works in cycles does; one the operator wrote is one they count on.
+      const never = Object.keys(schedules).filter((id) => schedules[id]?.every === "cycle" && changed.includes(`schedules.${id}`));
+      if (team.mode === "finish" && never.length)
+        line(
+          "warn",
+          `handoffs.json: ${never.map((id) => `schedules.${id}`).join(" and ")} never ${never.length === 1 ? "comes" : "come"} round: every "cycle" is at the end of a cycle, and this team works to a finish line, with none (a time, such as "week", or "10 merges" does)`
+        );
+    } catch (error) {
+      for (const problem of (error as { problems?: string[] }).problems ?? [(error as Error).message]) line("FAIL", `handoffs.json: ${problem}`);
+    }
+
+  // The app checklist, on a team whose operator has started one (lib/ready.ts).
+  if (existsSync(appFile(home)))
+    try {
+      const app = loadApp(home);
+      const lines = Object.values(app?.lines ?? {});
+      line(
+        "ok",
+        `app.json loads: ${lines.length} lines, aiming for ${app?.level}${app?.finish ? `, and the finish line holds ${app.finish}` : ""}; ${lines.filter((l) => l.leftOut).length} left out`
+      );
+      // A team walks one way: these would never be made, and no journey would close.
+      if (app?.walks && team.journeys.whole)
+        line(
+          "FAIL",
+          "app.json turns walks on, and team.json journeys.whole has walkers of its own: take out one of the two (whole journeys show the checklist's walks and states too)"
+        );
+      // Journeys would wait for walks nobody can make.
+      if (app?.walks && !team.roles["walker"])
+        line(
+          "FAIL",
+          'app.json turns walks on, and the team has no walker, so no journey would close: add "walker": {} to roles in team.json, then a6g register'
+        );
+    } catch (error) {
+      for (const problem of (error as { problems?: string[] }).problems ?? [(error as Error).message]) line("FAIL", `app.json: ${problem}`);
+    }
+
+  // What's merged and not shown, on a team whose operator started the list (lib/flags.ts).
+  const listed = flagsOf(home);
+  for (const problem of listed?.problems ?? []) line("FAIL", `${FLAGS_FILE}: ${problem}`);
+  if (listed && !listed.problems.length) {
+    const late = overdue(listed.flags);
+    line("ok", `${FLAGS_FILE} loads: ${listed.flags.length} flags${late.length ? `, past their day: ${late.map((f) => f.name).join(", ")}` : ""}`);
+  }
+  // How the app reaches people, on a team whose operator says (lib/release/config.ts).
+  if (existsSync(releaseFile(home)))
+    try {
+      const rules = loadRelease(home);
+      const parts = Object.entries({
+        previews: rules?.preview,
+        production: rules?.production,
+        "a backup": rules?.backup,
+        "what comes back": rules?.collect,
+      }).flatMap(([name, part]) => (part ? [name] : []));
+      line("ok", `release.json loads: ${parts.length ? parts.join(", ") : "nothing in it yet"}`);
+      const elsewhere = uncommitted(home, team.branch);
+      if (elsewhere) line("warn", elsewhere);
+      const keys = [...new Set([rules?.production, rules?.backup, rules?.collect].flatMap((part) => part?.secrets ?? []))];
+      if (keys.length && !team.sandbox)
+        line(
+          "warn",
+          `the team's members aren't in containers, so what this machine keeps for release.json (${keys.join(", ")}) is within reach of every one of them: keep it here only for members you'd trust with it, or turn the sandbox on (docs/sandbox.md)`
+        );
+      const { preview } = rules ?? {};
+      // What nothing starts without, on the machine that would: the operator's word on its scripts, and its secrets.
+      const run = process.env.A6G_RUN ?? readRegistry(team.name)?.run;
+      if (run && !elsewhere && isLead(team)) {
+        const waits = Object.entries(waitsForYou({ home, run, team })).map(([job, why]) => [WAITS[job as keyof typeof WAITS], why]);
+        const missing = previewRules(home, team, rules)?.secrets.filter((name) => !secretNames(run).includes(name)) ?? [];
+        if (missing.length) waits.push(["previews", missingWords(team.name, missing)]);
+        for (const [what, why] of waits) line("warn", `release.json: ${what} waits for you: ${why}`);
+        const asks = rules?.production?.secrets.filter((name) => !secretNames(run).includes(name)) ?? [];
+        if (asks.length)
+          line("ok", `release.json: production needs ${asks.join(", ")}, from the terminal you promote in or kept here (a6g release secret)`);
+      }
+      const commands = [preview?.make ?? null, preview?.remove ?? null, preview?.rollback ?? null];
+      const { unsure } = elsewhere ? { unsure: [] } : runsOf(home, team.branch, commands);
+      if (unsure.length)
+        line("FAIL", `release.json: which script a preview runs can't be told (${unsure.join("; ")}), so none is made: name a file of the repository`);
+      if (rules?.preview && !allows(team, "previews"))
+        line("ok", 'release.json says how a preview is made, and none is until you unlock them: "previews": "allow" under policies in team.json');
+    } catch (error) {
+      for (const problem of (error as { problems?: string[] }).problems ?? [(error as Error).message]) line("FAIL", `release.json: ${problem}`);
+    }
+  else if (allows(team, "previews")) line("FAIL", "team.json unlocks previews, and nothing says how one is made: write preview in .a6g/release.json");
 
   const scripts = [team.environment.script, team.gate.full, team.gate.quick, team.afterMerge]
     .filter((command) => command !== null)
@@ -347,6 +476,7 @@ export async function check(argv: string[]): Promise<number> {
   else if (!existsSync(versionDir(team.factory)))
     line("warn", `factory: the team pins ${team.factory}, which isn't installed here (a6g versions); register refuses until it is`);
   committed(team, [".a6g/team.json", ".a6g/.gitignore", ...named], adapters, line);
+  if (team.merge.through !== "local") line(...(await landsThrough(team, home)));
   if (team.push?.pullRequest) {
     const url = remoteUrl(home, team.push.remote);
     if (!url) line("warn", `push.remote: the checkout has no remote ${team.push.remote}, so nothing can be pushed and a6g pr opens nothing`);
@@ -502,15 +632,33 @@ async function live(team: LoadedTeam, line: (level: Level, text: string) => void
   }
 }
 
+// Whether the host a team merges through can be reached as it's signed in here.
+async function landsThrough(team: Team, home: string): Promise<["ok" | "FAIL", string]> {
+  try {
+    const host = await hostOf(home, team);
+    const problem = await host.reach();
+    noteHost(team, problem);
+    return problem ? ["FAIL", `merge.through: ${problem}`] : ["ok", `merges land on ${host.title}, in ${host.repo}`];
+  } catch (error) {
+    noteHost(team, (error as Error).message);
+    return ["FAIL", `merge.through: ${(error as Error).message}`];
+  }
+}
+
 function summary(team: Team, failures: number): number {
-  const states = policyStates(team);
+  const states = saidPolicies(team);
   console.info("\nWhat this team may do:");
   for (const [role, lane] of Object.entries(team.roles)) {
     const writes = lane.write.length ? lane.write.map((rule) => (rule === "*" ? "anything" : rule)).join(", ") : "nothing (read-only)";
     console.info(
-      `  - ${role} (${role === "planner" ? "" : `up to ${lane.limit} at once, `}on ${lane.model}): ${ROLES[role]?.summary ?? ""}; writes ${writes}${lane.deny.length ? `, never ${lane.deny.join(", ")}` : ""}`
+      `  - ${role} (${role === "planner" ? "" : `up to ${lane.limit} at once, `}on ${lane.model}): ${lane.summary ?? ROLES[role]?.summary ?? ""}; writes ${writes}${lane.deny.length ? `, never ${lane.deny.join(", ")}` : ""}`
     );
   }
+  const host = throughHost(team);
+  if (host)
+    console.info(
+      `  - merges land through ${host}: a6g merge pushes the reviewed branch, opens the ${host === "GitLab" ? "merge" : "pull"} request into ${team.branch} and merges it${team.merge.ci.length ? ` once ${team.merge.ci.map((one) => one.name).join(", ")} pass on that commit` : ""}`
+    );
   console.info(
     `  - pushes: ${team.push ? `only the planner, ${team.push.branch} to ${team.push.remote}${team.push.everyMin ? `, at most every ${team.push.everyMin / 60} h` : ""}${team.push.pullRequest ? `, with a pull request into ${team.push.pullRequest} (a6g pr) for you to merge` : ""}` : "none"}`
   );

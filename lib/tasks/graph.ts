@@ -7,7 +7,21 @@
 // council's among them) is a card of its own, dated, drawn before the task it was decided on and before the work that
 // follows from it (Task.decision), so when it was made and what came after it can be read back.
 import type { DecisionRecord } from "./decisions.ts";
-import { type Claim, claimOrder, fromStakeholder, heldForWhole, ideasQueued, journeyDue, type Kind, OPERATOR, streamLabel, type Task } from "./model.ts";
+import { leadOf } from "./group.ts";
+import {
+  type Claim,
+  claimOrder,
+  fromStakeholder,
+  heldForWhole,
+  heldLabel,
+  ideasQueued,
+  journeyDue,
+  type Kind,
+  OPERATOR,
+  streamLabel,
+  type Task,
+} from "./model.ts";
+import { awaitsPrototype } from "./prototype.ts";
 
 const W = 220;
 const H = 76;
@@ -116,7 +130,10 @@ export function queuedView(all: Task[]): QueuedView {
         hidden.map((id) => `after #${id}, ${byId.has(id) ? standingOf(byId.get(id)!, byId) : "gone"}`)
       );
   }
-  const next = queued.find((t) => t.status === "approved" && !unfinishedBefore(t, byId).length && !heldForWhole(t, byId) && !t.stream)?.id ?? null;
+  const next =
+    queued.find(
+      (t) => t.status === "approved" && !unfinishedBefore(t, byId).length && !heldForWhole(t, byId) && !t.stream && !awaitsPrototype(t) && !leadOf(t, byId)
+    )?.id ?? null;
   return { ids, queued, active, led, next, before };
 }
 // How many tasks a journey (or NO_JOURNEY) holds in all, for a drawing of the queue to say how many of them are queued.
@@ -406,6 +423,7 @@ export function betterDiagram(
           t.severity,
           t.priority === null ? null : `p${t.priority}`,
           t.claim ? `${t.claim.role}@${t.claim.machine}` : null,
+          heldLabel(t),
           streamLabel(t),
         ]
           .filter(Boolean)
@@ -953,7 +971,7 @@ export function levelDiagram(
     }
     const kind = kindOf(t);
     // Where it stands and who it came from, in the overview's words; then what kind of work, where that says more.
-    const more = [t.kind === "feature" ? null : t.kind, t.severity, streamLabel(t)].filter(Boolean).join(" · ");
+    const more = [t.kind === "feature" ? null : t.kind, t.severity, heldLabel(t), streamLabel(t)].filter(Boolean).join(" · ");
     return {
       ...common,
       kind,

@@ -3,7 +3,8 @@
 // the JSON report written to a file (so nothing the suite prints gets mixed into it), the base URL and a namespace for
 // the run's data in the environment, and its output folder outside the checkout, so a run never leaves it dirty.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { readJson, teamEnv } from "./util.ts";
 
@@ -182,6 +183,39 @@ export async function runPlaywright(
   };
 }
 
+// The suite's projects, each with the browser it runs and whether it's a phone: what the configuration resolves to, as
+// Playwright tells a reporter of its own, since neither its JSON report nor a listing says. A string says why not.
+export interface Project {
+  name: string;
+  browser: string;
+  mobile: boolean;
+}
+export async function suiteProjects(dir: string, config: string): Promise<Project[] | string> {
+  const work = mkdtempSync(join(tmpdir(), "a6g-projects-"));
+  const [reporter, out] = [join(work, "projects.mjs"), join(work, "projects.json")];
+  writeFileSync(
+    reporter,
+    `import { writeFileSync } from "node:fs";
+const browser = (use) => use.browserName ?? use.defaultBrowserType ?? "chromium";
+export default class {
+  onBegin(config) {
+    const projects = config.projects.map(({ name, use }) => ({ name, browser: browser(use), mobile: Boolean(use.isMobile) }));
+    writeFileSync(${JSON.stringify(out)}, JSON.stringify(projects));
+  }
+  printsToStdio() {
+    return true;
+  }
+}
+`
+  );
+  const listed = await runPlaywright(dir, { config, args: ["--list", "--pass-with-no-tests", `--reporter=${reporter}`], timeoutMin: 3, work });
+  const projects = readJson<Project[] | null>(out, null);
+  rmSync(work, { recursive: true, force: true });
+  return projects ?? (lastSaid(listed.tail) || "listing its projects gave nothing");
+}
+export const phoneSafari = (projects: Project[]): string[] =>
+  projects.filter(({ browser, mobile }) => browser === "webkit" && mobile).map(({ name }) => name);
+
 // How a test went. `excused` is one declared to fail (test.fail, test.info().fail()) that did: Playwright calls that
 // expected, and it proves nothing. `flaky` passed on a retry. `skipped` was told to skip, wherever that was said (its
 // declaration, its body, a hook). `unreached` wasn't told to and didn't run: an earlier test of its group failed, or
@@ -312,6 +346,8 @@ export interface SuiteRecord {
   specs: SpecResult[];
   // What went wrong outside any test (the config didn't load, the app didn't answer).
   errors: string[];
+  // The projects that are Safari on a phone, where the app checklist asks for one (.a6g/app.json phoneSafari).
+  phoneSafari?: string[];
 }
 export const passed = (spec: Pick<SpecResult, "outcome">): boolean => spec.outcome === "passed" || spec.outcome === "flaky";
 // A test that's there to check something: every one but those told to skip or to fail. One a run didn't reach still is.

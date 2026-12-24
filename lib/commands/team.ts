@@ -1,15 +1,17 @@
 // The operator's commands for a team's life: register (alias sync), unregister, start, pause, resume, rotate,
 // status, teams, prompt and upgrade.
+import { platform } from "../platform/index.ts";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { instanceId, loadTeam, MEMBER_COMMAND_MIN, modelsOf, type RawTeam, ROLES, type Team } from "../config.ts";
+import { agentOf, instanceId, isBlind, loadTeam, MEMBER_COMMAND_MIN, modelsOf, type RawTeam, type Team, teamVars } from "../config.ts";
 import * as docker from "../docker.ts";
 import { defaultModel } from "../models.ts";
 import {
   defaultRunDir,
   A6G_HOME,
+  currentVersion,
   entryOf,
   FACTORY_ROOT,
   findHome,
@@ -23,14 +25,20 @@ import {
   versionDir,
 } from "../paths.ts";
 import { interruptAndKeep } from "../actions.ts";
-import { describeLimits, describeLoops, pausedUntil } from "../budget.ts";
+import { connectionsOf, isKind, KINDS } from "../connect/connections.ts";
+import { capsFor, describeLimits, describeLoops, groupCaps, pausedUntil } from "../budget.ts";
+import { budgetRefusal } from "../layers.ts";
 import { loopLimitsOf } from "../loops.ts";
+import { keptOrganisation } from "../organisation.ts";
 import { applied, readHold, readLimits, resetWords } from "../holds.ts";
 import {
+  barredOn,
+  routeFolders,
   accounts,
   chooseFor,
   describeFallback,
   describeWait,
+  paidByUse,
   SUBSCRIPTION_NAME,
   subscriptionLimits,
   subscriptionState,
@@ -42,13 +50,22 @@ import { describeSpend, type Spend } from "../tasks/spend.ts";
 import { blindSettings, compile, promptFile, writePrompt } from "../prompts.ts";
 import { plannerWindow } from "../room.ts";
 import { dittoServer, hasToken, writeMcpConfig } from "../ditto.ts";
+import { stillGoesOn, yourWord } from "../dispatcher.ts";
 import { operatorOnly } from "../session.ts";
+import { runner } from "../runner.ts";
+import { countsNow } from "../members.ts";
+import { releaseTroubles, stillUp } from "../release/standing.ts";
 import * as t3 from "../t3.ts";
 import { die, git, localTime, type Options, parseArgs, readJson, writeJson } from "../util.ts";
 import { acquireSlot } from "../lock.ts";
 import { answers, applyTeamControls, ensureWatchdog, keptWorktrees, reportTeamState, watchOnce } from "./watchdog.ts";
 import { machineName } from "../machine.ts";
-import { isLead, multiMachine, remoteOf } from "../tasks/machines.ts";
+import { holdLead, mayLead } from "../lead.ts";
+import { bringForward, dataUnfitFor, noteUpgrade, settingsLostIn, upgradeDone, upgradeRecord, wentBack } from "../upgrade.ts";
+import { describeBackup } from "./backup.ts";
+import { describeLead, leaseInTheWay, letLeaseGo, releaseLead, takeOver } from "../takeover.ts";
+import { isLead, leadName, multiMachine, remoteOf } from "../tasks/machines.ts";
+import { noteTrail } from "../trail.ts";
 import { underHome } from "../orders.ts";
 import {
   actionControl,
@@ -68,6 +85,8 @@ import {
 import { fileDesignCheckIn } from "../tasks/design.ts";
 import { designOpen, nowIso, OPERATOR, Refused } from "../tasks/model.ts";
 import { openStore, type Store } from "../tasks/store.ts";
+import { writeRouteLauncher } from "../routes.ts";
+import { prepareSandbox } from "../sandbox/register.ts";
 import { repoOfRemote, settingsOf } from "../tasks/teams.ts";
 import { inStep, openTeamStore } from "../tasks/ops.ts";
 import { checkDue, fileGaps, readVerifyLog } from "../verify.ts";
@@ -82,6 +101,7 @@ function engineOption(value: Options[string]): string | undefined {
 }
 
 function homeFrom(arg: string | undefined): string {
+  if (arg && process.env.A6G_BOX) die(`no team ${arg}: a member asks about its own`);
   const home = arg ? realpathSync(resolve(arg)) : findHome();
   if (!home) die("run this in a team's checkout, or name it: a6g register <checkout>");
   return home;
@@ -106,12 +126,9 @@ export function memberEnvironment(
   role: string,
   { home, run, version, engine }: { home: string; run: string; version: string; engine?: docker.Pin | null }
 ): Record<string, string> {
-  const vars = Object.fromEntries(
-    Object.entries(team.vars).map(([key, value]) => [key, String(value).replaceAll("${home}", home).replaceAll("${run}", run)])
-  );
   // A6G_HOME too: a member's hooks guard the factory's folder wherever the operator keeps it.
   return {
-    ...vars,
+    ...teamVars(team, { home, run }),
     ...(engine ? { DOCKER_HOST: engine.host } : {}),
     ...(role === "planner"
       ? {}
@@ -122,6 +139,7 @@ export function memberEnvironment(
         }),
     A6G_TEAM: team.name,
     A6G_ROLE: role,
+    ...(team.roles[role]?.base ? { A6G_BASE: team.roles[role].base } : {}),
     A6G_HOME: A6G_HOME,
     A6G_HOME_DIR: home,
     A6G_RUN: run,
@@ -133,10 +151,30 @@ export async function register(argv: string[]): Promise<number> {
   operatorOnly("register");
   const { positional, options } = parseArgs(argv, { booleans: ["force", "worker"] });
   const home = homeFrom(positional[0]);
+  const team = loadTeam(home);
+  const run = readRegistry(team.name)?.run ?? defaultRunDir(team.name);
+  const held = await leaseInTheWay(team, run);
+  if (held) die(`${team.name} isn't registered here with .a6g/team.json as it is now, which names nobody to stand by: ${held}`);
+  await bringForward(team, run, (text) => console.info(`  ${text}`));
   const code = registerTeam(home, { force: Boolean(options["force"]), worker: Boolean(options["worker"]), engine: engineOption(options["docker"]) });
-  if (code === 0 && !options["worker"]) await fileAtRegister(home);
-  if (code === 0) await publishTeam(home);
+  if (code === 0 && !readRegistry(loadTeam(home).name)?.worker) await fileAtRegister(home);
+  if (code === 0) {
+    await dropLease(team, run);
+    await publishTeam(home);
+  }
   return code;
+}
+// A team that names nobody to stand by any more has no use for its lease. One that can't be let go now stays in force,
+// and this machine goes on holding it, until a6g register is run again.
+async function dropLease(team: Team, run: string): Promise<void> {
+  try {
+    const said = await letLeaseGo(team, run);
+    if (said) console.info(`  ${said}`);
+  } catch (error) {
+    console.warn(
+      `  couldn't let go of the team's lease (${(error as Error).message.split("\n")[0]}): ${machineName()} goes on holding it; a6g register again lets it go`
+    );
+  }
 }
 
 // Registers the team in `home` to run `version` (else the one its team.json pins). Dies before changing anything
@@ -148,7 +186,11 @@ async function publishTeam(home: string): Promise<void> {
   const team = loadTeam(home);
   if (team.board.type !== "tasks" || team.tasks.store !== "mongo" || !isLead(team)) return;
   try {
-    const store = await openStore(team, readRegistry(team.name)?.run ?? defaultRunDir(team.name));
+    const run = readRegistry(team.name)?.run ?? defaultRunDir(team.name);
+    // Where others may lead, the store says who does: this machine may have been away.
+    const lead = await holdLead(team, () => openStore(team, run));
+    if (typeof lead === "string") return console.warn(`  ${team.name}'s settings weren't published for the web app: ${lead}`);
+    const store = await openStore(team, run);
     try {
       await store.publish(settingsOf(team, PACKAGE.version, remoteAddress(team.home, remoteOf(team))));
       console.info(`  published ${team.name}'s settings for the web app`);
@@ -230,14 +272,19 @@ function registerTeam(
   if (!existsSync(join(home, ".a6g", ".gitignore")))
     console.warn("  note: .a6g/.gitignore is missing; add one with run/ so the team's runtime stays out of git");
 
+  // One that may lead and doesn't now stands by (lib/takeover.ts): it's a worker until it leads, with every role ready
+  // for when it does. With --worker it builds meanwhile.
+  const may = mayLead(team.tasks).includes(machineName());
+  const standsBy = !isLead(team) && may ? (worker ? "builds" : "waits") : null;
+  if (standsBy) worker = true;
   // A worker machine of a team on several machines runs builders only: the lead runs the rest, the team's environment
   // with it, which testers test against.
   if (worker && !(multiMachine(team) && !isLead(team)))
     die(
-      `--worker is for a machine other than the lead of a team whose tasks are in Mongo (team.json tasks.lead${team.tasks.lead ? ` is ${team.tasks.lead}, and this is ${machineName()}` : " isn't set"})`
+      `--worker is for a machine other than the lead of a team whose tasks are in Mongo (team.json tasks.lead${team.tasks.lead ? ` is ${leadName(team)}, and this is ${machineName()}` : " isn't set"})`
     );
   if (!worker && !isLead(team))
-    die(`this team's lead is ${team.tasks.lead} and this is ${machineName()}: register it here with --worker, or make this machine the lead`);
+    die(`this team's lead is ${leadName(team)} and this is ${machineName()}: register it here with --worker, or make this machine the lead`);
 
   const version = target ?? versionFor(team);
   const previous = readRegistry(team.name);
@@ -250,19 +297,23 @@ function registerTeam(
   // It stays the one it has until --docker names another.
   let engine: docker.Pin | null = previous?.docker ?? null;
   let why = "as it was registered";
-  if (requested || (team.environment.needsDocker && !engine)) {
+  const needsDocker = team.environment.needsDocker || team.sandbox !== null;
+  if (requested || (needsDocker && !engine)) {
     const engines = docker.contexts();
     const chosen = docker.choose({ requested, engines, up: requested ? [] : docker.running(engines), host: process.env.DOCKER_HOST });
     if ("problem" in chosen) die(chosen.problem);
     ({ pin: engine, why } = chosen);
   }
+  // What the lead does while another leads, as it was last registered to.
+  const meanwhile = standsBy ?? (may ? previous?.standsBy : undefined);
   const run = previous?.run ?? defaultRunDir(team.name);
   mkdirSync(run, { recursive: true });
+  const boxes = team.sandbox ? prepareSandbox(team, team.sandbox, { run, version, engine }) : null;
   const project = previous?.project ?? team.raw.t3ProjectId ?? t3.projectAdd(team.title, home);
   if (!project) die(`couldn't add ${home} as a T3 Code project; add it in T3 Code and put its id in team.json t3ProjectId`);
 
   const instances: Record<string, t3.ProviderInstance> = {};
-  const roles = Object.keys(team.roles).filter((role) => !worker || role === "builder");
+  const roles = Object.keys(team.roles).filter((role) => !worker || standsBy || role === "builder");
   // Each role stays on the subscription its instance runs on (the watchdog moves it, lib/steer.ts); a new role starts
   // on the first open one the operator listed for it (a6g subscriptions use), else this Mac's own login.
   const logins = accounts();
@@ -270,7 +321,13 @@ function registerTeam(
   const fresh = chooseFor(
     roles.filter((role) => !before[role]),
     {},
-    { use: teamUses()[team.name], accounts: logins, state: subscriptionState(), limits: subscriptionLimits() }
+    {
+      use: teamUses()[team.name],
+      accounts: logins,
+      state: subscriptionState(),
+      limits: subscriptionLimits(),
+      barred: barredOn(team.name, modelsOf(team), logins),
+    }
   );
   const homeOf = (role: string): string | null => {
     const had = before[role];
@@ -286,18 +343,20 @@ function registerTeam(
     console.warn(
       `  note: team.json gives the ${withDitto.join(" and the ")} Ditto, which isn't connected here yet: a6g ditto ${team.name} --grant --server <ditto-mcp.js>`
     );
+  // A role on another route than a subscription starts through that route's launcher (lib/routes.ts).
+  const byRoute = roles.some((role) => routeFolders(logins).includes(homeOf(role) ?? "")) ? writeRouteLauncher(run, versionDir(version)) : null;
   for (const role of roles) {
     const prompt = writePrompt(team, role, run);
     const flags = [
-      `--agent a6g:${role}`,
+      `--agent ${agentOf(role, team.roles[role], isBlind(team, role))}`,
       `--plugin-dir ${quote(pluginDir(version))}`,
       `--append-system-prompt-file ${quote(prompt)}`,
       `--setting-sources ${team.isolation === "strict" ? "project" : "user,project"}`,
       // The planner keeps the account's connectors for its email; everyone else gets only T3 Code's tools, and
       // Ditto's where the team's rules give the role them.
       team.isolation === "strict" && role !== "planner" ? "--strict-mcp-config" : null,
-      // A walker knows only its brief: the repository's own notes stay out of its session (the guard keeps the rest).
-      ROLES[role]?.blind ? `--settings ${quote(blindSettings(run))}` : null,
+      // A blind walker knows only its brief: the repository's own notes stay out of its session (the guard keeps the rest).
+      isBlind(team, role) ? `--settings ${quote(blindSettings(run))}` : null,
       dittoConfig && withDitto.includes(role) ? `--mcp-config ${quote(dittoConfig)}` : null,
     ].filter((flag) => flag !== null);
     instances[instanceId(team, role)] = t3.instance({
@@ -306,14 +365,22 @@ function registerTeam(
       environment: memberEnvironment(team, role, { home, run, version, engine }),
       compactAt: role === "planner" ? plannerWindow(team) : null,
       homePath: homeOf(role),
+      // The planner merges, starts members and talks to the operator: it stays outside.
+      binaryPath: (role === "planner" ? null : boxes?.member) ?? (routeFolders(logins).includes(homeOf(role) ?? "") ? byRoute : null),
     });
   }
-  t3.writeTeam({ team: team.name, instances, project, setup: team.worktreeSetup, branchPrefix: team.branchPrefix });
+  t3.writeTeam({
+    team: team.name,
+    instances,
+    project,
+    setup: team.worktreeSetup && boxes ? boxes.setup : team.worktreeSetup,
+    branchPrefix: team.branchPrefix,
+  });
 
   mkdirSync(teamsDir, { recursive: true });
   // The roles this machine runs, each with its model; `model` is the one its watchdog starts first.
   const models = Object.fromEntries(Object.entries(modelsOf(team)).filter(([role]) => roles.includes(role)));
-  const first = worker ? "builder" : "planner";
+  const first = worker && !standsBy ? "builder" : "planner";
   const entry: RegistryEntry = {
     name: team.name,
     title: team.title,
@@ -325,15 +392,20 @@ function registerTeam(
     model: models[first] ?? defaultModel(first),
     models,
     health: team.environment.health,
-    needsDocker: team.environment.needsDocker,
+    needsDocker,
     ...(engine ? { docker: engine } : {}),
-    worktreesDir: t3.worktreesDir(home),
+    worktreesDir: runner.worktrees(home),
     watchdog: team.watchdog,
+    ...(team.backup ? { backup: team.backup } : {}),
     contact: team.contact,
     operator: team.operator,
     ...(team.board.type === "tasks" ? { tasks: team.tasks } : {}),
     mode: team.mode,
-    ...(worker ? { worker: true, branch: team.branch, limits: Object.fromEntries(roles.map((role) => [role, team.roles[role]?.limit ?? 0])) } : {}),
+    ...(worker ? { worker: true } : {}),
+    ...(meanwhile ? { standsBy: meanwhile } : {}),
+    ...(worker || meanwhile
+      ? { branch: team.branch, limits: Object.fromEntries((meanwhile ? ["builder"] : roles).map((role) => [role, team.roles[role]?.limit ?? 0])) }
+      : {}),
     startPrompt:
       team.startPrompt ??
       'Start the team, or pick it up where your log leaves off: read the documents your rules list, then work through "Each time you wake".',
@@ -342,7 +414,7 @@ function registerTeam(
   writeJson(registryFile(team.name), entry);
   console.info(`a6g: registered ${team.name} (Anything Factory ${version}; T3 project ${project}; run folder ${run})`);
   console.info(
-    `  roles${worker ? " (a worker: builders only; testers test on the lead, where the environment runs)" : ""}: ${roles.map((role) => `${role} (${instanceId(team, role)})`).join(", ")}`
+    `  roles${standsBy ? ` (${leadName(team)} leads; this machine stands by${standsBy === "builds" ? ", and its builders work meanwhile" : ""})` : worker ? " (a worker: builders only; testers test on the lead, where the environment runs)" : ""}: ${roles.map((role) => `${role} (${instanceId(team, role)})`).join(", ")}`
   );
   console.info(`  models: ${describeModels(models)}`);
   if (engine)
@@ -379,9 +451,9 @@ export function describeSteering(steering: ReturnType<typeof readSteering>): str
   if (!steering) return "not chosen yet";
   const models = heldFallbacks(steering);
   const on = Object.entries(steering.roles).map(([role, name]) => {
-    const moving = Object.hasOwn(steering.moving, role) ? `, moving to ${steering.moving[role] ?? "this Mac's own login"} once it's free` : "";
+    const moving = Object.hasOwn(steering.moving, role) ? `, moving to ${steering.moving[role] ?? `${platform.here}'s own login`} once it's free` : "";
     const fallback = models[role];
-    return `${role} on ${name ?? "this Mac's own login"}${moving}${fallback ? `, ${describeFallback(fallback)}` : ""}`;
+    return `${role} on ${name ?? `${platform.here}'s own login`}${moving}${fallback ? `, ${describeFallback(fallback)}` : ""}`;
   });
   const waiting = Object.entries(steering.waiting).map(([role, wait]) => `${role} waits: ${describeWait(wait)}`);
   return [...on, ...waiting].join("; ");
@@ -402,16 +474,33 @@ export async function putBackOnApp(store: Store, team: string): Promise<boolean>
 
 export async function unregister(argv: string[]): Promise<number> {
   operatorOnly("unregister");
-  const name = argv[0] ?? die("usage: a6g unregister <team>");
+  const { positional, options } = parseArgs(argv, { booleans: ["force"] });
+  const name = positional[0] ?? die("usage: a6g unregister <team> [--force]");
   const entry = readRegistry(name) ?? die(`no team named ${name}`);
+  // What nobody would take down once the team is off this machine.
+  const left = stillUp(entry);
+  const list = left.map((line) => `  - ${line}`).join("\n");
+  if (left.length && !options["force"])
+    die(`${name} still has what only this machine takes down:\n${list}\nSee to it first; a6g unregister ${name} --force leaves it as it is`);
   const removed = t3.removeInstances(name);
   rmSync(registryFile(name), { force: true });
   console.info(`a6g: unregistered ${name} (${removed} T3 instances removed; its run folder ${entry.run} and checkout are kept)`);
+  if (left.length) console.warn(`  left as it is, for you to take down:\n${list}`);
+  // Its connections aren't in its registry entry: kept, with their keys, until they're ended by name.
+  const kept = Object.keys(connectionsOf(name)).filter(isKind);
+  if (kept.length)
+    console.info(
+      [
+        `  Its connections are kept on this machine, with their keys, for a6g register to go on with. To end ${kept.length === 1 ? "it" : "them"}:`,
+        ...kept.map((kind) => `    a6g disconnect ${kind} --team ${name}   (${KINDS[kind].title})`),
+      ].join("\n")
+    );
   // Its lead takes it off the web app too: its tasks and history stay there, and a6g register puts it back.
   if (entry.tasks?.store === "mongo" && !entry.worker)
     try {
       const store = await openStore({ name, tasks: entry.tasks }, entry.run);
       try {
+        await releaseLead(entry, store);
         await takeOffApp(store, name, `unregistered on ${machineName()}`);
         console.info(`  ${name} is off the web app (a6g register puts it back)`);
       } finally {
@@ -430,11 +519,26 @@ export const teamNames = (): string[] =>
     ? readdirSync(teamsDir)
         .filter((f) => f.endsWith(".json"))
         .map((f) => f.replace(/\.json$/, ""))
+        .filter((name) => !process.env.A6G_BOX || name === process.env.A6G_TEAM)
     : [];
 
 export async function start(argv: string[]): Promise<number> {
   operatorOnly("start");
-  const entry = entryFor(argv[0] ?? die("usage: a6g start <team>"));
+  const { positional, options } = parseArgs(argv, { booleans: ["take-over"] });
+  let entry = entryFor(positional[0] ?? die("usage: a6g start <team> [--take-over]"));
+  if (options["take-over"]) {
+    ensureWatchdog();
+    const release = await acquireSlot([join(entry.run, ".watch.lock")], { waitMin: 1, holder: "a6g" });
+    if (!release) die(`the watchdog is busy with ${entry.name}; try again in a minute`);
+    try {
+      const { said, ok } = await takeOver(entry);
+      (ok ? console.info : console.error)(`a6g: ${said}`);
+      if (!ok) return 1;
+    } finally {
+      release();
+    }
+    entry = entryFor(entry.name);
+  }
   // A pause the operator or the budget recorded stays until a6g resume, which is the operator's alone: start only starts
   // the watch (the setup agent runs it too). A paused file with no pause recorded (an earlier version's) it lifts.
   if (entry.tasks && !entry.worker) {
@@ -444,7 +548,9 @@ export async function start(argv: string[]): Promise<number> {
       const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
       try {
         const controls = await store.controls.all();
-        hold = holdOf(controls);
+        // Or one kept from the lead this machine took over from, which nothing signed proves (lib/takeover.ts).
+        const kept = readHold(entry.run);
+        hold = holdOf(controls) ?? (kept?.carried ? kept : null);
         when = pausedUntil(controls, limitsOf(controls));
       } finally {
         await store.close();
@@ -589,9 +695,10 @@ export async function pause(argv: string[]): Promise<number> {
       );
     }
   const hold = readHold(entry.run);
+  const goesOn = stillGoesOn(entry);
   console.info(
     scope === "now"
-      ? `a6g: ${entry.name} paused: the watchdog sends no ticks and starts nothing, and the planner can't start members or merge.${interrupt ? "" : " Running members finish what they're doing."}`
+      ? `a6g: ${entry.name} paused: the watchdog sends no ticks and starts nothing, and the planner can't start members or merge.${interrupt ? "" : " Running members finish what they're doing."}${goesOn && ` ${goesOn}`}`
       : `a6g: ${entry.name} is pausing after ${hold ? describeHold(hold) : scope}: that work finishes and merges, nothing else is claimed, and once nothing in it can move the team pauses and you get a report. a6g status ${entry.name} shows what's left.`
   );
   // Asked through the task graph like the web app's, so it's on the record there and the team's Mac says how it went;
@@ -636,7 +743,7 @@ export async function budget(argv: string[]): Promise<number> {
   const account = options["account"] === undefined ? null : typeof options["account"] === "string" ? options["account"].trim() : "";
   if (account !== null && !SUBSCRIPTION_NAME.test(account)) die(`${BUDGET_USAGE}\n(--account: a subscription's name, as a6g subscriptions lists it)`);
   if (account && !accounts().some((a) => a.name === account))
-    console.warn(`a6g: note: ${account} isn't a subscription on this Mac (a6g subscriptions add); the limits apply wherever it's one`);
+    console.warn(`a6g: note: ${account} isn't a subscription on ${platform.here} (a6g subscriptions add); the limits apply wherever it's one`);
   // The limits in force are the store's (the web app may have changed them a moment ago, and a worker never applies
   // them); the run folder's copy only when the store can't be reached.
   let current = readLimits(entry.run);
@@ -668,6 +775,10 @@ export async function budget(argv: string[]): Promise<number> {
     die(
       `${entry.name}'s budget is in ${current?.unit === "subscription" ? "percent of a subscription's week" : "dollars"}: give the limits on ${account} the same way (or change the budget's own first)`
     );
+  if (account && unit === "subscription" && accounts().find((a) => a.name === account)?.route)
+    die(`${account} is paid by use and has no week to take a share of: give ${entry.name}'s budget in dollars`);
+  if (units.has("subscription") && paidByUse(entry.name))
+    die(`everything ${entry.name} runs on is paid by use, and has no week to take a share of: give its budget in dollars`);
   const base: Partial<Record<(typeof keys)[number], number | null>> | null = account ? (current?.accounts?.[account] ?? null) : current;
   const amount = (key: (typeof keys)[number]): number | null => {
     const given = options[key];
@@ -711,6 +822,11 @@ export async function budget(argv: string[]): Promise<number> {
     if (!current?.loops || !Object.keys(current.loops).length)
       console.info(`${describeLoops(loopLimitsOf(current)).replace(/^./, (c) => c.toUpperCase())} (the factory's).`);
     if (spend) console.info(describeSpend(spend, current));
+    const organisation = keptOrganisation(entry.name, entry.run);
+    for (const cap of [...capsFor(organisation, spend ?? { today: 0, week: 0 }), ...groupCaps(organisation, entry.name, [], new Date())])
+      console.info(
+        `${cap.whose.replace(/^./, (c) => c.toUpperCase())} at most ${[cap.daily && `$${cap.daily} a day`, cap.weekly && `$${cap.weekly} a week`].filter(Boolean).join(" and ")}: that holds whatever its own budget is.`
+      );
     return 0;
   }
   const own = (limits: { daily: number | null; weekly: number | null; total: number | null }): boolean =>
@@ -736,6 +852,8 @@ export async function budget(argv: string[]): Promise<number> {
     };
     if (!own(limits) && !limits.accounts && !limits.loops) limits = null;
   }
+  const past = limits && budgetRefusal(keptOrganisation(entry.name, entry.run), limits);
+  if (past) die(past);
   await recordControl(entry, async () => budgetControl(entry.name, OPERATOR, limits));
   const week = subscriptionWeek();
   console.info(
@@ -818,12 +936,19 @@ export async function rotateTeam(entry: RegistryEntry): Promise<{ refused: strin
 // Where each team stands: paused or active, its planner and the members running, whether its environment answers
 // (team.json's health URLs) and what's drained, the worktrees kept for their work, and the watchdog's last lines.
 export async function status(argv: string[]): Promise<number> {
+  // For a program: what's wrong, by name (lib/health.ts), and 1 when something is.
+  if (argv.includes("--json")) {
+    const asked = argv.filter((arg) => arg !== "--json");
+    const health = await (await import("../health.ts")).healthOf((asked.length ? asked : teamNames()).map(entryFor));
+    console.info(JSON.stringify(health, null, 2));
+    return health.status === "ok" ? 0 : 1;
+  }
   const names = argv.length ? argv : teamNames();
   if (!names.length) console.info("no teams registered yet: a6g init sets one up");
   for (const name of names) {
     const entry = entryFor(name);
     const planner = existsSync(join(entry.run, "planner-thread")) ? readFileSync(join(entry.run, "planner-thread"), "utf8").trim() : null;
-    const thread = planner ? t3.threadShow(planner) : null;
+    const thread = planner ? runner.show(planner) : null;
     const hold = readHold(entry.run);
     const pausing = hold !== null && !hold.settledAt && hold.scope !== "now";
     const flags = [
@@ -833,10 +958,12 @@ export async function status(argv: string[]): Promise<number> {
     console.info(
       `== ${name} (${entry.title}) ${flags.length ? flags.join(", ") : "active"} · factory ${entry.version} · ${repoLine(entry.home)} · ${entry.home}`
     );
+    const leads = await describeLead(entry);
+    if (leads) console.info(`   ${leads}`);
     console.info(
       `   planner ${planner ?? "none"}${thread ? ` (${[thread.status, thread.model ? `on ${thread.model}` : null].filter(Boolean).join(", ")})` : ""}`
     );
-    const counts = planner ? t3.childCounts(planner) : [];
+    const counts = planner ? countsNow(entry.run, planner) : [];
     console.info(
       `   members running: ${counts.length ? counts.map((row) => `${row.instance.replace(`a6g-${name}-`, "")} ${row.n}`).join(", ") : planner ? "none" : "-"}`
     );
@@ -860,8 +987,13 @@ export async function status(argv: string[]): Promise<number> {
       console.info(`   paused after ${describeHold(hold)} at ${hold.settledAt.slice(0, 16)}: a6g resume ${name} carries on`);
     const reset = resetWords(hold, (iso) => localTime(new Date(iso)));
     if (reset) console.info(`   ${reset}`);
+    for (const line of await yourWord(entry)) console.info(`   waiting on you: ${line}`);
     const spend = readJson<Spend | null>(join(entry.run, "spend.json"), null);
     if (spend) console.info(`   ${describeSpend(spend, readLimits(entry.run))}`);
+    const saved = describeBackup(entry.run) ?? (entry.backup && !entry.worker ? "not backed up yet, though team.json asks for it" : null);
+    if (saved) console.info(`   ${saved}`);
+    for (const { says, since } of await releaseTroubles(entry))
+      console.info(`   live app: ${says}${since ? ` (since ${localTime(new Date(since))})` : ""}`);
     const drain = join(entry.home, ".a6g", "run", "state", "drain");
     if (existsSync(drain)) console.info(`   draining: ${readFileSync(drain, "utf8").trim()} (a6g drain off, from the team's checkout)`);
     // The merge queue's last check of the integration branch: its pages and its end-to-end suite.
@@ -929,13 +1061,65 @@ export function pinned(text: string, version: string): string {
   return `${JSON.stringify(wanted, null, 2)}\n`;
 }
 
+// a6g upgrade <team> --back: the release its last upgrade moved it from, whose own code registers it again.
+async function goBack(entry: RegistryEntry, flags: { force: boolean; engine: string | undefined }): Promise<number> {
+  const last = upgradeRecord(entry.run);
+  if (!last) die(`${entry.name} has no upgrade to go back from; a6g upgrade ${entry.name} <version> moves it to any that's installed (a6g versions)`);
+  if (last.backAt || (last.doneAt && entry.version === last.from)) die(`${entry.name} is back on ${last.from} already`);
+  if (![last.from, last.to].includes(entry.version))
+    die(`${entry.name} runs ${entry.version}, which isn't where its last upgrade left it (${last.to}): a6g upgrade ${entry.name} <version> names one`);
+  if (!existsSync(versionDir(last.from))) die(`Anything Factory ${last.from} isn't installed any more (a6g versions): install it again first`);
+  const code = await moveTo(entry, last.from, { ...flags, does: "factory.went-back" });
+  if (code !== 0) {
+    console.error(`a6g: ${entry.name} didn't go back to ${last.from}; what ${last.from} said is above`);
+    return code;
+  }
+  wentBack(entry.run, last);
+  console.info(
+    `a6g: ${entry.name} is back on ${last.from}, with the work it did on ${last.to}.${last.backup && existsSync(last.backup) ? ` Its data from before the upgrade is in ${underHome(last.backup)}.` : ""} This Mac's watchdog still runs ${currentVersion() ?? "the current release"}: a6g versions use ${last.from} moves it too.`
+  );
+  return 0;
+}
+
+// Another installed release's own code moves the team to it, once the team's data is known to fit there.
+async function moveTo(
+  entry: RegistryEntry,
+  version: string,
+  { force, engine, does = "factory.upgraded" }: { force: boolean; engine: string | undefined; does?: string }
+): Promise<number> {
+  const team = loadTeam(entry.home, { strict: false });
+  const unfit = await dataUnfitFor(team, entry.run, version);
+  if (unfit) die(`${entry.name} stays on ${entry.version}: ${unfit}`);
+  const lost = settingsLostIn(team, version);
+  if (lost.length && !force)
+    die(
+      `${entry.name} stays on ${entry.version}: ${version} doesn't know ${lost.join(", ")} in .a6g/team.json, and would run the team without ${lost.length === 1 ? "it" : "them"}. Take ${lost.length === 1 ? "it" : "them"} out first, or --force moves it there without`
+    );
+  const flags = [...(force ? ["--force"] : []), ...(engine ? ["--docker", engine] : [])];
+  const result = spawnSync(process.execPath, [entryOf(versionDir(version)), "upgrade", entry.name, version, ...flags], {
+    stdio: "inherit",
+    env: { ...process.env, A6G_HANDED_OVER: "1", A6G_UPGRADING: version },
+  });
+  if (result.status === 0) noteMove(team, entry, version, does);
+  return result.status ?? 1;
+}
+// In the audit trail of a team that keeps one: by the release the operator asked, since one it went back to may not know
+// of any.
+const noteMove = (team: Team, { run, version: from }: RegistryEntry, to: string, does: string): void => {
+  if (from !== to) noteTrail(team, run, { does, target: `team ${team.name}`, detail: `${from} → ${to}` });
+};
+
 // a6g upgrade <team> [version] [--force] [--docker <name>]: register the team again on an installed version (this one
 // by default), then move its pin there. It runs in the version it moves to, whose code compiles the prompts and
 // writes the instances; the pin moves only once that worked. --docker names the team's Docker engine, as register's.
 export async function upgrade(argv: string[]): Promise<number> {
   operatorOnly("upgrade");
-  const { positional, options } = parseArgs(argv, { booleans: ["force"] });
-  const entry = entryFor(positional[0] ?? die("usage: a6g upgrade <team> [version] [--force] [--docker <name>]"));
+  const { positional, options } = parseArgs(argv, { booleans: ["force", "back"] });
+  const entry = entryFor(positional[0] ?? die("usage: a6g upgrade <team> [version] [--force] [--docker <name>], or a6g upgrade <team> --back"));
+  if (options["back"]) {
+    if (positional[1]) die("--back goes to the release the team came from: name none");
+    return goBack(entry, { force: Boolean(options["force"]), engine: engineOption(options["docker"]) });
+  }
   const version = positional[1] ?? PACKAGE.version;
   const engine = engineOption(options["docker"]);
   if (!existsSync(versionDir(version))) die(`Anything Factory ${version} isn't installed (a6g versions lists them)`);
@@ -943,20 +1127,22 @@ export async function upgrade(argv: string[]): Promise<number> {
   if (realpathSync(versionDir(version)) !== realpathSync(FACTORY_ROOT)) {
     if (process.env.A6G_UPGRADING === version)
       die(`Anything Factory ${version} at ${versionDir(version)} handed the upgrade back; run it from that version`);
-    const flags = [...(force ? ["--force"] : []), ...(engine ? ["--docker", engine] : [])];
-    const result = spawnSync(process.execPath, [entryOf(versionDir(version)), "upgrade", entry.name, version, ...flags], {
-      stdio: "inherit",
-      env: { ...process.env, A6G_HANDED_OVER: "1", A6G_UPGRADING: version },
-    });
-    return result.status ?? 1;
+    return moveTo(entry, version, { force, engine });
   }
-  registerTeam(entry.home, { force, version, worker: Boolean(entry.worker), engine });
+  const held = await leaseInTheWay(loadTeam(entry.home), entry.run);
+  if (held) die(`${entry.name} stays on ${entry.version}: its team.json names nobody to stand by any more, and ${held}`);
+  noteUpgrade(entry, version);
+  await bringForward(loadTeam(entry.home), entry.run, (text) => console.info(`a6g: ${text}`));
+  registerTeam(entry.home, { force, version, worker: Boolean(entry.worker) && entry.standsBy !== "waits", engine });
+  await dropLease(loadTeam(entry.home), entry.run);
   await publishTeam(entry.home);
   const file = teamFile(entry.home);
   writeFileSync(file, pinned(readFileSync(file, "utf8"), version));
   // The prompts' sources include team.json, so compile them again with the pin in it.
   const team = loadTeam(entry.home);
   for (const role of Object.keys(team.roles)) writePrompt(team, role, entry.run);
+  upgradeDone(entry.run);
+  if (!process.env.A6G_UPGRADING) noteMove(team, entry, version, "factory.upgraded");
   console.info(`a6g: ${entry.name} now pins Anything Factory ${version}. Commit .a6g/team.json on the integration branch.`);
   // A planner already running keeps the version it started on, and its guard with it, until a fresh one starts: so a
   // new rule (Opus while Fable is used up) can be refused by the old guard. Ask the lead for the restart the web app's

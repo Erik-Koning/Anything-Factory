@@ -563,3 +563,31 @@ test("a council that stood down scores no question, and says nothing came of it;
     "An earlier council on this task (c1) came to nothing: the operator answered it."
   );
 });
+
+test("a check that's the operator's to give waits until it's given, or what it was about has moved on", () => {
+  const sha = "3f9c2e1d0aa1b2c3d4e5f60718293a4b5c6d7e8f";
+  const at = "2026-12-20T10:00:00.000Z";
+  const look = { check: "look", title: "A look", before: "merging" as const, subject: "a6g/b1-x", sha, brief: null, at };
+  const words = { ...look, check: "words", before: "approved" as const, subject: "task:9", sha: "hash of the words", at: "2026-12-19T10:00:00.000Z" };
+  const built = task("review", { sha, yourChecks: [look] });
+  const written = task("proposed", { yourChecks: [words] });
+  const all = [built, written, task("approved")];
+  assert.deepEqual(
+    inbox(all).checks.map(({ task: t, check }) => [t.id, check.check]),
+    [
+      [written.id, "words"],
+      [built.id, "look"],
+    ],
+    "the longest waiting first"
+  );
+  assert.equal(waitingCount(all), 2);
+  const verdict = { verdict: "pass" as const, of: sha, note: "", by: OPERATOR, at };
+  for (const over of [
+    { ...built, checks: { look: verdict } },
+    { ...built, sha: "another commit" },
+    { ...built, status: "building" as const },
+    { ...written, status: "approved" as const },
+  ])
+    assert.equal(waitingCount([over]), 0);
+  assert.equal(waitingCount([{ ...built, checks: { look: { ...verdict, of: "the commit before" } } }]), 1);
+});

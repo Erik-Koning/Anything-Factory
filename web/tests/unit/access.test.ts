@@ -289,6 +289,12 @@ describe("a session that still owes a step", () => {
     assert.equal(pendingStep(member), null, "no authenticator, no code asked for");
     assert.equal(pendingStep(null), null);
   });
+  test("that must come through its organisation does nothing until it has, before any other step; an admin's never must", () => {
+    const due = { ...member, signOnDue: "Acme", twoFactor: true, ipConfirmed: false };
+    assert.equal(pendingStep(due), "sign-on");
+    assert.deepEqual(allowedOn(due, "shop"), []);
+    assert.equal(pendingStep({ ...admin, signOnDue: "Acme" }), null, "the account that still gets in when a provider breaks");
+  });
   test("of someone who turned the IP check off isn't asked about a new address, an admin too; nor a device kept signed in", () => {
     const unchecked = { ...member, ipCheck: false, ipConfirmed: false };
     assert.equal(checksIp(unchecked), false);

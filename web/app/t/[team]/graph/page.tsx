@@ -8,7 +8,7 @@ import { LevelGraph } from "../../../../components/level-graph.tsx";
 import { reviewOf } from "../../../../../lib/tasks/decisions.ts";
 import { proposalAccepted, proposalWaiting } from "../../../../../lib/tasks/direction.ts";
 import { levelDiagram, lineage, queuedView } from "../../../../../lib/tasks/graph.ts";
-import { can } from "../../../../server/access.ts";
+import { can, holds } from "../../../../server/access.ts";
 import { workingNow } from "../../../../server/activity.ts";
 import { originsFor } from "../../../../server/origin.ts";
 import { controlsFor, decisionsFor, readAhead, tasksOf, teamFor } from "../team.ts";
@@ -47,7 +47,7 @@ export default async function GraphPage({
     tasks.filter((t) => t.status !== "rejected"),
     decisions
   );
-  const you = can(viewer, "proposals:decide", team.name);
+  const you = holds(viewer, "proposals", team.name);
   const origin = originFor(you, (await originsFor(team.name, viewer)).of);
   const taskHref = (t: { id: string }) => `/t/${team.name}/tasks/${t.id}`;
   const decisionHref = (d: { id: string }) => `/t/${team.name}/decided?all=yes#${d.id}`;

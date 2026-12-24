@@ -4,10 +4,10 @@
 // registry's `docker`): its members, and every command the factory runs for it, get DOCKER_HOST set to that engine,
 // the watchdog checks and starts that one, and doctor says when containers have ended up on another.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { readRegistry } from "./paths.ts";
+import { platform } from "./platform/index.ts";
 import { which } from "./util.ts";
 
 // One of the docker CLI's contexts: its name, its engine's address, and whether a plain `docker` uses it.
@@ -155,16 +155,12 @@ export function useEngine(pin: Pin | null | undefined): void {
   delete process.env.DOCKER_CONTEXT;
 }
 
-// The Docker apps a Mac may have: where each keeps its docker CLI (launchd's PATH has none of them), and its
-// engine's socket, in the home folder unless the path is whole.
-export const DOCKER_APPS = [
-  { app: "Docker", bin: "/Applications/Docker.app/Contents/Resources/bin", sockets: [".docker/run/docker.sock", "/var/run/docker.sock"] },
-  { app: "Rancher Desktop", bin: join(homedir(), ".rd", "bin"), sockets: [".rd/docker.sock"] },
-  { app: "OrbStack", bin: join(homedir(), ".orbstack", "bin"), sockets: [".orbstack/run/docker.sock"] },
-].filter(({ app }) => existsSync(join("/Applications", `${app}.app`)));
+// The Docker apps installed on this machine.
+export const DOCKER_APPS = platform.dockerApps;
 
-// How an engine is started: the app that runs it, or Colima's command for the profile its socket belongs to. null
-// for one the factory doesn't know (a remote engine, a socket of something else).
+// How an engine is started: the app that runs it, Colima's command for the profile its socket belongs to, or the
+// system's own (a rootless engine on Linux). null for one the factory doesn't know (a remote engine, a socket of
+// something else).
 export type Starter = { app: string } | { command: string; args: string[] } | null;
 export function starter(pin: Pin, apps: { app: string; sockets: string[] }[] = DOCKER_APPS, home = homedir()): Starter {
   if (!pin.host.startsWith("unix://")) return null;
@@ -172,7 +168,7 @@ export function starter(pin: Pin, apps: { app: string; sockets: string[] }[] = D
   const app = apps.find(({ sockets }) => sockets.some((path) => socket === (isAbsolute(path) ? path : join(home, path))));
   if (app) return { app: app.app };
   const profile = /\/\.?colima\/([^/]+)\/docker\.sock$/.exec(socket)?.[1];
-  return profile ? { command: "colima", args: ["start", profile] } : null;
+  return profile ? { command: "colima", args: ["start", profile] } : platform.engineCommand(socket);
 }
 
 // Starts the team's engine and returns what to log. With none chosen (a team registered before engines were), the
@@ -180,14 +176,14 @@ export function starter(pin: Pin, apps: { app: string; sockets: string[] }[] = D
 export function startEngine(pin: Pin | null | undefined): string {
   if (!pin) {
     const app = DOCKER_APPS[0]?.app;
-    if (app) spawnSync("open", ["-a", app], { stdio: "ignore" });
+    if (app) platform.startApp(app);
     return app ? `Docker isn't running; starting ${app}` : "Docker isn't running, and no Docker app is installed to start";
   }
   const what = `the team's Docker engine (${label(pin)}) isn't running`;
   const how = starter(pin);
-  if (!how) return `${what}, and the watchdog doesn't know how to start it (${pin.host})`;
+  if (!how) return `${what}, and ${platform.cannotStart(pin.host.replace(/^unix:\/\//, "")) ?? `the watchdog doesn't know how to start it (${pin.host})`}`;
   if ("app" in how) {
-    spawnSync("open", ["-a", how.app], { stdio: "ignore" });
+    platform.startApp(how.app);
     return `${what}; starting ${how.app}`;
   }
   if (!which(how.command)) return `${what}, and ${how.command} isn't on the watchdog's PATH to start it`;

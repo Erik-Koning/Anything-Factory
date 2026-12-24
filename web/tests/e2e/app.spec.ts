@@ -2823,10 +2823,13 @@ test("an answer or a decision on a task the team changed after the page was load
       "#912 changed after this page was loaded. It's shown as it stands now: read it again, then decide."
     );
     expect(await stored("912")).toMatchObject({ status: "proposed" });
-    // The page shown again keeps the reason's field open where it can; it's opened again where it isn't.
-    if (!(await page.locator("#reject-912").isVisible())) await page.locator("#task-912").getByText("Reject…", { exact: true }).click();
-    await page.locator("#reject-912").fill("Not this quarter");
-    await page.getByRole("button", { name: "Reject #912" }).click();
+    // The page shown again keeps the reason's field open where it can; it's opened again where it isn't, which may be a
+    // moment after the toast.
+    await expect(async () => {
+      if (!(await page.locator("#reject-912").isVisible())) await page.locator("#task-912").getByText("Reject…", { exact: true }).click();
+      await page.locator("#reject-912").fill("Not this quarter", { timeout: 1_000 });
+      await page.getByRole("button", { name: "Reject #912" }).click({ timeout: 1_000 });
+    }).toPass({ timeout: 10_000 });
     await expect(page.getByRole("status")).toContainText("#912 rejected.");
     expect(await stored("912")).toMatchObject({ status: "rejected" });
   } finally {
@@ -3781,23 +3784,30 @@ test("the admin allows a commit that checks less from Waiting on you, its reason
       by: expect.stringMatching(/^web:s\d+$/),
       allow: { task: held.id, branch: `a6g/t-${held.id}-drop`, sha, why: "The new flow's test covers checkout; the old one tested a page that's gone" },
     });
-    // Asked once: a second press is refused until its Mac has said how it went.
-    await item.getByRole("button", { name: "Allow this commit…" }).click();
-    await dialog.getByLabel("Code from your authenticator").fill(await freshCode(page, state().admin.totpURI));
-    await dialog.getByRole("button", { name: "Allow this commit", exact: true }).click();
-    await expect(page.locator(".toast.error")).toContainText("That was asked already");
-    await page.keyboard.press("Escape");
+    // Asked once: until its Mac has said how it went, the item says it's on its way in place of the button.
+    await expect(item).toContainText("The team's Mac does it within a minute.");
+    await expect(item.getByRole("button", { name: "Allow this commit…" })).toHaveCount(0);
     await expect
-      .poll(async () => (await accounts.collection("audit").find({ team: "shop", action: "team.allow" }).toArray()).map((e) => e.outcome).sort())
-      .toEqual(["ok", "refused"]);
-    // And on the task's page.
+      .poll(async () => (await accounts.collection("audit").find({ team: "shop", action: "team.allow" }).toArray()).map((e) => e.outcome))
+      .toEqual(["ok"]);
+    // And on the task's page, with what its Mac said when it couldn't.
+    await shop.controls.create(actedControl("shop", "mac", { of: String(control?.id), outcome: "failed", said: "the branch has moved since" }));
     await page.goto(`/t/shop/tasks/${held.id}`);
+    await expect(page.getByText("the branch has moved since")).toBeVisible();
     await expect(page.getByRole("button", { name: "Allow this commit…" })).toBeVisible();
+    // The team's own branch, where someone pushed changes to the team's rules on its host, says that instead.
+    await update(shop.tasks, held.id, (t) => (t.ask ? { ...t, ask: { ...t.ask, allow: { branch: "a6g/next", sha } } } : t));
+    await page.reload();
+    await expect(page.locator(".allow-commit")).toContainText("lets a6g/next at 3f9c2e1d0 come in with its changes to the team’s rules");
+    await page.getByRole("button", { name: "Allow this commit…" }).click();
+    await expect(page.getByRole("dialog", { name: "Allow changes to the team's rules" })).toContainText("it changes the team's own rules");
   } finally {
     await update(shop.tasks, held.id, (t) =>
       withEvent({ ...t, status: "rejected", ask: null }, "operator", "blocked → rejected", { from: "blocked", to: "rejected" })
     );
-    await graph.collection("controls").deleteMany({ team: "shop", kind: "action", action: "allow" });
+    await graph
+      .collection("controls")
+      .deleteMany({ team: "shop", $or: [{ kind: "action", action: "allow" }, { "acted.said": "the branch has moved since" }] });
   }
 });
 

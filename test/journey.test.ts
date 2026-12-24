@@ -1285,5 +1285,5 @@ test("a walk's words count only past where it began", () => {
 
 test("each role with a seat has a question, evidence of its own and instructions", () => {
   for (const role of seatsOf(["walker", "tester", "ux-specialist", "security-reviewer", "scaffolder", "architect", "business-lead"]))
-    assert.ok(readFileSync(join(ROOT, "plugin/agents", `${role}.md`), "utf8").length > 500, role);
+    assert.ok(readFileSync(join(ROOT, "plugin/agents", `${role === "walker" ? "walker-blind" : role}.md`), "utf8").length > 500, role);
 });

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { param, type SearchParams } from "../../components/ui.tsx";
 import { blocked } from "../../server/access.ts";
+import { anySignOn, SIGN_ON_PROBLEMS } from "../../server/sign-on.ts";
 import { getViewer } from "../../server/viewer.ts";
 import { SignInForm } from "./sign-in-form.tsx";
 
@@ -15,6 +16,7 @@ const ERRORS: Record<string, string> = {
   EXPIRED_TOKEN: "That sign-in link has expired. Ask for a new one.",
   failed_to_create_session: "That link doesn't sign this account in. Admins sign in with a passkey, or their password and authenticator.",
   new_user_signup_disabled: "There's no account for that address: create one first.",
+  ...SIGN_ON_PROBLEMS,
 };
 
 export default async function SignInPage({ searchParams }: { searchParams: SearchParams }) {
@@ -23,5 +25,5 @@ export default async function SignInPage({ searchParams }: { searchParams: Searc
   const next = safeNext(param(params["next"]));
   if (viewer && !blocked(viewer)) redirect(next);
   const error = param(params["error"]);
-  return <SignInForm next={next} problem={error ? (ERRORS[error] ?? "That didn't sign you in. Try again.") : null} />;
+  return <SignInForm next={next} organisations={await anySignOn()} problem={error ? (ERRORS[error] ?? "That didn't sign you in. Try again.") : null} />;
 }

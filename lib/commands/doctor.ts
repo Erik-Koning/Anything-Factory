@@ -18,8 +18,12 @@ import { emailSettings, readKey } from "../email.ts";
 import { heartbeatSettings, hostOf, lastPing } from "../heartbeat.ts";
 import { fallbackModel, modelName } from "../models.ts";
 import { A6G_HOME, entryOf, type FactoryPackage, PACKAGE, readRegistry, versionDir } from "../paths.ts";
+import { platform } from "../platform/index.ts";
 import { promptFile, promptStale } from "../prompts.ts";
 import { tightRoom } from "../room.ts";
+import { builtFor, imageThere } from "../sandbox/image.ts";
+import { missingLogins } from "../sandbox/login.ts";
+import { hasRouteKey, ROUTE_NAMES, takesKey } from "../routes.ts";
 import { readSteering } from "../steer.ts";
 import { accounts, configDirOf, describeWait, loginOf, modelNotices, onOwn, sameLogins, teamUses } from "../subscriptions.ts";
 import * as t3 from "../t3.ts";
@@ -103,10 +107,8 @@ export async function findings({ checkouts = true }: { checkouts?: boolean } = {
     warn("T3 Code doesn't resume threads that hit a usage limit (autoResumeLimitedThreads), so a team stops at a limit until you resume it");
 
   // Agents run `a6g …`, so T3 Code's service must have the launcher's folder on its PATH.
-  const plist = join(homedir(), "Library", "LaunchAgents", "com.t3tools.t3code.service.plist");
-  const servicePath = existsSync(plist)
-    ? spawnSync("plutil", ["-extract", "EnvironmentVariables.PATH", "raw", plist], { encoding: "utf8" }).stdout.trim()
-    : "";
+  const service = platform.t3Service();
+  const servicePath = service.path;
   const launcherDir = join(homedir(), ".local", "bin");
   const current = readJson<FactoryPackage>(join(A6G_HOME, "current", "package.json"));
   if (!current) fail("Anything Factory isn't installed: a6g self-install (from a clone of the factory)");
@@ -116,10 +118,10 @@ export async function findings({ checkouts = true }: { checkouts?: boolean } = {
     browser ? fail(`page checks (a6g pages) can't run: ${browser}`) : ok("the factory's Playwright starts its browser, to check pages (a6g pages)");
   }
   if (!existsSync(join(launcherDir, "a6g"))) fail(`the launcher isn't at ${launcherDir}/a6g: a6g self-install`);
-  else if (!existsSync(plist))
-    warn(`T3 Code's service isn't a launchd job here (${plist}), so whether its agents can run a6g and the hooks' node can't be checked`);
+  else if (!service.installed)
+    warn(`T3 Code's service isn't a ${service.kind} here (${service.file}), so whether its agents can run a6g and the hooks' node can't be checked`);
   else if (!servicePath)
-    warn(`T3 Code's service sets no PATH (${plist}), so its agents may get launchd's default one, without ${launcherDir} (a6g) or node`);
+    warn(`T3 Code's service sets no PATH (${service.file}), so its agents may get ${service.without}, without ${launcherDir} (a6g) or node`);
   else if (!servicePath.split(":").includes(launcherDir)) fail(`T3 Code's service PATH doesn't include ${launcherDir}, so agents can't run a6g`);
   else ok("agents can run a6g (the launcher is on T3 Code's PATH)");
   // The hooks run the first node on that PATH, which may not be the one running this.
@@ -137,19 +139,20 @@ export async function findings({ checkouts = true }: { checkouts?: boolean } = {
     else ok(`the hooks run ${hookNode}, which runs TypeScript`);
   }
   watchdogLoaded() ? ok("the watchdog is loaded (ca.a6g.watchdog)") : warn("the watchdog isn't loaded: a6g watchdog install (a6g start does it too)");
+  for (const caution of [platform.schedules.caution(), platform.secrets.caution()]) if (caution) warn(caution);
   const email = emailSettings();
   const whatsapp = whatsappSettings();
-  if (!email && !whatsapp) warn("nothing is connected, so the watchdog's alerts show only on this Mac: a6g connect email (or whatsapp)");
-  if (email && !readKey()) fail("email: its Resend key isn't in the Keychain any more: a6g connect email");
+  if (!email && !whatsapp) warn(`nothing is connected, so the watchdog's alerts show only on ${platform.here}: a6g connect email (or whatsapp)`);
+  if (email && !readKey()) fail(`email: its Resend key isn't in the ${platform.vault} any more: a6g connect email`);
   else if (email)
     ok(`email: the watchdog's alerts and the planner's outbox go to ${email.to}${email.replyDomain ? ", and replies come back" : " (no replies)"}`);
-  if (whatsapp && !readToken()) fail("WhatsApp: its access token isn't in the Keychain any more: a6g connect whatsapp");
+  if (whatsapp && !readToken()) fail(`WhatsApp: its access token isn't in the ${platform.vault} any more: a6g connect whatsapp`);
   else if (whatsapp) ok(`WhatsApp: the watchdog's alerts and the planner's outbox go to +${whatsapp.to}`);
   // The watchdog pings at the end of each run (every 5 minutes) in which T3 Code answers.
   const heartbeat = heartbeatSettings();
   const last = lastPing();
   if (heartbeat && last && Date.now() - last.getTime() <= 15 * 60_000)
-    ok(`heartbeat: the watchdog pings ${hostOf(heartbeat.url)}, last at ${localTime(last)}, so it tells you if this Mac stops`);
+    ok(`heartbeat: the watchdog pings ${hostOf(heartbeat.url)}, last at ${localTime(last)}, so it tells you if ${platform.here} stops`);
   else if (heartbeat)
     warn(
       `heartbeat: ${hostOf(heartbeat.url)} hasn't been pinged ${last ? `since ${localTime(last)}` : "by the watchdog yet"}, so it will alert you (a6g connect heartbeat --test)`
@@ -165,6 +168,13 @@ export async function findings({ checkouts = true }: { checkouts?: boolean } = {
   // and every one a team is listed to run on known here.
   const logins = accounts();
   for (const account of logins) {
+    if (account.route) {
+      const missing = takesKey(account.route) && !hasRouteKey(account.name);
+      (missing ? fail : ok)(
+        `${account.name}: ${ROUTE_NAMES[account.route.kind]}, paid by use${missing ? `, but its key isn't in ${platform.vault} (a6g subscriptions token ${account.name})` : ""}`
+      );
+      continue;
+    }
     const folder = configDirOf(account);
     if (!existsSync(folder)) fail(`subscription ${account.name}: ${folder} doesn't exist (CLAUDE_CONFIG_DIR=${folder} claude auth login)`);
     else {
@@ -203,7 +213,7 @@ export async function findings({ checkouts = true }: { checkouts?: boolean } = {
       );
     if (found.ports.length)
       warn(
-        `Docker: containers on different engines publish the same ${found.ports.length === 1 ? "port" : "ports"} of this Mac, which only one of them gets: ${docker.some(
+        `Docker: containers on different engines publish the same ${found.ports.length === 1 ? "port" : "ports"} of ${platform.here}, which only one of them gets: ${docker.some(
           found.ports.map(({ port, held }) => {
             const on = new Map<string, string[]>();
             for (const { engine, container } of held) on.set(container, [...(on.get(container) ?? []), engine]);
@@ -284,6 +294,14 @@ export async function findings({ checkouts = true }: { checkouts?: boolean } = {
         pin === PACKAGE.version ? `a6g register ${entry.home} --docker <name>` : `a6g upgrade ${name} --docker <name>`
       );
       installed();
+      // Its members in containers (lib/sandbox/): the image register made, and a login for each subscription.
+      if (team.sandbox) {
+        const built = builtFor(entry.run);
+        if (!built) fail(`${name}: team.json turns the sandbox on, but its members start without it until it's registered (a6g register ${entry.home})`);
+        else if (engines.length && !imageThere(built.image, entry.docker?.host))
+          fail(`${name}: the image its members run in isn't on its Docker engine (a6g register ${entry.home} makes it)`);
+        for (const missing of missingLogins(name)) fail(`${name}: ${missing}`);
+      }
       if (pin !== entry.version) warn(`${name}: pins Anything Factory ${pin} but is registered with ${entry.version} (a6g register ${entry.home})`);
       if (pin !== PACKAGE.version && !existsSync(versionDir(pin))) {
         fail(`${name}: pins Anything Factory ${pin}, which isn't installed`);

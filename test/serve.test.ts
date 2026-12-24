@@ -50,6 +50,21 @@ const statusFor = (url: string, headers: Record<string, string>): Promise<number
   });
 
 describe("a6g serve", () => {
+  test("what isn't an address is refused, and the page stays up", async () => {
+    const s = await served();
+    try {
+      const status = (path: string): Promise<number | undefined> =>
+        new Promise((done, fail) =>
+          request(s.url, { path }, (res) => (res.resume(), done(res.statusCode)))
+            .on("error", fail)
+            .end()
+        );
+      assert.deepEqual([await status("//"), await status("http://["), await status("/")], [404, 404, 200]);
+    } finally {
+      await s.close();
+    }
+  });
+
   test("the form makes a request and a stakeholder, and the page shows it escaped", async () => {
     const s = await served();
     try {

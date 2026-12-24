@@ -39,13 +39,14 @@ import {
   USER_CODE_LETTERS,
 } from "../../lib/fleet.ts";
 import type { SealKey } from "../../lib/tasks/sealed.ts";
-import { mayLinkMachines, type TeamRole } from "./access.ts";
+import { accessOf, mayLinkMachines, type Viewer } from "./access.ts";
 import { audit } from "./audit.ts";
 import { takeCodeAttempt } from "./code-attempts.ts";
 import { config } from "./config.ts";
 import { authDb } from "./db.ts";
 import { deviceOf } from "./device.ts";
 import { sendMail } from "./mail.ts";
+import { organisationsNow } from "./organisations.ts";
 import { membershipsOf } from "./people.ts";
 
 export const LOOKS_PER_PERSON = 10;
@@ -200,11 +201,9 @@ const waiting = (doc: LinkDoc, replaces: string | null): WaitingLink => ({
 export const maskEmail = (email: string): string => email.replace(/^(.)[^@]*@/, "$1•••@");
 
 // Whose a machine is: their address, whether they're an admin or banned, and their roles per team.
-interface Owner {
+interface Owner extends Pick<Viewer, "admin" | "teams" | "given"> {
   email: string;
-  admin: boolean;
   banned: boolean;
-  teams: Record<string, TeamRole>;
 }
 async function ownersById(userIds: readonly string[]): Promise<Map<string, Owner>> {
   // Lazily, as auth.ts reaches the modules this one is used beside.
@@ -212,8 +211,9 @@ async function ownersById(userIds: readonly string[]): Promise<Map<string, Owner
   const context = await auth().$context;
   const ids = [...new Set(userIds)];
   // Their memberships and each of them, all at once.
-  const [roles, users] = await Promise.all([
+  const [roles, above, users] = await Promise.all([
     membershipsOf(ids),
+    organisationsNow(),
     Promise.all(
       ids.map((userId) => context.internalAdapter.findUserById(userId) as Promise<{ email: string; role?: string | null; banned?: boolean | null } | null>)
     ),
@@ -222,9 +222,16 @@ async function ownersById(userIds: readonly string[]): Promise<Map<string, Owner
   for (const [index, userId] of ids.entries()) {
     const user = users[index];
     if (!user) continue;
-    const teams: Record<string, TeamRole> = {};
-    for (const m of roles) if (m.userId === userId) teams[m.team] = m.role;
-    owners.set(userId, { email: user.email, admin: isAdminRole(user.role), banned: user.banned === true, teams });
+    owners.set(userId, {
+      email: user.email,
+      admin: isAdminRole(user.role),
+      banned: user.banned === true,
+      ...accessOf(
+        userId,
+        roles.filter((m) => m.userId === userId),
+        above
+      ),
+    });
   }
   return owners;
 }

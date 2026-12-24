@@ -1,0 +1,57 @@
+# Every push and pull request: types, format, the factory's tests in parts, and the web app's. The macOS half runs on
+# pull requests and on main only, since a macOS minute costs ten of a private repository's Linux ones.
+name: Checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx tsc -p .
+      - run: npx prettier --check .
+  factory:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && fromJSON('["ubuntu-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
+        part: [1, 2, 3, 4]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      # The browser the page checks drive, sqlite3, which reads T3 Code's database, and bubblewrap, which holds a team's
+      # own steps on Linux and which Ubuntu keeps from making its namespaces unless told otherwise.
+      - run: npx playwright install --with-deps chromium
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y sqlite3 bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: node --test --test-shard=${{ matrix.part }}/4 "test/*.test.ts"
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run: { working-directory: web }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      # The web app imports the factory's own code from ../lib.
+      - run: npm ci
+        working-directory: .
+      - run: npm ci
+      - run: npm test

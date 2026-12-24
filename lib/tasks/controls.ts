@@ -16,7 +16,9 @@
 // the budget can't be checked yet), recorded by the lead's watchdog as it warns them on the machine, so the web app
 // emails it too (web/server/events.ts). Nothing applies it.
 import { type Agreement, DEFAULT_AGREEMENT, normalised } from "./agreement.ts";
-import { designOpen, FOUNDATION, journeyDue, nowIso, Refused, type Doc, type Task } from "./model.ts";
+import { type Approval, designOpen, FOUNDATION, journeyDue, nowIso, Refused, type Doc, type Task, WITHHELD } from "./model.ts";
+import type { MapAsk } from "./map.ts";
+import type { CheckAsk } from "./your-checks.ts";
 import type { SecretAsk } from "./sealed.ts";
 import { START_EXPIRES_HOURS, type StartAsk, type StartProgress, type StartStep } from "./start.ts";
 
@@ -80,7 +82,10 @@ export interface SubscriptionsAsk {
 //               paused now: the web app's Stop and interrupt, and a6g pause --interrupt, ask for the pause with it
 //   allow       one commit of a branch that checks less allowed to merge (a6g harness allow), as the operator answers a
 //               question that carries it (Ask.allow): `allow` says which, and why
-export const TEAM_ACTIONS = ["rotate", "env", "upgrade", "wake", "unregister", "interrupt", "allow"] as const;
+//   check       the operator's verdict on one of the team's own checks (a6g verdict check), where the map gives it to
+//               them: `check` says which, on what, and the verdict
+//   map         the team's map of hand-offs changed (.a6g/handoffs.json), or played back against its history: `map` says how
+export const TEAM_ACTIONS = ["rotate", "env", "upgrade", "wake", "unregister", "interrupt", "allow", "check", "map"] as const;
 export type TeamAction = (typeof TEAM_ACTIONS)[number];
 export const isTeamAction = (value: unknown): value is TeamAction => typeof value === "string" && (TEAM_ACTIONS as readonly string[]).includes(value);
 
@@ -159,12 +164,22 @@ export interface Control extends Doc {
   // An action: what the lead is asked to do, and for allow, the commit.
   action?: TeamAction | null;
   allow?: AllowAsk | null;
+  // For map, the change (map.ts).
+  map?: MapAsk | null;
+  // An ask to record the operator's verdict on a check of the team's own.
+  check?: CheckAsk;
   // Acted: the lead's word on an action.
   acted?: Acted | null;
   // A secret: for which task, where it goes and to which Mac's key; never the value.
   secret?: SecretAsk | null;
-  // The web app's signature over an ask only the operator may make (signed.ts): allowing a commit, storing a secret.
+  // Whose yes this is, where the team's organisation says who may ask it (organisation.ts needOf): the machine that
+  // applies it checks them against the organisation again (lib/control-trust.ts).
+  approvals?: Approval[];
+  // The web app's signature over an ask only the operator may make (signed.ts): allowing a commit, storing a secret, changing
+  // the map.
   sig?: string;
+  // And its signature over the whole ask, which every ask of the web app's carries (signed.ts proven).
+  proof?: string;
 }
 
 // The pause in force, from the latest pause or resume.
@@ -199,6 +214,9 @@ export interface HoldState extends Hold {
   stuck: string[];
   report: string | null;
   reset?: ResetAt | null;
+  // Kept by a machine that took over from a lead that had paused the team, where nothing signed proves the pause
+  // (lib/takeover.ts): the store has none that counts here, and the team stays paused all the same.
+  carried?: boolean;
 }
 
 // Work that's begun: being built, in review, or sent back for changes (approved again, its branch made).
@@ -325,6 +343,13 @@ export const settledControl = (team: string, hold: Hold, at = nowIso()): Omit<Co
 });
 
 // The limits in force: the latest budget's.
+// The limit from above the team that a pause by "budget" was made for (lib/budget.ts Cap), or null for the team's own
+// budget. Its trigger names it after the period, with a + where the pause ends by itself: "daily:2026-12-22^acme+".
+export function capOf(trigger: string | null | undefined): { id: string; auto: boolean } | null {
+  const id = (trigger ?? "").replace(/:hard$/, "").split("^")[1];
+  return id === undefined ? null : { id: id.replace(/\+$/, ""), auto: id.endsWith("+") };
+}
+
 export const limitsOf = (controls: Control[]): Limits | null => controls.findLast((c) => c.kind === "budget")?.limits ?? null;
 
 // A new working agreement, whole: the one in force from the moment it's recorded.
@@ -432,6 +457,16 @@ export const actionControl = (
 });
 
 // The lead's word on an action: what came of it, or how far it has got.
+// The operator's verdict on one of the team's own checks.
+export const checkControl = (team: string, by: string, check: CheckAsk, at = nowIso()): Omit<Control, "id" | "version"> => ({
+  ...actionControl(team, by, "check", check.note, at),
+  check,
+});
+// A change to the team's map, or a try at one.
+export const mapControl = (team: string, by: string, map: MapAsk, note = "", at = nowIso()): Omit<Control, "id" | "version"> => ({
+  ...actionControl(team, by, "map", note, at),
+  map,
+});
 export const actedControl = (team: string, machine: string, acted: Acted, at = nowIso()): Omit<Control, "id" | "version"> => ({
   ...blank,
   team,
@@ -476,13 +511,15 @@ export const ACTION_WORDS: Record<TeamAction, { button: string; asked: string }>
   unregister: { button: "Delete the team", asked: "Asked to delete the team" },
   interrupt: { button: "Stop and interrupt", asked: "Asked to stop the team and interrupt its work" },
   allow: { button: "Allow this commit", asked: "Asked to allow a commit that checks less" },
+  check: { button: "Give the check", asked: "Asked to record a check" },
+  map: { button: "Change who does what", asked: "Asked to change who does each hand-off" },
 };
 
-// Whether an action is still on its way: asked, started or waiting. One of the same kind (for allow, the same task's)
+// Whether an action is still on its way: asked, started or waiting. One of the same kind (for allow and check, the same task's)
 // isn't asked again meanwhile.
 export const actionOpen = (s: Pick<ActionState, "outcome">): boolean => s.outcome === "asked" || s.outcome === "started" || s.outcome === "waiting";
 export const sameAction = (s: Pick<ActionState, "action" | "control">, action: TeamAction, task: string | null = null): boolean =>
-  s.action === action && (action !== "allow" || s.control.allow?.task === task);
+  s.action === action && (action === "allow" ? s.control.allow?.task === task : action === "check" ? s.control.check?.task === task : true);
 
 // Where an ask to start a team stands: the newest ask under its name and the machine's newest word on it ("waiting"
 // until it has said anything; "expired" once nothing picked it up in START_EXPIRES_HOURS). Null when there's no ask, or
@@ -580,6 +617,7 @@ export function settling(hold: Hold, all: Task[], membersAtWork: number, now = D
     // Nobody claims it while the design check-in is open (model.ts claimRefusal), and that's the operator's to settle.
     else if (t.status === "approved" && design && !FOUNDATION.includes(t.kind))
       stuck.push(`#${t.id} waits for the design check-in (#${design.id}), which is the operator's to answer: ${t.title}`);
+    else if (t[WITHHELD]) stuck.push(`${t[WITHHELD]}: ${t.title}`);
     else if (t.status === "approved") left.push(`#${t.id} to build${waiting.length ? ` after ${ids(waiting)}` : ""}: ${t.title}`);
     else if (now - Date.parse(t.updatedAt) >= UNDECIDED_MIN * 60_000) stuck.push(`#${t.id} ${t.status}, waiting for a decision: ${t.title}`);
     else left.push(`#${t.id} ${t.status}, for the planner or approver: ${t.title}`);

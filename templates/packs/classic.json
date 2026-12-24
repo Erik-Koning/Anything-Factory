@@ -1,0 +1,241 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Erik-Koning/Anything-Factory/main/schema/handoffs.schema.json",
+  "title": "Classic",
+  "for": "Anyone, by default: exactly how a team worked before it had a map.",
+  "version": 1,
+  "mode": "off",
+  "ticks": "all",
+  "handoffs": {
+    "requests": { "title": "Screen a request", "from": "triage", "to": "triage", "on": "request.added", "do": ["decide"], "by": "planner" },
+    "suggestions": { "title": "Screen a suggested task", "from": "triage", "to": "proposed", "on": "task.suggested", "do": ["decide"], "by": "planner" },
+    "triage": {
+      "title": "Sort what came in",
+      "from": "triage",
+      "to": "proposed",
+      "on": "task.added",
+      "do": ["decide"],
+      "by": "planner",
+      "note": "Shape it, score it, then propose it or turn it down."
+    },
+    "research": { "title": "Give research to someone", "from": "approved", "to": "done", "on": "research.ready", "do": ["decide"], "by": "planner" },
+    "ideas": {
+      "title": "Ask for more ideas",
+      "from": "triage",
+      "to": "triage",
+      "on": "ideas.low",
+      "do": ["start innovator"],
+      "by": "planner",
+      "note": "The planner picks what the pass looks at."
+    },
+    "arrivals": {
+      "title": "Wake an idle team for new work",
+      "from": "triage",
+      "to": "triage",
+      "on": "work.arrived",
+      "do": ["wake planner"],
+      "by": "code"
+    },
+    "direction": { "title": "Ask where to go next", "from": "triage", "to": "triage", "on": "direction.due", "do": ["start innovator"], "by": "planner" },
+    "directed": {
+      "title": "Write down the new direction",
+      "from": "proposed",
+      "to": "approved",
+      "on": "direction.answered",
+      "do": ["write it"],
+      "by": "code"
+    },
+    "business": {
+      "title": "Get the business read",
+      "from": "proposed",
+      "to": "proposed",
+      "on": "feature.unread",
+      "do": ["start business-lead"],
+      "by": "planner"
+    },
+    "proposals": {
+      "title": "Start the approver",
+      "from": "proposed",
+      "to": "proposed",
+      "on": "proposals.waiting",
+      "do": ["start approver"],
+      "by": "planner"
+    },
+    "approve": { "title": "Approve a proposal", "from": "proposed", "to": "approved", "on": "task.proposed", "do": ["decide"], "by": "approver" },
+    "again": {
+      "title": "Answer what the approver asked",
+      "from": "proposed",
+      "to": "proposed",
+      "on": "task.researching",
+      "do": ["decide"],
+      "by": "planner"
+    },
+    "council": { "title": "Open a council", "from": "proposed", "to": "proposed", "on": "council.wanted", "do": ["decide"], "by": "planner" },
+    "seats": { "title": "Start each seat", "from": "proposed", "to": "proposed", "on": "council.opened", "do": ["start councillor"], "by": "planner" },
+    "close-council": {
+      "title": "Close a council",
+      "from": "proposed",
+      "to": "approved",
+      "on": "council.scored",
+      "do": ["decide"],
+      "by": "planner"
+    },
+    "question": {
+      "title": "Answer a question",
+      "from": "proposed",
+      "to": "approved",
+      "on": "question.raised",
+      "do": ["decide"],
+      "by": "operator",
+      "note": "Only what the working agreement leaves to you."
+    },
+    "answered": {
+      "title": "Move the task on your answer",
+      "from": "proposed",
+      "to": "approved",
+      "on": "question.answered",
+      "do": ["move it"],
+      "by": "code"
+    },
+    "overturned": {
+      "title": "Put right what you overturned",
+      "from": "done",
+      "to": "proposed",
+      "on": "decision.overturned",
+      "do": ["decide"],
+      "by": "planner"
+    },
+    "stream": {
+      "title": "Start a thinking stream",
+      "from": "approved",
+      "to": "approved",
+      "on": "stream.wanted",
+      "do": ["start innovator"],
+      "by": "planner"
+    },
+    "concept": { "title": "Settle a concept", "from": "approved", "to": "approved", "on": "stream.concept", "do": ["decide"], "by": "planner" },
+    "design": { "title": "Agree a new project's design", "from": "proposed", "to": "approved", "on": "design.ready", "do": ["decide"], "by": "operator" },
+    "start": {
+      "title": "Start the next task",
+      "from": "approved",
+      "to": "building",
+      "on": "task.ready",
+      "do": ["start claimant"],
+      "by": "planner"
+    },
+    "leases": { "title": "Free a claim that ran out", "from": "building", "to": "approved", "on": "lease.expired", "do": ["free it"], "by": "code" },
+    "stopped": {
+      "title": "Sort out a member that stopped",
+      "from": "building",
+      "to": "approved",
+      "on": "member.stopped",
+      "do": ["decide"],
+      "by": "planner",
+      "note": "Release the task, split it, or say what blocks it."
+    },
+    "waiting": {
+      "title": "Say a member waits on a person",
+      "from": "building",
+      "to": "building",
+      "on": "member.waiting",
+      "do": ["tell planner"],
+      "by": "code"
+    },
+    "quiet": { "title": "Say a member went quiet", "from": "building", "to": "building", "on": "member.quiet", "do": ["notify"], "by": "code" },
+    "review": { "title": "Start the review", "from": "building", "to": "review", "on": "task.submitted", "do": ["start reviewer"], "by": "planner" },
+    "security": {
+      "title": "Start the security review",
+      "from": "building",
+      "to": "review",
+      "on": "security.needed",
+      "do": ["start security-reviewer"],
+      "by": "planner"
+    },
+    "rework": {
+      "title": "Send changes back to a builder",
+      "from": "review",
+      "to": "building",
+      "on": "review.changes",
+      "do": ["start claimant"],
+      "by": "planner"
+    },
+    "rounds": {
+      "title": "Settle a task that keeps coming back",
+      "from": "review",
+      "to": "approved",
+      "on": "rounds.spent",
+      "do": ["decide"],
+      "by": "planner",
+      "note": "Split it, or decide what done means."
+    },
+    "merge": {
+      "title": "Queue the merge",
+      "from": "review",
+      "to": "merging",
+      "on": "verdicts.passed",
+      "do": ["queue merge"],
+      "by": "planner",
+      "note": "A test branch that removes no assertion needs no review, so it comes straight here."
+    },
+    "conflict": {
+      "title": "Have a conflict rebased",
+      "from": "merging",
+      "to": "building",
+      "on": "merge.conflict",
+      "do": ["start claimant"],
+      "by": "planner"
+    },
+    "rebased": {
+      "title": "Queue a rebased branch again",
+      "from": "building",
+      "to": "merging",
+      "on": "task.rebased",
+      "do": ["queue merge"],
+      "by": "planner"
+    },
+    "requeue": {
+      "title": "Try a timed-out merge again",
+      "from": "merging",
+      "to": "merging",
+      "on": "merge.timedout",
+      "do": ["queue merge"],
+      "by": "planner"
+    },
+    "refused": { "title": "Deal with a refused merge", "from": "merging", "to": "building", "on": "merge.refused", "do": ["decide"], "by": "planner" },
+    "weaker": { "title": "Allow a branch that checks less", "from": "merging", "to": "merging", "on": "merge.weaker", "do": ["decide"], "by": "operator" },
+    "landed": { "title": "Log the merge", "from": "merging", "to": "done", "on": "merge.landed", "do": ["log"], "by": "planner" },
+    "checks": { "title": "File what the checks find", "from": "done", "to": "triage", "on": "checks.failed", "do": ["file it"], "by": "code" },
+    "flaky": { "title": "File a test that passed on its retry", "from": "done", "to": "triage", "on": "test.flaky", "do": ["file it"], "by": "code" },
+    "waits": { "title": "Free what waited on other work", "from": "proposed", "to": "approved", "on": "wait.over", "do": ["move it"], "by": "code" },
+    "journey": {
+      "title": "Audit a finished journey",
+      "from": "done",
+      "to": "done",
+      "on": "journey.due",
+      "do": ["start ux-specialist"],
+      "by": "planner",
+      "note": "Its spec is a test task, which a tester claims."
+    },
+    "walk": {
+      "title": "Walk the journey",
+      "from": "done",
+      "to": "done",
+      "on": "journey.unwalked",
+      "do": ["start walker"],
+      "by": "planner",
+      "note": "Only on a team whose checklist turns walks on."
+    },
+    "proven": { "title": "Close a proven journey", "from": "done", "to": "done", "on": "journey.proven", "do": ["close it"], "by": "code" },
+    "cycle": { "title": "Close the cycle and report", "from": "done", "to": "triage", "on": "cycle.due", "do": ["decide"], "by": "planner" },
+    "finish": { "title": "Finish and report", "from": "done", "to": "done", "on": "finish.holds", "do": ["decide"], "by": "planner" }
+  },
+  "schedules": {
+    "sweep": {
+      "title": "Sweep who can reach what",
+      "every": "cycle",
+      "do": ["start security-reviewer"],
+      "by": "planner",
+      "brief": "Sweep the whole app with no branch: who can reach which page and which record. File what you find."
+    },
+    "tidy": { "title": "Tidy decisions and lessons", "every": "cycle", "do": ["decide"], "by": "planner" }
+  }
+}

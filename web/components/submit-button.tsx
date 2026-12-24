@@ -12,12 +12,15 @@ export function SubmitButton({
   name,
   value,
   label,
+  noCheck = false,
 }: {
   children: ReactNode;
   className?: string;
   name?: string;
   value?: string;
   label?: string;
+  // Sends the form without what it otherwise requires (a code): for a button that changes nothing.
+  noCheck?: boolean;
 }) {
   const status = useFormStatus();
   const acting = useActionPending();
@@ -29,6 +32,7 @@ export function SubmitButton({
       name={name}
       value={value}
       aria-label={label}
+      formNoValidate={noCheck || undefined}
       disabled={pending}
       aria-disabled={pending}
       data-pending={pending || undefined}

@@ -1,24 +1,28 @@
 // What happened that someone may want to hear about, worked out from what's stored (never stored itself): from a
-// team's graph's history, a question for the operator, a call the team made in their place and flagged, work that's
+// team's graph's history, a question or a check for the operator, a call the team made in their place and flagged, work that's
 // blocked, a merge, a journey done, a request taken up or turned down, the team stopping or finishing; from its
 // controls, the budget warning, pausing it or starting it again; an ask to start a project that stopped; and a linked
 // Mac that stopped looking after its teams, and came back. Pure: the notifier (notifier.ts) reads it, and the unit
 // tests prove it. Each event has an id of its own, made from what it is and when, so it's emailed to a person once
 // however often it's read.
-import type { Control, StartState } from "../../lib/tasks/controls.ts";
+import { capOf, type Control, type StartState } from "../../lib/tasks/controls.ts";
 import { type DecisionRecord, flagged } from "../../lib/tasks/decisions.ts";
 import { MERGE, OPERATOR, type FeatureRequest, type Task } from "../../lib/tasks/model.ts";
 import { START_EXPIRES_HOURS } from "../../lib/tasks/start.ts";
 import type { TeamState } from "../../lib/tasks/teams.ts";
+import { yourChecks } from "../../lib/tasks/your-checks.ts";
 import type { Ability } from "./access.ts";
 import { busyTeams, type Down, problemsOf, type Reported, span } from "./machine-health.ts";
 
-export const EVENT_KINDS = ["question", "decided", "blocked", "journey", "team", "merged", "request", "machine", "start", "budget"] as const;
+export const EVENT_KINDS = ["question", "approval", "decided", "blocked", "journey", "team", "merged", "request", "machine", "start", "budget"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 // Who may hear of each kind: what they'd need to see it in the app.
 export const AUDIENCE: Record<EventKind, Ability> = {
   question: "proposals:decide",
+  // Where an organisation asks for two people, and then only those who may give the second yes, and whoever asked
+  // (access.ts givesSecond).
+  approval: "team:overview",
   // A call the team made in the operator's place and flagged: for those who review it.
   decided: "proposals:decide",
   blocked: "team:board",
@@ -103,6 +107,21 @@ export function eventsOf(team: string, tasks: Task[], requests: FeatureRequest[]
     });
   }
   for (const t of tasks) {
+    // A check of the team's own that's the operator's to give (lib/tasks/your-checks.ts): the work waits for their word.
+    for (const c of yourChecks(t))
+      if (c.at >= since)
+        events.push({
+          id: `check:${t.id}:${c.check}:${Date.parse(c.at)}`,
+          kind: "question",
+          team,
+          at: c.at,
+          title: `#${t.id} ${c.title}`,
+          detail: clip(
+            `"${t.title}" waits for your check before it ${c.before === "merging" ? "merges" : "is approved"}.${c.brief ? ` ${c.brief}` : ""}`,
+            700
+          ),
+          path: `${base}/inbox#check-${team}-${t.id}-${c.check}`,
+        });
     for (const e of t.history) {
       if (e.at < since || (!e.to && !e.what.startsWith("raised to the operator:"))) continue;
       const stamp = Date.parse(e.at);
@@ -236,10 +255,13 @@ export function budgetEvents(team: string, title: string, controls: Control[], s
       const hard = (c.trigger ?? "").endsWith(":hard");
       const limit = (c.trigger ?? "").split(":")[0] ?? "";
       const limits = controls.slice(0, index).findLast((b) => b.kind === "budget")?.limits ?? null;
+      const cap = capOf(c.trigger);
       const again =
-        limits?.autoResume && (limit === "daily" || limit === "weekly")
+        (cap ? cap.auto : limits?.autoResume) && (limit === "daily" || limit === "weekly")
           ? `With auto-resume, it starts again ${limit === "weekly" ? "on Monday" : "tomorrow"}, or when you resume it.`
-          : "It stays paused until you resume it, or change its budget.";
+          : cap
+            ? "It stays paused until that limit is raised, or its period is over, and someone resumes it."
+            : "It stays paused until you resume it, or change its budget.";
       events.push({
         ...base,
         title: `Budget: ${title} ${hard ? "is paused now" : "pauses once the work under way is merged"}`,
@@ -357,4 +379,56 @@ export function machineNews(mac: Mac, down: Down | null, before: MachineMark | n
     },
     after: kept,
   };
+}
+
+// An ask that takes a second person's yes (approvals.ts), as the notifier reads it.
+export interface TwoPeopleAsk {
+  id: string;
+  team: string;
+  says: string;
+  by: string;
+  at: Date;
+  expiresAt: Date;
+  state: "waiting" | "given" | "refused" | "withdrawn";
+  settledAt: Date | null;
+}
+// What's news of it since `since`: that it waits, for those who may answer; that it was refused, or that nobody answered
+// in time, for whoever asked, since nothing else would tell them it wasn't done.
+export function approvalEvent(ask: TwoPeopleAsk, asker: string, since: string, now = Date.now()): { event: TeamEvent; to: "holders" | "asker" } | null {
+  const says = clip(ask.says, 160);
+  const of = (what: string, at: Date, title: string, detail: string): TeamEvent | null =>
+    at.toISOString() < since
+      ? null
+      : { id: `approval:${ask.id}:${what}`, kind: "approval", team: ask.team, at: at.toISOString(), title, detail, path: "/approvals" };
+  const sent = (event: TeamEvent | null, to: "holders" | "asker") => (event ? { event, to } : null);
+  if (ask.state === "refused")
+    return sent(
+      of(
+        "refused",
+        ask.settledAt ?? ask.at,
+        `Refused: ${says}`,
+        "You asked for this, and it took a second person's yes. They refused it, so it wasn't done."
+      ),
+      "asker"
+    );
+  if (ask.state !== "waiting") return null;
+  if (ask.expiresAt.getTime() <= now)
+    return sent(
+      of(
+        "lapsed",
+        ask.expiresAt,
+        `Ran out: ${says}`,
+        "You asked for this, and nobody else agreed in time, so it wasn't done. Ask for it again if it's still wanted."
+      ),
+      "asker"
+    );
+  return sent(
+    of(
+      "waiting",
+      ask.at,
+      `Your yes is needed: ${says}`,
+      `${asker} asked for this, and it takes a second person. It waits until ${when(ask.expiresAt.toISOString())}; after that it isn't done. The page shows all it would do.`
+    ),
+    "holders"
+  );
 }

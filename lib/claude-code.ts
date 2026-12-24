@@ -5,6 +5,7 @@
 // day: the catalogue wanted Claude Code 2.1.321 and Homebrew's was 2.1.311, and the guard held the planner to Fable for
 // them. The steering now runs such a role on its fallback until Claude Code is updated (lib/steer.ts), and
 // `a6g doctor` says what to update.
+import { platform } from "./platform/index.ts";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,4 +65,4 @@ export function tooOldFor(model: string, here: ClaudeCode): string | null {
 
 // Why a role on `model` can't start on it here, in the operator's words.
 export const tooOldWords = (model: string, min: string, here: ClaudeCode): string =>
-  `this Mac's Claude Code ${here.version} is older than the ${min} T3 Code needs to start ${modelName(model)}: update it (${UPDATE})`;
+  `${platform.here}'s Claude Code ${here.version} is older than the ${min} T3 Code needs to start ${modelName(model)}: update it (${UPDATE})`;

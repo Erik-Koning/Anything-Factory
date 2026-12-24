@@ -11,7 +11,7 @@ import { TeamFolds } from "../components/team-folds.tsx";
 import { TeamRepo } from "../components/team-repo.tsx";
 import { Ago, Chip, Notice, QuietMark, type SearchParams } from "../components/ui.tsx";
 import { machinesRunning, type MachineTeam, online } from "../../lib/fleet.ts";
-import { can, LIMITS, roleIn, runsTeam } from "../server/access.ts";
+import { can, decides, deletes, holds, LIMITS, roleIn, runs, runsTeam } from "../server/access.ts";
 import {
   allTeams,
   controlsFor,
@@ -25,7 +25,7 @@ import {
   tasksFor,
   type TeamDoc,
 } from "../server/factory.ts";
-import { inbox, type Waiting, waitingCount } from "../server/inbox.ts";
+import { type Inbox, inbox, type Waiting, waitingCount } from "../server/inbox.ts";
 import { linkedMachines, type Machine, ownersOf } from "../server/machines.ts";
 import { type Start, startOpen, starts } from "../server/starts.ts";
 import { activityOf, WORK_REFRESH_MIN, WORK_REFRESH_S } from "../server/activity.ts";
@@ -69,11 +69,11 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
   const mayStart = can(viewer, "projects:start");
   const [owners, rows, asked] = await Promise.all([
     ownersOf(machines),
-    Promise.all(teams.map(async (team) => ({ team, ...(await summary(team, can(viewer, "team:control", team.name))) }))),
+    Promise.all(teams.map(async (team) => ({ team, ...(await summary(team, runs(viewer, team.name))) }))),
     mayStart ? starts(new Set(every.map((team) => team.name))) : Promise.resolve([] as Start[]),
   ]);
   // A team the viewer has paused or stopped asks nothing of them until it's resumed (its row still says what waits).
-  const asking = rows.filter((c) => c.asks && can(viewer, "proposals:decide", c.team.name) && !paused.has(c.team.name));
+  const asking = rows.filter((c) => c.asks && decides(viewer, c.team.name) && !paused.has(c.team.name));
   // A team shown at work: the page reads itself again each minute while it's in view, so a tab left open stops
   // showing a team at work once its Mac says it stopped (server/activity.ts, components/refresh.tsx).
   const anyAtWork = rows.some(({ team }) => activityOf(team) !== null);
@@ -111,8 +111,10 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
         <div className="notice attention inline">
           <span>
             <b>{asks === 1 ? "One thing is" : `${asks} things are`} waiting on you</b>
-            {asking.length > 1 ? `, from ${asking.length} teams` : `, from ${asking[0]?.team.title || asking[0]?.team.name}`}: questions to answer or work
-            that&apos;s blocked.
+            {asking.length > 1 ? `, from ${asking.length} teams` : `, from ${asking[0]?.team.title || asking[0]?.team.name}`}:{" "}
+            {asking.some((c) => c.waits.length) ? "questions to answer or work that's blocked" : null}
+            {asking.some((c) => c.waits.length) && asking.some((c) => c.checks.length) ? ", and " : null}
+            {asking.some((c) => c.checks.length) ? "checks only you can give" : null}.
           </span>
           <Link className="button primary" href="/inbox">
             See what&apos;s waiting
@@ -137,14 +139,15 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
       {rows.length ? (
         <TeamFolds count={rows.length}>
           <ul className="plain team-rows" aria-labelledby="all-teams">
-            {rows.map(({ team, tasks, waiting, asks: teamAsks, waits, controls, cycles, lastMerge, limits }) => {
+            {rows.map(({ team, tasks, waiting, asks: teamAsks, waits, checks, controls, cycles, lastMerge, limits }) => {
               const role = roleIn(viewer, team.name);
               const status = team.status;
               const atWork = status ? Object.entries(status.members).filter(([, n]) => n > 0) : [];
               const working = atWork.length ? atWork.map(([r, n]) => `${n} ${r}${n === 1 ? "" : "s"}`).join(", ") : "nobody";
-              const decides = can(viewer, "proposals:decide", team.name);
+              const settles = decides(viewer, team.name);
+              const items = waits.length + checks.length;
               const board = can(viewer, "team:board", team.name);
-              const control = can(viewer, "team:control", team.name);
+              const control = runs(viewer, team.name);
               // Where it runs, for those who see who holds what on the board: the machines of its members and admins that
               // report it.
               const runsOn = board
@@ -175,7 +178,7 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
                           needs no column headings. */}
                       <span className="glance">
                         <span className="glance-item waits">
-                          {decides && teamAsks ? (
+                          {settles && teamAsks ? (
                             // The figure is a way to them too: a link in the fold's header goes where it says and leaves
                             // the fold be. Out of the tab order, so the header stays one key: the open row's foot has the
                             // same link for the keyboard.
@@ -211,22 +214,23 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
                     <div className="team-body">
                       {/* What waits on the operator, each settled from here or on Waiting on you; the team's own keys
                           (stop, pause, resume, and the rest under ⋯) beside the heading, as beside its name on its pages. */}
-                      {decides && waits.length ? (
+                      {settles && items ? (
                         <section aria-label={`${title}: waiting on you`}>
                           <div className="team-body-head">
                             <h3 className="small">Waiting on you</h3>
-                            {control ? (
-                              <TeamActions team={team} controls={controls} tasks={tasks} mayDelete={can(viewer, "team:retire", team.name)} />
-                            ) : null}
+                            {control ? <TeamActions team={team} controls={controls} tasks={tasks} mayDelete={deletes(viewer, team.name)} /> : null}
                           </div>
                           <ul className="plain waits">
-                            {waits.slice(0, WAITS_SHOWN).map((w) => (
+                            {checks.slice(0, WAITS_SHOWN).map(({ task, check }) => (
+                              <CheckRow key={`${task.id}-${check.check}`} team={team.name} task={task} check={check} />
+                            ))}
+                            {waits.slice(0, Math.max(0, WAITS_SHOWN - checks.length)).map((w) => (
                               <WaitingRow key={w.task.id} team={team.name} w={w} />
                             ))}
                           </ul>
-                          {waits.length > WAITS_SHOWN ? (
+                          {items > WAITS_SHOWN ? (
                             <p className="small">
-                              <Link href={`/t/${team.name}/inbox`}>{`All ${waits.length} on Waiting on you`}</Link>
+                              <Link href={`/t/${team.name}/inbox`}>{`All ${items} on Waiting on you`}</Link>
                             </p>
                           ) : null}
                         </section>
@@ -234,8 +238,8 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
                       <section aria-label={`${title}: where the work stands`}>
                         <div className="team-body-head">
                           <h3 className="small">Work</h3>
-                          {control && !(decides && waits.length) ? (
-                            <TeamActions team={team} controls={controls} tasks={tasks} mayDelete={can(viewer, "team:retire", team.name)} />
+                          {control && !(settles && items) ? (
+                            <TeamActions team={team} controls={controls} tasks={tasks} mayDelete={deletes(viewer, team.name)} />
                           ) : null}
                         </div>
                         <ul className="counts mini">
@@ -345,14 +349,16 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
                         ) : can(viewer, "tasks:suggest", team.name) ? (
                           <Link href={`/t/${team.name}/add`}>Suggest a task</Link>
                         ) : null}
-                        {decides ? (
+                        {settles ? (
                           <Link className={teamAsks ? "attention" : undefined} href={`/t/${team.name}/inbox`}>
                             Waiting on you{teamAsks ? ` (${teamAsks})` : ""}
                           </Link>
                         ) : null}
                         {board ? <Link href={`/t/${team.name}/board`}>Board</Link> : null}
                         <Link href={`/t/${team.name}/requests`}>Requests</Link>
-                        {decides ? <Link href={`/t/${team.name}/proposals`}>To decide{waiting ? ` (${waiting})` : ""}</Link> : null}
+                        {holds(viewer, "proposals", team.name) ? (
+                          <Link href={`/t/${team.name}/proposals`}>To decide{waiting ? ` (${waiting})` : ""}</Link>
+                        ) : null}
                         {control && status?.subscriptions ? <Link href={`/t/${team.name}/settings#subscriptions`}>Subscriptions</Link> : null}
                       </p>
                     </div>
@@ -511,13 +517,33 @@ function WaitingRow({ team, w }: { team: string; w: Waiting }) {
   );
 }
 
+// One of the team's own checks that's the operator's to give, on its team's row: it's given on Waiting on you, where what to
+// look at is.
+function CheckRow({ team, task, check }: { team: string } & Inbox["checks"][number]) {
+  return (
+    <li className="wait-row">
+      <span className="wait-what">
+        <span className="id">#{task.id}</span> <Link href={`/t/${team}/tasks/${task.id}`}>{task.title}</Link> <Chip>your check: {check.title}</Chip>{" "}
+        <span className="muted small nowrap">
+          waiting <Ago at={check.at} />
+        </span>
+      </span>
+      <span className="wait-do">
+        <Link className="button s" href={`/t/${team}/inbox#check-${team}-${task.id}-${check.check}`}>
+          Look and say
+        </Link>
+      </span>
+    </li>
+  );
+}
+
 async function summary(team: TeamDoc, control: boolean) {
   const [tasks, cycles, controls] = await Promise.all([
     tasksFor(team.name),
     team.mode === "cycles" ? storeFor(team.name).cycles.all() : Promise.resolve([]),
     control ? controlsFor(team.name) : Promise.resolve([]),
   ]);
-  const { questions, blocked } = inbox(tasks);
+  const { questions, blocked, checks } = inbox(tasks);
   return {
     tasks,
     controls,
@@ -525,6 +551,7 @@ async function summary(team: TeamDoc, control: boolean) {
     asks: waitingCount(tasks),
     // What waits on the operator now, longest waiting first: the questions, then blocked work.
     waits: [...questions, ...blocked],
+    checks,
     cycles: cycles.length,
     lastMerge: merges(tasks, 1)[0]?.at ?? null,
     limits: limitsOf(controls),

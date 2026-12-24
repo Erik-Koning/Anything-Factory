@@ -128,6 +128,29 @@ nothing is over (raising the total too) starts the team again at the watchdog's 
 paused until `a6g resume`. `a6g start` never lifts a pause; `a6g resume` does. With the task graph out of reach,
 `a6g pause` still stops the team on this machine, and on a worker machine pause and resume are that machine's alone.
 
+### Code does the routine
+
+A planner is an agent, and much of its day is what a rule could settle: starting a reviewer when work is handed in,
+queueing a merge once it's approved, starting the next builder. The factory's own code can do those instead, and the
+planner is left with what takes judgment. **It's off until you turn it on**, and until then a team works as it always has.
+Every approval a merge needs is still needed, and code keeps to the team's limits, budget and pauses.
+
+Turn it on a step at a time:
+
+```bash
+a6g handoffs my-app              # who does each hand-off now, and what to do next
+a6g handoffs try my-app flow     # play the team's own history back against the flow pack; it changes nothing
+a6g handoffs use my-app flow     # start from that pack, in shadow: code only writes down what it would do
+a6g dispatch report my-app       # after some days: how often the team did the same, and how much later
+a6g handoffs mode my-app half    # code takes the odd-numbered tasks, so the report compares the two halves
+a6g handoffs mode my-app on      # code takes them all
+a6g handoffs mode my-app off     # the planner takes everything back; so does a6g handoffs back, a step at a time
+```
+
+Commit `.a6g/handoffs.json` after each change. On the web app it's the same under a team's Settings, **Who does each
+hand-off**, where the team's Mac commits it for you. `a6g dispatch my-app` shows what code did and what it waits on. The
+other packs, your own checks and work set off by time are in [docs/team.md](docs/team.md#who-does-each-hand-off-a6ghandoffsjson).
+
 ### Teams on several subscriptions
 
 Each subscription is a Claude Code login in a config folder of its own (`CLAUDE_CONFIG_DIR`, as Claude Code's docs say
@@ -599,6 +622,14 @@ a6g e2e status                       # which journeys have specs, and how the la
 a6g harness check                    # does the manifest load
 ```
 
+### Done means it works
+
+`a6g ready --init` starts a checklist of what a finished app needs, and `a6g ready` says where each line stands, from test
+runs, page checks, walks and the task graph, never from anyone's say-so. Add a `walker` and turn walks on, and a journey
+closes only after two walks in a row, by someone who has only the running app, find nothing major. See
+[docs/ready.md](docs/ready.md). To learn whether a new prompt or model finds more, `a6g bench` tries it on your own past
+bugs: [docs/bench.md](docs/bench.md).
+
 ## The task graph
 
 Every piece of work is a task: one document each, with a status, who holds it on which machine, and a history of who
@@ -790,13 +821,59 @@ otherwise (`--store` chooses), and refuses a name another team has used there; a
 `a6g task migrate --to mongo`. Teams names, for admins, the
 teams the linked Macs run that it doesn't show. A team no Mac has reported for 15 minutes is marked so, there and in
 **Waiting on you**, where an answer to it waits until a Mac runs it again. `a6g unregister` on its lead takes a team off
-the app: its tasks and history stay, its name stays taken, and `a6g register` puts it back. An admin can take one off
+the app: its tasks and history stay, its name stays taken, and `a6g register` puts it back. While previews or other
+environments of it are up it's refused, here and from the app, with what to take down first (`--force` leaves them). An admin can take one off
 from its Settings too, with their authenticator's code, once no Mac runs it, and put it back from there; a report from
 its lead afterwards puts it back by itself.
 
 A team whose work is complete gets a nightly tick; work from outside it added after that (a task the operator adds or
 approves, a stakeholder's suggestion, a feature request) lifts the mark and wakes its planner within one watchdog run,
 and it finishes again once that's done.
+
+### From merged to live
+
+`a6g release` shows what's live, what's ready and which previews are up. The team prepares a release, and you alone promote
+it: it's watched after, and rolled back by itself when it isn't well. What goes wrong live comes back as work for the team.
+See [docs/release.md](docs/release.md).
+
+### Organisations
+
+On the web app an admin can set up an organisation, put teams in it, and say who may do what. Its locked rules hold on every
+one of its teams, and `a6g config explain` says which and why. `a6g audit verify <team>` checks that nobody changed the
+record of what was done. Until you set one up, everything works as it did. Single sign-on and directories have been tested
+against a stand-in, not yet a real provider.
+
+Teams whose tasks are files on your own machine need no web app for the same rules. Write them in
+`~/.a6g/organisation.json`, which no agent can change:
+
+```json
+{
+  "id": "acme",
+  "name": "Acme",
+  "teams": ["shop", "till"],
+  "locks": { "policies.deploy": { "value": "deny", "why": "Releases are audited" } },
+  "groups": { "web": { "name": "Web", "teams": ["shop", "till"], "budget": { "daily": 40, "weekly": 200, "autoResume": true } } },
+  "retention": { "trailDays": 365 }
+}
+```
+
+`locks` holds every team it names to a rule, `groups` can give several teams one budget in dollars between them, and
+`retention` says how long their audit trails are kept. Leave out what you don't need. Rights for named people need the web
+app, where people sign in, so they're refused here; so is a budget over a team whose spending this machine can't count,
+because its tasks are in MongoDB or are GitHub issues. `a6g config explain <setting>` and `a6g budget <team>` show what holds.
+
+### Fits your tools
+
+A team can take its requests from Jira, Linear or GitHub Issues, ask you its questions in Slack or Teams, and merge through
+pull requests once your own CI passes. Your programs can read and steer it over an HTTP API or MCP. Everything is off until
+you connect it: see [docs/connections.md](docs/connections.md). None of it has been tried against the real services yet.
+
+### Installing a release, and keeping it
+
+- [docs/administrators.md](docs/administrators.md): installing, upgrading and going back, backups, restoring, and a second
+  machine that takes over. A test runs its main commands in an empty home.
+- [docs/security.md](docs/security.md): what agents can and can't reach, where data and keys go, and what's missing for SOC 2.
+- [docs/developers.md](docs/developers.md): your own checks, steps and roles, the API, and making a release.
 
 ## The two places you edit
 
@@ -840,10 +917,10 @@ factory's own files. A team adds its own rules in `never`, each with an example 
 
 `a6g help` lists them all.
 
-| For                                                    | Commands                                                                                                                                                                                                                                                                                                                           |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **The operator**                                       | `doctor`, `init`, `check`, `register` (alias `sync`), `start`, `pause`, `resume`, `budget`, `agreement`, `rotate`, `status`, `teams`, `metrics`, `prompt`, `upgrade`, `unregister`, `watchdog`, `connect`, `disconnect`, `ditto`, `serve`, `self-install`, `versions`, `harness allow`, `decision review`, `direction ask\|answer` |
-| **Team members** (the guard decides who may run which) | `merge`, `verdict`, `log`, `lock`, `drain`, `gate`, `env`, `finish`, `complete`, `progress`, `pages`, `e2e`, `harness check`, `pr`, `task`, `decision`, `council`, `direction`, `request`, `cycle`, `blast`                                                                                                                        |
+| For                                                    | Commands                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The operator**                                       | `doctor`, `init`, `check`, `register` (alias `sync`), `start`, `pause`, `resume`, `budget`, `agreement`, `handoffs`, `dispatch`, `rotate`, `status`, `teams`, `metrics`, `prompt`, `upgrade`, `unregister`, `watchdog`, `connect`, `disconnect`, `ditto`, `serve`, `self-install`, `versions`, `harness allow`, `decision review`, `direction ask\|answer` |
+| **Team members** (the guard decides who may run which) | `merge`, `verdict`, `log`, `lock`, `drain`, `gate`, `env`, `finish`, `complete`, `progress`, `pages`, `e2e`, `harness check`, `pr`, `task`, `decision`, `council`, `direction`, `request`, `cycle`, `blast`                                                                                                                                                |
 
 ## T3 Code and Claude Code
 
@@ -872,7 +949,11 @@ When T3 Code updates (`t3 update`), run `a6g doctor`:
 - **Upgrading:** `a6g upgrade <team> [version]` registers the team with the target version first, and moves the pin
   only once that worked (`--force` registers even when T3 Code doesn't meet the contract). A running planner keeps
   its old prompt until `a6g rotate <team>`. A team registered before teams had a Docker engine of their own gets
-  one then (`--docker <context>` names it; needed when several are running).
+  one then (`--docker <context>` names it; needed when several are running). `a6g upgrade <team> --back` puts it back on
+  the release it came from, with the work done since; [docs/administrators.md](docs/administrators.md#upgrade-and-go-back)
+  says how the machine goes back, and both forward again. What a new version adds is off until you turn it on:
+  [CHANGELOG.md](CHANGELOG.md) says what there is, and [Code does the routine](#code-does-the-routine) is where to
+  start.
 - **Development:** `self-install --link` adds `versions/dev`, pointing at this checkout, for teams that should pick
   up changes immediately.
 - **Which code runs:** the installed `a6g` hands a team's commands to the version the team pins. A source checkout
@@ -885,8 +966,8 @@ CONSTITUTION.md        the purpose, principles and the articles every agent work
 bin/a6g.ts             the CLI
 lib/                   config, policies, prompts, the T3 Code adapter, locks, detection, and the commands
 plugin/                the Claude Code plugin every agent loads: agents/ (roles and setup), hooks/, mcp/ (Ditto's launcher)
-templates/team/        the starter .a6g/ that init writes
-schema/                team.schema.json, for editors
+templates/             team/, the starter .a6g/ that init writes; packs/, the maps of who does each hand-off
+schema/                team.schema.json and handoffs.schema.json, for editors
 docs/team.md           the team.json reference; docs/architecture.json is the architecture as a BetterDiagram
 examples/              team.json for a page-building team, a journeys team, and a minimal one
 test/                  node --test
@@ -908,21 +989,24 @@ To make a release:
 
 1. Bump `version` in `package.json` and `plugin/.claude-plugin/plugin.json` (a test keeps them equal).
 2. Note it in `CHANGELOG.md`.
-3. Run `a6g self-install`.
-4. Run `a6g upgrade <team>` for each team that should move.
+3. If a role's instructions or default model changed, run the bench ([docs/bench.md](docs/bench.md)) on a team that has cases:
+   once as the last release had it (`--prompt`, `--model`), once as it is now, and compare the two. It spends money.
+4. Run `a6g self-install`.
+5. Run `a6g upgrade <team>` for each team that should move.
 
 ## Known limits
 
 - **The guard is a seatbelt for agents that follow instructions, not a sandbox.** A determined shell command can
   get past a pattern. For hard guarantees, scope the credentials on the machine (for example, a GitHub token that
   can only read code and write issues) and protect production with required reviewers. See the constitution's
-  Part IV.
+  Part IV. With `sandbox` on, each member but the planner runs in a container instead
+  ([docs/sandbox.md](docs/sandbox.md)). The planner still runs as you.
 - **The factory's records are files, and every member runs as you.** What ran and passed, the verdicts, your
   allowances and the complete marker live in `.a6g/run/state` and the team's run folder. The guard refuses the file
   tools, shell writes and a program's code that names them (`node -e`, `python -c`, a here-document), which stops a
   member that reaches for the quick way. A member that sets out to forge one (a script that builds the path in
-  pieces) can: nothing on the machine tells its writes from the factory's. Records a member can't write need a
-  second user on the machine, or a signature made with a key members can't read; that's not built.
+  pieces) can: nothing on the machine tells its writes from the factory's. With `sandbox` on, members can't write
+  them, and the reviews, checks and allowances a merge depends on are signed with a key members can't read.
 - **A stored secret is read one command at a time.** The guard passes a store whose every word it can read: the
   tool, the secret's name, where it goes, and a value that comes from standard input. It can't see what an earlier
   command left behind: a stage exported before the store (`export SST_STAGE=production`), or a value typed into a
@@ -939,9 +1023,9 @@ To make a release:
   rule is proved by a test tagged `@access` instead. The security reviewer is asked for by a branch's paths, or by a
   reviewer who sends the branch on: a change to who can do what in a file neither names merges on the review alone.
   Secrets are kept out of merges by their shape, so a password or a signing secret with no shape of its own isn't
-  seen. The package audit reads npm and pnpm lockfiles; a repository on another package manager gets a log line.
-- **Platform:** macOS only for now. The watchdog is a launchd job, notifications use `osascript`, and the email
-  key is kept in the Keychain.
+  seen. The package audit reads npm and pnpm lockfiles, and those of seven other languages with `"audit": "all"` where
+  the tool is installed. Yarn, Bun, Poetry and Pipenv lockfiles aren't audited.
+- **Platform:** macOS and Linux. Linux has been tested in a container, not yet on a machine running T3 Code.
 - **A pause doesn't interrupt, unless you ask:** members already running finish their turn before the team stops.
   `a6g pause --interrupt` (the web app's Stop and interrupt) stops them at once instead, through T3 Code's server,
   which T3's CLI can't do: it needs `t3 auth session issue` (T3 Code 0.1.7 has it) and T3's server running, and says
@@ -959,7 +1043,8 @@ To make a release:
   checkout still says which project or stage it goes to (an `sst.config.ts`, a `.vercel` link, the git remote).
 - **One shared environment per team:** runs, rebuilds and the checks after merges take turns under locks; they aren't
   isolated. A branch that changes the database's schema can't be tried against it before it merges (prove it with
-  tests on an in-memory database); the check after its merge tries it.
+  tests on an in-memory database); the check after its merge tries it. A team can also give a branch its own
+  ([docs/branch-environments.md](docs/branch-environments.md)).
 - **Page checks run after merges, not before.** Builders and reviewers run `a6g pages shots` on a branch's own
   preview, but nothing yet enforces it.
 - **Ditto is read where its profile is: on this machine.** A team reads the Ditto server you run locally, from the

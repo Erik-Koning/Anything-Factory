@@ -2,7 +2,7 @@
 // is a stakeholder id; names and email addresses stay on the stakeholder (Article 8). Free of the CLI, so the web app
 // runs the same code.
 import { createHash } from "node:crypto";
-import { type FeatureRequest, nowIso, type Stakeholder } from "./model.ts";
+import { type FeatureRequest, nowIso, type RequestIssue, type Stakeholder } from "./model.ts";
 import type { Store } from "./store.ts";
 
 // A stakeholder's link key, as kept: the hash, never the key itself.
@@ -28,7 +28,7 @@ export async function forAgents(store: Store, request: FeatureRequest): Promise<
 export async function addRequest(
   store: Store,
   team: string,
-  { title, body, from, by }: { title: string; body: string; from: string | null; by: string }
+  { title, body, from, by, issue }: { title: string; body: string; from: string | null; by: string; issue?: RequestIssue }
 ): Promise<FeatureRequest> {
   const at = nowIso();
   return store.requests.create({
@@ -39,6 +39,7 @@ export async function addRequest(
     status: "new",
     tasks: [],
     notes: [],
+    ...(issue ? { issue } : {}),
     createdAt: at,
     updatedAt: at,
     history: [{ at, by, what: "requested" }],

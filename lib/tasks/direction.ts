@@ -12,7 +12,24 @@
 //
 // Pure but for the store writes at the end; the commands (lib/commands/direction.ts) and the web app call these.
 import { type DirectionSetting, type Grade, GRADES } from "./agreement.ts";
-import { type Actor, ASK_LIMITS, type Ask, type Cycle, ideasQueued, move, newTask, nowIso, OPERATOR, Refused, type Task, withEvent } from "./model.ts";
+import {
+  type Actor,
+  type Approval,
+  ASK_LIMITS,
+  type Ask,
+  type Cycle,
+  ideasQueued,
+  move,
+  newTask,
+  nowIso,
+  OPERATOR,
+  Refused,
+  type Task,
+  withEvent,
+  isApproved,
+  WITHHELD,
+} from "./model.ts";
+import { rightRefusal } from "./organisation.ts";
 import { type Store, update } from "./store.ts";
 
 export const PROPOSAL_KINDS = ["expand", "change"] as const;
@@ -129,7 +146,7 @@ export const proposalWaiting = (all: Task[]): Task | null =>
   proposalsOf(all).find((t) => t.status === "question" && t.proposal?.draft && !t.proposal.answer) ?? null;
 // Accepted, and not yet written into the direction: in force all the same.
 export const proposalAccepted = (all: Task[]): Task | null =>
-  proposalsOf(all).find((t) => t.status === "approved" && (t.proposal?.answer?.verdict === "accept" || t.proposal?.answer?.verdict === "smaller")) ?? null;
+  proposalsOf(all).find((t) => isApproved(t) && (t.proposal?.answer?.verdict === "accept" || t.proposal?.answer?.verdict === "smaller")) ?? null;
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
@@ -552,10 +569,25 @@ export async function answerDirection(
     reason = "",
     seen,
     now = Date.now(),
-  }: { who: Actor; verdict: DirectionVerdict; wording?: string | null; until?: string | null; reason?: string; seen?: string | undefined; now?: number }
+    approvals = [],
+  }: {
+    who: Actor;
+    verdict: DirectionVerdict;
+    wording?: string | null;
+    until?: string | null;
+    reason?: string;
+    seen?: string | undefined;
+    now?: number;
+    // Whose answer this is, where the team's organisation says who sets the direction.
+    approvals?: Approval[] | undefined;
+  }
 ): Promise<Task> {
   if (who !== OPERATOR) throw new Refused("only the operator answers a direction proposal");
   if (!(DIRECTION_VERDICTS as readonly string[]).includes(verdict)) throw new Refused(`answer ${DIRECTION_VERDICTS.join(", ")}`);
+  const withheld = rightRefusal(await store.organisation(), "direction", approvals, new Date(now).toISOString(), {
+    one: verdict !== "accept" && verdict !== "smaller",
+  });
+  if (withheld) throw new Refused(withheld);
   const why = reason.trim();
   if (why.length > DIRECTION_LIMITS.reason) throw new Refused(`keep the reason to ${DIRECTION_LIMITS.reason} characters`);
   let holdUntil: string | null = null;
@@ -592,7 +624,7 @@ export async function answerDirection(
       ...t,
       status: to,
       proposal: { ...t.proposal, answer },
-      ...(to === "approved" ? { approval: { by: OPERATOR, at, note: clip(text, 240) } } : {}),
+      ...(to === "approved" ? { approval: { by: OPERATOR, at, note: clip(text, 240), ...(approvals.length ? { people: approvals } : {}) } } : {}),
       notes: [...t.notes, { at, by: OPERATOR, text, kind: "answer", topic: "direction" }],
       ask: null,
     };
@@ -630,6 +662,7 @@ export async function doneDirection(
   return update(store.tasks, task.id, (t) => {
     if (t.status !== "approved" || !t.proposal?.answer?.wording)
       throw new Refused(`#${t.id} is ${t.status}: only a proposal the operator accepted is written into the direction`);
+    if (t[WITHHELD]) throw new Refused(t[WITHHELD]);
     const at = nowIso();
     return event(
       { ...t, status: "done", proposal: { ...t.proposal, written: { at, commit, replaced } } },

@@ -3,20 +3,23 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AllowCommit } from "../../../../../components/allow-commit.tsx";
 import { CouncilDialog, CouncilOpen } from "../../../../../components/council.tsx";
+import { GiveCheck } from "../../../../../components/give-check.tsx";
 import { LocalDay } from "../../../../../components/local-moment.tsx";
 import { opening, pointsOf } from "../../../../../components/ask-text.ts";
 import { CaseFacts, hasCaseFacts } from "../../../../../components/case-facts.tsx";
 import { JourneyRecord } from "../../../../../components/journey-record.tsx";
 import { ScoreBars } from "../../../../../components/score-bars.tsx";
 import { SecretPanel } from "../../../../../components/secret-panel.tsx";
+import { Prototypes, TaskMarks } from "../../../../../components/task-marks.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../../../../components/ui.tsx";
-import { awaitsStream, journeyDue, streamLabel } from "../../../../../../lib/tasks/model.ts";
-import { can, TASK_ID } from "../../../../../server/access.ts";
+import { awaitsStream, isHeld, journeyDue } from "../../../../../../lib/tasks/model.ts";
+import { can, holds, TASK_ID } from "../../../../../server/access.ts";
 import { outcomeWords } from "../../../../../server/council-view.ts";
 import { journeyView } from "../../../../../server/journey-view.ts";
 import { controlsFor, decisionsFor, storeFor, tasksFor } from "../../../../../server/factory.ts";
 import { secretViewsOf } from "../../../../../server/secrets.ts";
 import { waitsOnOperator } from "../../../../../../lib/tasks/answer.ts";
+import { yourChecks } from "../../../../../../lib/tasks/your-checks.ts";
 import { originsFor } from "../../../../../server/origin.ts";
 import { PROPOSALS } from "../../../../../server/views.ts";
 import { teamFor } from "../../team.ts";
@@ -43,16 +46,20 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   if (task.kind === "direction") redirect(`/t/${team.name}/direction/${task.id}`);
   const follows = task.decision ? (decisions.find((d) => d.id === task.decision) ?? null) : null;
   const decidedHere = decisions.filter((d) => d.tasks.includes(task.id) && d.id !== follows?.id);
-  const admin = can(viewer, "proposals:decide", team.name);
+  const admin = holds(viewer, "proposals", team.name);
   const decide = admin && (PROPOSALS.includes(task.status) || task.status === "triage") && task.kind !== "journey" && task.kind !== "design";
   const answer = admin && waitsOnOperator(task);
   // Blocked on a secret only the operator holds: set here by an admin, as on Waiting on you.
   const secret =
-    task.status === "blocked" && task.ask?.secret && can(viewer, "team:control", team.name)
+    task.status === "blocked" && task.ask?.secret && holds(viewer, "secret", team.name)
       ? ((await secretViewsOf(team.name, [task], await controlsFor(team.name))).get(task.id) ?? null)
       : null;
-  // Allowing a commit that checks less is a change to how the team runs: the operator's (team:control).
-  const control = can(viewer, "team:control", team.name);
+  // Allowing a commit that checks less is a change to how the team runs: a right of its own.
+  const control = holds(viewer, "allow", team.name);
+  // How a check given or a commit allowed here went, beside its form.
+  const mine = admin ? yourChecks(task) : [];
+  const allowing = waitsOnOperator(task) && control && Boolean(task.ask?.allow);
+  const controls = mine.length || allowing ? await controlsFor(team.name) : [];
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const base = `/t/${team.name}`;
   const ref = (tid: string) => (
@@ -67,6 +74,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
     task.parent ||
     task.after.length ||
     dependents.length ||
+    task.group ||
     task.request ||
     task.claim ||
     task.branch ||
@@ -110,8 +118,8 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
         {/* The title alone; under it one grey line, as on Waiting on you: its state and what's pressing, stencilled,
             then what it is, who added it and when. */}
         <p className="small muted facts-line">
-          <Chip>{task.status}</Chip> {journeyDue(task, tasks) ? <Chip tone="caution">due its verification</Chip> : null}{" "}
-          {task.stream ? <Chip tone={awaitsStream(task) ? "caution" : ""}>{streamLabel(task)}</Chip> : null} {task.kind}
+          <Chip>{task.status}</Chip> {journeyDue(task, tasks) ? <Chip tone="caution">due its verification</Chip> : null} <TaskMarks task={task} />{" "}
+          {task.kind}
           {task.severity ? (
             <>
               , <span className={task.severity === "blocker" || task.severity === "major" ? "weighty" : undefined}>{task.severity}</span>
@@ -120,6 +128,14 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           {task.priority !== null ? ` · priority ${task.priority}` : null} · <span>{origins.of(task, true)}</span> · added <Ago at={task.createdAt} /> ·
           updated <Ago at={task.updatedAt} />
         </p>
+        {/* Held out of code's hands (a6g task hands-off), on the team's Mac: why, and what lifts it. */}
+        {task.handsOff && isHeld(task) ? (
+          <p className="small">
+            Held out of code&apos;s hands by the {task.handsOff.by}: {task.handsOff.reason.replace(/[.\s]+$/, "")}. Until it&apos;s given back, the planner
+            moves it by hand, and only the team&apos;s own checks run on it by themselves. To give it back, on the team&apos;s Mac:{" "}
+            <code>a6g task hands-on {task.id}</code>
+          </p>
+        ) : null}
         {/* A thinking stream: why the work is worth one, then the concept once it's in. Its record stays on the team's machine. */}
         {task.stream ? (
           <p className="small">
@@ -129,6 +145,17 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
         ) : null}
         {/* The brief as Waiting on you opens it: its first paragraph, and the rest a line to open, each point apart. */}
         {task.body ? <Brief text={task.body} /> : <p className="empty">No description.</p>}
+        {/* What must be true for it to be done, each with a test of its own (lib/criteria.ts). */}
+        {task.criteria?.length ? (
+          <>
+            <h3>Done when</h3>
+            <ul className="small">
+              {task.criteria.map((criterion) => (
+                <li key={criterion}>{criterion}</li>
+              ))}
+            </ul>
+          </>
+        ) : null}
         {/* A council weighed a question about it (lib/tasks/council.ts): what came of it, and each seat's reasoning,
             kept here once the question has left Waiting on you. */}
         {task.council ? (
@@ -165,8 +192,15 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           </p>
         ) : null}
         {/* A branch held for checking less: its commit can be allowed here as on Waiting on you. */}
-        {answer && control ? <AllowCommit team={team.name} task={task} /> : null}
+        {allowing ? <AllowCommit team={team.name} task={task} controls={controls} /> : null}
       </article>
+
+      {/* A check of the team's own that's the operator's to give, as on Waiting on you. */}
+      {mine.map((check) => (
+        <GiveCheck key={check.check} team={team.name} task={task} check={check} here controls={controls} />
+      ))}
+
+      {task.prototype ? <Prototypes prototype={task.prototype} /> : null}
 
       <div className="grid uneven">
         <section className="panel" aria-labelledby="where">
@@ -210,6 +244,19 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
                     <span key={t.id}>
                       {i ? ", " : ""}
                       {ref(t.id)}
+                    </span>
+                  ))}
+                </dd>
+              </>
+            ) : null}
+            {task.group ? (
+              <>
+                <dt>{task.group.lead === task.id ? "Built with" : "Built on the branch of"}</dt>
+                <dd>
+                  {(task.group.lead === task.id ? (task.group.with ?? []) : [task.group.lead]).map((tid, i) => (
+                    <span key={tid}>
+                      {i ? ", " : ""}
+                      {ref(tid)}
                     </span>
                   ))}
                 </dd>

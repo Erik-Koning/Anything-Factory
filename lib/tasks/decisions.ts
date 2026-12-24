@@ -23,7 +23,7 @@ import {
 } from "./agreement.ts";
 import { agreementOf, type Control, REVIEW_VERDICTS, reviewControl, type ReviewVerdict } from "./controls.ts";
 import { type Council, settledBecause } from "./council.ts";
-import { type Actor, type Doc, type Event, type Note, nowIso, OPERATOR, Refused, type Task, withEvent } from "./model.ts";
+import { type Actor, type Approval, type Doc, type Event, type Note, nowIso, OPERATOR, Refused, type Task, withEvent } from "./model.ts";
 import { type Store, update } from "./store.ts";
 
 export interface Review {
@@ -223,7 +223,7 @@ export function reviewOf(d: DecisionRecord, controls: Control[]): (Review & { pe
 export async function requestReview(
   store: Store,
   team: string,
-  { id, verdict, note = "", by }: { id: string; verdict: string; note?: string; by: string }
+  { id, verdict, note = "", by, approvals = [] }: { id: string; verdict: string; note?: string; by: string; approvals?: Approval[] | undefined }
 ): Promise<Control> {
   if (by !== OPERATOR && !by.startsWith("web:")) throw new Refused("only the operator reviews what was decided for them");
   if (!(REVIEW_VERDICTS as readonly string[]).includes(verdict)) throw new Refused("agree with it, or overturn it");
@@ -235,7 +235,8 @@ export async function requestReview(
   const current = reviewOf(record, await store.controls.all());
   if (current?.verdict === "overturned") throw new Refused(`${record.id} is overturned already: say what you want now on its task, or add one`);
   if (current && !follows(current, verdict as ReviewVerdict)) throw new Refused(`you agreed with ${record.id} already`);
-  return store.controls.create(reviewControl(team, by, { decision: record.id, verdict: verdict as ReviewVerdict, note: said }));
+  const control = reviewControl(team, by, { decision: record.id, verdict: verdict as ReviewVerdict, note: said });
+  return store.controls.create(approvals.length ? { ...control, approvals } : control);
 }
 
 // Writes a review control onto its record. Resolves to the record and whether this changed it (false: applied

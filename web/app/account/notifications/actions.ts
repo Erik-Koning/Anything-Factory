@@ -3,10 +3,11 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import type { ActionResult } from "../../../components/action-result.ts";
-import { can, pendingStep, roleIn } from "../../../server/access.ts";
+import { decides, givesSecond, hears, pendingStep, roleIn } from "../../../server/access.ts";
 import { config } from "../../../server/config.ts";
 import { AUDIENCE, EVENT_KINDS, type EventKind } from "../../../server/events.ts";
 import { allTeams } from "../../../server/factory.ts";
+import { organisations } from "../../../server/organisations.ts";
 import { sendMail } from "../../../server/mail.ts";
 import {
   hourLabel,
@@ -44,8 +45,12 @@ async function self(): Promise<Person> {
 
 // The teams the person follows, and the kinds of event they could hear of on any of them.
 async function scopeOf(viewer: Person): Promise<{ teams: string[]; kinds: EventKind[] }> {
-  const teams = (await allTeams()).filter((t) => roleIn(viewer, t.name) !== null).map((t) => t.name);
-  return { teams, kinds: kindsIn((kind) => teams.some((team) => can(viewer, AUDIENCE[kind], team))) };
+  const [all, above] = await Promise.all([allTeams(), organisations()]);
+  const teams = all.filter((t) => roleIn(viewer, t.name) !== null).map((t) => t.name);
+  return {
+    teams,
+    kinds: kindsIn((kind) => teams.some((team) => (kind === "approval" ? givesSecond(viewer, team, above) : hears(viewer, AUDIENCE[kind], team)))),
+  };
 }
 
 export async function saveNotificationsAction(form: FormData): Promise<ActionResult> {
@@ -67,7 +72,7 @@ export async function saveNotificationsAction(form: FormData): Promise<ActionRes
   const next = {
     _id: viewer.userId,
     modes,
-    reminder: teams.some((team) => can(viewer, "proposals:decide", team)) ? form.get("reminder") === "on" : current.reminder,
+    reminder: teams.some((team) => decides(viewer, team)) ? form.get("reminder") === "on" : current.reminder,
     digestHour: hour,
     timeZone,
     muted: mutedAfter(current.muted, teams, heard),

@@ -22,7 +22,20 @@ import { tally } from "../tasks/council.ts";
 import { agreementOf, type Control } from "../tasks/controls.ts";
 import { type DecisionRecord, flagged, reviewOf, toReview } from "../tasks/decisions.ts";
 import { betterDiagram, dayOf, decisionWords, layout } from "../tasks/graph.ts";
-import { answersOn, claimRank, type FeatureRequest, journeyDue, type Stakeholder, STATUSES, type Status, streamLabel, type Task } from "../tasks/model.ts";
+import {
+  answersOn,
+  claimRank,
+  type FeatureRequest,
+  heldLabel,
+  journeyDue,
+  type Stakeholder,
+  STATUSES,
+  type Status,
+  streamLabel,
+  type Task,
+} from "../tasks/model.ts";
+import { groupLabel } from "../tasks/group.ts";
+import { prototypeLabel } from "../tasks/prototype.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { Refused, type Store } from "../tasks/store.ts";
 import { parseArgs, text as optionText } from "../util.ts";
@@ -37,7 +50,7 @@ const BODY_CEILING = 4 * 1024 * 1024;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const PROPOSALS: Status[] = ["proposed", "researching", "question"];
 // The environment keys that make a command act as a member of a team: the operator's runs go without them.
-const MEMBER_KEYS = ["A6G_TEAM", "A6G_ROLE", "A6G_HOME_DIR", "A6G_SETUP"];
+const MEMBER_KEYS = ["A6G_TEAM", "A6G_ROLE", "A6G_BASE", "A6G_HOME_DIR", "A6G_SETUP"];
 
 export interface ServeOptions {
   home: string;
@@ -136,6 +149,15 @@ class HttpError extends Error {
   }
 }
 
+// The address asked for. What isn't one (GET //) is refused like any other that's not here.
+function addressOf(req: IncomingMessage): URL {
+  try {
+    return new URL(req.url ?? "/", "http://serve.invalid");
+  } catch {
+    throw new HttpError(404, "no such address here");
+  }
+}
+
 // The body as text, refused past BODY_LIMIT.
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((done, fail) => {
@@ -219,7 +241,7 @@ export async function startServer({ home, run, team, host, port, token }: ServeO
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? "GET";
-    const where = new URL(req.url ?? "/", "http://serve.invalid");
+    const where = addressOf(req);
     const path = where.pathname;
     const api = path.startsWith("/api/");
     const refuse = (status: number, message: string): void =>
@@ -331,7 +353,7 @@ export async function startServer({ home, run, team, host, port, token }: ServeO
       if (res.headersSent) return void res.end();
       const status = error instanceof HttpError ? error.status : 500;
       const message = error instanceof Error ? error.message : String(error);
-      if (new URL(req.url ?? "/", "http://serve.invalid").pathname.startsWith("/api/")) sendJson(res, status, { ok: false, output: message });
+      if (req.url?.startsWith("/api/")) sendJson(res, status, { ok: false, output: message });
       else sendText(res, status, message);
     });
   });
@@ -400,7 +422,7 @@ const esc = (value: unknown): string => String(value ?? "").replace(/[&<>"']/g, 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 const meta = (t: Task): string =>
-  [t.kind, t.severity, t.priority === null ? null : `p${t.priority}`, streamLabel(t)]
+  [t.kind, t.severity, t.priority === null ? null : `p${t.priority}`, heldLabel(t), streamLabel(t), prototypeLabel(t), groupLabel(t)]
     .filter(Boolean)
     .map((part) => `<span class="chip">${esc(part)}</span>`)
     .join("");

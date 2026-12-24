@@ -23,10 +23,13 @@ process.env.A6G_SKIP_BROWSER = "1";
 process.env.A6G_SKIP_DOCTOR = "1";
 // The machine reads as idle, whatever else runs on it: the guard refuses to start members on a busy one (lib/load.ts).
 process.env.A6G_MACHINE_LOAD = "0";
-for (const key of ["A6G_TEAM", "A6G_HOME_DIR", "A6G_RUN", "A6G_ROLE", "A6G_SETUP", "A6G_VERSION", "A6G_MERGE_QUEUED", "CLAUDE_PROJECT_DIR"])
+for (const key of ["A6G_TEAM", "A6G_HOME_DIR", "A6G_RUN", "A6G_ROLE", "A6G_BASE", "A6G_SETUP", "A6G_VERSION", "A6G_MERGE_QUEUED", "CLAUDE_PROJECT_DIR"])
   delete process.env[key];
 // Nor does a test register a team on the Docker engine of whoever runs the tests (lib/docker.ts).
 for (const key of ["DOCKER_HOST", "DOCKER_CONTEXT"]) delete process.env[key];
+// The tests' machine is a Mac, wherever they run: the stand-ins below are macOS's tools. test/platform.test.ts holds
+// what differs on Linux.
+process.env.A6G_PLATFORM = "darwin";
 // Stand-ins for t3, launchctl, docker, osascript, open and an empty Keychain's security first on PATH (test/fake-t3/),
 // for the tests that run a6g without a machine of their own; and a T3 server address where nothing listens, since
 // lib/t3.ts would otherwise try the real server's default port.
@@ -215,6 +218,56 @@ export function a6g(
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk: Buffer) => (out += chunk));
     child.on("close", (code) => done({ code, out }));
     if (input !== undefined) child.stdin.end(input);
+  });
+}
+
+// The same, as the operator runs it: in a terminal of its own, by nobody's child, so no member (nor whoever runs these
+// tests) is among the processes it came from. `typed` is given once it asks; `piped` is what
+// another command there gives it to read. `under`: what the process it comes from has in its environment, and it hasn't.
+export function atTerminal(
+  args: string[],
+  {
+    cwd,
+    env = {},
+    typed = "",
+    piped,
+    under,
+  }: { cwd: string; env?: NodeJS.ProcessEnv; typed?: string | (() => Promise<string>); piped?: string; under?: NodeJS.ProcessEnv }
+): Promise<{ code: number | null; out: string }> {
+  // A Mac doesn't say what its own programs (sh, script) were started with, so the member's process is node, as claude is.
+  const without = under
+    ? [
+        process.execPath,
+        "-e",
+        'process.exit(require("node:child_process").spawnSync("env", process.argv.slice(1), { stdio: "inherit" }).status)',
+        "--",
+      ].concat(Object.keys(under).flatMap((name) => ["-u", name]))
+    : [];
+  const words = [...without, ...(piped === undefined ? [] : ["sh", "-c", 'printf %s "$0" | "$@"', piped]), process.execPath, A6G, ...args];
+  const quoted = words.map((word) => `'${word.replaceAll("'", `'\\''`)}'`).join(" ");
+  const script = process.platform === "darwin" ? ["script", "-q", "/dev/null", ...words] : ["script", "-qec", quoted, "/dev/null"];
+  return new Promise((done) => {
+    // script needs a pipe to read from, and one that stays open: at its end it would type an end of its own.
+    const child = spawn("sh", ["-c", 'exec 3<&0; ( ( cat <&3 | { "$@"; echo "exit:$?"; } ) & ) | cat', "sh", ...script], {
+      cwd,
+      env: { ...process.env, ...HOOK_ENV, ...env, ...under },
+    });
+    let out = "";
+    let asked = false;
+    for (const stream of [child.stdout, child.stderr])
+      stream.on("data", (chunk: Buffer) => {
+        out += chunk;
+        if (!asked && /Type .+ to go ahead/.test(out)) {
+          asked = true;
+          void Promise.resolve(typeof typed === "string" ? typed : typed()).then((answer) => child.stdin.write(`${answer}\n`));
+        }
+        if (/exit:\d+\n$/.test(out)) child.stdin.end();
+      });
+    child.stdin.on("error", () => {});
+    child.on("close", () => {
+      const end = /exit:(\d+)\n$/.exec(out);
+      done({ code: end ? Number(end[1]) : null, out: out.replace(/exit:\d+\n$/, "").replace(/\r|\^D\x08\x08/g, "") });
+    });
   });
 }
 

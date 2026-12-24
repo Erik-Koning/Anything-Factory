@@ -8,17 +8,18 @@
 //   a6g connect mongo [--machine <name>] [--no-check]   this machine's connection to a team's shared task graph
 //   a6g connect app [--url <url>] [--machine <name>] [--no-open]   link this machine to the operator's account on the
 //                                                 web app, which shows them it and the teams it runs (lib/fleet.ts)
+//   a6g connect app --signed | --unsigned   whether the teams it leads act only on asks the web app signed
 //   a6g connect app --projects <dir> | --no-projects   whether this machine starts the projects the web app asks for,
 //                                                 in that folder only (lib/orders.ts); off until it's said here
 //   a6g connect email|whatsapp|heartbeat|app --test   send another test message, ping, or report
 //   a6g disconnect email|whatsapp|heartbeat|app
+//   a6g connect webhooks|events|… --team <team>   a team's connections to other tools (./connections.ts)
 //
 // Email goes through Resend with the operator's own API key (lib/email.ts); WhatsApp through their WhatsApp Business
 // number on Meta's Cloud API (lib/whatsapp.ts). Each key or token is typed at a prompt or piped in, goes in the
 // Keychain, and is kept only after a test message goes through (or, for WhatsApp, while Meta reviews the template).
 // The heartbeat (lib/heartbeat.ts) is kept only after a test ping goes through. The web app's link (lib/app.ts) is
 // made by signing in to the app in a browser and approving this machine there.
-import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -34,7 +35,9 @@ import {
   saveLink,
   sendReport,
   setProjects,
+  signedOnly,
   startLink,
+  takeSignedOnly,
   unlinkSelf,
 } from "../app.ts";
 import { IDLE_DAYS } from "../fleet.ts";
@@ -60,7 +63,9 @@ import {
 import { recordSend } from "../channels.ts";
 import { forgetHeartbeat, HEARTBEAT_FILE, heartbeatSettings, heartbeatUrl, hostOf, lastPing, ping, saveHeartbeat } from "../heartbeat.ts";
 import { readRegistry, teamFile } from "../paths.ts";
+import { platform } from "../platform/index.ts";
 import { operatorOnly } from "../session.ts";
+import { connectionJobs, connectionsStatus, connectKind, disconnectKind, isConnection, KIND_IDS } from "./connections.ts";
 import { die, localTime, parseArgs, readJson, text } from "../util.ts";
 import {
   businessNumber,
@@ -113,7 +118,7 @@ async function ask(question: string): Promise<string> {
 }
 
 // A line typed without echo, for the key. Ctrl-C stops; Ctrl-D ends the line like Enter.
-function askHidden(question: string): Promise<string> {
+export function askHidden(question: string): Promise<string> {
   const stdin = process.stdin;
   process.stdout.write(question);
   stdin.setRawMode(true);
@@ -147,7 +152,7 @@ function askHidden(question: string): Promise<string> {
 function status(): number {
   const settings = emailSettings();
   if (!settings) console.info("email  not connected: a6g connect email");
-  else if (!readKey()) console.info(`email  ${settings.to}, but its key isn't in the Keychain any more: a6g connect email`);
+  else if (!readKey()) console.info(`email  ${settings.to}, but its key isn't in the ${platform.vault} any more: a6g connect email`);
   else
     console.info(
       `email  to ${settings.to}, from ${settings.from}, ${settings.replyDomain ? `replies through ${settings.replyDomain}` : "no replies"}, since ${localTime(new Date(settings.connectedAt))} (a6g connect email --test sends one)`
@@ -220,14 +225,14 @@ Until you verify a domain at Resend, it sends only to the address you signed up 
     console.error("  Nothing was saved.");
     return 1;
   }
-  if (!storeKey(key)) die("the test email went, but the key couldn't be saved in the Keychain (security add-generic-password failed)", 1);
+  if (!storeKey(key)) die(`the test email went, but the key couldn't be saved in the ${platform.vault} (${platform.vaultFailed})`, 1);
   // Reconnecting the same address keeps its start, so replies and drafts from before aren't dropped.
   const connectedAt = previous?.to === to ? previous.connectedAt : new Date().toISOString();
   saveEmailSettings({ provider: "resend", to, from, ...(replyDomain ? { replyDomain } : {}), connectedAt });
   recordSend("email", null);
   console.info(`a6g: sent a test email to ${to}. If it isn't there in a minute, look in spam and mark it as not spam.
   The watchdog now emails the planner's outbox and its alerts there${replyDomain ? ", and gives each planner your replies" : ""}.
-  The key is in the Keychain, the rest in ${EMAIL_FILE}.`);
+  The key is in the ${platform.vault}, the rest in ${EMAIL_FILE}.`);
   return 0;
 }
 
@@ -239,7 +244,7 @@ const WHATSAPP_TEST = [
 function whatsappStatus(): void {
   const settings = whatsappSettings();
   if (!settings) console.info("whatsapp  not connected: a6g connect whatsapp");
-  else if (!readToken()) console.info(`whatsapp  +${settings.to}, but its token isn't in the Keychain any more: a6g connect whatsapp`);
+  else if (!readToken()) console.info(`whatsapp  +${settings.to}, but its token isn't in the ${platform.vault} any more: a6g connect whatsapp`);
   else
     console.info(
       `whatsapp  to +${settings.to}, from number ${settings.phoneNumberId}, one way, since ${localTime(new Date(settings.connectedAt))} (a6g connect whatsapp --test sends one)`
@@ -324,7 +329,7 @@ to the account. Replies to it don't reach your teams.
       return 1;
     }
   }
-  if (!storeToken(token)) die("the token couldn't be saved in the Keychain (security add-generic-password failed)", 1);
+  if (!storeToken(token)) die(`the token couldn't be saved in the ${platform.vault} (${platform.vaultFailed})`, 1);
   saveWhatsAppSettings(settings);
   recordSend("whatsapp", null);
   console.info(
@@ -332,7 +337,7 @@ to the account. Replies to it don't reach your teams.
       ? `a6g: Meta accepted a test message from ${number.name} to +${to}. If it doesn't arrive in a minute, check the number.`
       : `a6g: connected to ${number.name}. The ${TEMPLATE} template is waiting for Meta's review, usually minutes; until then nothing can be sent. a6g connect whatsapp --test sends one once it's approved.`
   );
-  console.info(`  The watchdog now sends the planner's outbox and its alerts there. The token is in the Keychain, the rest in ${WHATSAPP_FILE}.`);
+  console.info(`  The watchdog now sends the planner's outbox and its alerts there. The token is in the ${platform.vault}, the rest in ${WHATSAPP_FILE}.`);
   return 0;
 }
 
@@ -347,7 +352,7 @@ function heartbeatStatus(): void {
   }
 }
 
-const HEARTBEAT_HELP = `An outside service tells you when this Mac stops pinging it: when it's off, asleep or at the login screen
+const HEARTBEAT_HELP = `An outside service tells you when ${platform.here} stops pinging it: when it's off, asleep or at the login screen
 after a restart, when the watchdog stops, or when T3 Code won't start. The watchdog pings it at the end of every
 run (every 5 minutes) in which T3 Code answers.
   1. Make a check at a service that alerts you when pings stop, such as https://healthchecks.io (free): period
@@ -419,7 +424,7 @@ async function connectMongo(argv: string[]): Promise<number> {
       return 1;
     }
   }
-  if (!storeUri(uri)) die("couldn't keep the connection string in the Keychain");
+  if (!storeUri(uri)) die(`couldn't keep the connection string in the ${platform.vault}`);
   // The name is kept either way, so a network that changes the host's name doesn't change which machine this is.
   saveMachineName(machine ?? machineName());
   console.info(
@@ -431,7 +436,7 @@ async function connectMongo(argv: string[]): Promise<number> {
 function appStatus(): void {
   const settings = appSettings();
   if (!settings) console.info("app  not linked: a6g connect app (shows you this machine and its teams on the web app)");
-  else if (!readAppLink()) console.info(`app  ${settings.url}, but this machine's link isn't in the Keychain any more: a6g connect app`);
+  else if (!readAppLink()) console.info(`app  ${settings.url}, but this machine's link isn't in the ${platform.vault} any more: a6g connect app`);
   else {
     console.info(
       `app  ${settings.url}, as the machine ${settings.machine.name}, since ${localTime(new Date(settings.linkedAt))} (a6g connect app --test reports it now); ${
@@ -440,9 +445,13 @@ function appStatus(): void {
           : "starts no projects for it (a6g connect app --projects <dir>)"
       }`
     );
+    if (signedOnly()) console.info("     takes only asks it signed, or made at this terminal (a6g connect app --unsigned ends it)");
     // What the web app shows beside a secret it seals to this Mac, to compare (lib/seal-key.ts).
     const key = machineSealKey(keychainVault, { make: false });
-    if (key) console.info(`     secrets set on the web app are sealed to this Mac's key ${shownKeyId(keyIdOf(key))}; only this Mac can open them`);
+    if (key)
+      console.info(
+        `     secrets set on the web app are sealed to ${platform.here}'s key ${shownKeyId(keyIdOf(key))}; only ${platform.here} can open them`
+      );
   }
 }
 
@@ -479,6 +488,31 @@ function keepProjects(dir: string | null): number {
   return 0;
 }
 
+// Whether this machine's teams take only asks the web app signed (lib/signed-asks.ts). Said here and nowhere else.
+function takeSigned(on: boolean): number {
+  if (!on) {
+    if (!signedOnly()) console.info("a6g: this machine takes unsigned asks already.");
+    else {
+      takeSignedOnly(false);
+      console.info(
+        "a6g: the teams this machine leads take unsigned asks again. Allowing a commit, storing a secret and changing the map still need a signature."
+      );
+    }
+    return 0;
+  }
+  const settings = appSettings();
+  if (!settings) die("this machine isn't linked to the web app yet, which signs them: a6g connect app links it");
+  if (!settings.controlKey) die("this machine hasn't the web app's key yet: a6g connect app --test fetches it, then try again");
+  if (!settings.signsAll)
+    die("the web app doesn't sign every ask it makes yet, so none would be taken: update it, then a6g connect app --test, and try again");
+  takeSignedOnly(true);
+  console.info(`a6g: from the watchdog's next run, the teams this machine leads act only on asks ${settings.url} signed, and on those made
+  at this terminal. Anything else that turns up in the task graph's database is refused, and said in the team's log: a
+  pause, a budget or a start as much as a deletion. Asks there already are taken as they stand. At another of your
+  machines' terminals, a6g pause and the like say to ask here or on the web app. a6g connect app --unsigned ends it.`);
+  return 0;
+}
+
 // Sends this machine's report now, as the watchdog does at the end of every run.
 async function reportNow(): Promise<number> {
   const link = readAppLink();
@@ -499,7 +533,9 @@ async function reportNow(): Promise<number> {
 // the person signs in there, checks the code and the machine, and approves; the CLI then keeps the machine's token.
 // Linking again (to the same app) shows the app the link so far, which the new one replaces.
 async function connectApp(argv: string[]): Promise<number> {
-  const { options } = parseArgs(argv, { booleans: ["test", "no-open", "no-projects"] });
+  const { options } = parseArgs(argv, { booleans: ["test", "no-open", "no-projects", "signed", "unsigned"] });
+  if (options["signed"] && options["unsigned"]) die("--signed or --unsigned, not both");
+  if (options["signed"] || options["unsigned"]) return takeSigned(Boolean(options["signed"]));
   if (options["test"]) return reportNow();
   const previous = readAppLink();
   const named = text(options["url"]);
@@ -512,7 +548,7 @@ async function connectApp(argv: string[]): Promise<number> {
   if (projects !== undefined && previous && appSettings() && named === undefined && options["machine"] === undefined) return keepProjects(projects);
   const given = named ?? previous?.url ?? DEFAULT_APP;
   const base = appUrl(given);
-  if (!base) die(`--url: the web app's address, https://… (or http://localhost:<port> for one on this Mac), not ${given}`);
+  if (!base) die(`--url: the web app's address, https://… (or http://localhost:<port> for one on ${platform.here}), not ${given}`);
   let name = text(options["machine"]);
   // The host's name often names its owner, and every member of a team sees a machine's name: asked, the first time.
   if (name === undefined && !savedMachineName() && process.stdin.isTTY)
@@ -537,7 +573,7 @@ sign in, and check that the page shows this code:
   ${link.user_code}
 
 Approve it only if you started this, here, just now. The code works for ${minutes} minute${minutes === 1 ? "" : "s"}.`);
-  if (!options["no-open"] && process.stdout.isTTY) spawnSync("open", [link.verification_uri_complete], { stdio: "ignore" });
+  if (!options["no-open"] && process.stdout.isTTY) platform.openUrl(link.verification_uri_complete);
   console.info("Waiting for you to approve it on the web app…");
 
   const outcome = await awaitLink(base, link);
@@ -554,14 +590,14 @@ Approve it only if you started this, here, just now. The code works for ${minute
     return 1;
   }
   if (!saveLink(base, outcome.token))
-    die("the app linked this machine, but its token couldn't be kept in the Keychain; unlink it from the web app's Machines page", 1);
+    die(`the app linked this machine, but its token couldn't be kept in the ${platform.vault}; unlink it from the web app's Machines page`, 1);
   // Kept either way, like a6g connect mongo's, so a network that changes the host's name doesn't change which machine this is.
   saveMachineName(name);
   // A link to another app ends there too.
   if (previous && previous.url !== base) await unlinkSelf(previous);
   console.info(`a6g: ${name} is linked to ${outcome.token.account || "your account"} on ${base}.
   The watchdog reports it and its teams there every five minutes; a machine that reports nothing for ${IDLE_DAYS} days is
-  unlinked. Unlink it from the app's Machines page, or with a6g disconnect app. Its token is in the Keychain, and
+  unlinked. Unlink it from the app's Machines page, or with a6g disconnect app. Its token is in the ${platform.vault}, and
   ${APP_FILE} says what it's linked to.`);
   if (projects !== undefined) keepProjects(projects);
   const linked = readAppLink();
@@ -570,7 +606,9 @@ Approve it only if you started this, here, just now. The code works for ${minute
   // Made with that report on a Mac that leads a team the app shows (lib/seal-key.ts): the web app shows the same id.
   const key = machineSealKey(keychainVault, { make: false });
   if (key)
-    console.info(`  Secrets you set on the web app for its teams are sealed to this Mac's key ${shownKeyId(keyIdOf(key))}: only this Mac opens them.`);
+    console.info(
+      `  Secrets you set on the web app for its teams are sealed to ${platform.here}'s key ${shownKeyId(keyIdOf(key))}: only ${platform.here} opens them.`
+    );
   return 0;
 }
 
@@ -583,6 +621,7 @@ export async function connect(argv: string[]): Promise<number> {
     heartbeatStatus();
     mongoStatus();
     appStatus();
+    connectionsStatus();
     return 0;
   }
   if (what === "email") return connectEmail(rest);
@@ -590,7 +629,9 @@ export async function connect(argv: string[]): Promise<number> {
   if (what === "heartbeat") return connectHeartbeat(rest);
   if (what === "mongo") return connectMongo(rest);
   if (what === "app") return connectApp(rest);
-  die("usage: a6g connect [email|whatsapp|heartbeat|mongo|app]");
+  if (what === "run" || what === "listen") return connectionJobs(what, rest);
+  if (isConnection(what)) return connectKind(what, rest, { ask, askHidden });
+  die(`usage: a6g connect [email|whatsapp|heartbeat|mongo|app], or a6g connect ${KIND_IDS.join("|")} --team <team>`);
 }
 
 export async function disconnect(argv: string[]): Promise<number> {
@@ -600,13 +641,15 @@ export async function disconnect(argv: string[]): Promise<number> {
     const link = readAppLink();
     if (!settings && !link && !hasAppLink()) console.info("a6g: this machine wasn't linked to the web app");
     else {
-      const problem = link ? await unlinkSelf(link) : "its link wasn't in the Keychain";
+      const problem = link ? await unlinkSelf(link) : `its link wasn't in the ${platform.vault}`;
       forgetLink();
       console.info(
         problem
           ? `a6g: this machine forgot its link, but the app wasn't told (${problem}): unlink it from the app's Machines page.`
           : `a6g: this machine is unlinked from ${link?.url}; the app no longer lists it.`
       );
+      if (signedOnly())
+        console.info("  It still takes only signed asks, so nothing asked on a web app reaches its teams (a6g connect app --unsigned ends that).");
     }
     return 0;
   }
@@ -635,7 +678,8 @@ export async function disconnect(argv: string[]): Promise<number> {
     }
     return 0;
   }
-  if (argv[0] !== "email") die("usage: a6g disconnect email|whatsapp|heartbeat|mongo|app");
+  if (isConnection(argv[0])) return disconnectKind(argv[0], argv.slice(1));
+  if (argv[0] !== "email") die(`usage: a6g disconnect email|whatsapp|heartbeat|mongo|app, or a6g disconnect ${KIND_IDS.join("|")} --team <team>`);
   if (!emailSettings() && !readKey()) {
     console.info("a6g: email wasn't connected");
     return 0;

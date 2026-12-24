@@ -2,6 +2,7 @@
 // commands it runs, the commands it sends its server, the settings it writes and the tools the planner calls. T3 Code
 // is a dependency, not a fork; when it updates, this is the one file to adjust. `a6g doctor` runs contract() against
 // the installed T3 and refuses a version outside package.json's "a6g.t3code" range.
+import { platform } from "./platform/index.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -207,6 +208,13 @@ export const liveThreadsOn = (project: string, instance: string, title: string, 
     `select thread_id as id from orchestration_v2_projection_threads where project_id = '${q(project)}' and provider_instance_id = '${q(instance)}' and title = '${q(title)}' and archived_at is null and deleted_at is null and created_at >= ${ago(sinceMin)} order by created_at desc`
   )?.map((row) => row.id) ?? null;
 
+// The same, but for those no thread delegated: what a `t3 thread start` of the factory's own code made. A member the
+// planner started has the planner's thread above it. null when the database can't be read.
+export const threadsStartedAlone = (project: string, instance: string, title: string, sinceMin: number): string[] | null =>
+  query<{ id: string }>(
+    `select t.thread_id as id from orchestration_v2_projection_threads t where t.project_id = '${q(project)}' and t.provider_instance_id = '${q(instance)}' and t.title = '${q(title)}' and t.archived_at is null and t.deleted_at is null and t.created_at >= ${ago(sinceMin)} and not exists (select 1 from orchestration_v2_projection_subagents s where s.child_thread_id = t.thread_id) order by t.created_at desc`
+  )?.map((row) => row.id) ?? null;
+
 // The threads on an instance, with this title, that something happened in within the last sinceMin minutes, newest
 // first: where a retired planner that was woken shows. null when the database can't be read.
 export const activeThreadsOn = (project: string, instance: string, title: string, sinceMin: number): string[] | null =>
@@ -255,6 +263,37 @@ export const waitingChildren = (parent: string, waitMin: number, now = Date.now(
       `select s.child_thread_id as thread, t.title as title, r.kind as kind, min(r.created_at) as since from orchestration_v2_projection_subagents s join orchestration_v2_projection_threads t on t.thread_id = s.child_thread_id join orchestration_v2_projection_runtime_requests r on r.thread_id = s.child_thread_id where s.status in ${RUNNING} and s.thread_id = '${q(parent)}' and r.status = 'pending' and r.created_at < ${ago(waitMin)} group by s.child_thread_id order by since`
     ) ?? []
   ).map(({ thread, title, kind, since }) => ({ thread, title, kind, min: Math.floor((now - Date.parse(since)) / 60_000) }));
+
+// The same three questions about threads the factory's code started itself (lib/members.ts), which no planner's thread
+// is the parent of: which are at work (their latest run is busy with a turn), which have been quiet, and which wait on a
+// person. null when the database can't be read.
+export interface ThreadRun {
+  thread: string;
+  instance: string;
+  title: string;
+  // Its latest run's status, null before its first; when that last changed is the thread's own update.
+  status: string | null;
+  updated: string;
+  gone: boolean;
+}
+export function threadRuns(threads: string[]): ThreadRun[] | null {
+  if (!threads.length) return [];
+  return (
+    query<{ thread: string; instance: string; title: string; status: string | null; updated: string; gone: number }>(
+      `select t.thread_id as thread, t.provider_instance_id as instance, t.title as title, (select r.status from orchestration_v2_projection_runs r where r.thread_id = t.thread_id order by r.ordinal desc limit 1) as status, t.updated_at as updated, (t.archived_at is not null or t.deleted_at is not null) as gone from orchestration_v2_projection_threads t where t.thread_id in (${threads.map((id) => `'${q(id)}'`).join(",")})`
+    )?.map((row) => ({ ...row, gone: Boolean(row.gone) })) ?? null
+  );
+}
+export const runAtWork = (run: Pick<ThreadRun, "status" | "gone">): boolean =>
+  !run.gone && run.status !== null && ["queued", "preparing", "starting", "running", "waiting"].includes(run.status);
+export const waitingThreads = (threads: string[], waitMin: number, now = Date.now()): WaitingMember[] =>
+  !threads.length
+    ? []
+    : (
+        query<{ thread: string; title: string; kind: string; since: string }>(
+          `select t.thread_id as thread, t.title as title, r.kind as kind, min(r.created_at) as since from orchestration_v2_projection_threads t join orchestration_v2_projection_runtime_requests r on r.thread_id = t.thread_id where t.thread_id in (${threads.map((id) => `'${q(id)}'`).join(",")}) and r.status = 'pending' and r.created_at < ${ago(waitMin)} group by t.thread_id order by since`
+        ) ?? []
+      ).map(({ thread, title, kind, since }) => ({ thread, title, kind, min: Math.floor((now - Date.parse(since)) / 60_000) }));
 
 // Worktrees of the project's members that are done with them: every thread that used one finished long enough ago,
 // completedAfterMin after it completed, and stoppedAfterMin after it was interrupted, failed or was cancelled (T3 can
@@ -349,7 +388,7 @@ export async function stopThreads(threads: string[], { reason, timeoutMs = 15_00
     const origin = serverUrl();
     // The token goes only to a server on this Mac.
     if (!/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/$/.test(origin))
-      return all(`T3 Code's server isn't on this Mac (${origin}), so nothing was sent to it`);
+      return all(`T3 Code's server isn't on ${platform.here} (${origin}), so nothing was sent to it`);
     const response = await fetch(new URL("api/auth/websocket-ticket/rpc", origin), {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
@@ -624,19 +663,27 @@ export function instance({
   environment,
   compactAt,
   homePath,
+  binaryPath,
 }: {
   displayName: string;
   launchArgs: string;
   environment: Record<string, string | number>;
   compactAt?: number | null | undefined;
   homePath?: string | null | undefined;
+  // What T3 Code starts in place of claude (a member's container: lib/sandbox/launch.ts).
+  binaryPath?: string | null | undefined;
 }): ProviderInstance {
   return {
     driver: "claudeAgent",
     displayName,
     enabled: true,
     environment: Object.entries(environment).map(([name, value]) => ({ name, value: String(value), sensitive: false })),
-    config: { launchArgs, ...(compactAt ? { autoCompactWindow: String(compactAt) } : {}), ...(homePath ? { homePath } : {}) },
+    config: {
+      launchArgs,
+      ...(compactAt ? { autoCompactWindow: String(compactAt) } : {}),
+      ...(homePath ? { homePath } : {}),
+      ...(binaryPath ? { binaryPath } : {}),
+    },
   };
 }
 
@@ -670,8 +717,14 @@ export function teamInstances(
 }
 
 // The settings with each named role's instance of the team running on `homes[role]` (null: this Mac's own login);
-// nothing else changes.
-export function withHomes(settings: T3Settings, team: string, homes: Record<string, string | null>): T3Settings {
+// nothing else changes, but that one on another route than a subscription starts through that route's launcher, and one
+// that leaves it doesn't (lib/routes.ts). A member in a container keeps what starts its container.
+export function withHomes(
+  settings: T3Settings,
+  team: string,
+  homes: Record<string, string | null>,
+  routes?: { launcher: string; folders: string[] }
+): T3Settings {
   const next: T3Settings = structuredClone(settings);
   for (const entry of Object.values(next.providerInstances ?? {})) {
     if (!ofTeam(entry, team)) continue;
@@ -680,12 +733,15 @@ export function withHomes(settings: T3Settings, team: string, homes: Record<stri
     const { homePath: _old, ...config } = entry.config ?? {};
     const home = homes[role];
     entry.config = home ? { ...config, homePath: home } : config;
+    if (!routes) continue;
+    if (home && routes.folders.includes(home)) entry.config["binaryPath"] ??= routes.launcher;
+    else if (entry.config["binaryPath"] === routes.launcher) delete entry.config["binaryPath"];
   }
   return next;
 }
 
-export function setHomes(team: string, homes: Record<string, string | null>): void {
-  updateSettings((settings) => withHomes(settings, team, homes));
+export function setHomes(team: string, homes: Record<string, string | null>, routes?: { launcher: string; folders: string[] }): void {
+  updateSettings((settings) => withHomes(settings, team, homes, routes));
 }
 
 // --- Contract ---------------------------------------------------------------------------------------------

@@ -4,23 +4,26 @@
 // branch, its submit pushes the task's branch, the lead reviews and merges the remote's copy of it, and pushes the
 // integration branch after each merge. These run inside the factory's own commands, never as an agent's git command.
 import { spawnSync } from "node:child_process";
-import type { Team } from "../config.ts";
-import { machineName } from "../machine.ts";
+import { FACTORY_PATH, factoryWrite, type Team, throughHost } from "../config.ts";
+import { rulesIn } from "../connect/incoming.ts";
+import { leaderOf, leadsHere } from "../lead.ts";
 
 export const multiMachine = (team: Pick<Team, "tasks">): boolean => team.tasks.store === "mongo" && team.tasks.lead !== null;
-// Every machine is the lead of a team on one machine.
-export const isLead = (team: Pick<Team, "tasks">): boolean => !multiMachine(team) || machineName() === team.tasks.lead;
+// Every machine is the lead of a team on one machine. Where others stand by (tasks.standby), whichever holds the lease,
+// as this machine last read it (lib/lead.ts).
+export const isLead = (team: Pick<Team, "name" | "tasks">): boolean => leadsHere(team);
+export const leadName = (team: Pick<Team, "name" | "tasks">): string => leaderOf(team) ?? "";
 export const remoteOf = (team: Pick<Team, "push">): string => team.push?.remote ?? "origin";
 
 const run = (cwd: string, ...args: string[]) => spawnSync("git", args, { cwd, encoding: "utf8" });
 // What git said that matters: a rejection or an error rather than its "To <remote>" preamble.
-const said = (result: ReturnType<typeof run>): string => {
+export const gitSaid = (result: { stderr: string; stdout: string }): string => {
   const lines = (result.stderr || result.stdout || "").trim().split("\n");
   return (lines.find((line) => /^\s*!|error|fatal|rejected|denied/i.test(line)) ?? lines[0] ?? "").trim();
 };
 
 // The remote's copy of a branch, fetched into its remote-tracking ref; null when the remote doesn't have it.
-function fetchRemote(cwd: string, remote: string, branch: string): string | null {
+export function fetchRemote(cwd: string, remote: string, branch: string): string | null {
   const fetched = run(cwd, "fetch", "--quiet", remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`);
   if (fetched.status !== 0) return null;
   const tip = run(cwd, "rev-parse", "--verify", "--quiet", `refs/remotes/${remote}/${branch}`);
@@ -56,6 +59,19 @@ export function branchRef(
   return { ok: true, ref: `refs/remotes/${remote}/${branch}`, said: `${remote}/${branch} is at ${tip.slice(0, 9)}` };
 }
 
+// Merging through the repository's host, the lead isn't the only one who can push the integration branch there, so a
+// worker takes no change to the team's own rules from it by itself, but for the files its members' work may change. The
+// lead's operator allows such a commit there (a6g harness allow); here theirs brings it in. Why not, or null.
+export type Rules = Pick<Team, "branch" | "push"> & Partial<Pick<Team, "merge" | "roles">>;
+export function strangeRules(cwd: string, team: Rules, theirs: string, known: string): string | null {
+  const { merge, roles } = team;
+  if (!merge || !roles || !throughHost({ merge })) return null;
+  const theirsToWrite = (path: string): boolean => FACTORY_PATH.test(path) && Object.keys(roles).some((role) => !factoryWrite(team as Team, role, path));
+  const rules = rulesIn(cwd, theirs, known).filter((path) => !theirsToWrite(path));
+  if (!rules.length) return null;
+  return `${remoteOf(team)}'s ${team.branch} (${theirs.slice(0, 9)}) changes the team's own rules (${rules.slice(0, 5).join(" ")}), and this machine takes those only from its operator: once they've read it, git merge --ff-only ${theirs.slice(0, 9)} in the team's checkout here`;
+}
+
 // The lead, before a merge: the remote's integration branch has nothing this machine's doesn't (only the lead pushes
 // it). Resolves to the problem, or null.
 export function integrationDiverged(home: string, team: Pick<Team, "tasks" | "push" | "branch">): string | null {
@@ -74,7 +90,13 @@ export function pushIntegration(home: string, team: Pick<Team, "tasks" | "push" 
   const pushed = run(home, "push", "--quiet", remoteOf(team), `refs/heads/${team.branch}:refs/heads/${team.branch}`);
   return pushed.status === 0
     ? { ok: true, said: `pushed ${team.branch} to ${remoteOf(team)}` }
-    : { ok: false, said: `couldn't push ${team.branch} to ${remoteOf(team)}: ${said(pushed)}` };
+    : { ok: false, said: `couldn't push ${team.branch} to ${remoteOf(team)}: ${gitSaid(pushed)}` };
+}
+
+// Whether the remote's integration branch has a commit of this checkout's, looked at now; false when it can't be read.
+export function remoteHolds(home: string, team: Pick<Team, "push" | "branch">, commit: string): boolean {
+  const theirs = fetchRemote(home, remoteOf(team), team.branch);
+  return theirs !== null && run(home, "merge-base", "--is-ancestor", commit, theirs).status === 0;
 }
 
 // A worker's claim: the member's worktree on the task's branch, made from the remote integration branch, or from the
@@ -83,7 +105,7 @@ export function pushIntegration(home: string, team: Pick<Team, "tasks" | "push" 
 // false when the member has to sort the branch out itself.
 export function prepareBranch(
   worktree: string,
-  team: Pick<Team, "tasks" | "push" | "branch">,
+  team: Pick<Team, "tasks" | "push" | "branch"> & Partial<Pick<Team, "merge" | "roles">>,
   branch: string,
   rework: boolean
 ): { ok: boolean; said: string } {
@@ -105,6 +127,8 @@ export function prepareBranch(
     if (!base) return { ok: false, said: `couldn't fetch ${team.branch} from ${remote}; make ${branch} from the latest ${team.branch} yourself` };
   }
   // The branch held by another worktree (an earlier member's, finished): detached there if it has nothing uncommitted.
+  const strange = rework ? null : strangeRules(worktree, team, base, `refs/heads/${team.branch}`);
+  if (strange) return { ok: false, said: strange };
   const holder = holderOf(worktree, branch);
   if (holder && holder !== worktree) {
     if (dirty(holder)) return { ok: false, said: `${branch} is checked out at ${holder}, which has uncommitted work; finish or move it first` };
@@ -125,12 +149,12 @@ export function prepareBranch(
     const kept = run(worktree, "checkout", "--quiet", branch);
     return kept.status === 0
       ? { ok: true, said: `your worktree is on ${branch}, which has an earlier member's work on it (${local.stdout.trim().slice(0, 9)}); continue it` }
-      : { ok: false, said: `couldn't check out ${branch}: ${said(kept)}` };
+      : { ok: false, said: `couldn't check out ${branch}: ${gitSaid(kept)}` };
   }
   const made = run(worktree, "checkout", "--quiet", "-B", branch, base);
   return made.status === 0
     ? { ok: true, said: `your worktree is on ${branch}, from ${remote}'s ${rework ? "copy of it" : team.branch} at ${base.slice(0, 9)}` }
-    : { ok: false, said: `couldn't make ${branch}: ${said(made)}` };
+    : { ok: false, said: `couldn't make ${branch}: ${gitSaid(made)}` };
 }
 
 // A worker's submit: the task's branch goes to the remote, for the lead to review and merge.
@@ -138,16 +162,18 @@ export function prepareBranch(
 // a round another machine pushed meanwhile is never pushed over.
 export function pushTaskBranch(worktree: string, team: Pick<Team, "push">, branch: string): string | null {
   const pushed = run(worktree, "push", "--quiet", `--force-with-lease=refs/heads/${branch}`, remoteOf(team), `HEAD:refs/heads/${branch}`);
-  return pushed.status === 0 ? null : `couldn't push ${branch} to ${remoteOf(team)}: ${said(pushed)}`;
+  return pushed.status === 0 ? null : `couldn't push ${branch} to ${remoteOf(team)}: ${gitSaid(pushed)}`;
 }
 
 // A worker's own checkout of the team, brought up to the remote's integration branch when it's clean and only behind:
 // the team's rules (team.json, the adapters) reach the worker the next time a member claims there.
-export function refreshCheckout(home: string, team: Pick<Team, "tasks" | "push" | "branch">): string | null {
+export function refreshCheckout(home: string, team: Pick<Team, "tasks" | "push" | "branch"> & Partial<Pick<Team, "merge" | "roles">>): string | null {
   const remote = remoteOf(team);
   const tip = fetchRemote(home, remote, team.branch);
   if (!tip || dirty(home)) return null;
   if (run(home, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.trim() !== team.branch) return null;
+  const strange = strangeRules(home, team, tip, "HEAD");
+  if (strange) return strange;
   const moved = run(home, "merge", "--quiet", "--ff-only", tip);
-  return moved.status === 0 ? null : `the checkout couldn't move to ${remote}'s ${team.branch}: ${said(moved)}`;
+  return moved.status === 0 ? null : `the checkout couldn't move to ${remote}'s ${team.branch}: ${gitSaid(moved)}`;
 }

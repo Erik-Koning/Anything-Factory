@@ -29,6 +29,7 @@ export async function blast(argv: string[]): Promise<number> {
       base: optionText(options["base"]) ?? team.branch,
       ref: positional[0] ?? "HEAD",
       critical: team.critical,
+      every: team.blast === "all",
       ...(reviewed ? { security: team.security } : {}),
     });
   } catch (error) {

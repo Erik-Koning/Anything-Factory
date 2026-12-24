@@ -1,15 +1,16 @@
 "use server";
 // A team's writes. Each checks the session and the person's role for the team (an admin's second factor too) before
 // it reads or writes anything, then calls the factory's own code.
+import { budgetRefusal } from "../../../../lib/layers.ts";
 import { describeLoops, loopLimitsOf } from "../../../../lib/loops.ts";
 import { refresh, revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import type { ActionResult } from "../../../components/action-result.ts";
 import { clip, withNotice } from "../../../components/ui.tsx";
-import { agreementFrom, DEFAULT_AGREEMENT, isLevel, isReserved, levelAt, TOPICS } from "../../../../lib/tasks/agreement.ts";
+import { agreementFrom, DEFAULT_AGREEMENT, isLevel, isReserved, LEVEL_NAMES, levelAt, TOPICS } from "../../../../lib/tasks/agreement.ts";
 import { DIRECTION_LIMITS, DIRECTION_VERDICTS, type DirectionVerdict, VERDICT_WORDS } from "../../../../lib/tasks/direction.ts";
-import { waitsOnOperator } from "../../../../lib/tasks/answer.ts";
+import { answerOutcome, waitsOnOperator } from "../../../../lib/tasks/answer.ts";
 import { IDEAS_AREA } from "../../../../lib/tasks/model.ts";
 import {
   can,
@@ -57,10 +58,14 @@ import {
   withdrawPrincipleAsOperator,
 } from "../../../server/factory.ts";
 import { answerText, asRecommended, shownAs, waitingOf } from "../../../server/inbox.ts";
+import { organisationOfTeam } from "../../../server/organisations.ts";
 import { memberships, takeRequestAllowance } from "../../../server/people.ts";
+import { askerCan, Waits, WENT_WRONG, yesTo } from "../../../server/approvals.ts";
 import { checkCode } from "../../../server/step-up.ts";
+import { mapAskOf, mapAskWords } from "../../../../lib/tasks/map.ts";
+import { aboutWords, type CheckAsk, checkAskWords, yourChecks } from "../../../../lib/tasks/your-checks.ts";
 import { quietSince } from "../../../server/views.ts";
-import { allowed, authHeaders, getViewer, NotAllowed, record } from "../../../server/viewer.ts";
+import { allowed, allowedRight, allowedToStop, authHeaders, getViewer, NotAllowed, record } from "../../../server/viewer.ts";
 
 const text = (form: FormData, key: string): string => {
   const value = form.get(key);
@@ -71,12 +76,18 @@ const text = (form: FormData, key: string): string => {
 // and after() holds the request open until it's in (audit() logs one that fails, as before).
 const logged = (...entry: Parameters<typeof record>): void => after(record(...entry));
 
+// What an action that didn't go ahead says: why it was refused; or, for one that takes a second person's yes, that it
+// was asked and waits for them (server/approvals.ts), which isn't a refusal, and is in the log already.
+const outcomeOf = (error: unknown): ActionResult => (error instanceof Waits ? { ok: error.message } : { error: reasonOf(error) });
+
 // A refusal in words; anything else is logged and said plainly.
 function reasonOf(error: unknown): string {
   if (error instanceof NotAllowed || error instanceof Refused) return error.message;
   console.error(error);
-  return "Something went wrong; try again.";
+  return WENT_WRONG;
 }
+// All an ask does, a line each, for the second person whose yes it takes (server/approvals.ts).
+const lines = (...each: (string | null | undefined | false)[]): string => each.filter(Boolean).join("\n");
 
 export interface RequestFormState {
   error: string | null;
@@ -138,11 +149,15 @@ export async function addTaskAction(_previous: TaskFormState, form: FormData): P
   let task: { id: string; status: string };
   try {
     if (!TEAM_PARAM.test(team)) return again("No such team.");
-    // An admin adds; anyone else may only suggest, whatever the form says.
-    const admin = can(await getViewer(), "tasks:add", team);
-    const viewer = await allowed(admin ? "tasks:add" : "tasks:suggest", team);
+    // An admin adds; anyone else may only suggest, whatever the form says. Agreeing to what someone else asked to add
+    // approved (server/approvals.ts) adds it as they'd have: all it takes of the second person is that right.
+    const agreeing = fields.approved && (await askerCan(form, "tasks:add", team));
+    const admin = agreeing || can(await getViewer(), "tasks:add", team);
+    const viewer = agreeing ? await allowedRight("proposals", team) : await allowed(admin ? "tasks:add" : "tasks:suggest", team);
     const problem = taskProblem(fields, !admin);
     if (problem) return again(problem);
+    // Approving it as it's added is approving a proposal: whoever holds that does.
+    if (admin && fields.approved) await allowedRight("proposals", team);
     if (fields.parent && !TASK_ID.test(fields.parent.replace(/^#/, ""))) return again("Choose a journey from the list.");
     if (!(await teamDoc(team))) return again("No such team.");
     const after = admin ? (taskIds(fields.after) ?? []) : [];
@@ -169,6 +184,22 @@ export async function addTaskAction(_previous: TaskFormState, form: FormData): P
         parent: admin ? fields.parent || null : null,
         after,
         approved: admin && fields.approved,
+        ...(admin && fields.approved
+          ? {
+              approvals: await yesTo(viewer, team, "proposals", {
+                action: "addTaskAction",
+                form,
+                says: `add “${fields.title.trim()}”, approved`,
+                detail: lines(
+                  `Kind: ${ideas ? "ideas, for the innovator" : isKind(fields.kind, false) ? fields.kind : "feature"}`,
+                  isSeverity(fields.severity) && `Severity: ${fields.severity}`,
+                  fields.parent && `Part of the journey #${fields.parent.replace(/^#/, "")}`,
+                  after.length > 0 && `After ${after.map((id) => `#${id}`).join(", ")}`,
+                  `\n${fields.body}`
+                ),
+              }),
+            }
+          : {}),
       },
       { admin, from }
     );
@@ -180,6 +211,7 @@ export async function addTaskAction(_previous: TaskFormState, form: FormData): P
       detail: task.status,
     });
   } catch (error) {
+    if (error instanceof Waits) redirect(withNotice(`/t/${team}`, { ok: error.message }));
     return again(reasonOf(error));
   }
   const said =
@@ -202,7 +234,7 @@ export async function decideAction(form: FormData): Promise<ActionResult> {
   let result: ActionResult;
   let viewer = null;
   try {
-    viewer = await allowed("proposals:decide", team);
+    viewer = await allowedRight("proposals", team);
     if (!TASK_ID.test(id) || !isDecision(decision)) throw new Refused("That isn't a decision on a task.");
     const problem = decisionProblem(decision, note);
     if (problem) throw new Refused(problem);
@@ -210,10 +242,20 @@ export async function decideAction(form: FormData): Promise<ActionResult> {
     // open, and a decision is on what was read. The page comes back with the task as it stands. The task is read
     // beside the team's approval rules.
     const seen = text(form, "seen");
+    // What an organisation has someone answer for is what they read: an approval that doesn't say what that was isn't one.
+    if (!seen && decision === "approve" && (await organisationOfTeam(team))) throw new Refused(`Approve #${id} from its page, so it's as you read it.`);
     const [current, settings] = await Promise.all([seen ? storeFor(team).tasks.get(id) : Promise.resolve(null), teamDoc(team)]);
     if (seen && String(current?.version) !== seen)
       throw new Refused(`#${id} changed after this page was loaded. It's shown as it stands now: read it again, then decide.`);
-    const task = await decideAsOperator(team, id, decision, note, settings);
+    const approvals = await yesTo(viewer, team, "proposals", {
+      action: "decideAction",
+      form,
+      says: `${decision} #${id}${current ? ` ${current.title}` : ""}`,
+      detail: note,
+      task: id,
+      one: decision !== "approve",
+    });
+    const task = await decideAsOperator(team, id, decision, note, settings, approvals);
     result = { ok: `#${task.id} ${DONE[decision]}.` };
     logged(viewer, {
       action: "task.decided",
@@ -223,15 +265,16 @@ export async function decideAction(form: FormData): Promise<ActionResult> {
       detail: `${decision}${note.trim() ? `: ${note.trim()}` : ""}`,
     });
   } catch (error) {
-    result = { error: reasonOf(error) };
+    result = outcomeOf(error);
     // A refusal to someone allowed to decide is worth keeping (the move table said no); one to anyone else, too.
-    logged(viewer ?? (await getViewer()), {
-      action: "task.decided",
-      outcome: "refused",
-      team,
-      target: TASK_ID.test(id) ? `#${id}` : null,
-      detail: `${decision}: ${result.error}`,
-    });
+    if (result.error)
+      logged(viewer ?? (await getViewer()), {
+        action: "task.decided",
+        outcome: "refused",
+        team,
+        target: TASK_ID.test(id) ? `#${id}` : null,
+        detail: `${decision}: ${result.error}`,
+      });
   }
   // What waits on the operator changed: the header's and the tab's counts with it.
   revalidatePath("/", "layout");
@@ -262,7 +305,7 @@ export async function answerAction(_previous: AnswerFormState, form: FormData): 
   // The principle this answer confirmed, by its id, when it did.
   let confirmed: string | null = null;
   try {
-    viewer = await allowed("proposals:decide", team);
+    viewer = await allowedRight("proposals", team);
     if (!TASK_ID.test(id)) return again("That isn't a task.");
     if (extra.length > LIMITS.note) return again(`Keep it to ${LIMITS.note.toLocaleString("en")} characters.`);
     // The task, and the team's settings for what the page says after, read together.
@@ -294,7 +337,33 @@ export async function answerAction(_previous: AnswerFormState, form: FormData): 
     // The tick beside the recommendation: the principle the question carries, as this page showed it (the form's
     // token covers it), confirmed with this answer.
     const principle = recommended && text(form, "principle") === "1" ? waiting.principle : null;
-    const answered = await answerAsOperator(team, id, recommended ? "" : said.text, recommended, waiting.recommendation ?? undefined, task, principle);
+    // An answer that takes the option which builds the work approves it.
+    const builds = answerOutcome(task, { text: said.text, ...(recommended ? { took: "recommendation" as const } : {}) }) === "build";
+    if (builds && !shown && (await organisationOfTeam(team)))
+      throw new Refused(`Answer #${id} from its page, so it's as you read it: this answer has it built.`);
+    const approvals = await yesTo(viewer, team, "proposals", {
+      action: "answerAction",
+      form,
+      says: `answer #${id} ${task.title}`,
+      detail: lines(
+        recommended ? `Go with the recommendation: ${waiting.recommendation ?? ""}` : said.text,
+        builds && "This approves it: the team builds it.",
+        principle && `And from now on the team decides others like it by this: ${principle}`
+      ),
+      task: id,
+      of: [task.title, task.body, task.kind],
+      one: !builds,
+    });
+    const answered = await answerAsOperator(
+      team,
+      id,
+      recommended ? "" : said.text,
+      recommended,
+      waiting.recommendation ?? undefined,
+      task,
+      principle,
+      approvals
+    );
     confirmed = answered.notes.at(-1)?.principle ? `p${id}` : null;
     logged(viewer, {
       action: "task.answered",
@@ -304,6 +373,7 @@ export async function answerAction(_previous: AnswerFormState, form: FormData): 
       detail: `${clip(answered.notes.at(-1)?.text ?? said.text, 300)}${confirmed ? ` (confirmed the principle ${confirmed})` : ""}`,
     });
   } catch (error) {
+    if (error instanceof Waits) return { error: null, pick: "", extra: "", ok: error.message };
     const reason = reasonOf(error);
     logged(viewer ?? (await getViewer()), {
       action: "task.answered",
@@ -362,7 +432,9 @@ export async function controlAction(form: FormData): Promise<ActionResult> {
   let result: ActionResult;
   let viewer = null;
   try {
-    viewer = await allowed("team:control", team);
+    // Resuming is a right of its own; stopping never waits on one: whoever runs the team, or may resume it, stops it.
+    const person = kind === "resume" ? await allowedRight("run", team) : await allowedToStop(team);
+    viewer = person;
     if (kind !== "pause" && kind !== "stop" && kind !== "resume") throw new Refused("That isn't a stop, a pause or a resume.");
     if (kind !== "resume" && !isHoldScope(scope)) throw new Refused("Choose when the team pauses.");
     if (note.length > LIMITS.note) throw new Refused(`Keep the note to ${LIMITS.note} characters.`);
@@ -377,13 +449,18 @@ export async function controlAction(form: FormData): Promise<ActionResult> {
     const control =
       kind !== "resume" && isHoldScope(scope)
         ? await pauseFromWeb(team, { scope, journeys, note, from, until })
-        : await resumeFromWeb(team, { note, from });
+        : await resumeFromWeb(team, {
+            note,
+            from,
+            yes: () => yesTo(person, team, "run", { action: "controlAction", form, says: "resume the team", detail: note, one: true }),
+          });
     const what = controlWords(control);
     result = { ok: `Asked to ${what}. ${await applies(team)}` };
     logged(viewer, { action, outcome: "ok", team, target: control.id, detail: `${what}${note ? `: ${note}` : ""}` });
   } catch (error) {
-    result = { error: reasonOf(error) };
-    logged(viewer ?? (await getViewer()), { action, outcome: "refused", team, target: null, detail: `${kind} ${scope}: ${result.error}`.trim() });
+    result = outcomeOf(error);
+    if (result.error)
+      logged(viewer ?? (await getViewer()), { action, outcome: "refused", team, target: null, detail: `${kind} ${scope}: ${result.error}`.trim() });
   }
   revalidatePath("/", "layout");
   refresh();
@@ -403,10 +480,15 @@ export async function teamAction(form: FormData): Promise<ActionResult> {
   let result: ActionResult;
   let viewer = null;
   try {
-    viewer = await allowed(action === "unregister" ? "team:retire" : "team:control", team);
+    const person =
+      action === "interrupt" ? await allowedToStop(team) : await allowedRight("run", team, action === "unregister" ? "team:retire" : "team:control");
+    viewer = person;
     if (!isTeamAction(action)) throw new Refused("That isn't something the team's Mac can do.");
     // A commit is allowed from the question that carries it (allowAction), never on its own.
     if (action === "allow") throw new Refused("Allow a commit from the question that asks for it, in Waiting on you.");
+    // A change to who does each hand-off says what it changes, and takes a code.
+    if (action === "map") throw new Refused("Change who does each hand-off from the team's map.");
+    if (action === "check") throw new Refused("Give a check from Waiting on you.");
     if (note.length > LIMITS.note) throw new Refused(`Keep the note to ${LIMITS.note} characters.`);
     if (!(await teamDoc(team))) throw new Refused("No such team.");
     if (action === "unregister") {
@@ -415,7 +497,14 @@ export async function teamAction(form: FormData): Promise<ActionResult> {
       if (wrong) throw new Refused(wrong);
     }
     const from = (await stakeholderOf(team, viewer, "operator")).id;
-    const control = await actionFromWeb(team, { action, note, from });
+    const control = await actionFromWeb(team, {
+      action,
+      note,
+      from,
+      ...(action === "interrupt"
+        ? {}
+        : { yes: () => yesTo(person, team, "run", { action: "teamAction", form, says: ACTION_WORDS[action].asked, one: true }) }),
+    });
     result = {
       ok:
         action === "unregister"
@@ -428,8 +517,129 @@ export async function teamAction(form: FormData): Promise<ActionResult> {
     };
     logged(viewer, { action: audit, outcome: "ok", team, target: control.id, detail: note || ACTION_WORDS[action].asked });
   } catch (error) {
-    result = { error: reasonOf(error) };
-    logged(viewer ?? (await getViewer()), { action: audit, outcome: "refused", team, target: null, detail: result.error ?? "" });
+    result = outcomeOf(error);
+    if (result.error) logged(viewer ?? (await getViewer()), { action: audit, outcome: "refused", team, target: null, detail: result.error ?? "" });
+  }
+  revalidatePath("/", "layout");
+  refresh();
+  return result;
+}
+
+// An admin changes who does each hand-off (the team's map, lib/tasks/map.ts), as the operator, with a code from their
+// authenticator, or asks for a change to be tried on the team's history first, which changes nothing and takes none. The
+// form says what changes as JSON, held here to the map the team's Mac last reported, and by the Mac to the one in force:
+// it checks the change again, writes it to the team's file and commits it, within a minute.
+export async function mapAction(form: FormData): Promise<ActionResult> {
+  const team = text(form, "team");
+  const trying = text(form, "only") === "try";
+  if (!TEAM_PARAM.test(team)) return { error: "No such team." };
+  let result: ActionResult;
+  let viewer = null;
+  try {
+    const person = await allowedRight("rules", team);
+    viewer = person;
+    const view = (await teamDoc(team))?.status?.map;
+    if (!view) throw new Refused("The team's Mac hasn't said who does each hand-off yet: it does once its factory version reads the map.");
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text(form, "ask").slice(0, 20_000));
+    } catch {
+      throw new Refused("Choose what changes first.");
+    }
+    const { only: _only, ...change } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+    const map = mapAskOf({ ...change, ...(trying ? { only: "try" } : {}) }, view);
+    if (typeof map === "string") throw new Refused(`${map[0]?.toUpperCase()}${map.slice(1)}.`);
+    const words = mapAskWords(map, view).join("; ");
+    if (!trying) {
+      const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
+      if (wrong) throw new Refused(wrong);
+    }
+    const from = (await stakeholderOf(team, viewer, "operator")).id;
+    const control = await actionFromWeb(team, {
+      action: "map",
+      note: "",
+      from,
+      map,
+      ...(trying
+        ? {}
+        : { yes: () => yesTo(person, team, "rules", { action: "mapAction", form, says: "change who does each hand-off", detail: words, coded: true }) }),
+    });
+    result = {
+      ok: trying
+        ? `Trying it on the team's history, which changes nothing. ${(await noMac(team)) ? "No Mac runs the team now: what it finds shows here once one does." : "What it finds shows here within a minute or two."}`
+        : `Asked: ${words}. ${await applies(team)}`,
+    };
+    logged(viewer, { action: "team.map", outcome: "ok", team, target: control.id, detail: `${trying ? "tried: " : ""}${words}` });
+  } catch (error) {
+    result = outcomeOf(error);
+    if (result.error) logged(viewer ?? (await getViewer()), { action: "team.map", outcome: "refused", team, target: null, detail: result.error });
+  }
+  revalidatePath("/", "layout");
+  refresh();
+  return result;
+}
+
+// The operator gives one of the team's own checks (lib/tasks/your-checks.ts): it passes, with a code from their
+// authenticator, since the work then goes on; or it goes back, with what's wrong. It's about exactly what the page showed.
+export async function checkAction(form: FormData): Promise<ActionResult> {
+  const team = text(form, "team");
+  const id = text(form, "id");
+  const note = text(form, "note").trim();
+  const verdict = text(form, "verdict") === "pass" ? "pass" : "issues";
+  if (!TEAM_PARAM.test(team)) return { error: "No such team." };
+  let result: ActionResult;
+  let viewer = null;
+  try {
+    const person = await allowedRight("proposals", team);
+    viewer = person;
+    if (!TASK_ID.test(id)) throw new Refused("That isn't a task.");
+    if (verdict === "issues" && !note) throw new Refused("Say what's wrong, so it can be put right.");
+    if (note.length > LIMITS.note) throw new Refused(`Keep it to ${LIMITS.note.toLocaleString("en")} characters.`);
+    if (verdict === "pass") {
+      const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
+      if (wrong) throw new Refused(wrong);
+    }
+    const task = await storeFor(team).tasks.get(id);
+    if (!task) throw new Refused(`There's no task #${id} on this team.`);
+    const due = yourChecks(task).find((c) => c.check === text(form, "check"));
+    if (!due) throw new Refused(`#${id} doesn't wait on that check any more.`);
+    if (due.sha !== text(form, "sha")) throw new Refused(`#${id} changed after this page was loaded. It's shown as it stands now: look at it again.`);
+    const ask: CheckAsk = { task: id, check: due.check, title: due.title, subject: due.subject, sha: due.sha, verdict, note };
+    const words = checkAskWords(ask);
+    const from = (await stakeholderOf(team, viewer, "operator")).id;
+    const control = await actionFromWeb(team, {
+      action: "check",
+      note,
+      from,
+      check: ask,
+      yes: () =>
+        yesTo(person, team, "proposals", {
+          action: "checkAction",
+          form,
+          says: `${verdict === "pass" ? "pass" : "send back"} "${due.title}" on ${aboutWords(ask)} (#${id})`,
+          detail: note,
+          task: id,
+          ...(verdict === "pass" ? { coded: true } : { one: true }),
+        }),
+    });
+    result = { ok: `Asked to record that ${words}. ${await applies(team)}` };
+    logged(viewer, {
+      action: "team.check",
+      outcome: "ok",
+      team,
+      target: `#${id} ${task.title}`,
+      detail: `${words}${note ? `: ${clip(note, 300)}` : ""} (${control.id})`,
+    });
+  } catch (error) {
+    result = outcomeOf(error);
+    if (result.error)
+      logged(viewer ?? (await getViewer()), {
+        action: "team.check",
+        outcome: "refused",
+        team,
+        target: TASK_ID.test(id) ? `#${id}` : null,
+        detail: result.error,
+      });
   }
   revalidatePath("/", "layout");
   refresh();
@@ -449,9 +659,10 @@ export async function allowAction(form: FormData): Promise<ActionResult> {
   let result: ActionResult;
   let viewer = null;
   try {
-    viewer = await allowed("team:control", team);
+    const person = await allowedRight("allow", team);
+    viewer = person;
     if (!TASK_ID.test(id)) throw new Refused("That isn't a task.");
-    if (!why) throw new Refused("Say why it may check less: it's kept with the allowance.");
+    if (!why) throw new Refused("Say why it may: it's kept with the allowance.");
     if (why.length > LIMITS.note) throw new Refused(`Keep the reason to ${LIMITS.note.toLocaleString("en")} characters.`);
     // Letting the tests check less is a guardrail lifted: a code from the authenticator, as for the budget and secrets.
     const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
@@ -462,9 +673,23 @@ export async function allowAction(form: FormData): Promise<ActionResult> {
     if (!waitsOnOperator(task) || !allow) throw new Refused(`#${id} doesn't wait on you to allow a commit now: the planner moved it on.`);
     if (allow.sha !== sha)
       throw new Refused(`The team raised #${id} again with another commit after this page was loaded. It's shown as it stands now: read it again.`);
-    const from = (await stakeholderOf(team, viewer, "operator")).id;
-    const control = await actionFromWeb(team, { action: "allow", note: why, from, allow: { task: id, branch: allow.branch, sha: allow.sha, why } });
     const short = allow.sha.slice(0, 9);
+    const from = (await stakeholderOf(team, viewer, "operator")).id;
+    const control = await actionFromWeb(team, {
+      action: "allow",
+      note: why,
+      from,
+      allow: { task: id, branch: allow.branch, sha: allow.sha, why },
+      yes: () =>
+        yesTo(person, team, "allow", {
+          action: "allowAction",
+          form,
+          says: `allow ${allow.branch} at ${short} to check less (#${id})`,
+          detail: lines(why, `The commit: ${allow.sha}`),
+          task: id,
+          coded: true,
+        }),
+    });
     result = {
       ok: (await noMac(team))
         ? `Asked to allow ${allow.branch} at ${short}. No Mac runs the team now: it's allowed once one does.`
@@ -478,14 +703,15 @@ export async function allowAction(form: FormData): Promise<ActionResult> {
       detail: `${allow.branch} at ${short}: ${clip(why, 300)} (${control.id})`,
     });
   } catch (error) {
-    result = { error: reasonOf(error) };
-    logged(viewer ?? (await getViewer()), {
-      action: "team.allow",
-      outcome: "refused",
-      team,
-      target: TASK_ID.test(id) ? `#${id}` : null,
-      detail: result.error ?? "",
-    });
+    result = outcomeOf(error);
+    if (result.error)
+      logged(viewer ?? (await getViewer()), {
+        action: "team.allow",
+        outcome: "refused",
+        team,
+        target: TASK_ID.test(id) ? `#${id}` : null,
+        detail: result.error ?? "",
+      });
   }
   revalidatePath("/", "layout");
   refresh();
@@ -503,12 +729,14 @@ export async function siteAction(form: FormData): Promise<ActionResult> {
   let result: ActionResult;
   let viewer = null;
   try {
-    viewer = await allowed("team:retire", team);
+    const person = await allowedRight("run", team, "team:retire");
+    viewer = person;
     if (kind !== "retire" && kind !== "restore") throw new Refused("That isn't taking the team off the site or putting it back.");
     if (note.length > LIMITS.note) throw new Refused(`Keep the note to ${LIMITS.note} characters.`);
     if (!(await teamDoc(team))) throw new Refused("No such team.");
     const from = (await stakeholderOf(team, viewer, "operator")).id;
-    const control = kind === "retire" ? await retireFromWeb(team, { note, from }) : await restoreFromWeb(team, { from });
+    const yes = () => yesTo(person, team, "run", { action: "siteAction", form, says: `${kind} the team`, one: true });
+    const control = kind === "retire" ? await retireFromWeb(team, { note, from, yes }) : await restoreFromWeb(team, { from, yes });
     result = {
       ok:
         kind === "retire"
@@ -517,8 +745,8 @@ export async function siteAction(form: FormData): Promise<ActionResult> {
     };
     logged(viewer, { action, outcome: "ok", team, target: control.id, detail: kind === "retire" ? note || "taken off the site" : "put back" });
   } catch (error) {
-    result = { error: reasonOf(error) };
-    logged(viewer ?? (await getViewer()), { action, outcome: "refused", team, target: null, detail: `${kind}: ${result.error}` });
+    result = outcomeOf(error);
+    if (result.error) logged(viewer ?? (await getViewer()), { action, outcome: "refused", team, target: null, detail: `${kind}: ${result.error}` });
   }
   revalidatePath("/", "layout");
   refresh();
@@ -534,7 +762,8 @@ export async function budgetAction(form: FormData): Promise<ActionResult> {
   let viewer = null;
   const amounts = { daily: text(form, "daily").trim(), weekly: text(form, "weekly").trim(), total: text(form, "total").trim() };
   try {
-    viewer = await allowed("team:control", team);
+    const person = await allowedRight("rules", team);
+    viewer = person;
     // Dollars, or percent of a subscription's week (over 100 for more than one subscription's worth).
     const unit = text(form, "unit") === "subscription" ? "subscription" : "usd";
     const amount = (key: keyof typeof amounts): number | null => {
@@ -562,17 +791,11 @@ export async function budgetAction(form: FormData): Promise<ActionResult> {
       loops[key] = n === 0 ? null : Math.round(n * 100) / 100;
     }
     if (!(await teamDoc(team))) throw new Refused("No such team.");
+    const past = budgetRefusal(await organisationOfTeam(team), { ...limits, unit });
+    if (past) throw new Refused(past);
     const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
     if (wrong) throw new Refused(wrong);
     const from = (await stakeholderOf(team, viewer, "operator")).id;
-    const control = await budgetFromWeb(team, {
-      ...limits,
-      unit,
-      autoResume: text(form, "autoResume") === "yes",
-      restart: text(form, "restart") === "yes",
-      loops,
-      from,
-    });
     const money = (n: number | null) => (n === null ? "none" : unit === "subscription" ? `${n}%` : `$${n}`);
     const own = limits.daily !== null || limits.weekly !== null || limits.total !== null;
     const said = [
@@ -583,11 +806,31 @@ export async function budgetAction(form: FormData): Promise<ActionResult> {
     ]
       .filter(Boolean)
       .join("; ");
+    const control = await budgetFromWeb(team, {
+      ...limits,
+      unit,
+      autoResume: text(form, "autoResume") === "yes",
+      restart: text(form, "restart") === "yes",
+      loops,
+      from,
+      yes: () =>
+        yesTo(person, team, "rules", {
+          action: "budgetAction",
+          form,
+          says: `set the budget: ${said}`,
+          detail: lines(
+            `When it pauses the team for a day or a week, the team ${text(form, "autoResume") === "yes" ? "starts again by itself when the next one starts" : "waits for someone to resume it"}.`,
+            text(form, "restart") === "yes" && "What's counted “in all” starts again from nothing.",
+            `${describeLoops(loopLimitsOf({ loops })).replace(/^s/, "S")}.`
+          ),
+          coded: true,
+        }),
+    });
     result = { ok: `The budget is ${said}. The team's Mac holds it to that from its next run.` };
-    logged(viewer, { action: "team.budget", outcome: "ok", team, target: control.id, detail: said });
+    logged(viewer, { action: "team.budget", outcome: "ok", team, target: control.id, detail: said, trail: said });
   } catch (error) {
-    result = { error: reasonOf(error) };
-    logged(viewer ?? (await getViewer()), { action: "team.budget", outcome: "refused", team, target: null, detail: result.error ?? "" });
+    result = outcomeOf(error);
+    if (result.error) logged(viewer ?? (await getViewer()), { action: "team.budget", outcome: "refused", team, target: null, detail: result.error ?? "" });
   }
   refresh();
   return result;
@@ -605,7 +848,8 @@ export async function subscriptionsAction(form: FormData): Promise<ActionResult>
   let result: ActionResult;
   let viewer = null;
   try {
-    viewer = await allowed("team:control", team);
+    const person = await allowedRight("rules", team);
+    viewer = person;
     if (use.length > 8 || use.some((name) => !/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)))
       throw new Refused("Choose the subscriptions from the team's Mac's own.");
     if (role !== null && !/^[a-z][a-z0-9-]{0,40}$/.test(role)) throw new Refused("Choose a role from the list.");
@@ -613,18 +857,24 @@ export async function subscriptionsAction(form: FormData): Promise<ActionResult>
     const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
     if (wrong) throw new Refused(wrong);
     const from = (await stakeholderOf(team, viewer, "operator")).id;
-    const control = await subscriptionsFromWeb(team, { role, use, from });
     const whose = role ? `The ${role === "planner" ? "planner" : `${role}s`}` : "The team";
     const said = use.length
       ? `${whose} ${role && role !== "planner" ? "run" : "runs"} on ${use.join(", then ")}`
       : role
         ? `${whose} ${role === "planner" ? "follows" : "follow"} the team's list`
         : "The team runs on its Mac's own login";
+    const control = await subscriptionsFromWeb(team, {
+      role,
+      use,
+      from,
+      yes: () => yesTo(person, team, "rules", { action: "subscriptionsAction", form, says: `change the subscriptions: ${said}`, coded: true }),
+    });
     result = { ok: `${said}. The team's Mac applies it within a minute, and moves each role once nothing of it is at work.` };
     logged(viewer, { action: "team.subscriptions", outcome: "ok", team, target: control.id, detail: said });
   } catch (error) {
-    result = { error: reasonOf(error) };
-    logged(viewer ?? (await getViewer()), { action: "team.subscriptions", outcome: "refused", team, target: null, detail: result.error ?? "" });
+    result = outcomeOf(error);
+    if (result.error)
+      logged(viewer ?? (await getViewer()), { action: "team.subscriptions", outcome: "refused", team, target: null, detail: result.error ?? "" });
   }
   refresh();
   return result;
@@ -642,7 +892,7 @@ export async function reviewAction(form: FormData): Promise<ActionResult> {
   let result: ActionResult;
   let viewer = null;
   try {
-    viewer = await allowed("proposals:decide", team);
+    viewer = await allowedRight("proposals", team);
     if (!DECISION_ID.test(id) || (verdict !== "agreed" && verdict !== "overturned")) throw new Refused("That isn't a review of a decision.");
     if (verdict === "overturned" && !note) throw new Refused("Say what to do instead: the planner acts on your words.");
     if (note.length > LIMITS.note) throw new Refused(`Keep it to ${LIMITS.note.toLocaleString("en")} characters.`);
@@ -650,7 +900,8 @@ export async function reviewAction(form: FormData): Promise<ActionResult> {
     const decision = (await decisionsOf(team)).find((d) => d.id === id);
     if (!decision) throw new Refused(`There's no decision ${id} on this team.`);
     const from = (await stakeholderOf(team, viewer, "operator")).id;
-    await reviewFromWeb(team, { id, verdict, note, from });
+    const approvals = await yesTo(viewer, team, "proposals", { action: "reviewAction", form, says: `${verdict} ${id}`, one: true });
+    await reviewFromWeb(team, { id, verdict, note, from, approvals });
     result = {
       ok: verdict === "agreed" ? `Agreed with ${id}.` : `Overturned ${id}. The planner gets what you wrote within a minute, and undoes it.`,
     };
@@ -685,10 +936,11 @@ export async function withdrawPrincipleAction(form: FormData): Promise<ActionRes
   let result: ActionResult;
   let viewer = null;
   try {
-    viewer = await allowed("proposals:decide", team);
+    viewer = await allowedRight("proposals", team);
     if (!/^p\d{1,9}$/.test(id)) throw new Refused("That isn't a principle.");
     if (!(await teamDoc(team))) throw new Refused("No such team.");
-    const ended = await withdrawPrincipleAsOperator(team, id);
+    const approvals = await yesTo(viewer, team, "proposals", { action: "withdrawPrincipleAction", form, says: `withdraw ${id}`, one: true });
+    const ended = await withdrawPrincipleAsOperator(team, id, approvals);
     result = { ok: `Withdrawn. The team no longer decides by ${id}; what it settled stays under Decided for you.` };
     logged(viewer, { action: "principle.withdrawn", outcome: "ok", team, target: id, detail: clip(ended.text, 300) });
   } catch (error) {
@@ -723,7 +975,8 @@ export async function levelAction(_previous: LevelFormState, form: FormData): Pr
   let viewer = null;
   let said: string;
   try {
-    viewer = await allowed("team:control", team);
+    const person = await allowedRight("rules", team);
+    viewer = person;
     const doc = await teamDoc(team);
     if (!doc) throw new Refused("No such team.");
     if (!readsAgreement(doc)) throw new Refused("This team's factory version doesn't read the agreement yet: upgrade it first (a6g upgrade).");
@@ -732,10 +985,21 @@ export async function levelAction(_previous: LevelFormState, form: FormData): Pr
     const unread = levelRefusal(doc, level);
     if (unread) throw new Refused(unread);
     const from = (await stakeholderOf(team, viewer, "operator")).id;
-    const { control, changes } = await levelFromWeb(team, { level, from });
+    const { control, changes } = await levelFromWeb(team, {
+      level,
+      from,
+      yes: (changes) =>
+        yesTo(person, team, "rules", {
+          action: "levelAction",
+          form,
+          says: `change how much the team decides itself to “${LEVEL_NAMES[level]}”`,
+          detail: lines(...changes),
+        }),
+    });
     said = changes.join("; ");
     logged(viewer, { action: "team.agreement", outcome: "ok", team, target: control.id, detail: said });
   } catch (error) {
+    if (error instanceof Waits) return { ...again(""), error: null, ok: error.message };
     const reason = reasonOf(error);
     logged(viewer ?? (await getViewer()), { action: "team.agreement", outcome: "refused", team, target: null, detail: reason });
     return again(reason);
@@ -779,7 +1043,8 @@ export async function agreementAction(_previous: AgreementFormState, form: FormD
   let viewer = null;
   let said: string;
   try {
-    viewer = await allowed("team:control", team);
+    const person = await allowedRight("rules", team);
+    viewer = person;
     const doc = await teamDoc(team);
     if (!doc) throw new Refused("No such team.");
     if (!readsAgreement(doc)) throw new Refused("This team's factory version doesn't read the agreement yet: upgrade it first (a6g upgrade).");
@@ -792,10 +1057,24 @@ export async function agreementAction(_previous: AgreementFormState, form: FormD
     // Whether anything changed is judged where it's recorded (agreementFromWeb): the same agreement is recorded again
     // when it leaves to the council a topic the council only advises on since an overturn.
     const from = (await stakeholderOf(team, viewer, "operator")).id;
-    const { control, changes } = await agreementFromWeb(team, { topics, notes, contact: often.contact, direction: proposals, from });
+    const { control, changes } = await agreementFromWeb(team, {
+      topics,
+      notes,
+      contact: often.contact,
+      direction: proposals,
+      from,
+      yes: (changes) =>
+        yesTo(person, team, "rules", {
+          action: "agreementAction",
+          form,
+          says: "change the working agreement",
+          detail: lines(...changes, notes.trim() ? `\nIts standing instructions, as they'd read:\n${notes.trim()}` : "\nWith no standing instructions."),
+        }),
+    });
     said = changes.join("; ");
     logged(viewer, { action: "team.agreement", outcome: "ok", team, target: control.id, detail: said });
   } catch (error) {
+    if (error instanceof Waits) return { ...again(""), error: null, ok: error.message };
     const reason = reasonOf(error);
     logged(viewer ?? (await getViewer()), { action: "team.agreement", outcome: "refused", team, target: null, detail: reason });
     return again(reason);
@@ -825,14 +1104,32 @@ export async function directionAnswerAction(form: FormData): Promise<ActionResul
   let viewer = null;
   let result: ActionResult;
   try {
-    viewer = await allowed("proposals:decide", team);
+    viewer = await allowedRight("direction", team);
     if (!TASK_ID.test(id)) throw new Refused("That isn't a proposal.");
     if (!(DIRECTION_VERDICTS as readonly string[]).includes(verdict))
       throw new Refused("Choose your answer: accept it, its smaller step, not now, or no.");
     const wording = text(form, "wording").trim();
     const reason = text(form, "reason").trim();
     if (reason.length > DIRECTION_LIMITS.reason) throw new Refused(`Keep the reason to ${DIRECTION_LIMITS.reason} characters.`);
+    const accepts = verdict === "accept" || verdict === "smaller";
+    // The draft they read, where someone answers for it or a second person has to read what they'd put in force.
+    const draft = accepts && (await organisationOfTeam(team)) ? (await storeFor(team).tasks.get(id))?.proposal?.draft : null;
+    if (draft && text(form, "seen") !== draft.at) throw new Refused(`the team changed #${id}'s proposal since you read it: read it again, then answer`);
+    const becomes = wording || (verdict === "smaller" ? draft?.smaller?.becomes : draft?.becomes);
+    const approvals = await yesTo(viewer, team, "direction", {
+      action: "directionAnswerAction",
+      form,
+      says: `${VERDICT_WORDS[verdict as DirectionVerdict].toLowerCase()} for the direction proposal #${id}`,
+      detail: lines(
+        accepts && `The direction from now on: “${becomes ?? ""}”`,
+        verdict === "accept" && draft?.now && `In place of: “${draft.now}”`,
+        reason
+      ),
+      task: id,
+      one: !accepts,
+    });
     const task = await answerDirectionAsOperator(team, id, {
+      approvals,
       verdict: verdict as DirectionVerdict,
       wording: verdict === "accept" || verdict === "smaller" ? wording || null : null,
       until: verdict === "later" ? text(form, "days") || null : null,
@@ -854,14 +1151,15 @@ export async function directionAnswerAction(form: FormData): Promise<ActionResul
       detail: clip(task.notes.at(-1)?.text ?? said, 300),
     });
   } catch (error) {
-    result = { error: reasonOf(error) };
-    logged(viewer ?? (await getViewer()), {
-      action: "direction.answered",
-      outcome: "refused",
-      team,
-      target: TASK_ID.test(id) ? `#${id}` : null,
-      detail: `${verdict}: ${result.error}`,
-    });
+    result = outcomeOf(error);
+    if (result.error)
+      logged(viewer ?? (await getViewer()), {
+        action: "direction.answered",
+        outcome: "refused",
+        team,
+        target: TASK_ID.test(id) ? `#${id}` : null,
+        detail: `${verdict}: ${result.error}`,
+      });
   }
   revalidatePath("/", "layout");
   refresh();
@@ -876,7 +1174,7 @@ export async function directionAskAction(form: FormData): Promise<ActionResult> 
   let viewer = null;
   let result: ActionResult;
   try {
-    viewer = await allowed("proposals:decide", team);
+    viewer = await allowedRight("direction", team);
     if (focus.length > DIRECTION_LIMITS.focus) throw new Refused(`Keep the focus to ${DIRECTION_LIMITS.focus} characters.`);
     const doc = await teamDoc(team);
     if (!doc) throw new Refused("No such team.");

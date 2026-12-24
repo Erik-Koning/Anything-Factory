@@ -26,3 +26,4 @@ web/sst-env.d.ts
 !.env.*.example
 !.env.*.sample
 !.env.*.template
+.tmp/

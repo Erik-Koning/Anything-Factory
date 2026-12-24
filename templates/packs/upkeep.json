@@ -1,0 +1,10 @@
+{
+  "title": "Upkeep",
+  "for": "An app that's built and used: classic, and once a week code files the package updates that are due and the source files nothing uses.",
+  "version": 1,
+  "extends": "classic",
+  "schedules": {
+    "updates": { "title": "File the package updates that are due", "every": "week", "do": ["file updates"], "by": "code" },
+    "dead-code": { "title": "File the source files nothing uses", "every": "week", "do": ["file dead code"], "by": "code" }
+  }
+}

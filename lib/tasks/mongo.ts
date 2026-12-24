@@ -4,11 +4,15 @@
 // (the optional mongodb package) loads only here, and only the few calls below are used, so tests run on a fake.
 import type { Team } from "../config.ts";
 import type { Kept } from "./kept.ts";
+import type { DataMark, DataStore } from "./data.ts";
+import type { Lease, LeadStore } from "./lead.ts";
 import type { Doc, Task } from "./model.ts";
+import { type Organisation, organisationFrom, organisationOf } from "./organisation.ts";
 import type { SealedSecret, SealedStore } from "./sealed.ts";
 import type { Collection, Store } from "./store.ts";
 import type { UsageDay } from "./spend.ts";
 import type { TeamDoc } from "./teams.ts";
+import { chained, type TrailEntry, type TrailHead, type TrailStore } from "./trail.ts";
 
 // The connection string comes from the caller: the factory's commands read it from the Keychain (mongoUri.ts), the web
 // app from its environment, so this module needs neither.
@@ -34,6 +38,7 @@ export interface MongoCollectionLike {
   ): Promise<Record<string, unknown> | null>;
   updateOne(filter: Record<string, unknown>, update: Record<string, unknown>, options?: { upsert: boolean }): Promise<unknown>;
   deleteOne(filter: Record<string, unknown>): Promise<{ deletedCount: number }>;
+  deleteMany(filter: Record<string, unknown>): Promise<{ deletedCount: number }>;
   createIndex(keys: Record<string, number>, options?: { expireAfterSeconds: number }): Promise<unknown>;
 }
 export interface MongoClientLike {
@@ -170,6 +175,155 @@ function sealedOver(db: ReturnType<MongoClientLike["db"]>, team: string): Sealed
   };
 }
 
+// An audit trail (trail.ts): a document an entry in "trail", keyed "<chain>:<seq>", so two writers can't both be next; and
+// where each ends in "trail_heads", which only makes finding the end quick and a cut one seen. The one who's late takes
+// the number after.
+export function trailOver(db: ReturnType<MongoClientLike["db"]>, chain: string): TrailStore {
+  const docs = db.collection("trail");
+  const heads = db.collection("trail_heads");
+  const key = (seq: number) => `${chain}:${seq}`;
+  const out = (row: Record<string, unknown> | null): TrailEntry | null => {
+    if (!row) return null;
+    const { _id: _ignored, ...entry } = row;
+    return entry as unknown as TrailEntry;
+  };
+  const noted = async (): Promise<(TrailHead & { from: number }) | null> => {
+    const row = await heads.findOne({ _id: chain });
+    return row ? { seq: Number(row["seq"]), hash: String(row["hash"]), from: Number(row["from"] ?? 1) } : null;
+  };
+  const onward = async (from: TrailHead | null): Promise<TrailHead | null> => {
+    let last = from;
+    for (;;) {
+      const next = out(await docs.findOne({ _id: key((last?.seq ?? 0) + 1) }));
+      if (!next) return last;
+      last = next;
+    }
+  };
+  return {
+    append: async (events) => {
+      for (const keys of [
+        { chain: 1, seq: 1 },
+        { chain: 1, id: 1 },
+      ])
+        void docs.createIndex(keys as unknown as Record<string, number>).catch(() => {});
+      let last = await onward(await noted());
+      const added: TrailEntry[] = [];
+      for (const event of events)
+        for (;;) {
+          const entry = chained(chain, last, event);
+          try {
+            await docs.insertOne({ _id: key(entry.seq), ...entry });
+          } catch (error) {
+            if (!duplicate(error)) throw error;
+            last = await onward(last);
+            continue;
+          }
+          last = entry;
+          added.push(entry);
+          break;
+        }
+      // Only ever forward: another writer may have noted a later one meanwhile.
+      if (last)
+        await heads
+          .updateOne({ _id: chain, seq: { $lt: last.seq } }, { $set: { seq: last.seq, hash: last.hash } }, { upsert: true })
+          .catch((error: unknown) => {
+            if (!duplicate(error)) throw error;
+          });
+      return added;
+    },
+    has: async (id) => (await docs.findOne({ chain, id })) !== null,
+    read: async (from, to) =>
+      (await docs.find({ chain, seq: { $gte: from, $lte: to } }).toArray()).flatMap((row) => out(row) ?? []).sort((a, b) => a.seq - b.seq),
+    head: noted,
+    drop: async (to) => {
+      await heads.updateOne({ _id: chain }, { $set: { from: to + 1 } });
+      await docs.deleteMany({ chain, seq: { $lte: to } });
+    },
+    putBack: async (back, end) => {
+      const put = async (entry: TrailEntry): Promise<void> => {
+        await docs.insertOne({ _id: key(entry.seq), ...entry }).catch((error: unknown) => {
+          if (!duplicate(error)) throw error;
+        });
+      };
+      for (let from = 0; from < back.length; from += 50) await Promise.all(back.slice(from, from + 50).map(put));
+      await heads.updateOne({ _id: chain }, { $set: { ...end } }, { upsert: true });
+    },
+  };
+}
+
+// Which machine leads the team (lead.ts): one document per team in "leads", replaced only while it's exactly the one
+// that was read.
+function leadOver(db: ReturnType<MongoClientLike["db"]>, team: string): LeadStore {
+  const docs = db.collection("leads");
+  return {
+    // Asked on every team with a lead. A database user from before there were leases may not read it: that's none.
+    read: async () => {
+      const row = await docs.findOne({ _id: team }).catch(noneWhenRefused);
+      if (!row) return null;
+      const { _id: _ignored, ...lease } = row;
+      return lease as unknown as Lease;
+    },
+    swap: async (next, was) => {
+      const doc = { _id: team, ...next };
+      if (was) return (await docs.replaceOne({ _id: team, number: was.number, machine: was.machine, beat: was.beat }, doc)).matchedCount === 1;
+      try {
+        await docs.insertOne(doc);
+        return true;
+      } catch (error) {
+        if (duplicate(error)) return false;
+        throw error;
+      }
+    },
+  };
+}
+
+// Every organisation there is (organisation.ts), one document each by its short name. A database user from before there
+// were any may not read the collection: that's none, as it was, since setting one up starts with the grant.
+export const organisationsIn = async (db: ReturnType<MongoClientLike["db"]>): Promise<Organisation[]> => standing((await organisationDocs(db)) ?? []);
+// Those of the stored documents that are an organisation: one that was deleted may leave a note that it's gone.
+export const standing = (docs: Record<string, unknown>[]): Organisation[] =>
+  docs.flatMap((row) => (row["gone"] === true ? [] : (organisationFrom({ ...row, id: row["_id"] }) ?? [])));
+// The same as they're stored, or null when this user may not read them: a machine that read them once goes by its copy
+// then (lib/control-trust.ts), and the web app says so (web/server/organisations.ts).
+export async function organisationDocs(db: ReturnType<MongoClientLike["db"]>): Promise<Record<string, unknown>[] | null> {
+  try {
+    return await db.collection("organisations").find({}).toArray();
+  } catch (error) {
+    if ((error as { code?: number })?.code === UNAUTHORIZED) return null;
+    throw error;
+  }
+}
+const UNAUTHORIZED = 13;
+const noneWhenRefused = (error: unknown): null => {
+  if ((error as { code?: number })?.code === UNAUTHORIZED) return null;
+  throw error;
+};
+
+// The form the team's data is in (lib/data.ts): one document per team in "data".
+function dataOver(db: ReturnType<MongoClientLike["db"]>, team: string): DataStore {
+  const docs = db.collection("data");
+  return {
+    // Every command reads it. A database user from before it was kept may not: that's data in its first form, as it was.
+    read: async () => {
+      const row = await docs.findOne({ _id: team }).catch(noneWhenRefused);
+      if (!row) return null;
+      const { _id: _ignored, ...mark } = row;
+      return mark as unknown as DataMark;
+    },
+    write: async (next, was) => {
+      const doc = { _id: team, ...next };
+      if (was) return (await docs.replaceOne({ _id: team, version: was.version }, doc)).matchedCount === 1;
+      try {
+        await docs.insertOne(doc);
+        return true;
+      } catch (error) {
+        if (duplicate(error)) return false;
+        throw error;
+      }
+    },
+  };
+}
+
 // The store over a connected client (tests pass a fake one). `kept`: the team's tasks as this machine last read them
 // (kept.ts), so a whole read of them brings only what changed; without it every read is whole (the web app keeps its
 // own, web/server/task-cache.ts).
@@ -189,6 +343,12 @@ export function storeOver(client: MongoClientLike, team: Pick<Team, "name" | "ta
     controls: collection(db, team.name, "controls"),
     decisions: collection(db, team.name, "decisions"),
     sealed: sealedOver(db, team.name),
+    trail: trailOver(db, team.name),
+    trailOf: (chain) => trailOver(db, chain),
+    organisation: async () => organisationOf(await organisationsIn(db), team.name),
+    organisationDocs: () => organisationDocs(db),
+    data: dataOver(db, team.name),
+    lead: leadOver(db, team.name),
     // One document per team, day and machine in "usage", replaced whole: publishing again never counts twice.
     usage: {
       publish: async (days) => {
@@ -204,6 +364,13 @@ export function storeOver(client: MongoClientLike, team: Pick<Team, "name" | "ta
           .map(({ _id: _ignored, ...doc }) => doc as unknown as UsageDay)
           .filter((day) => day.day >= from)
           .sort((a, b) => a.day.localeCompare(b.day) || a.machine.localeCompare(b.machine)),
+      of: async (teams, from) =>
+        (
+          await db
+            .collection("usage")
+            .find({ team: { $in: [...teams] }, day: { $gte: from } })
+            .toArray()
+        ).map(({ _id: _ignored, ...doc }) => doc as unknown as UsageDay),
     },
     // One document per team in "teams", by its name: the settings the lead publishes and the state it reports.
     publish: async (settings) => {

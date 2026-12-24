@@ -6,12 +6,15 @@ export function fakeMongo(reads?: string[]): MongoClientLike {
   const dbs = new Map<string, Map<string, Map<string, Record<string, unknown>>>>();
   const among = (v: unknown): unknown[] | null =>
     v && typeof v === "object" && Array.isArray((v as { $in?: unknown }).$in) ? (v as { $in: unknown[] }).$in : null;
-  const atLeast = (v: unknown): string | null =>
-    v && typeof v === "object" && typeof (v as { $gte?: unknown }).$gte === "string" ? (v as { $gte: string }).$gte : null;
+  const BOUNDS: Record<string, (a: never, b: never) => boolean> = { $gte: (a, b) => a >= b, $lte: (a, b) => a <= b, $lt: (a, b) => a < b };
+  const bounds = (v: unknown): [string, unknown][] | null =>
+    v && typeof v === "object" && Object.keys(v).length && Object.keys(v).every((k) => Object.hasOwn(BOUNDS, k)) ? Object.entries(v) : null;
   const matches = (doc: Record<string, unknown>, filter: Record<string, unknown>) =>
     Object.entries(filter).every(([k, v]) => {
-      const least = atLeast(v);
-      return least !== null ? typeof doc[k] === "string" && (doc[k] as string) >= least : (among(v)?.includes(doc[k]) ?? doc[k] === v);
+      const within = bounds(v);
+      return within
+        ? within.every(([op, bound]) => typeof doc[k] === typeof bound && BOUNDS[op]?.(doc[k] as never, bound as never))
+        : (among(v)?.includes(doc[k]) ?? doc[k] === v);
     });
   return {
     db(name) {
@@ -52,6 +55,7 @@ export function fakeMongo(reads?: string[]): MongoClientLike {
             },
             updateOne: async (filter, update) => {
               const id = String(filter._id);
+              if (docs.has(id) && !matches(docs.get(id) as Record<string, unknown>, filter)) throw Object.assign(new Error("duplicate"), { code: 11000 });
               const doc = docs.get(id) ?? { _id: id, seq: 0 };
               for (const [k, v] of Object.entries((update.$max ?? {}) as Record<string, number>)) doc[k] = Math.max(Number(doc[k] ?? 0), v);
               Object.assign(doc, structuredClone((update.$set ?? {}) as Record<string, unknown>));
@@ -61,6 +65,11 @@ export function fakeMongo(reads?: string[]): MongoClientLike {
               const current = [...docs.values()].find((d) => matches(d, filter));
               if (current) docs.delete(String(current._id));
               return { deletedCount: current ? 1 : 0 };
+            },
+            deleteMany: async (filter) => {
+              const found = [...docs.values()].filter((d) => matches(d, filter));
+              for (const d of found) docs.delete(String(d._id));
+              return { deletedCount: found.length };
             },
             createIndex: async () => "ok",
           };

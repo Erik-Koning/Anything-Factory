@@ -11,9 +11,11 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describeLimits, resumesWhen } from "./budget.ts";
+import { alone } from "./lock.ts";
 import { type Agreement, agreementChanges, agreementLines, normalised } from "./tasks/agreement.ts";
 import {
   agreementOf,
+  capOf,
   type Control,
   describeHold,
   endsAtReset,
@@ -119,15 +121,18 @@ export function firstUse(run: string, mark: string): boolean {
 }
 
 // Messages for the planner that couldn't be sent (no planner yet, or T3 Code not answering), oldest first: the watchdog
-// sends them once there's a planner to take them.
+// sends them once there's a planner to take them. One process at a time changes them: two of a team's steps may end at
+// once, and each has something to say.
 export const pendingNotes = (run: string): string[] => readJson<string[]>(notesFile(run), []);
 export function queueNote(run: string, text: string): void {
-  writeJson(notesFile(run), [...pendingNotes(run), text]);
+  alone(join(run, ".planner-notes"), () => writeJson(notesFile(run), [...pendingNotes(run), text]));
 }
 export function clearNotes(run: string, sent: number): void {
-  const left = pendingNotes(run).slice(sent);
-  if (left.length) writeJson(notesFile(run), left);
-  else rmSync(notesFile(run), { force: true });
+  alone(join(run, ".planner-notes"), () => {
+    const left = pendingNotes(run).slice(sent);
+    if (left.length) writeJson(notesFile(run), left);
+    else rmSync(notesFile(run), { force: true });
+  });
 }
 
 export function readHold(run: string): HoldState | null {
@@ -260,8 +265,9 @@ export function applyControls(
       );
       // The budget's own pauses say so, and why, and when auto-resume starts the team again (at the earliest: another
       // limit may be over too): the planner's next report should say what it got done.
-      const who = budget ? `The team's budget (${hold.note})` : "The operator";
-      const when = budget ? resumesWhen([(control.trigger ?? "").split(":")[0] ?? ""], readLimits(run)) : null;
+      const cap = capOf(control.trigger);
+      const who = budget ? `${cap ? "A limit on what the team may spend" : "The team's budget"} (${hold.note})` : "The operator";
+      const when = budget ? resumesWhen([(control.trigger ?? "").split(":")[0] ?? ""], cap ? { autoResume: cap.auto } : readLimits(run)) : null;
       const until = when
         ? `the budget starts it again (auto-resume, ${when} at the earliest) or the operator resumes it`
         : ends
