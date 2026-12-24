@@ -29,6 +29,9 @@ for (const key of ["A6G_TEAM", "A6G_HOME_DIR", "A6G_RUN", "A6G_ROLE", "A6G_BASE"
 for (const key of ["DOCKER_HOST", "DOCKER_CONTEXT"]) delete process.env[key];
 // Nor keeps a setting where the machine's own say to (a CI runner's XDG_CONFIG_HOME): HOME says where.
 for (const key of Object.keys(process.env)) if (key.startsWith("XDG_")) delete process.env[key];
+// Nor sees a key of whoever runs the tests: one changes what Claude Code is started with, and a test that fails prints
+// the environment it looked at. direnv keeps a copy of what it set in variables of its own.
+for (const key of Object.keys(process.env)) if (/_(API_KEY|AUTH_TOKEN)$|^DIRENV_/.test(key)) delete process.env[key];
 // The tests' machine is a Mac, wherever they run: the stand-ins below are macOS's tools. test/platform.test.ts holds
 // what differs on Linux.
 process.env.A6G_PLATFORM = "darwin";
