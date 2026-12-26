@@ -21,6 +21,19 @@
 - **One command to set a Mac up, and what each one lacks.** Start a project and Machines say `a6g setup` where they gave
   three or four commands in turn (a Mac on an older factory is still given those). A Mac's card says when a start on it
   would stop now, why, and what to run.
+- **A start that stops can be carried on, with all you chose.** One command, `a6g projects start <team>`, goes on from
+  where it stopped, also when the team was registered already; its budget, its working agreement, its subscriptions and
+  "wait for me" used to be lost on the way. Asking again keeps the repository the first try had. A start whose Mac has
+  said nothing for 90 minutes is over, and its name is free again.
+- **A Mac that couldn't do it is shown that way.** One that can't see an ask, or couldn't carry it out, says so with the
+  command that puts it right. Turning a Mac on for projects installs the watchdog that picks them up, and linking one asks
+  what to call it before its database is connected.
+- **Linking a Mac again keeps its place on the site,** with what it was asked. Unlinking one withdraws what it hadn't begun.
+- **Budgets on the site say what they do.** The form shows the limits on single subscriptions, and no longer drops them
+  without a word when the unit changes or the budget is cleared. Start a project says that a percent budget holds nothing until
+  the subscription's week has been measured.
+- **Teams lists every step that brings a team's tasks to the site.** Two were missing.
+- **A secret that couldn't be saved can be sent again at once,** and the site names the database permission it lacks.
 - **`a6g clean <team>` says which finished worktrees can go.** Each is a whole checkout with its own packages and build
   output. It lists those that hold nothing, and says what each of the rest does: files nobody committed, commits no branch
   has, a task or a program still at it. Alone it changes nothing; `--remove` removes the first kind, looking at each again
