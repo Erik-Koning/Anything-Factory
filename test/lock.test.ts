@@ -1,4 +1,4 @@
-import { a6g, baseTeam, makeRepo, ROOT, tmp, write } from "./helpers.ts";
+import { a6g, baseTeam, git, makeRepo, ROOT, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -6,6 +6,7 @@ import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { acquire, OVERRAN, TIMED_OUT, withLock } from "../lib/lock.ts";
+import { runner } from "../lib/runner.ts";
 import { AGENT_MARKERS, teamEnv } from "../lib/util.ts";
 
 describe("lock", { concurrency: true }, () => {
@@ -238,6 +239,25 @@ describe("a6g env", () => {
       const again = await mine("restart");
       assert.equal(again.code, 0, again.out);
       assert.match(again.out, new RegExp(`port ${own.port} is still answered by .*process ${own.pid}.*from before the restart.*kill ${own.pid}`));
+      // A team may serve its app from a worktree of its own, beside its checkout; one of a member's is a branch's.
+      const beside = join(tmp(), "served");
+      const members = join(runner.worktrees(home), "a6g-b1");
+      for (const [tree, branch, code] of [
+        [beside, "served", 0],
+        [members, "a6g/b1-x", 2],
+      ] as const) {
+        git(home, "worktree", "add", "-q", "-b", branch, tree);
+        const its = await serve(tree);
+        try {
+          for (const sub of ["up", "restart", "reset"]) {
+            const ran = await team(home, `http://localhost:${its.port}/`)(sub);
+            assert.equal(ran.code, code, ran.out);
+            assert.equal(ran.out.includes(`ran ${sub}`), code === 0, ran.out);
+          }
+        } finally {
+          its.child.kill();
+        }
+      }
       // An address by name goes through a proxy, whose folder says nothing of the app behind it.
       assert.equal((await team(home, `any:http://app.localhost:${left.port}/`)("up")).code, 0);
     } finally {

@@ -343,7 +343,7 @@ export function plannerTurns(
   const said = inARow(talk?.turns ?? []);
   const [failed] = [inARow(byT3), said].sort((a, b) => b.length - a.length);
   const first = failed?.[0];
-  if (!failed || !first) return byT3.length ? "well" : null;
+  if (!failed || !first) return byT3.length || talk?.turns.length ? "well" : null;
   const lasts = failed.length > 1 && now - Date.parse(first.at) >= FOR_MIN * MIN;
   return failed.length >= IN_A_ROW || lasts ? { since: first.at, times: failed.length, why: said.at(-1)?.why ?? "" } : null;
 }
