@@ -3,6 +3,7 @@
 // starts it as a job of its own (lib/actions.ts); a person can run it again by hand with the control's id. A secret
 // the operator set there is stored the same way (lib/secret-set.ts). An ask to interrupt the team's work is the
 // exception: the watchdog runs it in its own pass, and by hand it runs the same here.
+import { nameLead } from "./name-lead.ts";
 import { platform } from "../platform/index.ts";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -49,7 +50,7 @@ const tail = (text: string, lines = 4): string =>
     .slice(-600);
 
 // An a6g command of this version, run in the team's checkout as the operator would.
-function a6g(entry: RegistryEntry, args: string[]): { status: number; out: string } {
+export function a6g(entry: RegistryEntry, args: string[]): { status: number; out: string } {
   const result = spawnSync(process.execPath, [entryOf(FACTORY_ROOT), ...args], {
     cwd: entry.home,
     encoding: "utf8",
@@ -163,7 +164,7 @@ function notTheirs(entry: RegistryEntry, control: Asked, { not, again, here }: {
 }
 
 // A file of the operator's, committed as a merge would be: under the merge lock, so the queue never sees it uncommitted.
-const commitOwn = (entry: RegistryEntry, file: string, message: string): { status: number; out: string } =>
+export const commitOwn = (entry: RegistryEntry, file: string, message: string): { status: number; out: string } =>
   a6g(entry, ["lock", "merge", "--wait-min", "60", "--", "git", "commit", "-q", "-m", message, "--", file]);
 
 // Changes the team's map of hand-offs as it was asked on the web app, or plays the team's history back against the
@@ -271,6 +272,8 @@ async function allowCommit(entry: RegistryEntry, control: Asked): Promise<Result
       // Moved on since: the planner is told all the same, at its next chance.
       queueNote(entry.run, `The operator allowed a commit from the web app (#${allow.task}): ${words}`);
       told = `#${allow.task} had moved on, so the planner is told directly`;
+    } finally {
+      await store.close();
     }
   }
   return { outcome: "done", said: `Allowed ${allow.branch} at ${short} to ${may}; ${told}.` };
@@ -290,6 +293,7 @@ export async function act(argv: string[]): Promise<number> {
     await read.close();
   }
   if (control?.kind === "secret") return actSecret(entry, control);
+  if (control?.kind === "mac") return nameLead(entry, control);
   if (control?.kind !== "action" || !isTeamAction(control.action)) die(`act: ${id} isn't an action on ${name}`);
   const action = control.action as NonNullable<Control["action"]>;
   const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");

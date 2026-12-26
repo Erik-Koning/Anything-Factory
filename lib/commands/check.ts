@@ -28,6 +28,7 @@ import { loadRelease, releaseFile, uncommitted } from "../release/config.ts";
 import { previewRules } from "../release/layer.ts";
 import { missingWords, secretNames, waitsForYou, WAITS } from "../release/run.ts";
 import { runsOf } from "../release/scripts.ts";
+import { pathWord } from "../orders.ts";
 import { compile } from "../prompts.ts";
 import * as t3 from "../t3.ts";
 import { isLead } from "../tasks/machines.ts";
@@ -527,7 +528,7 @@ export async function check(argv: string[]): Promise<number> {
 function committed(team: Team, required: string[], others: string[], line: (level: Level, text: string) => void): void {
   const home = team.home;
   if (gitRun(home, "rev-parse", "--verify", "--quiet", `refs/heads/${team.branch}`).status !== 0) {
-    line("FAIL", `the integration branch ${team.branch} doesn't exist (git -C ${home} checkout -b ${team.branch} ${team.base})`);
+    line("FAIL", `the integration branch ${team.branch} doesn't exist (git -C ${pathWord(home)} checkout -b ${team.branch} ${team.base})`);
     return;
   }
   const head = gitRun(home, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.trim();

@@ -766,9 +766,20 @@ worker's claim makes its branch from the remote, and its submit pushes it for th
 Each machine keeps a record of itself in the team's database: its name, its part, and when it was last heard from. By
 that, `a6g register` and `a6g start` refuse a second lead for a team that names none, and a second machine with a name
 that's another's there, and say what to do; so does giving a machine a new name. `a6g register --force` takes the
-record of a machine that's gone for good off, and goes on. Where two lead one team already, both go on and the second
+record of a machine that's gone for good off, and goes on. Two Macs with one id, as when one was set up from a copy of the
+other's `~/.a6g`, can't be told apart: the second to write hears of it, and starts nothing by hand. Where two lead one team already, both go on and the second
 one's operator hears of it. A machine that's renamed keeps what it had under its earlier name: its claims, its lead and
 what it used.
+
+**From the web app**, a Mac you've linked and that starts projects (`a6g connect app --projects <dir>`) can be asked to build
+for a team, to leave it, or to lead it. It acts only on an ask the web app signed, addressed to it, once. To join, the
+team's lead first names itself in `team.json` where the rules don't yet, commits that and pushes the integration branch,
+so from then on the team pushes at each submit and merge; the Mac asked waits for that, clones the branch from GitHub to
+`<projects>/<repository>-a6g`, registers it with `--worker` and starts building. A lead that can't (the team has no `push`,
+or its checkout has changes that aren't committed) changes nothing and says why. A Mac that leaves starts nobody more, waits
+for those at work or stops them, hands back what they had claimed, and unregisters; its checkout stays. The lead can't
+leave: make another Mac the lead first, which `tasks.standby` has to name, or stop the team. `a6g projects` shows each ask,
+and `a6g projects join|leave|lead <team>` carries on one that stopped; its log is `~/.a6g/orders/<team>.mac.log`.
 
 On a team on several machines:
 
@@ -840,7 +851,7 @@ database, like a pause, so the Mac also needs `a6g connect mongo`. The watchdog,
 installed with this if it wasn't (`--projects` says so), picks it up and tells you through your own channels, then makes the repository when it's new, drafts the team (`a6g init
 --no-interview`), records the budget, subscriptions, agreement and pause you chose, runs the setup agent with nobody
 there (a fixed list of tools; it writes what it assumed into the brief), proves it with `a6g check --run`, registers it
-and starts it. One at a time. `a6g projects` shows each ask and where it stands, and its log is
+and starts it. One at a time, in the order they were asked: one that waits says behind which on its card, and starts by itself. `a6g projects` shows each ask and where it stands, and its log is
 `~/.a6g/orders/<team>.log`. One that stopped says why on the app, and `a6g projects start <team>` carries it on from
 where it stopped: a draft you've changed is kept, a setup that passes its check isn't done again, and a team that's
 registered already is only started. One under way can be stopped, from its card on the app (with a code) or with
@@ -860,7 +871,8 @@ form also chooses what the setup agent would otherwise settle alone: the base br
 you or the team's approver (up to a medium task) approves new work, how readily it asks you, and what it may do on
 GitHub: nothing, push its branch, or push it with a pull request into the base, for you to merge, to the repository
 it pushes to (a fork's, never the original). And whether it starts once set up, or waits, paused, for you to resume
-it. The Mac drafts with `a6g init --base --mode --approval --push`, and the setup agent keeps what it says. A Mac on an
+it. Under the order of subscriptions for everyone, the planner, and builders and testers, may each have an order of their
+own, as `a6g subscriptions use` gives one later. The Mac drafts with `a6g init --base --mode --approval --push`, and the setup agent keeps what it says. A Mac on an
 older factory is offered none of these.
 
 **Which teams the web app shows.** **Teams** shows a team whose tasks are in MongoDB once its lead publishes it

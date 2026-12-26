@@ -87,6 +87,8 @@ export interface Platform {
   // What another of this person's processes was started with, its words and its environment, on one line; "" when it
   // isn't said.
   startedWith(pid: number): string;
+  // Whether a process whose parent is this one may have been left by its own, which has ended.
+  mayBeLeft(parent: number): boolean;
 }
 export interface Held {
   copy: string;

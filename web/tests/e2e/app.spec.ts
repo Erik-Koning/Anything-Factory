@@ -17,6 +17,7 @@ import { standDown } from "../../../lib/tasks/council.ts";
 import { applyReview, noteDecision } from "../../../lib/tasks/decisions.ts";
 import { newTask, type Task, withEvent } from "../../../lib/tasks/model.ts";
 import { type MongoClientLike, storeOver } from "../../../lib/tasks/mongo.ts";
+import type { StartAsk } from "../../../lib/tasks/start.ts";
 import { update } from "../../../lib/tasks/store.ts";
 import { DEFAULT_IP, ORIGIN_SECRET } from "../../playwright.config.ts";
 import { agreedCouncil, amendedCouncil, councilDecision, councilQuestion, splitCouncil } from "./councils.ts";
@@ -3308,7 +3309,23 @@ test("the admin asks a Mac of theirs to start a project: each step as the Mac sa
   expect(await graph.collection("controls").findOne({ team: "blog-engine", kind: "start" })).toMatchObject({
     start: { repo: { existing: "blog-engine" }, technical: false, limits: null, use: [] },
   });
-  // The new pages fit a phone's width, with a project being started on them.
+  // Its Mac is at another by then: this one says it waits its turn, and behind which.
+  const garden = storeOver({ db: () => graph, close: async () => {} } as unknown as MongoClientLike, {
+    name: "garden",
+    tasks: { store: "mongo", database: state().a6gDatabase, lead: null },
+  });
+  const before = (asked?.["start"] ?? {}) as StartAsk;
+  await garden.controls.create(startControl("garden", "web:s1", { ...before, title: "Garden", repo: { create: "garden" } }));
+  await garden.controls.create(startingControl("garden", "attic", { of: "k1", step: "setup", problem: null }));
+  await page.goto("/");
+  const waiting = page.locator("#start-blog-engine");
+  await expect(waiting).toContainText("waiting its turn");
+  await expect(waiting).toContainText("It waits behind Garden on attic, which sets up one project at a time. It starts by itself once that's done.");
+  await page.goto("/new");
+  await expect(
+    page.getByText("attic sets up one project at a time, and has Garden, then Blog engine to do first. It picks this up by itself after that,")
+  ).toBeVisible();
+  // The new pages fit a phone's width, with projects being started on them.
   await page.setViewportSize({ width: 360, height: 740 });
   for (const path of ["/", "/new", "/machines"]) {
     await page.goto(path);
@@ -3316,6 +3333,8 @@ test("the admin asks a Mac of theirs to start a project: each step as the Mac sa
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), path).toBeLessThanOrEqual(0);
   }
   await page.setViewportSize({ width: 1280, height: 720 });
+  await graph.collection("controls").deleteMany({ team: "garden" });
+  await graph.collection<{ _id: string }>("counters").deleteMany({ _id: "garden:controls" });
   await page.goto("/");
   await page.locator("#start-blog-engine").getByRole("button", { name: "Withdraw Blog engine" }).click();
   await expect(page.locator(".toast")).toContainText("Withdrawn: attic won't start Blog engine.");
@@ -3356,7 +3375,14 @@ test("the admin starts a project from someone else's GitHub repository, with the
   await page.goto("/machines");
   await expect(card(page, "attic")).toContainText("Not signed in to GitHub: on it, gh auth login");
 
-  await machines.updateOne({ _id: attic?._id ?? "" }, { $set: { projects: { ...offers, github: "octocat" } } });
+  // It takes no order for some roles alone until its version says it reads one.
+  await page.goto("/new");
+  await expect(page.getByText("attic runs an older factory, which takes one order for every role.")).toBeVisible();
+  const two = [...offers.subscriptions, { name: "spare", percent: 5 }];
+  await machines.updateOne(
+    { _id: attic?._id ?? "" },
+    { $set: { projects: { ...offers, subscriptions: two, github: "octocat", reads: ["stop", "roles"] } } }
+  );
   await page.goto("/machines");
   await expect(card(page, "attic")).toContainText("On GitHub as octocat");
   await page.goto("/new");
@@ -3383,6 +3409,12 @@ test("the admin starts a project from someone else's GitHub repository, with the
   await page.getByRole("radio", { name: /^In cycles/ }).check();
   await expect(field("What it should work toward")).toHaveValue("Say hello in French too.");
   await page.getByRole("radio", { name: /^The team's approver/ }).check();
+  // One order for everyone; the planner's own is folded under it.
+  await page.getByRole("button", { name: "Add default to the list" }).click();
+  await expect(page.getByRole("group", { name: "The planner's" })).toBeHidden();
+  await page.getByText("Another for some roles").click();
+  await page.getByRole("button", { name: "Add spare to the planner's list" }).click();
+  await expect(page.locator("dl.recap")).toContainText("default; the planner on spare");
   await page.getByText("Hands-off", { exact: true }).click();
   await page.getByRole("radio", { name: /^Set it up, then wait for me/ }).check();
   const recap = page.locator("dl.recap");
@@ -3404,12 +3436,14 @@ test("the admin starts a project from someone else's GitHub repository, with the
       push: "pull-request",
       level: "hands-off",
       hold: true,
+      use: ["default"],
+      roles: { planner: ["spare"] },
     },
   });
   await expect
     .poll(() => accounts.collection("audit").findOne({ team: "hello", action: "project.asked", outcome: "ok" }))
     .toMatchObject({
-      detail: "on attic, from GitHub someone/hello, to wait once set up",
+      detail: "on attic, from GitHub someone/hello, on default, its planner on spare, to wait once set up",
     });
 
   // What the Mac did, as it says it: forked, then set up and waiting.

@@ -297,6 +297,7 @@ export function needOf(control: Pick<Control, "kind" | "by" | "action" | "check"
     // At its own terminal a Mac does these itself, and the ask is only its record of that.
     case "retire":
     case "restore":
+    case "mac":
       return web ? { right: "run", one: true } : null;
     case "action":
       if (control.action === "allow") return { right: "allow", one: false };

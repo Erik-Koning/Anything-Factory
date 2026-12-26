@@ -38,6 +38,7 @@ import {
   startFrom,
   type StartStep,
   STEP_WORDS,
+  subscriptionsIn,
 } from "./tasks/start.ts";
 import type { Store } from "./tasks/store.ts";
 import { readJson, writeJson } from "./util.ts";
@@ -244,7 +245,7 @@ export function refusalOf(
   if (existsSync(checkout) && mine?.checkout !== checkout)
     return `${underHome(checkout)} is there already on ${here}: a team's checkout is made beside its repository, under that name.`;
   const known = accounts().map((a) => a.name);
-  const unknown = ask.use.filter((sub) => !known.includes(sub));
+  const unknown = subscriptionsIn(ask).filter((sub) => !known.includes(sub));
   if (unknown.length) return `${here} has no subscription named ${unknown.join(", ")} (it has ${known.join(", ")}).`;
   // GitHub, as this machine's own account: one to clone or fork, or a new one to make there.
   const fromGithub = "github" in ask.repo ? githubRepoOf(ask.repo.github) : null;
@@ -341,10 +342,10 @@ export const START_MARK = "A6G_START";
 export const startMark = (team: string, control: string): string => `${team}/${control}`;
 
 // Starts `a6g projects <what> <team>` in a process of its own, which outlives this one; everything it prints goes to
-// the ask's log.
-function launch(what: "start" | "stop", team: string, keep: (team: string, pid: number) => void): void {
+// the ask's log. `key` names its files: the team's own for a start.
+export function launch(what: string, team: string, keep: (key: string, pid: number) => void, key = team): void {
   mkdirSync(ORDERS, { recursive: true });
-  const out = openSync(orderLog(team), "a");
+  const out = openSync(orderLog(key), "a");
   try {
     const child = spawn(process.execPath, [join(FACTORY_ROOT, "bin", "a6g.ts"), "projects", what, team], {
       detached: true,
@@ -352,7 +353,7 @@ function launch(what: "start" | "stop", team: string, keep: (team: string, pid: 
       cwd: A6G_HOME,
       env: process.env,
     });
-    if (child.pid) keep(team, child.pid);
+    if (child.pid) keep(key, child.pid);
     child.unref();
   } finally {
     closeSync(out);
@@ -361,6 +362,19 @@ function launch(what: "start" | "stop", team: string, keep: (team: string, pid: 
 export const launchOrder = (team: string, control: string): void => launch("start", team, (name, pid) => keepOrderPid(name, pid, control));
 export const launchStop = (team: string): void => launch("stop", team, keepStopPid);
 
+// An ask about this machine's part in a team (lib/macs.ts) keeps its files under a key of its own, since a team may be
+// started on a machine that's asked to leave it later.
+export const macKey = (team: string): string => `${team}.mac`;
+// Whether one is at work on this machine now: it and the starts take turns.
+export function macsAtWork(): boolean {
+  let names: string[] = [];
+  try {
+    names = readdirSync(ORDERS);
+  } catch {}
+  return names.some((name) => name.endsWith(".mac.pid") && orderRunning(name.slice(0, -".pid".length)));
+}
+export const startsAtWork = (): boolean => ordersAtWork().length > 0;
+
 export interface Ask {
   team: string;
   store: Store;
@@ -368,7 +382,7 @@ export interface Ask {
 }
 
 // An ask this old says nothing any more: its team is long started, or it was dropped. Their stores aren't opened.
-const ASKS_KEPT_DAYS = 30;
+export const ASKS_KEPT_DAYS = 30;
 
 // The asks addressed to `machine` (the app's id for it), each with where it stands, by team name.
 export async function asksFor(client: MongoClientLike, database: string, machine: string, now = Date.now()): Promise<Ask[]> {
@@ -386,8 +400,9 @@ export async function asksFor(client: MongoClientLike, database: string, machine
       const start = row["start"] as { machine?: unknown } | null | undefined;
       return start?.machine === machine && now - Date.parse(String(row["at"] ?? "")) < ASKS_KEPT_DAYS * 86_400_000;
     })
-    .map(([team]) => team)
-    .sort();
+    // As they were asked, the oldest first: so they're taken, and so the web app says whose turn it is.
+    .sort(([a, one], [b, other]) => String(one["at"]).localeCompare(String(other["at"])) || a.localeCompare(b))
+    .map(([team]) => team);
   const asks: Ask[] = [];
   for (const team of teams) {
     const store = storeOver(client, { name: team, tasks: { store: "mongo", database, lead: null } });
@@ -427,7 +442,7 @@ export async function takeOrders(deps: {
   const asks = await asksFor(deps.client, database, setting.machine.id, deps.now);
   // One at a time, whatever it's for, and whatever has become of its ask.
   const atWork = ordersAtWork();
-  let busy = atWork.length > 0;
+  let busy = atWork.length > 0 || macsAtWork();
   // One whose ask was cleared, or made again, is at something nobody wants any more: it's ended, and the next waits for that.
   for (const team of atWork) {
     const of = orderOwner(team)?.control ?? null;

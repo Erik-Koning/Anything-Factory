@@ -64,6 +64,7 @@ import { answers, applyTeamControls, ensureWatchdog, keptWorktrees, mergedWorktr
 import { isThisMachine, machineId, machineName } from "../machine.ts";
 import { inTheWay, inTheWayWords, keepRecord, leadTrouble, noteLead, takeOffRecord } from "../on-team.ts";
 import { holdLead, mayLead } from "../lead.ts";
+import { stopLeaving } from "../leaving.ts";
 import { bringForward, dataUnfitFor, noteUpgrade, settingsLostIn, upgradeDone, upgradeRecord, wentBack } from "../upgrade.ts";
 import { describeBackup } from "./backup.ts";
 import { describeLead, leaseInTheWay, letLeaseGo, releaseLead, subscriptionsAtRegister, takeOver } from "../takeover.ts";
@@ -165,6 +166,7 @@ export async function register(argv: string[]): Promise<number> {
   const code = registerTeam(home, { force: Boolean(options["force"]), worker: Boolean(options["worker"]), engine: engineOption(options["docker"]) });
   if (code === 0 && !readRegistry(loadTeam(home).name)?.worker) await fileAtRegister(home);
   if (code === 0) {
+    stopLeaving(run);
     await dropLease(team, run);
     await goOnRecord(team, run);
     await publishTeam(home);
@@ -201,7 +203,7 @@ async function goOnRecord(team: Team, run: string): Promise<void> {
   try {
     const store = await openStore(team, run);
     try {
-      await noteLead(store, team, run, await keepRecord(store, team.name, readRegistry(team.name)?.worker ? "worker" : "lead"));
+      await noteLead(store, team, run, await keepRecord(store, team.name, run, readRegistry(team.name)?.worker ? "worker" : "lead"));
     } finally {
       await store.close();
     }

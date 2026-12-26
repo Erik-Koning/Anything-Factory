@@ -8,7 +8,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { carryOut, type Sh } from "../lib/commands/projects.ts";
+import { type Sh } from "../lib/carrying-out.ts";
+import { carryOut } from "../lib/commands/projects.ts";
 import { type MachineNeed, parseReport } from "../lib/fleet.ts";
 import { githubAccount, keepOrderPid, refusalOf, takeOrders } from "../lib/orders.ts";
 import { teamUses } from "../lib/subscriptions.ts";
@@ -549,6 +550,7 @@ describe("a machine takes an ask from GitHub", () => {
   const limits = { daily: 20, weekly: null, total: 100, unit: "usd" as const, since: "2026-01-01T00:00:00.000Z", autoResume: false };
 
   test("what the ask chose is recorded before the setup, so a team finished by hand has it too, and once only", async () => {
+    const roles = { planner: ["default"], tester: ["default"] };
     let passes = false;
     const w = world(
       { "octocat/hello": { push: true } },
@@ -559,19 +561,20 @@ describe("a machine takes an ask from GitHub", () => {
         },
       }
     );
-    await w.store.controls.create(startControl("hello", "web:s1", ask({ limits, use: ["default"], level: "hands-off", hold: true })));
+    await w.store.controls.create(startControl("hello", "web:s1", ask({ limits, use: ["default"], roles, level: "hands-off", hold: true })));
     assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, setup: () => ({ code: 1, out: "stopped" }) }), false);
     const recorded = await w.store.controls.all();
     assert.deepEqual([limitsOf(recorded)?.daily, limitsOf(recorded)?.total], [20, 100]);
     assert.notEqual(limitsOf(recorded)?.since, limits.since, "the total counts from the start, not from the form");
     assert.equal(agreementOf(recorded).agreement.level, "hands-off");
     assert.equal(holdOf(recorded)?.scope, "now", "it waits for the operator, whoever starts it");
-    assert.deepEqual(teamUses()["hello"], { "*": ["default"] });
+    assert.deepEqual(teamUses()["hello"], { "*": ["default"], ...roles }, "before the setup, which may yet give it a tester");
 
     // The operator changes the budget meanwhile: carrying on leaves it as they have it, and records nothing twice.
     await w.store.controls.create(budgetControl("hello", "web:s1", { ...limits, daily: 5 }));
     passes = true;
     assert.equal(await carryOut("hello", await state(w.store), w.deps), true);
+    assert.deepEqual(teamUses()["hello"], { "*": ["default"], planner: ["default"] }, "the setup left it without a tester");
     const after = await w.store.controls.all();
     assert.equal(limitsOf(after)?.daily, 5);
     assert.deepEqual(
@@ -748,7 +751,7 @@ describe("a machine takes an ask from GitHub", () => {
 
 describe("what the review found, fixed", () => {
   test("a token in what a command said never reaches the site", async () => {
-    const { tail } = await import("../lib/commands/projects.ts");
+    const { tail } = await import("../lib/carrying-out.ts");
     assert.equal(tail("fatal: https://x-access-token:ghs_secret@github.com/o/r.git not found"), "fatal: https://github.com/o/r.git not found");
   });
 

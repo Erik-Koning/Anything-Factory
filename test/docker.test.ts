@@ -383,7 +383,9 @@ describe("register", () => {
       lines.forEach((line, i) => {
         if (!/\bawait openStore\(/.test(line)) return;
         opened++;
-        if (!lines.slice(i, i + 40).some((l) => l.includes(".close()"))) left.push(`lib/${file}:${i + 1}`);
+        // Before its function ends, or opens another.
+        const ends = lines.findIndex((l, at) => at > i && (/^\}/.test(l) || /\bawait openStore\(/.test(l)));
+        if (!lines.slice(i, ends < 0 ? undefined : ends).some((l) => l.includes(".close()"))) left.push(`lib/${file}:${i + 1}`);
       });
     }
     assert.ok(opened > 15, `the pattern still finds where stores are opened (${opened})`);

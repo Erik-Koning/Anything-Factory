@@ -130,14 +130,14 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   that one. The figure of what waits on you is a link to it. A team whose lead hasn't reported for 15 minutes is marked
   "no Mac runs it" (here and on its pages). For an admin, above the rows: the projects their Macs are starting, each
   with how far it has got (one under way can be stopped, with a code: its Mac ends what it runs for it and registers
-  nothing), and **Start a project**; below them, the teams the linked Macs run that this page doesn't
+  nothing; one that waits says behind which, since a Mac sets up one at a time), and **Start a project**; below them, the teams the linked Macs run that this page doesn't
   show and why (tasks in files on that Mac, with each step that brings them here, or not published yet), and the teams
   taken off the site.
 - `/new` Start a project (admins): which of your Macs runs it, what to build, and where the code comes from (a new
   repository, on GitHub too when the Mac is signed in there; one in its folder; or one on GitHub by `owner/name`,
   cloned, or forked to the Mac's account when that can't push to it, with a tick to trust someone else's code), its
   base branch, who chooses the platform and the stack, its aim (a finish line or cycles), who approves new work, how
-  readily it asks, what it may do on GitHub, a budget, the subscriptions in order, whether it starts once set up or
+  readily it asks, what it may do on GitHub, a budget, the subscriptions in order (the planner, and builders and testers, may have an order of their own), whether it starts once set up or
   waits for you, and your authenticator's code. A Mac on an older factory is offered only the choices it reads;
   Machines says which GitHub account a Mac uses. Every Mac linked to your account is listed: one that can't be asked
   yet (not turned on, an older factory, no report yet, or one that would see no ask: no database it can read, or no

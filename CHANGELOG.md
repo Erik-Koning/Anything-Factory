@@ -25,6 +25,12 @@
   where it stopped, also when the team was registered already; its budget, its working agreement, its subscriptions and
   "wait for me" used to be lost on the way. Asking again keeps the repository the first try had. A start whose Mac has
   said nothing for 90 minutes is over, and its name is free again.
+- **A start under way can be stopped, from its card, with a code.** The Mac ends what it runs for it (the setup agent, its
+  checks, what they brought up) and registers nothing. What it made stays, and the card says where. At the Mac it's
+  `a6g projects stop <team>`.
+- **A start can give the planner, and builders and testers, subscriptions of their own,** under the order for everyone.
+- **A start that waits says behind which.** A Mac takes its asks one at a time, in the order they were made; it used to go by
+  their names.
 - **A Mac that couldn't do it is shown that way.** One that can't see an ask, or couldn't carry it out, says so with the
   command that puts it right. Turning a Mac on for projects installs the watchdog that picks them up, and linking one asks
   what to call it before its database is connected.
@@ -34,13 +40,27 @@
   the subscription's week has been measured.
 - **Teams lists every step that brings a team's tasks to the site.** Two were missing.
 - **A secret that couldn't be saved can be sent again at once,** and the site names the database permission it lacks.
+- **A team goes on where it used to stand still.**
+  - A task whose tries are used up gives its place to the one behind it, and one that names only files a role may not change
+    isn't given to that role.
+  - A merge refused for something only the branch can put right sends its task back to be changed. It used to stay in review,
+    with nobody told.
+  - Claude being out of reach, or refusing a login, no longer counts as a failed try at a task. Starts on that subscription
+    wait, one at a time finds out whether it answers again, and you hear when it lasts a quarter of an hour and when it's over.
+  - You're told when every turn the planner takes fails, with what the error said.
+  - Allowing a commit from the web app ends when it's done. Its job used to stay on the Mac for good, on a team whose tasks are
+    in MongoDB.
+  - Several members started in one minute no longer count on the same spare room, and a start that waits for this Mac, a
+    subscription or the budget isn't handed to the planner as if it had failed.
+  - `a6g env` says so when another program is on the app's port, where members used to test yesterday's app.
 - **A Mac keeps its place under a new name.** Its claimed tasks, its lead and what it used stay with it when you rename it.
   They used to be lost, and the day's spend was counted twice.
 - **A team knows which Macs run it.** A second lead, or a second Mac with the same name, is refused with what to do instead;
   `a6g register --force` goes on when the other Mac is gone for good. A team that named no lead used to be led by every Mac it
-  was registered on.
+  was registered on. When no Mac answers to the name in `tasks.lead`, `a6g status` and `a6g doctor` say so, with what to do.
 - **Budgets hold on every Mac.** One that only builds starts nobody once the team's budget is spent, also while the lead is
-  off. Two Claude accounts with the same name on two Macs aren't counted as one any more.
+  off, and looks at its own load before each start. Two Claude accounts with the same name on two Macs aren't counted as
+  one any more.
 - **A Mac that takes the lead keeps the subscriptions you chose on it,** or finds the old lead's by account, and says which.
 - **When Claude turns a request away at a subscription's limit, the team moves on or waits at once,** instead of
   failing on it until the next reading. When a subscription's usage can't be read, you're told why after an hour and again
@@ -52,9 +72,11 @@
   just before.
 - **Opus and Sonnet are 5.6.** A role set to `opus` or `sonnet` runs on the newer model, at the same price. A team that
   named one of them in full already had it counted at nothing in its budget; it's counted now.
-- **The guard refuses less of what's harmless, and one thing more.** `pnpm exec playwright test -g '…'` isn't a global
-  install, `wrangler d1 … --local` isn't a deploy, `curl http://localhost:$PORT/…` doesn't leave this machine, and a member
-  may close the preview it opened. Cloudflare's own `cf`, which deploys and sets secrets, is held to the deploy rule.
+- **The guard refuses less of what's harmless, and more of what isn't.** `pnpm exec playwright test -g '…'` isn't a global
+  install, `wrangler d1 … --local` isn't a deploy, and a member may close the preview it opened. An address on this machine
+  may have its port in a variable (`localhost:$PORT`) when the command gives that its digits, or `team.json` does.
+  Cloudflare's own `cf`, which deploys and sets secrets, is held to the deploy rule; and a variable that could carry an
+  address somewhere else is refused, with how to write it.
 - **The site's type and layouts are on one scale.** Seven sizes of type where there were 27, and four widths at which a page
   changes where there were 20. `docs/design.md` says what the look is for, and a test keeps to it.
 - **For whoever runs the site: `npm run deploy -- <stage>` looks first.** It says everything that would stop the deploy

@@ -297,6 +297,8 @@ export const linux: Platform = {
       return { pid, name, folder };
     });
   },
+  // The first process takes them in, or whichever asked to (a session's own systemd does), so it may be any.
+  mayBeLeft: () => true,
   startedWith(pid) {
     try {
       return [readFileSync(`/proc/${pid}/cmdline`, "utf8"), readFileSync(`/proc/${pid}/environ`, "utf8")].join("\0").replaceAll("\0", " ");

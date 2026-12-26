@@ -6584,11 +6584,14 @@ details.discard[open] {
 .start-card.off {
   --tone: var(--ink-3);
 }
-.start-card.off .marks li.stopped,
+.marks li.off,
 .start-card.off .marks-now {
   color: var(--ink-2);
 }
-.start-card.off .marks li.stopped .dot {
+.marks li.off {
+  font-weight: 600;
+}
+.marks li.off .dot {
   background: var(--ink-3);
 }
 /* Asked to stop and not yet stopped; or set up and paused, as asked: it waits on the operator ("held": li.waiting is the inbox's). */
@@ -7075,6 +7078,14 @@ ol.setup > li > * {
   font-size: var(--t-title);
 }
 /* What to do if the first command isn't known: shut until it's wanted. */
+/* On the form that starts a project: an order of subscriptions for some roles alone, folded under everyone's. */
+.by-role > summary {
+  font-size: var(--t-small);
+}
+.by-role > .stack {
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
 .how-update > summary {
   font-size: var(--t-small);
 }

@@ -18,6 +18,8 @@ export interface TeamMachine {
   since: string;
   seen: string;
   factory: string;
+  // What the machine itself is called, which a copy of its ~/.a6g doesn't change; missing in records from before 0.10.0.
+  host?: string;
 }
 
 export interface MachinesStore {
@@ -33,6 +35,8 @@ export const NAME_KEPT_DAYS = 30;
 export const QUIET_HOURS = 24;
 
 const HOUR = 3_600_000;
+// Two that wrote one record within this long are both running.
+const AT_ONCE_MIN = 15;
 const quietMs = (machine: Pick<TeamMachine, "seen">, now: number): number => Math.max(0, now - (Date.parse(machine.seen) || 0));
 export const isQuiet = (machine: Pick<TeamMachine, "seen">, now: number): boolean => quietMs(machine, now) > QUIET_HOURS * HOUR;
 
@@ -54,6 +58,17 @@ export const nameHolder = (machines: readonly TeamMachine[], me: Named, now: num
   const near = others(machines, me).filter((m) => quietMs(m, now) < NAME_KEPT_DAYS * 24 * HOUR);
   return near.find((m) => m.name === me.name) ?? near.find((m) => m.formerly.includes(me.name)) ?? null;
 };
+// This machine's own record, where another one wrote it a moment ago: one that has its id, from a copy of its ~/.a6g.
+// `wrote`: when this machine last wrote it itself, since a host's name can change.
+export function twinOf(
+  machines: readonly TeamMachine[],
+  me: { machine: string; host: string; wrote: string | null },
+  now: number
+): (TeamMachine & { host: string }) | null {
+  const { host, ...record } = machines.find((m) => m.machine === me.machine) ?? {};
+  if (!("seen" in record) || !host || host === me.host || record.seen === me.wrote || quietMs(record, now) > AT_ONCE_MIN * 60_000) return null;
+  return { ...record, host };
+}
 // The names other machines of the team have now: one this machine had before means the other there.
 export const namesOfOthers = (machines: readonly TeamMachine[], me: Pick<Named, "machine">): string[] => others(machines, me).map((m) => m.name);
 
@@ -119,6 +134,14 @@ export function nameTakenWords(team: string, name: string, holder: TeamMachine, 
       : `${name} is the name ${holder.name}, another machine of ${team}, had before (${heardWords(holder, now)}), and what's under it there is still that machine's`;
   return `${has}. Tasks, the lead and what was used are kept by a machine's name, so two can't share one`;
 }
+
+// Another machine has this one's id.
+export const twinWords = (team: string, twin: TeamMachine & { host: string }, now: number): string =>
+  `another Mac runs ${team} as this one does (its host is ${twin.host}, ${heardWords(twin, now)}): both have the id in ~/.a6g/machine.json, as when one was set up from a copy of the other. What each claims, leads and uses can't be told apart`;
+export const TWIN_STEPS = [
+  "On the one that's the copy: a6g watchdog remove, which stops what it does for its teams.",
+  "To use that one as a Mac of its own: move its ~/.a6g out of the way, then a6g setup there.",
+];
 
 // Another machine leads a team that names no lead.
 export function ledAlreadyWords(team: string, lead: TeamMachine, now: number): string {
