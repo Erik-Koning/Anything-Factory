@@ -9,7 +9,11 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Browser, type BrowserContext, type BrowserContextOptions, expect, test } from "@playwright/test";
 import { DEFAULT_IP, ORIGIN_SECRET } from "../../playwright.config.ts";
-import { newPage, signInAsAdmin, state } from "../e2e/helpers.ts";
+import type { MachineNeed } from "../../../lib/fleet.ts";
+import { startControl, startingControl } from "../../../lib/tasks/controls.ts";
+import { type MongoClientLike, storeOver } from "../../../lib/tasks/mongo.ts";
+import type { StartAsk } from "../../../lib/tasks/start.ts";
+import { closeDatabases, databases, newPage, signInAsAdmin, state } from "../e2e/helpers.ts";
 
 const OUT = process.env.LOOKS_DIR ?? "test-results/looks";
 const SIGNED_OUT = ["/sign-in", "/sign-up", "/forgot-password"];
@@ -42,6 +46,9 @@ const PAGES = [
   "/t/shop/add",
   "/t/shop/tasks/2",
 ];
+// These again, as <page>.macs.<size>.<light or dark>.png, once there's more to them: several Macs, each in another state,
+// and projects being started on them.
+const WITH_MACS = ["/", "/new", "/machines"];
 // A phone is one to the page too: a finger for a pointer, and nothing to hover with.
 // (A picture of a whole long page still leaves out what shows only without a pointer, such as Discard… beside Answer: the
 // page has it, the capture doesn't.)
@@ -57,12 +64,11 @@ async function look(
   browser: Browser,
   { size, device, scheme }: { size: string; device: BrowserContextOptions; scheme: "light" | "dark" },
   signedIn: Awaited<ReturnType<BrowserContext["storageState"]>>,
-  wrong: string[]
+  wrong: string[],
+  rounds: readonly (readonly [paths: readonly string[], signedIn: boolean, state?: string])[]
 ): Promise<void> {
-  for (const [paths, storageState] of [
-    [SIGNED_OUT, undefined],
-    [PAGES, signedIn],
-  ] as const) {
+  for (const [paths, person, world] of rounds) {
+    const storageState = person ? signedIn : undefined;
     const context = await browser.newContext({
       ...device,
       baseURL: state().baseURL,
@@ -76,7 +82,7 @@ async function look(
     for (const path of paths.filter(wanted)) {
       const response = await page.goto(path);
       await page.waitForLoadState("networkidle").catch(() => {});
-      const name = `${path === "/" ? "teams" : path.slice(1).replaceAll("/", "-")}.${size}.${scheme}.png`;
+      const name = `${path === "/" ? "teams" : path.slice(1).replaceAll("/", "-")}${world ? `.${world}` : ""}.${size}.${scheme}.png`;
       // A computer busy with other work takes its time; a page that can't be pictured is said, and the rest go on.
       await page
         .screenshot({ path: join(OUT, name), fullPage: true, timeout: 60_000 })
@@ -117,6 +123,78 @@ async function look(
   }
 }
 
+// Four more Macs of the admin's: one that has all it needs; one a start would stop on, for two reasons; one that would see
+// no ask; and one that hasn't been told it may start projects. And two starts: one under way, one stopped at the first look.
+async function moreMacs(): Promise<void> {
+  const { graph, accounts } = await databases();
+  const machines = accounts.collection<{ _id: string }>("machines");
+  const attic = await machines.findOne({ name: "attic" });
+  if (!attic) throw new Error("no attic");
+  const now = new Date();
+  const projects = {
+    dir: "~/code",
+    repos: ["blog-engine", "notes"],
+    subscriptions: [
+      { name: "work", percent: 41 },
+      { name: "spare", percent: 100 },
+    ],
+    github: "octocat",
+  };
+  const health = (needs: MachineNeed[]) => ({
+    t3: { version: "0.1.9", range: ">=0.1.4 <0.2.0", down: null },
+    claude: { version: "2.1.400", range: ">=2.1.300" },
+    watchdog: { installed: true, lastRun: now.toISOString() },
+    docker: [],
+    doctor: null,
+    needs,
+  });
+  const stop = (id: MachineNeed["id"], says: string): MachineNeed => ({ id, level: "stop", says });
+  const mac = (n: number, name: string, fields: object) => ({
+    ...attic,
+    ...{ _id: `m${String(n).repeat(24)}`, name, tokenHash: `looks-${name}`, teams: [], factory: "0.10.0", at: now, lastSeenAt: now },
+    ...{ projects, projectsKnown: true, health: health([]) },
+    ...fields,
+  });
+  await machines.insertMany([
+    mac(1, "studio-mini", {}),
+    mac(2, "cellar", {
+      health: health([stop("git", "git has no email address to commit with"), stop("subscription", "No subscription is open: work has used its week")]),
+    }),
+    mac(3, "shed", { health: health([stop("database", "It isn't connected to the task database, where a project keeps its tasks")]) }),
+    mac(4, "loft", { projects: null }),
+  ] as never[]);
+  const start = async (team: string, ask: Pick<StartAsk, "title" | "goal" | "repo">, then: Omit<Parameters<typeof startingControl>[2], "of">[]) => {
+    const { controls } = storeOver({ db: () => graph, close: async () => {} } as unknown as MongoClientLike, {
+      name: team,
+      tasks: { store: "mongo", database: state().a6gDatabase, lead: null },
+    });
+    const whole: StartAsk = { machine: `m${"1".repeat(24)}`, machineName: "studio-mini", technical: true, limits: null, use: [], ...ask };
+    const { id } = await controls.create(startControl(team, "web:s1", whole));
+    for (const said of then) await controls.create(startingControl(team, whole.machineName, { of: id, ...said }));
+  };
+  await start(
+    "tide-tables",
+    { title: "Tide tables", goal: "Tide times for every harbour, on a phone.", repo: { create: "tide-tables", publish: "private" } },
+    [
+      { step: "picked-up", problem: null },
+      { step: "repository", problem: null },
+      { step: "draft", problem: null, note: "Made octocat/tide-tables on GitHub (private), and pushed it." },
+      { step: "setup", problem: null },
+    ]
+  );
+  await start("bird-counts", { title: "Bird counts", goal: "Counts from the garden, by week.", repo: { existing: "notes" } }, [
+    { step: "picked-up", problem: null },
+    {
+      step: "failed",
+      stoppedAt: "picked-up",
+      problem: "2 things are in the way on studio-mini.",
+      said: "T3 Code 0.1.9 is installed, but its server doesn't answer; git has no email address to commit with",
+      fix: "a6g setup says what puts each right, and does what it can; the start then carries on. On studio-mini:",
+      command: "a6g setup && a6g projects start bird-counts",
+    },
+  ]);
+}
+
 test("each page, looked at", async ({ browser }) => {
   mkdirSync(OUT, { recursive: true });
   const first = await newPage(browser);
@@ -126,7 +204,13 @@ test("each page, looked at", async ({ browser }) => {
   const wrong: string[] = [];
   // Phone and desk, day and night, side by side: each a browser window of its own.
   const windows = Object.entries(SIZES).flatMap(([size, device]) => (["light", "dark"] as const).map((scheme) => ({ size, device, scheme })));
-  await Promise.all(windows.map((one) => look(browser, one, signedIn, wrong)));
+  const all = (...rounds: Parameters<typeof look>[4]) => Promise.all(windows.map((one) => look(browser, one, signedIn, wrong, rounds)));
+  await all([SIGNED_OUT, false], [PAGES, true]);
+  if (WITH_MACS.some(wanted)) {
+    await moreMacs();
+    await closeDatabases();
+    await all([WITH_MACS, true, "macs"]);
+  }
   console.info(`pictures of ${state().baseURL} in ${OUT}`);
   expect(wrong).toEqual([]);
 });
