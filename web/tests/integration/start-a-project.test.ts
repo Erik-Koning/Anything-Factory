@@ -102,7 +102,10 @@ test("a budget in percent says that it stops nothing before a week's been measur
     return wordsOf(await new Response(stream).text());
   });
   assert.match(shown, /Percent of a subscription's week: 60 is three fifths.*stops nothing until/);
-  assert.match(shown, /it picks this up by itself after Shop two, then Blog, then Wiki and runs it from then on/);
+  assert.match(
+    shown,
+    /loft sets up one project at a time, and has Shop two, then Blog, then Wiki to do first\. It picks this up by itself after that, and runs it/
+  );
 });
 
 test("a start under way is stopped from its card, with a code, by a Mac that reads the ask", async () => {
@@ -221,7 +224,7 @@ test("a start that waits its turn says behind which, and that it starts by itsel
     await stream.allReady;
     return wordsOf(await new Response(stream).text());
   });
-  assert.match(form, /loft sets up one project at a time: it picks this up by itself after Zinnia, then Birch/);
+  assert.match(form, /loft sets up one project at a time, and has Zinnia, then Birch to do first/);
   const said = (await start({ name: "cedar", title: "Cedar", create: "cedar" })).redirected ?? "";
   assert.match(said.replaceAll("+", " "), /Asked loft to start Cedar\. It waits behind Zinnia, then Birch, and starts by itself once those are done/);
   // The one it was at is up: the next has nobody before it.

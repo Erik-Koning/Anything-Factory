@@ -15,7 +15,7 @@ import { CodeField } from "./team-controls.tsx";
 import { Ago, Chip } from "./ui.tsx";
 
 // A mark's state in a sign as well as a colour, for anyone who can't tell the two bars apart.
-const SIGN = { done: "✓", now: "▸", stopped: "✕", held: "‖", todo: "" } as const;
+const SIGN = { done: "✓", now: "▸", stopped: "✕", off: "■", held: "‖", todo: "" } as const;
 
 // A note the Mac wrote, its repositories as names (owner/name), each a link to it on GitHub.
 function NoteText({ text }: { text: string }) {
@@ -63,8 +63,8 @@ function StopStart({ start, why }: { start: Start; why: string | null }) {
             registered, and it spends nothing more.
           </p>
           <p className="hint">
-            What it has made stays: its files on {ask.machineName}, which this card then names, and anything it made on GitHub. Ask again under the same
-            name to go on from there.
+            What it has made stays: its files on {ask.machineName}, and anything on GitHub. This card then says where, and gives the command that goes on
+            from there; asking again starts it over.
           </p>
           <CodeField id={`${id}-code`} />
           <div className="inline">
@@ -106,7 +106,9 @@ export function StartCard({ start, up, published, stops, ahead }: { start: Start
             : index > at
               ? "todo"
               : step === "failed" || lost
-                ? "stopped"
+                ? off
+                  ? "off"
+                  : "stopped"
                 : "now";
   const chip = lost
     ? { text: lost === "unlinked" ? "Mac not linked" : "gone quiet", tone: "warn" }
@@ -167,7 +169,7 @@ export function StartCard({ start, up, published, stops, ahead }: { start: Start
                 <span className="sr">
                   {state === "done"
                     ? ", done"
-                    : state === "stopped"
+                    : state === "stopped" || state === "off"
                       ? ", stopped here"
                       : state === "now"
                         ? ", under way"

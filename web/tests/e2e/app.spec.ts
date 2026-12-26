@@ -3322,7 +3322,9 @@ test("the admin asks a Mac of theirs to start a project: each step as the Mac sa
   await expect(waiting).toContainText("waiting its turn");
   await expect(waiting).toContainText("It waits behind Garden on attic, which sets up one project at a time. It starts by itself once that's done.");
   await page.goto("/new");
-  await expect(page.getByText("attic sets up one project at a time: it picks this up by itself after Garden, then Blog engine")).toBeVisible();
+  await expect(
+    page.getByText("attic sets up one project at a time, and has Garden, then Blog engine to do first. It picks this up by itself after that,")
+  ).toBeVisible();
   // The new pages fit a phone's width, with projects being started on them.
   await page.setViewportSize({ width: 360, height: 740 });
   for (const path of ["/", "/new", "/machines"]) {

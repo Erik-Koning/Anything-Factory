@@ -124,8 +124,8 @@ async function look(
 }
 
 // Four more Macs of the admin's: one that has all it needs; one a start would stop on, for two reasons; one that would see
-// no ask; and one that hasn't been told it may start projects. And three starts: one under way, one waiting behind it, and
-// one stopped at the first look.
+// no ask; and one that hasn't been told it may start projects. And four starts: one under way, one waiting behind it, one
+// stopped at the first look, and one stopped because someone asked for that.
 async function moreMacs(): Promise<void> {
   const { graph, accounts } = await databases();
   const machines = accounts.collection<{ _id: string }>("machines");
@@ -140,6 +140,7 @@ async function moreMacs(): Promise<void> {
       { name: "spare", percent: 100 },
     ],
     github: "octocat",
+    reads: ["stop", "roles"],
   };
   const health = (needs: MachineNeed[]) => ({
     t3: { version: "0.1.9", range: ">=0.1.4 <0.2.0", down: null },
@@ -193,6 +194,18 @@ async function moreMacs(): Promise<void> {
       said: "T3 Code 0.1.9 is installed, but its server doesn't answer; git has no email address to commit with",
       fix: "a6g setup says what puts each right, and does what it can; the start then carries on. On studio-mini:",
       command: "a6g setup; a6g projects start bird-counts",
+    },
+  ]);
+  await start("frost-dates", { title: "Frost dates", goal: "First and last frosts, by town.", repo: { create: "frost-dates" } }, [
+    { step: "picked-up", problem: null },
+    {
+      step: "failed",
+      stoppedAt: "setup",
+      calledOff: true,
+      problem:
+        "Stopped, as asked, and nothing is registered. What it had made is still on studio-mini: the repository, ~/code/frost-dates, and the team's checkout, ~/code/frost-dates-a6g.",
+      fix: "To carry on from where it stopped, on studio-mini:",
+      command: "a6g projects start frost-dates",
     },
   ]);
 }

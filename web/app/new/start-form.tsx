@@ -1087,7 +1087,7 @@ export function StartForm({
         </dl>
         <p className="small">
           {ahead.length
-            ? `${machine.name} sets up one project at a time: it picks this up by itself after ${ahead.join(", then ")}`
+            ? `${machine.name} sets up one project at a time, and has ${ahead.join(", then ")} to do first. It picks this up by itself after that,`
             : `${machine.name} picks this up within a minute`}{" "}
           and {waitsForMe ? "sets it up, then waits for you" : "runs it from then on"}.
         </p>
