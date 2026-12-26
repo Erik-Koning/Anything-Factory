@@ -82,6 +82,8 @@ export interface StartProgress {
   command?: string | null;
   // What the step did that the operator should know, in a sentence: the repository cloned or forked, the team waiting.
   note?: string | null;
+  // One that failed because it was called off (controls.ts stopStartControl), and not by a fault of its own.
+  calledOff?: boolean;
 }
 
 // The settings an ask from before 0.8.2 doesn't carry: a machine that reads them says so in its report
@@ -89,6 +91,12 @@ export interface StartProgress {
 export const NEWER_ASK = ["trusted", "base", "mode", "approval", "push", "level", "hold"] as const;
 export const newerAsk = (ask: StartAsk): boolean =>
   "github" in ask.repo || ("create" in ask.repo && ask.repo.publish !== undefined) || NEWER_ASK.some((key) => ask[key] !== undefined);
+
+// What a machine of this version acts on besides, each named in its report (lib/fleet.ts MachineProjects `reads`): "stop",
+// an ask to call a start off (controls.ts stopStartControl). The app sends what a machine doesn't name to no machine.
+export const READS = ["stop"] as const;
+export type Reads = (typeof READS)[number];
+export const readsOf = (projects: { reads?: readonly string[] } | null | undefined, name: Reads): boolean => projects?.reads?.includes(name) === true;
 
 // Each step, as the Teams page says it while it's under way.
 export const STEP_WORDS: Record<StartStep | "waiting", string> = {

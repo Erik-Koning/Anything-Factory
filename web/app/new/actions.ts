@@ -6,11 +6,14 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { carriesOn, theMac } from "../../components/start-choices.ts";
+import { macStanding, whyOff } from "../../components/mac-standing.ts";
 import { withNotice } from "../../components/ui.tsx";
+import { online } from "../../../lib/fleet.ts";
 import { isLevel, type Level } from "../../../lib/tasks/agreement.ts";
 import { BRANCH_NAME, githubRepoOf, newerAsk, REPO_NAME, START_TEAM, type StartAsk, startFrom } from "../../../lib/tasks/start.ts";
 import { type Limits, Refused, stakeholderOf, startFromWeb, teamDoc } from "../../server/factory.ts";
-import { linkedMachines } from "../../server/machines.ts";
+import { waysOf } from "../../server/machine-health.ts";
+import { linkedMachines, type Machine } from "../../server/machines.ts";
 import { takeRequestAllowance } from "../../server/people.ts";
 import { OPEN_STARTS, startFor, startingMachines, startOpen, starts, STARTS_A_DAY } from "../../server/starts.ts";
 import { checkCode } from "../../server/step-up.ts";
@@ -20,6 +23,13 @@ const text = (form: FormData, key: string): string => {
   const value = form.get(key);
   return typeof value === "string" ? value : "";
 };
+
+// Why the Mac chosen can't be asked: it could when the form was opened, and has reported since.
+function notNow(machine: Machine | undefined): string {
+  const standing = machine ? macStanding(machine, online(machine)) : "ready";
+  if (!machine || standing === "ready" || standing === "quiet") return "Choose a Mac of yours that starts projects.";
+  return `${machine.name} can't be asked now. ${whyOff({ standing, factory: machine.factory, way: waysOf(machine.health).asks })}`;
+}
 
 function reasonOf(error: unknown): string {
   if (error instanceof NotAllowed || error instanceof Refused) return error.message;
@@ -90,9 +100,11 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
   let said = "";
   try {
     viewer = await allowed("projects:start");
-    const own = startingMachines(await linkedMachines(), viewer.userId);
+    const { userId } = viewer;
+    const linked = (await linkedMachines()).filter((m) => m.userId === userId);
+    const own = startingMachines(linked, userId);
     const machine = own.find((m) => m.id === fields.machine);
-    if (!machine?.projects) return again("Choose a Mac of yours that starts projects.");
+    if (!machine?.projects) return again(notNow(linked.find((m) => m.id === fields.machine)));
     if (!START_TEAM.test(fields.name)) return again("The short name is lowercase letters, digits and dashes, starting with a letter, up to 31.");
     if ((await teamDoc(fields.name)) || machine.teams.some((team) => team.name === fields.name))
       return again(`There's a team named ${fields.name} already. Give this one another short name.`);

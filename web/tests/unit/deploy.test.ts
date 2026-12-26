@@ -3,14 +3,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ALONE } from "../../playwright.config.ts";
-import { deploySettings, type Found, lookBefore } from "../../scripts/deploy-settings.ts";
+import { deploySettings, type Found, lookBefore, siteName } from "../../scripts/deploy-settings.ts";
 
-const env = { A6G_WEB_SENDER: "no-reply@example.com", A6G_WEB_ALERTS: "ops@example.com" };
+const env = { A6G_WEB_SENDER: "no-reply@example.com", A6G_WEB_ALERTS: "ops@example.com", A6G_WEB_DOMAIN: "factory.example.com" };
 const fine: Found = {
   changed: [],
   pushed: true,
   aws: "aws-cli/2.31.0 Python/3.13",
   account: "111122223333",
+  sites: [
+    { name: siteName("production"), domains: ["factory.example.com"] },
+    { name: siteName("dev"), domains: ["dev.example.com"] },
+    { name: "Another site", domains: [] },
+  ],
   docker: true,
   lightsailctl: true,
   arm: true,
@@ -19,11 +24,42 @@ const fine: Found = {
 };
 
 test("production says who hears that it's down, or that nobody does; another stage needn't", () => {
-  assert.throws(() => deploySettings({ A6G_WEB_SENDER: env.A6G_WEB_SENDER }, "production"), /A6G_WEB_ALERTS: .*removes the alarm/);
+  assert.throws(() => deploySettings({ ...env, A6G_WEB_ALERTS: "" }, "production"), /A6G_WEB_ALERTS: .*removes the alarm/);
   assert.equal(deploySettings({ ...env, A6G_WEB_ALERTS: "none" }, "production").alerts, null);
   assert.equal(deploySettings(env, "production").alerts, "ops@example.com");
   assert.equal(deploySettings({ A6G_WEB_SENDER: env.A6G_WEB_SENDER }, "dev").alerts, null);
   assert.throws(() => deploySettings({ ...env, A6G_WEB_ALERTS: "ops" }, "dev"), /A6G_WEB_ALERTS/);
+});
+
+test("production says where it is, and no deploy takes an address away, or another stage's, without being told to", () => {
+  const { A6G_WEB_DOMAIN: domain, ...without } = env;
+  assert.throws(() => deploySettings(without, "production"), /A6G_WEB_DOMAIN: .*takes the address away/);
+  assert.equal(deploySettings({ ...env, A6G_WEB_DOMAIN: "none" }, "production").domain, undefined);
+  assert.throws(() => deploySettings({ ...env, A6G_WEB_DOMAIN: `https://${domain}` }, "dev"), /no https/);
+  const look = (stage: string, over: object, found = fine) => {
+    const given = { ...without, A6G_WEB_DATABASE: "a6g_x", ...over };
+    return lookBefore(found, deploySettings(given, stage), given, stage);
+  };
+  // dev, in a shell that still has production's address.
+  assert.match(look("dev", { A6G_WEB_DOMAIN: domain }).stops.join(), /factory\.example\.com is the address of Anything Factory web \(production\)/);
+  assert.match(look("dev", {}).stops.join(), /dev is at dev\.example\.com now, and this deploy would take that away/);
+  assert.deepEqual(look("dev", { A6G_WEB_DOMAIN: "dev.example.com" }), { stops: [], notes: [] });
+  // Said, it goes ahead: another address, or none.
+  assert.deepEqual(look("dev", { A6G_WEB_DOMAIN: "new.example.com" }), { stops: [], notes: ["dev moves from dev.example.com to new.example.com"] });
+  assert.match(look("production", { A6G_WEB_DOMAIN: "none" }).notes.join(), /production gives up its address, factory\.example\.com/);
+  assert.deepEqual(look("mine", {}), { stops: [], notes: [] });
+});
+
+test("production goes only to the account it's in, or one that's said to be right", () => {
+  const look = (sites: Found["sites"], over = {}) => {
+    const given = { ...env, ...over };
+    return lookBefore({ ...fine, sites }, deploySettings(given, "production"), given, "production");
+  };
+  assert.match(look([]).stops.join(), /account 111122223333 has no production site yet/);
+  assert.match(look(null).stops.join(), /couldn't be read, so it may be the wrong one/);
+  assert.deepEqual(look([], { A6G_WEB_ACCOUNT: "111122223333" }).stops, []);
+  assert.deepEqual(look(null, { A6G_WEB_ACCOUNT: "111122223333" }).stops, []);
+  assert.match(lookBefore({ ...fine, changed: null }, deploySettings(env, "production"), env, "production").stops.join(), /git couldn't say/);
 });
 
 test("the databases keep the names in use unless a stage names others, which must be two", () => {
@@ -69,11 +105,12 @@ test("all that would stop a deploy is said at once, and nothing when all is well
 });
 
 test("work under way may go to another stage, which is told so, and told when it shares production's names", () => {
-  const { stops, notes } = lookBefore({ ...fine, changed: ["a", "b", "c", "d"], pushed: false }, deploySettings(env, "dev"), env, "dev");
+  const on = { ...env, A6G_WEB_DOMAIN: "dev.example.com" };
+  const { stops, notes } = lookBefore({ ...fine, changed: ["a", "b", "c", "d"], pushed: false }, deploySettings(on, "dev"), on, "dev");
   assert.deepEqual(stops, []);
   assert.match(notes.join("\n"), /4 changed files aren't committed \(a, b, c, …\)/);
   assert.match(notes.join("\n"), /dev uses the names production does/);
-  const named = { ...env, A6G_WEB_DATABASE: "a6g_dev", A6G_WEB_AUTH_DATABASE: "a6g_web_dev" };
+  const named = { ...env, A6G_WEB_DOMAIN: "dev.example.com", A6G_WEB_DATABASE: "a6g_dev", A6G_WEB_AUTH_DATABASE: "a6g_web_dev" };
   assert.deepEqual(lookBefore(fine, deploySettings(named, "dev"), named, "dev").notes, []);
 });
 

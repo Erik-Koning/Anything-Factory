@@ -7,11 +7,14 @@
 //
 // The settings are the environment's, as sst.config.ts lists them. docs/releasing.md has the order of a whole release.
 import { spawnSync } from "node:child_process";
-import { arch, platform } from "node:os";
+import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { arch, platform, tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { deploySettings, type DeploySettings, type Found, lookBefore, PRODUCTION } from "./deploy-settings.ts";
 
 const args = process.argv.slice(2);
-const look = args.includes("--look");
+// (npm keeps an option for itself when no -- comes before it: npm run deploy production --look has to look too.)
+const look = args.includes("--look") || process.env["npm_config_look"] !== undefined;
 const words = args.filter((arg) => arg !== "--look");
 const stage = words[0] === "--stage" ? words[1] : words[0]?.replace(/^--stage=/, "");
 if (!stage || !/^[a-z][a-zA-Z0-9-]*$/.test(stage) || words.length > (words[0] === "--stage" ? 2 : 1)) {
@@ -23,6 +26,21 @@ const said = (command: string, ...rest: string[]): string | null => {
   const ran = spawnSync(command, rest, { encoding: "utf8", timeout: 30_000 });
   return ran.status === 0 ? ran.stdout.trim() : null;
 };
+// Lightsail's plugin needs version 2 of aws. One further along the PATH is used by itself, put before the rest in a folder
+// of its own: its own folder may hold an older Node too, which couldn't run this.
+const isTwo = (aws: string): boolean => /^aws-cli\/2\./.test(said(aws, "--version") ?? "");
+if (!isTwo("aws")) {
+  const found = (process.env.PATH ?? "")
+    .split(delimiter)
+    .map((dir) => join(dir, "aws"))
+    .find((aws) => existsSync(aws) && isTwo(aws));
+  if (found) {
+    const own = mkdtempSync(join(tmpdir(), "a6g-deploy-"));
+    symlinkSync(realpathSync(found), join(own, "aws"));
+    process.env.PATH = `${own}${delimiter}${process.env.PATH}`;
+    process.on("exit", () => rmSync(own, { recursive: true, force: true }));
+  }
+}
 let settings: DeploySettings;
 try {
   settings = deploySettings(process.env, stage);
@@ -30,14 +48,24 @@ try {
   console.error(`deploy: ${(error as Error).message}`);
   process.exit(1);
 }
+// Each site there by its CDN's comment, with its addresses.
+const sites = (): Found["sites"] => {
+  const listed = said("aws", "cloudfront", "list-distributions", "--query", "DistributionList.Items[].[Comment, Aliases.Items]", "--output", "json");
+  // An account with none answers null.
+  return listed === null
+    ? null
+    : ((JSON.parse(listed || "null") ?? []) as [string, string[] | null][]).map(([name, domains]) => ({ name, domains: domains ?? [] }));
+};
 const found: Found = {
-  changed: (said("git", "status", "--porcelain") ?? "")
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => line.replace(/^\s*\S+\s+/, "")),
+  changed:
+    said("git", "status", "--porcelain")
+      ?.split("\n")
+      .filter(Boolean)
+      .map((line) => line.replace(/^\s*\S+\s+/, "")) ?? null,
   pushed: Boolean(said("git", "branch", "--remotes", "--contains", "HEAD")),
   aws: said("aws", "--version"),
   account: said("aws", "sts", "get-caller-identity", "--query", "Account", "--output", "text"),
+  sites: sites(),
   docker: said("docker", "info", "--format", "{{.ServerVersion}}") !== null,
   lightsailctl: said("sh", "-c", "command -v lightsailctl") !== null,
   arm: platform() === "darwin" && arch() === "arm64",
@@ -46,7 +74,9 @@ const found: Found = {
 };
 const { stops, notes } = lookBefore(found, settings, process.env, stage);
 const commit = said("git", "log", "-1", "--format=%h %s") ?? "an unknown commit";
-console.info(`deploy: ${commit}, to ${stage} in AWS account ${found.account ?? "(unknown)"}${settings.domain ? `, at ${settings.domain}` : ""}`);
+console.info(
+  `deploy: ${commit}, to ${stage} in AWS account ${found.account ?? "(unknown)"}, at ${settings.domain ?? "an address of CloudFront's"}, on ${settings.scale} ${settings.power} container${settings.scale === 1 ? "" : "s"}`
+);
 for (const note of notes) console.info(`  note: ${note}`);
 for (const stop of stops) console.error(`  stop: ${stop}`);
 if (stops.length) {

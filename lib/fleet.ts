@@ -122,6 +122,9 @@ export interface MachineProjects {
   // The GitHub account its gh is signed in as (null: none), which clones, forks and makes repositories for an ask. A
   // report from a version that can't do those, or read the settings an ask may carry since, has no such key.
   github?: string | null;
+  // What else of the app's this version acts on, by name (lib/tasks/start.ts READS). One it doesn't name, it would pass
+  // over without a word, so the app doesn't send it.
+  reads?: string[];
 }
 
 // A window of a subscription's limits: how much of it is used, 0 to 100, and when it resets.
@@ -210,21 +213,22 @@ export interface MachineHealth {
 
 // What a machine needs to start projects for the web app, in the order a6g setup sees to it. A report says how each
 // stands, in a line of its own; what puts one right is said here, by both sides: a command never comes from a report.
+// `command` is for one that's there and isn't right; `install` and `update` for one that isn't there, or is too old.
 export const NEEDS = {
   factory: { label: "Factory", command: "a6g self-install" },
-  claude: { label: "Claude Code", command: "claude update" },
-  t3: { label: "T3 Code", command: "t3 service restart" },
+  claude: { label: "Claude Code", command: "claude update", install: "npm install -g @anthropic-ai/claude-code" },
+  t3: { label: "T3 Code", command: "t3 service restart", install: "npm install -g t3", update: "t3 update" },
   name: { label: "Name", command: "a6g setup" },
   database: { label: "Task database", command: "a6g connect mongo" },
   link: { label: "Your account", command: "a6g connect app" },
   folder: { label: "Projects folder", command: "a6g setup" },
   watchdog: { label: "Watchdog", command: "a6g watchdog install" },
   subscription: { label: "Subscription", command: "a6g subscriptions" },
-  git: { label: "Git", command: 'git config --global user.name "Your Name" && git config --global user.email you@example.com' },
+  git: { label: "Git", command: "a6g setup", install: "xcode-select --install" },
   github: { label: "GitHub", command: "gh auth login" },
   docker: { label: "Docker", command: null },
   disk: { label: "Disk", command: null },
-} as const;
+} as const satisfies Record<string, { label: string; command: string | null } & { [fix in "install" | "update"]?: string }>;
 export type NeedId = keyof typeof NEEDS;
 export const NEED_IDS = Object.keys(NEEDS) as NeedId[];
 // "stop": no project can start while it's so. "look": one can, and may miss it.
@@ -232,6 +236,16 @@ export interface MachineNeed {
   id: NeedId;
   level: "ready" | "look" | "stop";
   says: string;
+  // What it takes, where that isn't the need's own command: to install it, to update it, or nothing that's run here.
+  fix?: NeedFix;
+}
+const NEED_FIXES = ["install", "update", "none"] as const;
+export type NeedFix = (typeof NEED_FIXES)[number];
+// What's run to put one right; null when nothing is, or it's right already.
+export function commandFor({ id, level, fix }: Pick<MachineNeed, "id" | "level" | "fix">): string | null {
+  const need: { command: string | null; install?: string; update?: string } = NEEDS[id];
+  if (level === "ready" || fix === "none") return null;
+  return fix ? (need[fix] ?? null) : need.command;
 }
 export const inTheWay = (needs: readonly MachineNeed[] | undefined): MachineNeed[] => (needs ?? []).filter((need) => need.level === "stop");
 
@@ -321,7 +335,7 @@ const GITHUB_ACCOUNT = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 // What a machine offers to start: undefined when it's wrong.
 function parseProjects(value: unknown): MachineProjects | undefined {
   if (!isObject(value)) return undefined;
-  const { dir, repos, subscriptions, github } = value;
+  const { dir, repos, subscriptions, github, reads } = value;
   if (!isText(dir, REPORT_LIMITS.home) || !(dir.startsWith("/") || dir.startsWith("~/"))) return undefined;
   if (!Array.isArray(repos) || repos.length > REPORT_LIMITS.repos || repos.some((repo) => typeof repo !== "string" || !REPO.test(repo))) return undefined;
   if (!Array.isArray(subscriptions) || subscriptions.length > REPORT_LIMITS.subscriptions) return undefined;
@@ -333,7 +347,16 @@ function parseProjects(value: unknown): MachineProjects | undefined {
     listed.push({ name: sub["name"], percent });
   }
   if (github !== undefined && github !== null && (typeof github !== "string" || !GITHUB_ACCOUNT.test(github))) return undefined;
-  return { dir, repos: repos as string[], subscriptions: listed, ...(github === undefined ? {} : { github }) };
+  // Names this app doesn't know yet are kept: only those it looks for matter to it.
+  if (reads !== undefined && (!Array.isArray(reads) || reads.length > 20 || reads.some((name) => typeof name !== "string" || !SUBSCRIPTION.test(name))))
+    return undefined;
+  return {
+    dir,
+    repos: repos as string[],
+    subscriptions: listed,
+    ...(github === undefined ? {} : { github }),
+    ...(reads === undefined ? {} : { reads: reads as string[] }),
+  };
 }
 
 // A model's id as a transcript names it (lib/prices.ts modelKey), a login's hash, a plan's name and a currency.
@@ -524,11 +547,11 @@ function parseNeeds(value: unknown): MachineNeed[] | undefined {
   const needs: MachineNeed[] = [];
   for (const each of value) {
     if (!isObject(each) || typeof each["id"] !== "string") return undefined;
-    const { id, level, says } = each;
+    const { id, level, says, fix } = each;
     if (!isText(says, REPORT_LIMITS.finding) || (level !== "ready" && level !== "look" && level !== "stop")) return undefined;
     if (!Object.hasOwn(NEEDS, id as string)) continue;
     if (needs.some((need) => need.id === id)) return undefined;
-    needs.push({ id: id as NeedId, level, says });
+    needs.push({ id: id as NeedId, level, says, ...(NEED_FIXES.includes(fix as NeedFix) ? { fix: fix as NeedFix } : {}) });
   }
   return needs;
 }

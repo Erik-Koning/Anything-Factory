@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { appSettings, readAppLink } from "./app.ts";
 import { claudeCodeVersion } from "./claude-code.ts";
 import * as docker from "./docker.ts";
-import { type MachineNeed, NEED_IDS, type NeedId, ONLINE_MIN, outOfRange } from "./fleet.ts";
+import { type MachineNeed, NEED_IDS, type NeedFix, type NeedId, ONLINE_MIN, outOfRange } from "./fleet.ts";
 import { savedMachineName } from "./machine.ts";
 import { shortLine } from "./machine-health.ts";
 import { asksFor, githubAccount, ORDERS_DATABASE, projectsSetting, underHome } from "./orders.ts";
@@ -37,7 +37,9 @@ export interface MachineFacts {
   watchdog: { installed: boolean; lastRun: string | null };
   // Each subscription: whether it's signed in to its own account, and why it's closed to the teams now (null: open).
   subscriptions: { name: string; signedIn: boolean; closed: string | null }[];
-  git: { found: boolean; name: string | null; email: string | null };
+  // Who git commits as here, anywhere on the machine. `some`: its settings differ by folder (includeIf), which only a
+  // repository in one of them shows.
+  git: { found: boolean; name: string | null; email: string | null; some: boolean };
   github: string | null;
   docker: boolean;
   freeGb: number | null;
@@ -47,8 +49,9 @@ export interface MachineFacts {
 export const LEAST_GB = 5;
 export const WANTED_GB = 20;
 
+type Said = [level: MachineNeed["level"], says: string, fix?: NeedFix | undefined];
 export function needsOf(facts: MachineFacts, now = Date.now()): MachineNeed[] {
-  const said: Record<NeedId, [MachineNeed["level"], string]> = {
+  const said: Record<NeedId, Said> = {
     factory: facts.factory ? ["ready", `Anything Factory ${facts.factory} is installed`] : ["stop", "Anything Factory isn't installed here yet"],
     claude: claudeNeed(facts.claude),
     t3: t3Need(facts.t3),
@@ -67,10 +70,12 @@ export function needsOf(facts: MachineFacts, now = Date.now()): MachineNeed[] {
     watchdog: watchdogNeed(facts.watchdog, now),
     subscription: subscriptionNeed(facts.subscriptions),
     git: !facts.git.found
-      ? ["stop", "git isn't installed"]
+      ? ["stop", "git isn't installed", "install"]
       : facts.git.name && facts.git.email
         ? ["ready", `git commits as ${facts.git.name}`]
-        : ["stop", `git has no ${!facts.git.name ? "name" : "email address"} to commit with`],
+        : facts.git.some
+          ? ["look", `git has a ${!facts.git.name ? "name" : "email address"} to commit with in some folders only: the projects folder has to be one`]
+          : ["stop", `git has no ${!facts.git.name ? "name" : "email address"} to commit with`],
     github: facts.github
       ? ["ready", `GitHub is signed in as ${facts.github}`]
       : ["look", "GitHub isn't signed in: a project can start from a folder here, but not from a repository there, and it can't push"],
@@ -84,29 +89,33 @@ export function needsOf(facts: MachineFacts, now = Date.now()): MachineNeed[] {
           ? ["stop", `Only ${facts.freeGb} GB is free on its disk; a project needs ${WANTED_GB}`]
           : [facts.freeGb < WANTED_GB ? "look" : "ready", `${facts.freeGb} GB is free on its disk`],
   };
-  return NEED_IDS.map((id) => ({ id, level: said[id][0], says: shortLine(said[id][1]) }));
+  return NEED_IDS.map((id) => {
+    const [level, says, fix] = said[id];
+    return { id, level, says: shortLine(says), ...(fix ? { fix } : {}) };
+  });
 }
 
-function claudeNeed(version: string | null): [MachineNeed["level"], string] {
-  if (!version) return ["stop", "Claude Code (claude) isn't installed, or isn't on the PATH"];
+function claudeNeed(version: string | null): Said {
+  if (!version) return ["stop", "Claude Code (claude) isn't installed, or isn't on the PATH", "install"];
   const range = PACKAGE.a6g.claudeCode;
-  return outOfRange(version, range)
-    ? ["look", `Claude Code ${version} is outside what this factory is tested with (${range})`]
-    : ["ready", `Claude Code ${version}`];
+  const side = outOfRange(version, range);
+  if (!side) return ["ready", `Claude Code ${version}`];
+  // A newer one is no fault of its own: a newer factory will know it.
+  return ["look", `Claude Code ${version} is ${side} than what this factory is tested with (${range})`, side === "newer" ? "none" : undefined];
 }
-function t3Need({ version, answers }: MachineFacts["t3"]): [MachineNeed["level"], string] {
-  if (!version) return ["stop", "T3 Code (t3), which runs the members, isn't installed, or isn't on the PATH"];
+function t3Need({ version, answers }: MachineFacts["t3"]): Said {
+  if (!version) return ["stop", "T3 Code (t3), which runs the members, isn't installed, or isn't on the PATH", "install"];
   const side = outOfRange(version, t3.SUPPORTED);
-  if (side) return ["stop", `T3 Code ${version} is ${side} than this factory supports (${t3.SUPPORTED})`];
+  if (side) return ["stop", `T3 Code ${version} is ${side} than this factory supports (${t3.SUPPORTED})`, side === "older" ? "update" : "none"];
   return answers ? ["ready", `T3 Code ${version} answers`] : ["stop", `T3 Code ${version} is installed, but its server doesn't answer`];
 }
-function watchdogNeed({ installed, lastRun }: MachineFacts["watchdog"], now: number): [MachineNeed["level"], string] {
+function watchdogNeed({ installed, lastRun }: MachineFacts["watchdog"], now: number): Said {
   if (!installed) return ["stop", "Its watchdog isn't installed, which takes up what's asked and looks after the teams"];
   if (lastRun && now - Date.parse(lastRun) > ONLINE_MIN * 60_000)
     return ["stop", `Its watchdog last ran ${Math.round((now - Date.parse(lastRun)) / 60_000)} minutes ago; it runs every five`];
   return ["ready", "Its watchdog runs"];
 }
-function subscriptionNeed(subs: MachineFacts["subscriptions"]): [MachineNeed["level"], string] {
+function subscriptionNeed(subs: MachineFacts["subscriptions"]): Said {
   const signedIn = subs.filter((sub) => sub.signedIn);
   if (!signedIn.length)
     return ["stop", subs.length ? `No subscription is signed in (${subs.map((sub) => sub.name).join(", ")})` : "No Claude login was found here"];
@@ -120,8 +129,9 @@ function subscriptionNeed(subs: MachineFacts["subscriptions"]): [MachineNeed["le
 
 const PING_MS = 5000;
 // Whether the task database answers, and shows this machine what's asked of it: null when it does, else why not, with
-// nothing of the address in it.
-async function ping(uri: string): Promise<string | null> {
+// nothing of the address in it. Asked twice when nothing answers: one moment off the network would have the site say for
+// five minutes that nobody can ask this machine for anything.
+async function ping(uri: string, again = true): Promise<string | null> {
   let answered = false;
   try {
     const { MongoClient } = await driver();
@@ -136,7 +146,7 @@ async function ping(uri: string): Promise<string | null> {
       await client.close();
     }
   } catch (error) {
-    return whyNot(inShort(error), answered);
+    return again && !answered ? ping(uri, false) : whyNot(inShort(error), answered);
   }
 }
 // Why the task database can't be used, in words that hold nothing of what it said itself: its address has a password.
@@ -150,6 +160,19 @@ export function whyNot(said: string, answered: boolean): string {
   return /ENOTFOUND|EAI_AGAIN|querySrv/i.test(said) ? "its address wasn't found (is there a network?)" : "it refused the connection";
 }
 
+// Who git commits as here, asked outside any repository, so it's what a new one gets: from the person's settings, what
+// those include, and the machine's own.
+export function gitHere(): MachineFacts["git"] {
+  if (spawnSync("git", ["--version"], { stdio: "ignore", timeout: 10_000 }).status !== 0) return { found: false, name: null, email: null, some: false };
+  const config = (...args: string[]): string | null =>
+    spawnSync("git", ["config", ...args], { cwd: "/", encoding: "utf8", timeout: 10_000 }).stdout?.trim() || null;
+  return {
+    found: true,
+    name: config("--get", "user.name"),
+    email: config("--get", "user.email"),
+    some: config("--get-regexp", "^includeif\\.") !== null,
+  };
+}
 function freeGb(): number | null {
   try {
     const { bavail, bsize } = statfsSync(homedir());
@@ -176,9 +199,6 @@ export async function machineFacts(watchdog: MachineFacts["watchdog"], now = new
   const state = quietly(subscriptionState, { readings: {}, estimates: [], week: null });
   const limits = quietly(subscriptionLimits, {});
   const names = list.map((account) => account.name);
-  const found = spawnSync("git", ["--version"], { stdio: "ignore", timeout: 10_000 }).status === 0;
-  const identity = (key: string): string | null =>
-    spawnSync("git", ["config", "--global", "--get", key], { encoding: "utf8", timeout: 10_000 }).stdout?.trim() || null;
   const told = settings?.projects?.dir ?? null;
   const dir = quietly(projectsSetting, null)?.dir ?? null;
   return {
@@ -200,7 +220,7 @@ export async function machineFacts(watchdog: MachineFacts["watchdog"], now = new
         closed: open.open ? null : `${open.why ?? `${account.name} is closed`}${open.until ? ` (${untilWords(open.until)})` : ""}`,
       };
     }),
-    git: { found, name: found ? identity("user.name") : null, email: found ? identity("user.email") : null },
+    git: gitHere(),
     github: quietly(() => githubAccount(now.getTime()), null),
     docker: docker.answers(),
     freeGb: freeGb(),

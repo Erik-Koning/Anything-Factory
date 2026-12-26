@@ -784,6 +784,30 @@ describe("the watchdog and the task graph", () => {
     }
   });
 
+  test("a worker machine starts nobody for work outside the role's lane, nor while Claude can't be reached", async () => {
+    const { w, store } = await world({ worker: true, limits: { builder: 2 }, branch: "a6g/next" });
+    try {
+      const add = (id: string, files: string[]) =>
+        store.tasks.createAs(id, newTask({ team: "fixture", title: `t${id}`, kind: "feature", status: "approved", by: "planner", files }));
+      const starts = () => w.calls().filter((c) => c.startsWith("t3 thread start"));
+      await add("1", [".claude/settings.json"]);
+      assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
+      assert.equal(starts().length, 0, "no builder may change what the task names");
+      await add("2", ["src/a.ts"]);
+      const at = new Date().toISOString();
+      const until = new Date(Date.now() + 300_000).toISOString();
+      const outage = { kind: "down", why: "API Error: 529 Overloaded", since: at, last: at, until, waitMin: 5 };
+      write(w.run, { "outages.json": { team: "fixture", on: { default: outage }, over: {} } });
+      await w.a6g("watchdog", "run", "fixture");
+      assert.equal(starts().length, 0, "the subscription is held");
+      write(w.run, { "outages.json": { team: "fixture", on: {}, over: {} } });
+      await w.a6g("watchdog", "run", "fixture");
+      assert.equal(starts().length, 1, "one, for the task it may build");
+    } finally {
+      await w.close();
+    }
+  });
+
   test("a worker starts nobody once the team's budget is spent, says so once, and leaves the pause to the lead", async () => {
     const { w, store } = await world({ worker: true, limits: { builder: 2 }, branch: "a6g/next" });
     try {

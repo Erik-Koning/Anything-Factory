@@ -32,7 +32,22 @@ test("a Mac that would see no ask can't be asked, and says what to run; one a st
   const { asks, starts } = waysOf({ needs: [no("database"), no("t3"), { ...no("docker"), level: "look" }, yes] });
   assert.deepEqual(asks, [{ said: "database is in the way.", command: "a6g connect mongo" }]);
   assert.deepEqual(starts, [{ said: "t3 is in the way.", command: "t3 service restart" }], "one to look at stops nothing");
-  // An older factory's report says nothing of any of it, and neither does the page.
+  // An older factory sends no list: what it does say of itself counts as much.
+  const older = {
+    watchdog: { installed: true, lastRun: null },
+    t3: { version: "0.1.9", range: ">=0.1.4 <0.2.0", down: null },
+    claude: { version: "2.1.400", range: ">=2.1.300" },
+  };
+  const old = (over: object) => ({ projects, canStart: true, at, health: { ...older, ...over } });
+  assert.equal(macStanding(old({}), true), "ready");
+  assert.equal(macStanding(old({ watchdog: { installed: false, lastRun: null } }), true), "cut-off");
+  assert.deepEqual(waysOf({ ...older, t3: { ...older.t3, down: at } }).starts, [
+    { said: "T3 Code is installed, but its server doesn't answer.", command: "t3 service restart" },
+  ]);
+  assert.deepEqual(
+    waysOf({ ...older, t3: { ...older.t3, version: null, down: at } }).starts.map(({ command }) => command),
+    ["npm install -g t3"]
+  );
   assert.equal(standing(undefined), "ready");
   assert.equal(macStanding({ projects, canStart: true, at, health: null }, true), "ready");
   assert.deepEqual(waysOf(null), { asks: [], starts: [] });
