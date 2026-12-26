@@ -185,6 +185,11 @@ window, and where the teams stop; and what each used over the last day, week, 30
 and tokens, by subscription and by model, every session on the Mac counted. A team's spend is counted on the subscription each request ran on, and
 a budget in percent counts each against that subscription's own week.
 
+When Claude turns a request away at a subscription's limit, that subscription closes at once, whatever its last reading
+said, until the limit resets or a later reading shows room. When its usage can't be read, `a6g subscriptions` says why
+and since when; after an hour you're told, and again when it's back. Meanwhile your limits on its week go by an estimate:
+its last reading and what this machine used on it since, or, once its week has reset, what it used since then.
+
 Each subscription keeps the Claude account it was added with (one added before this version, the account its first
 reading finds). `default` is the one a sign-in anywhere on this Mac moves (`/login` in any Claude Code session), and a
 folder of yours is moved by signing in there; a folder of a6g's (`a6g subscriptions add` without `--config-dir`) only by

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { fallbackFor, noteLimitHits, type SubscriptionState, subscriptionState, withReading } from "../lib/subscriptions.ts";
+import { chooseFor, fallbackFor, gate, noteLimitHits, type SubscriptionState, subscriptionState, withReading } from "../lib/subscriptions.ts";
 import { instance } from "../lib/t3.ts";
 import { collectUsage, encodePath, limitHitOf } from "../lib/usage.ts";
 import { A6G_HOME } from "../lib/paths.ts";
@@ -47,6 +47,11 @@ describe("a request Claude turned away at a limit, in a transcript", () => {
     const across = limitHitOf(JSON.parse(turnedAway("You've hit your limit · resets 4pm (Europe/London).", "2026-11-29T02:10:07Z")), "s1");
     assert.equal(across?.family, null);
     assert.equal(limitHitOf(JSON.parse(request("2026-11-29T02:00:00Z", "m1")), "s1"), null);
+    // Turned away for a moment, not at a limit of the subscription's: the next try goes through.
+    const throttled = JSON.parse(turnedAway("API Error: Request rejected (429) · this may be a temporary capacity issue", "2026-11-29T02:10:07Z"));
+    delete throttled.quotaLimits;
+    delete throttled.apiError;
+    assert.equal(limitHitOf(throttled, "s1"), null);
     // A line that doesn't say when: the reset is left to noteLimitHits.
     const undated = JSON.parse(turnedAway(FABLE_WORDS, "2026-11-29T02:10:07Z"));
     delete undated.quotaLimits;
@@ -130,6 +135,62 @@ describe("noted at once, and held until it resets", () => {
       subscriptionState().hits?.["work"]?.map((h) => h.resetsAt),
       ["2026-11-29T16:00:00.000Z"]
     );
+  });
+});
+
+describe("the limit across all models", () => {
+  const NOW = new Date("2026-11-29T02:12:00Z");
+  const AT = "2026-11-29T02:10:07.000Z";
+  const hit = { account: "work", family: null, resetsAt: new Date("2026-11-29T16:00:00Z"), at: new Date(AT) };
+  const names = ["work", "spare"];
+  const see = (state: SubscriptionState, now = NOW) => gate("work", state, {}, names, now);
+  const read = (percent: number, session: number | null, now: Date) =>
+    withReading(
+      subscriptionState(),
+      "work",
+      { percent, resetsAt: "2026-12-04T16:00:00Z", scoped: [], session: session === null ? null : { percent: session, resetsAt: "2026-11-29T16:00:00Z" } },
+      {},
+      now
+    );
+
+  test("closes the subscription until its reset, whatever the last reading said: its roles go to the next one, or wait", () => {
+    clearState();
+    writeFileSync(join(A6G_HOME, "subscriptions", "state.json"), JSON.stringify(read(72, 60, new Date("2026-11-29T02:00:00Z"))));
+    assert.equal(see(subscriptionState()).open, true);
+    assert.deepEqual(noteLimitHits([hit], NOW), [
+      `work's limit across all models turned a request away at ${AT}: nothing more starts on it until 2026-11-29T16:00:00.000Z`,
+    ]);
+    const state = subscriptionState();
+    assert.deepEqual(see(state), {
+      ...{ open: false, exhausted: true, room: false, kind: "used" },
+      ...{ why: "work has used up its limit (Claude turned a request away)", until: "2026-11-29T16:00:00.000Z" },
+    });
+    const accounts = names.map((name) => ({ name, configDir: `/logins/${name}` }));
+    const choose = (list: string[]) => chooseFor(["builder"], { builder: "work" }, { use: { "*": list }, accounts, state, limits: {}, now: NOW });
+    assert.equal(choose(["work", "spare"]).roles["builder"], "spare");
+    assert.equal(choose(["work"]).waiting["builder"]?.until, "2026-11-29T16:00:00.000Z");
+    assert.deepEqual(noteLimitHits([{ ...hit, at: new Date("2026-11-29T02:11:00Z") }], NOW), [], "said once");
+    assert.equal(see(state, new Date("2026-11-29T16:00:01Z")).open, true);
+  });
+
+  test("a reading that shows room, well after it, opens it again; one near a limit, or right after it, doesn't", () => {
+    clearState();
+    noteLimitHits([hit], NOW);
+    assert.equal(see(read(72, 60, new Date("2026-11-29T02:15:00Z"))).open, false, "a report can lag a refusal");
+    const later = new Date("2026-11-29T02:40:00Z");
+    assert.equal(see(read(72, 97, later), later).open, false);
+    assert.equal(see(read(72, 5, later), later).open, true, "the limit was reset or raised");
+    writeFileSync(join(A6G_HOME, "subscriptions", "state.json"), JSON.stringify(read(72, 5, later)));
+    assert.equal(noteLimitHits([{ ...hit, at: new Date("2026-11-29T02:39:00Z") }], later).length, 1, "turned away again since");
+  });
+
+  test("one that doesn't say when it resets holds an hour, and one read long after says nothing", () => {
+    clearState();
+    noteLimitHits([{ ...hit, resetsAt: null }], NOW);
+    assert.equal(see(subscriptionState()).until, "2026-11-29T03:10:07.000Z");
+    clearState();
+    assert.deepEqual(noteLimitHits([{ ...hit, resetsAt: null }], new Date("2026-11-29T05:00:00Z")), []);
+    assert.equal(see(subscriptionState(), new Date("2026-11-29T05:00:00Z")).open, true);
   });
 });
 
@@ -245,6 +306,35 @@ describe("the watchdog, when the planner's turn was turned away at Fable's limit
       assert.match(starts()[0] ?? "", /--provider a6g-fixture-planner --model claude-opus-5-5 /);
       assert.ok(existsSync(join(w.a6gHome, "subscriptions", "state.json")));
       assert.equal(JSON.parse(readFileSync(join(w.a6gHome, "subscriptions", "state.json"), "utf8")).hits?.default?.[0]?.family, "fable");
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("at the limit across all models, the subscription is closed: the planner waits, though the last reading had room", async () => {
+    const { fakeWorld } = await import("./fake-t3.ts");
+    const w = await fakeWorld();
+    try {
+      write(join(w.t3Home, "userdata"), {
+        "settings.json": {
+          providerInstances: {
+            "a6g-fixture-planner": instance({ displayName: "planner", launchArgs: "", environment: { A6G_TEAM: "fixture", A6G_ROLE: "planner" } }),
+          },
+        },
+      });
+      const week = { account: "default", at: new Date().toISOString(), percent: 70, resetsAt: new Date(Date.now() + 5 * 86_400_000).toISOString() };
+      write(join(w.a6gHome, "subscriptions"), { "state.json": { readings: { default: { ...week, scoped: [], spent: 0 } }, estimates: [], week: null } });
+      const home = String(JSON.parse(readFileSync(join(w.a6gHome, "teams", "fixture.json"), "utf8")).home ?? w.home);
+      const reset = Math.floor(Date.now() / 1000) + 3600;
+      write(join(w.env["HOME"] ?? "", ".claude", "projects", encodePath(home)), {
+        "planner-session.jsonl": `${turnedAway("You've hit your limit · resets 4pm (Europe/London).", new Date().toISOString()).replace(String(RESET), String(reset))}\n`,
+      });
+      assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
+      const log = readFileSync(join(w.run, "watchdog.log"), "utf8");
+      assert.match(log, /default's limit across all models turned a request away at .*: nothing more starts on it until /);
+      assert.equal(w.calls().filter((call) => call.startsWith("t3 thread start")).length, 0, log);
+      assert.match(JSON.stringify(JSON.parse(readFileSync(join(w.run, "subscription.json"), "utf8")).waiting), /default has used up its limit/);
+      assert.match((await w.a6g("subscriptions")).out, /closed: default has used up its limit \(Claude turned a request away\), until /);
     } finally {
       await w.close();
     }

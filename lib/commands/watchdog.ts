@@ -88,7 +88,7 @@ import { claimedUnnamed, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, wa
 import { blendedWeek, byLogin, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
 import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
 import {
-  type SignInAlert,
+  type SubscriptionAlert,
   accounts,
   describeWait,
   loginDirs,
@@ -371,19 +371,26 @@ export { answers };
 // What keeps roles off their family's newest model (lib/subscriptions.ts modelNotices), each said once: those new at a
 // reading go in one message, on this Mac and through each connected channel, and a6g doctor keeps listing them until
 // they're put right. Resolves to what to log.
-// A subscription signed out, or whose sign-in ends within the week: the operator hears once, here and through each
-// channel, since its teams stop until it's signed in again.
-async function tellSignInAlerts(reach: Channel[], alerts: SignInAlert[]): Promise<string[]> {
+// What the operator should know of a subscription, once, here and through each channel: that it's signed out, or its
+// sign-in ends within the week, since its teams stop until it's signed in again; that its usage couldn't be read for an
+// hour; and that it's read again.
+const SUBSCRIPTION_NEWS: Record<SubscriptionAlert["about"], { subject: string; many: (n: number) => string }> = {
+  signin: { subject: "A subscription needs signing in", many: (n) => `${n} subscriptions need signing in: a6g subscriptions lists them` },
+  unread: { subject: "A subscription's usage can't be read", many: (n) => `The usage of ${n} subscriptions can't be read: a6g subscriptions says why` },
+  read: { subject: "A subscription's usage is read again", many: (n) => `The usage of ${n} subscriptions is read again` },
+};
+async function tellOfSubscriptions(reach: Channel[], every: SubscriptionAlert[], about: SubscriptionAlert["about"]): Promise<string[]> {
+  const alerts = every.filter((alert) => alert.about === about);
   const mark = (key: string) => join(A6G_HOME, `.stamp-signin-${hash(key)}`);
   const fresh = alerts.filter((alert) => !existsSync(mark(alert.key)));
   if (!fresh.length) return [];
   const text = fresh.map((alert) => `${alert.text.charAt(0).toUpperCase()}${alert.text.slice(1)}.`).join("\n\n");
-  notify("Anything Factory", fresh.length === 1 ? text : `${fresh.length} subscriptions need signing in: a6g subscriptions lists them`);
+  notify("Anything Factory", fresh.length === 1 ? text : SUBSCRIPTION_NEWS[about].many(fresh.length));
   const said = await alertChannels(
     reach,
     A6G_HOME,
-    `signin-${hash(...fresh.map((alert) => alert.key))}`,
-    "[Anything Factory] A subscription needs signing in",
+    `${about}-${hash(...fresh.map((alert) => alert.key))}`,
+    `[Anything Factory] ${SUBSCRIPTION_NEWS[about].subject}`,
     text
   );
   for (const alert of fresh) writeFileSync(mark(alert.key), "");
@@ -478,9 +485,9 @@ export async function watchOnce(only?: string, before?: (entry: RegistryEntry) =
   if (!only && minutesSince(subscriptionsRead) >= (near ? 5 : 15)) {
     writeFileSync(subscriptionsRead, "");
     try {
-      const alerts: SignInAlert[] = [];
+      const alerts: SubscriptionAlert[] = [];
       for (const line of observeSubscriptions(new Date(), alerts)) glog(line);
-      for (const line of await tellSignInAlerts(reach, alerts)) glog(line);
+      for (const about of ["signin", "unread", "read"] as const) for (const line of await tellOfSubscriptions(reach, alerts, about)) glog(line);
     } catch (error) {
       glog(`couldn't read the subscriptions' usage: ${(error as Error).message.split("\n")[0]}`);
     }
@@ -1433,10 +1440,9 @@ async function applyControlsOnce(): Promise<void> {
 async function trackUsage(entry: RegistryEntry, problem: (text: string) => void, log: (text: string) => void = () => {}): Promise<Spend | null> {
   try {
     const worktrees = t3.worktreesDir(entry.home);
-    // Requests Claude turned away at a model's own limit, as the transcripts say: noted at once, so the roles on that
-    // model move to its fallback in this run's steering (lib/steer.ts), not after the next /usage report.
+    // Requests Claude turned away at a limit, as the transcripts say: noted at once, so the roles move to the model's
+    // fallback, or to another subscription, in this run's steering (lib/steer.ts), not after the next /usage report.
     const hits: Parameters<typeof noteLimitHits>[0] = [];
-    const across = new Map<string, Date | null>();
     // Every subscription's transcripts, each request counted for the one it ran on (lib/subscriptions.ts).
     const days = collectUsage({
       run: entry.run,
@@ -1446,16 +1452,10 @@ async function trackUsage(entry: RegistryEntry, problem: (text: string) => void,
       home: entry.home,
       worktrees,
       limited: (account, hit) => {
-        if (!account) return;
-        if (hit.family) hits.push({ account, family: hit.family, resetsAt: hit.resetsAt, at: hit.at });
-        else across.set(account, hit.resetsAt);
+        if (account) hits.push({ account, family: hit.family, resetsAt: hit.resetsAt, at: hit.at });
       },
     });
     for (const line of noteLimitHits(hits)) log(line);
-    for (const [account, resetsAt] of across)
-      log(
-        `Claude turned a request away at ${account}'s limit across all models${resetsAt ? ` (it resets ${resetsAt.toISOString()})` : ""}: no model on it is left to fall back to`
-      );
     // What it spent is kept in the task graph's store: a team without one only had its limits read.
     if (!entry.tasks) return null;
     const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);

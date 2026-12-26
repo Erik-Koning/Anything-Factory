@@ -141,6 +141,10 @@ export function limitHitOf(line: Line, session: string): LimitHit | null {
   const words = said(line.message?.content);
   const named = /hit your (\w+) limit/i.exec(words)?.[1] ?? null;
   const family = named ? familyOf(named) : null;
+  // Claude turns requests away for a moment too, when it's busy: that's no limit of the subscription's.
+  const used =
+    line.apiError === "usage_limit_reached" || line.quotaLimits?.status === "rejected" || /(hit|reached) your .*limit|limit reached/i.test(words);
+  if (!used) return null;
   const reset = line.quotaLimits?.resetsAt;
   return { at, family, resetsAt: typeof reset === "number" && reset > 0 ? new Date(reset * 1000) : null, session };
 }
