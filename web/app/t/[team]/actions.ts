@@ -28,6 +28,7 @@ import {
 } from "../../../server/access.ts";
 import { contactOfForm, levelRefusal, readsAgreement } from "../../../server/decided.ts";
 import {
+  accountsAfter,
   ACTION_WORDS,
   actionFromWeb,
   addTaskFromWeb,
@@ -43,6 +44,7 @@ import {
   isHoldScope,
   isTeamAction,
   levelFromWeb,
+  limitsOf,
   pauseFromWeb,
   Refused,
   restoreFromWeb,
@@ -793,6 +795,10 @@ export async function budgetAction(form: FormData): Promise<ActionResult> {
     if (!(await teamDoc(team))) throw new Refused("No such team.");
     const past = budgetRefusal(await organisationOfTeam(team), { ...limits, unit });
     if (past) throw new Refused(past);
+    // The limits on single subscriptions, which the form shows: said before the code is spent.
+    const dropAccounts = text(form, "dropAccounts") === "yes";
+    const { names, stay, refusal } = accountsAfter(limitsOf(await storeFor(team).controls.all()), unit, dropAccounts);
+    if (refusal) throw new Refused(refusal);
     const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
     if (wrong) throw new Refused(wrong);
     const from = (await stakeholderOf(team, viewer, "operator")).id;
@@ -803,6 +809,7 @@ export async function budgetAction(form: FormData): Promise<ActionResult> {
         ? `${money(limits.daily)} a day, ${money(limits.weekly)} a week, ${money(limits.total)} in all${unit === "subscription" ? " of a subscription's week" : ""}`
         : "no budget",
       Object.keys(loops).length ? describeLoops(loopLimitsOf({ loops })) : null,
+      names ? `the limits on ${names} ${stay ? "stay" : "are gone"}` : null,
     ]
       .filter(Boolean)
       .join("; ");
@@ -812,6 +819,7 @@ export async function budgetAction(form: FormData): Promise<ActionResult> {
       autoResume: text(form, "autoResume") === "yes",
       restart: text(form, "restart") === "yes",
       loops,
+      dropAccounts,
       from,
       yes: () =>
         yesTo(person, team, "rules", {
@@ -826,7 +834,7 @@ export async function budgetAction(form: FormData): Promise<ActionResult> {
           coded: true,
         }),
     });
-    result = { ok: `The budget is ${said}. The team's Mac holds it to that from its next run.` };
+    result = { ok: `${own ? "The budget is" : "The team has"} ${said}. The team's Mac holds it to that from its next run.` };
     logged(viewer, { action: "team.budget", outcome: "ok", team, target: control.id, detail: said, trail: said });
   } catch (error) {
     result = outcomeOf(error);

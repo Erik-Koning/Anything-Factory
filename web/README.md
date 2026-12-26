@@ -130,7 +130,8 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   that one. The figure of what waits on you is a link to it. A team whose lead hasn't reported for 15 minutes is marked
   "no Mac runs it" (here and on its pages). For an admin, above the rows: the projects their Macs are starting, each
   with how far it has got, and **Start a project**; below them, the teams the linked Macs run that this page doesn't
-  show and why (tasks in files on that Mac, or not published yet), and the teams taken off the site.
+  show and why (tasks in files on that Mac, with each step that brings them here, or not published yet), and the teams
+  taken off the site.
 - `/new` Start a project (admins): which of your Macs runs it, what to build, and where the code comes from (a new
   repository, on GitHub too when the Mac is signed in there; one in its folder; or one on GitHub by `owner/name`,
   cloned, or forked to the Mac's account when that can't push to it, with a tick to trust someone else's code), its
@@ -206,7 +207,9 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   place. **Budget**: what it has spent today, this week and in all against the budget, how far its subscriptions are
   through their week, and the budget itself (a day, a week, in all, and whether a new day or week resumes a team it
   paused), set with an authenticator code like a pause, in dollars or in percent of a Claude subscription's week (over
-  100% for more than one subscription's worth). Then **Subscriptions**: the Claude subscriptions on the team's Mac with
+  100% for more than one subscription's worth), which holds nothing until the Mac has measured a week. The team's
+  limits on single subscriptions (`a6g budget --account`) are listed there and stay whatever the budget becomes; a
+  change of what it's in takes them away, and is refused until that's ticked. Then **Subscriptions**: the Claude subscriptions on the team's Mac with
   how much of each one's week is used, the order the team takes them in and whose order it is, what each role runs on
   now, and a form that changes the order for every role or for one, with an authenticator code. It records a control
   the lead's watchdog applies within a minute, as `a6g subscriptions use` does at the terminal; a team whose Mac

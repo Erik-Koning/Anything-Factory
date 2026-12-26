@@ -19,6 +19,8 @@ export interface StartMachine {
   dir: string;
   repos: string[];
   subscriptions: SubscriptionOption[];
+  // What a budget in percent of a subscription's week comes to there, or that it stops nothing yet.
+  percentMeans: string;
   // What a start on it would stop at now, and what to run on it.
   trouble: InTheWay[];
   // The teams it runs already, by name: a new one can't take one of theirs.
@@ -878,6 +880,11 @@ export function StartForm({
               <span>Percent of a subscription's week</span>
             </label>
           </div>
+          <p className="hint">
+            {unit === "subscription"
+              ? `Percent of a subscription's week: ${machine.percentMeans}.`
+              : "Dollars, API-equivalent: what the tokens would cost on the Claude API."}
+          </p>
           <div className="inline amounts">
             {PERIODS.map(([key, label]) => (
               <label key={key} htmlFor={`start-${key}`}>

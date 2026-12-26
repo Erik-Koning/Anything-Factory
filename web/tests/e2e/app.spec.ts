@@ -2943,9 +2943,11 @@ test("a team no Mac runs is marked and its answers wait; the admin takes it off 
     await expect(page.locator("details#blog > summary")).toContainText("no Mac runs it");
     await expect(page.locator("details#shop > summary")).not.toContainText("no Mac runs it");
     // A team a linked Mac runs with its tasks in files is named under the rows, and why it isn't one.
-    await expect(page.locator(".teams-foot")).toContainText(
-      "Notes on attic keeps its tasks in files there (a6g task migrate --to mongo brings them here)"
-    );
+    const foot = page.locator(".teams-foot");
+    await expect(foot).toContainText("Notes on attic keeps its tasks in files there");
+    await foot.getByText("How to bring Notes here").click();
+    await expect(foot.locator(".command code")).toHaveCount(6);
+    await expect(foot).toContainText("In the team's checkout (~/code/notes-a6g)");
     await page.goto("/t/blog/inbox");
     await expect(page.locator(".team-head")).toContainText("no Mac runs it");
     await expect(page.getByText(/^No Mac runs this team now \(last heard from .*\): an answer waits until one does\.$/)).toBeVisible();

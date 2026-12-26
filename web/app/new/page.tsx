@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { online } from "../../../lib/fleet.ts";
+import { percentWords } from "../../components/budget-words.ts";
 import { Command } from "../../components/command.tsx";
 import { Refresh } from "../../components/refresh.tsx";
 import { keepsTasksHere, macStanding, OFF_WORDS, type OtherMac, whyOff } from "../../components/mac-standing.ts";
@@ -73,6 +74,7 @@ export default async function StartPage({ searchParams }: { searchParams: Search
         const closed = reported.get(machine.id)?.find((each) => each.name === sub.name)?.closed;
         return { ...sub, closed: closed?.why ?? null, resetsAt: closed?.until ?? null };
       }),
+      percentMeans: percentWords(reported.get(machine.id)?.find((sub) => sub.week)?.week ?? null),
       // As it stood at its last report: one that isn't reporting may be another matter by now.
       trouble: online(machine, now) ? inTheWay(machine.health).starts : [],
       teams: machine.teams.map((team) => team.name),
