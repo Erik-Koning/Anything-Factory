@@ -20,7 +20,9 @@ import {
   type LedgerEntry,
   type Merged,
   next,
+  outOfTries,
   owed,
+  spentStarts,
   unfinished,
 } from "./dispatch.ts";
 import { genuine, type RecordKind } from "./attest.ts";
@@ -238,13 +240,13 @@ export async function gather(
   const running = Object.fromEntries(roles.map((role) => [role, instancesOf(team, role).reduce((sum, id) => sum + (counts[id] ?? 0), 0)]));
   // A member just started for a task that hasn't claimed it yet: the task is spoken for.
   const spoken = new Set(members.filter((m) => m.atWork && m.key.startsWith("start:")).map((m) => m.task));
-  // What code leaves alone, or holds until a branch in review on the same files is through, takes no place in line: it
-  // would keep the work behind it from starting.
+  // What code leaves alone, has run out of tries at, or holds until a branch in review on the same files is through,
+  // takes no place in line: it would keep the work behind it from starting.
   const open = all.filter((t) => t.status === "review" && t.branch && t.sha);
   const begun = all.map((t) => {
     if (t.status !== "approved") return t;
     if (spoken.has(t.id)) return { ...t, status: "building" as const };
-    return isHeld(t) || (!sentBack(t) && conflictOf(t, open)) ? { ...t, status: "blocked" as const } : t;
+    return isHeld(t) || outOfTries(map, t, members) || (!sentBack(t) && conflictOf(t, open)) ? { ...t, status: "blocked" as const } : t;
   });
   const holds = ideasHeld(home, team, all)?.holds;
   const pace = await measurePace(team, run, store, { all: begun, counts, skip: holds });
@@ -595,7 +597,9 @@ export async function dispatchOnce(
     const found = owed(input).filter((due) => !only || only.includes(due.action));
     const { dues, held } = heldForYou(world, found);
     const steps = next(input, dues);
-    const waiting: DispatchState["waiting"] = held.map(({ due, why }) => ({ key: due.key, title: due.title, task: null, since: due.since, why }));
+    const waiting: DispatchState["waiting"] = [...held, ...spentStarts(map, dues)].map(({ due, why }) => ({
+      ...{ key: due.key, title: due.title, task: due.task?.id ?? null, since: due.since, why },
+    }));
     const couldnt: { due: Due; why: string }[] = [];
     const unread = releaseProblem(home);
     if (unread) waiting.push({ key: "release.json", title: "Read .a6g/release.json", task: null, since: new Date().toISOString(), why: unread });

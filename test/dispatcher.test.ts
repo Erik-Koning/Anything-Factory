@@ -367,6 +367,35 @@ describe("the dispatcher", { concurrency: 4 }, () => {
     }
   });
 
+  test("a task whose tries are used up gives up its place to the one behind it, and has it back once it's noted", async () => {
+    const w = await world({ extends: "flow", mode: "on" }, { roles: { planner: {}, builder: { limit: 1 }, reviewer: { limit: 1 } } });
+    const env = { ...w.env, A6G_NO_DISPATCH: "1" };
+    try {
+      for (const area of ["a", "b"])
+        assert.equal(
+          (await a6g(["task", "add", `Task ${area}`, "--kind", "chore", "--files", `src/${area}/`, "--approved"], { cwd: w.home, env })).code,
+          0
+        );
+      const titles = () => w.starts().map((s) => s.title.slice(0, 2));
+      for (const n of [1, 2]) {
+        await w.a6g("dispatch", "run", "fixture");
+        assert.equal(w.starts().length, n);
+        ends(w, w.starts().at(-1)?.id ?? "");
+      }
+      assert.deepEqual(titles(), ["b1", "b1"], "twice, each ending with nothing");
+      await w.a6g("dispatch", "run", "fixture");
+      assert.deepEqual(titles(), ["b1", "b1", "b2"]);
+      assert.match(w.calls().join("\n"), /#1 Task a.*2 members started for it ended without doing it/);
+      assert.match((await w.a6g("dispatch", "fixture")).out, /Waiting to: .* #1, since .*2 members started for it ended without doing it/);
+      ends(w, w.starts().at(-1)?.id ?? "");
+      assert.equal((await a6g(["task", "note", "1", "Begin with the header"], { cwd: w.home, env })).code, 0);
+      await w.a6g("dispatch", "run", "fixture");
+      assert.deepEqual(titles(), ["b1", "b1", "b2", "b1"]);
+    } finally {
+      await w.close();
+    }
+  });
+
   test("a check that's the operator's waits on them, and the web app's signed word on it is the terminal's", async () => {
     const checks = {
       look: { title: "A look by you", before: "merging", do: ["ask operator"], brief: "Open the front page and read the greeting." },
