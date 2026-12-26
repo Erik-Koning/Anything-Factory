@@ -34,6 +34,18 @@
   the subscription's week has been measured.
 - **Teams lists every step that brings a team's tasks to the site.** Two were missing.
 - **A secret that couldn't be saved can be sent again at once,** and the site names the database permission it lacks.
+- **A Mac keeps its place under a new name.** Its claimed tasks, its lead and what it used stay with it when you rename it.
+  They used to be lost, and the day's spend was counted twice.
+- **A team knows which Macs run it.** A second lead, or a second Mac with the same name, is refused with what to do instead;
+  `a6g register --force` goes on when the other Mac is gone for good. A team that named no lead used to be led by every Mac it
+  was registered on.
+- **Budgets hold on every Mac.** One that only builds starts nobody once the team's budget is spent, also while the lead is
+  off. Two Claude accounts with the same name on two Macs aren't counted as one any more.
+- **A Mac that takes the lead keeps the subscriptions you chose on it,** or finds the old lead's by account, and says which.
+- **When Claude turns a request away at a subscription's limit, the team moves on or waits at once,** instead of
+  failing on it until the next reading. When a subscription's usage can't be read, you're told why after an hour and again
+  when it's back, and your limits hold by an estimate meanwhile.
+- **`a6g task migrate` asks for the MongoDB connection before it asks for a pause,** and carries on a copy that was cut short.
 - **`a6g clean <team>` says which finished worktrees can go.** Each is a whole checkout with its own packages and build
   output. It lists those that hold nothing, and says what each of the rest does: files nobody committed, commits no branch
   has, a task or a program still at it. Alone it changes nothing; `--remove` removes the first kind, looking at each again
