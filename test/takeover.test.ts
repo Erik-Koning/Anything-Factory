@@ -101,6 +101,23 @@ describe("tasks.standby changes on one machine before the other", { timeout: 180
   );
 
   test(
+    "taken out once the one that leads was renamed: whichever of its names team.json has, it's the one to register first",
+    withPair(async (p) => {
+      await handOver(p);
+      write(p.mini.a6gHome, {
+        "machine.json": { ...JSON.parse(readFileSync(join(p.mini.a6gHome, "machine.json"), "utf8")), name: "attic", formerly: ["mini"] },
+      });
+      await watch(p.mini);
+      const held = (await lease(p)).machine;
+      for (const lead of ["mini", "attic"]) {
+        settle(p.studio, { store: "mongo", lead });
+        const said = (await p.studio.a6g("register", "--force")).out;
+        assert.match(said, new RegExp(`${held} has its lease \\(2\\).*: a6g register there first, which lets it go`), `tasks.lead is ${lead}`);
+      }
+    })
+  );
+
+  test(
     "added: the first lease is only ever the one tasks.lead names",
     withPair(async (p) => {
       const old = { store: "mongo" as const, database: "a6g", lead: "studio" };
