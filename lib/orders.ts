@@ -7,7 +7,7 @@
 // (a6g projects start <team>, lib/commands/projects.ts), which says each step as a control of kind `starting`. The
 // machine's link to the app stays one way: nothing the app answers a report with is acted on.
 //
-// Per ask, in ~/.a6g/orders: <team>.log (everything its steps printed), <team>.pid (the process carrying it out) and
+// Per ask, in ~/.a6g/orders: <team>.log (everything its steps printed), <team>.pid (the process carrying it out, and when it started) and
 // <team>.json (what it made, so a second try doesn't refuse its own repository).
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -15,6 +15,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { appSettings } from "./app.ts";
 import { type MachineProjects, REPORT_LIMITS } from "./fleet.ts";
+import { sameProcess, startOf as processStart } from "./lock.ts";
 import { machineName } from "./machine.ts";
 import { A6G_HOME, FACTORY_ROOT, readRegistry, type RegistryEntry } from "./paths.ts";
 import { unprovenStart } from "./signed-asks.ts";
@@ -47,11 +48,13 @@ export const ORDERS_DATABASE = "a6g";
 export const underHome = (path: string): string => (path.startsWith(`${homedir()}/`) ? `~/${path.slice(homedir().length + 1)}` : path);
 
 // Folders macOS asks before letting a background job read: the watchdog is one, so a project in them can't be started.
+// Compared by their real paths as the disk has them (realpathSync.native): a Mac's takes either case, so ~/documents is
+// ~/Documents, and realpathSync alone gives back the case it was asked with.
 const GUARDED = ["Documents", "Desktop", "Downloads"];
 export function guardedFolder(dir: string): string | null {
   let home = homedir();
   try {
-    home = realpathSync(home);
+    home = realpathSync.native(home);
   } catch {}
   return GUARDED.find((name) => `${dir}/`.startsWith(`${join(home, name)}/`)) ?? null;
 }
@@ -72,7 +75,7 @@ export function projectsSetting(): ProjectsSetting | null {
   const dir = settings?.projects?.dir;
   if (!settings || typeof dir !== "string" || !dir.startsWith("/")) return null;
   try {
-    const real = realpathSync(dir);
+    const real = realpathSync.native(dir);
     return statSync(real).isDirectory() ? { dir: real, machine: settings.machine } : null;
   } catch {
     return null;
@@ -241,29 +244,26 @@ export function refusalOf(
   return null;
 }
 
-// The process recorded as carrying out an ask, or null.
-export function orderProcess(team: string): number | null {
+// The process recorded as carrying out an ask, and when it started: a number alone may be another program's by now. One
+// an earlier version kept has no start.
+function orderOwner(team: string): { pid: number; started: string | null } | null {
   try {
-    const pid = Number(readFileSync(orderPid(team), "utf8").trim());
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
+    const [number = "", started = ""] = readFileSync(orderPid(team), "utf8").split("\n");
+    const pid = Number(number.trim());
+    return Number.isInteger(pid) && pid > 0 ? { pid, started: started.trim() || null } : null;
   } catch {
     return null;
   }
 }
+export const orderProcess = (team: string): number | null => orderOwner(team)?.pid ?? null;
 // Whether that process is still there.
 export function orderRunning(team: string): boolean {
-  const pid = orderProcess(team);
-  if (pid === null) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+  const owner = orderOwner(team);
+  return owner !== null && sameProcess(owner.pid, owner.started);
 }
 export function keepOrderPid(team: string, pid: number): void {
   mkdirSync(ORDERS, { recursive: true });
-  writeFileSync(orderPid(team), `${pid}\n`);
+  writeFileSync(orderPid(team), `${pid}\n${processStart(pid) ?? ""}\n`);
 }
 
 // Starts `a6g projects start <team>` in a process of its own, which outlives this one; everything it prints goes to

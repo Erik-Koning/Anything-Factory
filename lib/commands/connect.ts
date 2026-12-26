@@ -461,12 +461,13 @@ function projectsFolder(given: string): string {
   const path = resolve(given.replace(/^~(?=\/|$)/, homedir()));
   let real: string;
   try {
-    real = realpathSync(path);
+    real = realpathSync.native(path);
     if (!statSync(real).isDirectory()) throw new Error("not a folder");
   } catch {
     die(`--projects: ${path} isn't a folder; make it first, or name the one your projects are in`);
   }
-  if (real === "/" || real === realpathSync(homedir())) die("--projects: name a folder for projects (like ~/code), not the whole home folder or the disk");
+  if (real === "/" || real === realpathSync.native(homedir()))
+    die("--projects: name a folder for projects (like ~/code), not the whole home folder or the disk");
   // The watchdog picks the asks up, and macOS doesn't let a background job read these without asking.
   const guarded = guardedFolder(real);
   if (guarded) die(`--projects: the watchdog can't read ~/${guarded} (macOS asks first for a background job); name a folder outside it, like ~/code`);

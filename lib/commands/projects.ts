@@ -46,7 +46,7 @@ import {
 import { defaultRunDir, FACTORY_ROOT, readRegistry } from "../paths.ts";
 import { operatorOnly } from "../session.ts";
 import { trustMade, unprovenStart } from "../signed-asks.ts";
-import { accounts, setTeamUses, teamUses } from "../subscriptions.ts";
+import { accounts, choose, describeWait, gate, setTeamUses, subscriptionLimits, subscriptionState, teamUses } from "../subscriptions.ts";
 import { DEFAULT_AGREEMENT } from "../tasks/agreement.ts";
 import {
   agreementControl,
@@ -486,10 +486,22 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     // over it. A team that's registered has been through it.
     if (!registered && !(drafted && (await check()).code === 0)) {
       await begin("setup");
-      // On the subscription the ask chose (the first of them this machine has), as the team's roles will be, not this
-      // Mac's own login unless that's the one chosen.
+      // On the first subscription the ask chose that's open, as the team's roles will be, not this Mac's own login unless
+      // that's the one chosen. With none open an agent couldn't work, so it waits for one.
       const logins = accounts();
-      const login = ask.use.map((name) => logins.find((account) => account.name === name)).find((account) => account !== undefined);
+      const names = logins.map((account) => account.name);
+      const [reading, limits] = [subscriptionState(), subscriptionLimits()];
+      const gateOf = (sub: string) => gate(sub, reading, limits, names);
+      const may = ask.use.filter((sub) => names.includes(sub));
+      const on = choose(may, null, gateOf);
+      if (may.length && !on)
+        throw new Stop(
+          "No subscription it may use is open.",
+          may.map((sub) => describeWait({ why: gateOf(sub).why ?? `${sub} is closed`, until: gateOf(sub).until })).join("; "),
+          `Once one is, on ${here}:`,
+          carryOn[1]
+        );
+      const login = logins.find((account) => account.name === on);
       const setup = (deps.setup ?? setupUnattended)(repo, checkout, { configDir: login?.configDir ?? null });
       process.stdout.write(setup.out.endsWith("\n") ? setup.out : `${setup.out}\n`);
       if (setup.code !== 0) throw new Stop("The setup agent stopped before the team was ready.", tail(setup.out), ...carryOn);

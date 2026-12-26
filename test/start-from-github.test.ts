@@ -410,8 +410,34 @@ describe("a machine takes an ask from GitHub", () => {
         assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, setup }), true);
       }
       assert.deepEqual(ran, [two, null]);
+
+      // Its first choice has used its week: the setup runs on the next one that's open, as the team's roles will.
+      const resetsAt = new Date(Date.now() + 86_400_000).toISOString();
+      const used = (name: string) => ({ account: name, at: new Date().toISOString(), percent: 100, resetsAt, scoped: [], spent: 0 });
+      const readings = (...names: string[]) =>
+        write(join(A6G_HOME, "subscriptions"), {
+          "state.json": { readings: Object.fromEntries(names.map((name) => [name, used(name)])), estimates: [], week: null },
+        });
+      readings("two");
+      const next = world({ "octocat/hello": { push: true } });
+      await next.store.controls.create(startControl("hello", "web:s1", ask({ use: ["two", "default"] })));
+      let on: string | null | undefined;
+      const setup = (_repo: string, _checkout: string, { configDir }: { configDir: string | null }) => ((on = configDir), { code: 0, out: "done" });
+      assert.equal(await carryOut("hello", await state(next.store), { ...next.deps, setup }), true);
+      assert.equal(on, null, "the default one's own folder");
+
+      // None is: it says why and until when, rather than starting an agent that can't work.
+      readings("two", "default");
+      const none = world({ "octocat/hello": { push: true } });
+      await none.store.controls.create(startControl("hello", "web:s1", ask({ use: ["two", "default"] })));
+      assert.equal(await carryOut("hello", await state(none.store), { ...none.deps, setup: () => assert.fail("nothing to run the setup on") }), false);
+      const stopped = await state(none.store);
+      assert.equal(stopped.problem, "No subscription it may use is open.");
+      assert.match(stopped.said ?? "", /two has used its week \(until .* UTC\); default has used its week/);
+      assert.deepEqual([stopped.stoppedAt, stopped.command], ["setup", "a6g projects start hello"]);
     } finally {
       rmSync(join(A6G_HOME, "subscriptions.json"), { force: true });
+      rmSync(join(A6G_HOME, "subscriptions", "state.json"), { force: true });
     }
   });
 

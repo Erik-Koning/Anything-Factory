@@ -3,14 +3,15 @@
 import { a6g, fakeKeychain, gitRepo, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { saveLink, setProjects } from "../lib/app.ts";
 import { type Sh, carryOut, tail } from "../lib/commands/projects.ts";
 import { TEAM_NAME } from "../lib/config.ts";
 import { parseReport } from "../lib/fleet.ts";
-import { guardedFolder, keepOrderPid, machineProjects, offeredRepos, projectsSetting, refusalOf, takeOrders } from "../lib/orders.ts";
+import { guardedFolder, keepOrderPid, machineProjects, offeredRepos, orderRunning, projectsSetting, refusalOf, takeOrders } from "../lib/orders.ts";
+import { startOf as startedAt } from "../lib/lock.ts";
 import { SUBSCRIPTION_NAME, teamUses } from "../lib/subscriptions.ts";
 import { applySubscriptionControls, subscriptionsView } from "../lib/steer.ts";
 import { type Control, limitsOf, startControl, startingControl, startOf, subscriptionsControl } from "../lib/tasks/controls.ts";
@@ -184,6 +185,8 @@ describe("what a machine offers to start", () => {
     for (const [folder, why] of [
       ["~", /not the whole home folder/],
       ["~/Documents/code", /can't read ~\/Documents/],
+      // The same folder on a disk that takes either case (a Mac's); on one that doesn't, there's no such folder.
+      ["~/documents/code", /can't read ~\/Documents|isn't a folder/],
       ["~/nowhere", /isn't a folder/],
     ] as const) {
       const refused = await a6g(["connect", "app", "--projects", folder]);
@@ -300,6 +303,18 @@ describe("a machine takes an ask", () => {
     assert.match(stopped?.fix ?? "", /Its log is .*orders\/shop-two\.log on studio\. To carry on from where it stopped, there:/);
     assert.equal(stopped?.command, "a6g projects start shop-two");
     assert.deepEqual(launched, ["shop-two", "site"], "the next one starts once nothing is under way");
+
+    // Its process is gone, and another program has its number since: that one isn't it.
+    const kept = join(A6G_HOME, "orders", "site.pid");
+    keepOrderPid("site", process.pid);
+    assert.equal(orderRunning("site"), true);
+    const started = readFileSync(kept, "utf8").split("\n")[1] ?? "";
+    assert.equal(started, startedAt(process.pid), "kept with when the process started");
+    writeFileSync(kept, readFileSync(kept, "utf8").replace(started, "Mon Jan  1 00:00:00 2024"));
+    assert.equal(orderRunning("site"), false);
+    // One an earlier version kept has the number alone.
+    writeFileSync(kept, `${process.pid}\n`);
+    assert.equal(orderRunning("site"), true);
 
     // Withdrawn, or older than a day: left alone.
     const late = storeOver(client, mongoTeam("late"));
