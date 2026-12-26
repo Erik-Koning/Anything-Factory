@@ -179,6 +179,7 @@ export function controlSaid(c: Control): string {
   if (c.kind === "subscriptions") return "Asked to change the subscriptions";
   if (c.kind === "start") return c.start ? "Asked to start the team" : "Withdrew the ask to start the team";
   if (c.kind === "starting") return "Said how far the team's start had got";
+  if (c.kind === "stop-start") return "Asked to stop the team's start";
   if (c.kind === "retire") return "Took the team off the site";
   if (c.kind === "restore") return "Put the team back on the site";
   if (c.kind === "warning") return "Warned about the budget";

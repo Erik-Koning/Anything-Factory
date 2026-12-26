@@ -244,13 +244,13 @@ function copyOut(home: string, copy: string, sha: string, programs: string[], tr
 
 // The processes that came of one: what a step starts may leave its group, and its parent may end before it does, so
 // they're noted in `seen` while the step runs. A pid counts with the time it started, since it's reused.
-interface Proc {
+export interface Proc {
   pid: number;
   parent: number;
   group: number;
   started: string;
 }
-function processes(): Proc[] {
+export function processes(): Proc[] {
   const env = { ...process.env, LC_ALL: "C", TZ: "UTC0" };
   const listed = spawnSync("ps", ["-axo", "pid=,ppid=,pgid=,lstart="], { encoding: "utf8", timeout: 5000, env });
   return (listed.stdout ?? "").split("\n").flatMap((line): Proc[] => {
@@ -258,7 +258,7 @@ function processes(): Proc[] {
     return m ? [{ pid: Number(m[1]), parent: Number(m[2]), group: Number(m[3]), started: m[4] ?? "" }] : [];
   });
 }
-function offspringOf(root: number, seen: Map<number, string>): Proc[] {
+export function offspringOf(root: number, seen: Map<number, string>): Proc[] {
   const all = processes();
   const ours = new Set([root, ...all.filter((p) => seen.get(p.pid) === p.started).map((p) => p.pid)]);
   for (let more = true; more;) {

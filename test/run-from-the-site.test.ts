@@ -121,6 +121,8 @@ describe("what a machine offers to start", () => {
       ],
     };
     assert.deepEqual(parseReport({ ...report, projects: { ...projects, extra: 1 } }), { ...report, projects });
+    // What else its version acts on, by names the app may not know yet.
+    assert.deepEqual(parseReport({ ...report, projects: { ...projects, reads: ["stop", "later"] } })?.projects?.reads, ["stop", "later"]);
     // Null is said: a machine whose version starts projects, and whose operator hasn't said it may.
     assert.deepEqual(parseReport({ ...report, projects: null }), { ...report, projects: null });
     for (const wrong of [
@@ -129,6 +131,8 @@ describe("what a machine offers to start", () => {
       { ...projects, repos: Array.from({ length: 201 }, (_, i) => `r${i}`) },
       { ...projects, subscriptions: [{ name: "Two", percent: 1 }] },
       { ...projects, subscriptions: [{ name: "two", percent: "half" }] },
+      { ...projects, reads: "stop" },
+      { ...projects, reads: ["<b>"] },
       "yes",
     ])
       assert.equal(parseReport({ ...report, projects: wrong }), null);
@@ -154,7 +158,7 @@ describe("what a machine offers to start", () => {
     assert.deepEqual(projectsSetting(), { dir, machine: { id: MACHINE, name: "studio" } });
     assert.deepEqual(
       machineProjects(new Date(), () => null),
-      { dir, repos: ["shop"], subscriptions: [{ name: "default", percent: null }], github: null }
+      { dir, repos: ["shop"], subscriptions: [{ name: "default", percent: null }], github: null, reads: ["stop"] }
     );
     assert.equal(machineProjects(new Date(), () => "octocat")?.github, "octocat", "the GitHub account it clones and forks as");
     assert.equal(setProjects(null), true);

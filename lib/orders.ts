@@ -7,10 +7,14 @@
 // (a6g projects start <team>, lib/commands/projects.ts), which says each step as a control of kind `starting`. The
 // machine's link to the app stays one way: nothing the app answers a report with is acted on.
 //
-// Per ask, in ~/.a6g/orders: <team>.log (everything its steps printed), <team>.pid (the process carrying it out, and when it started) and
+// One under way can be called off (a control of kind `stop-start`), until its team is registered: that's a process of its
+// own too (a6g projects stop <team>), since ending what the start began can take a while.
+//
+// Per ask, in ~/.a6g/orders: <team>.log (everything its steps printed), <team>.pid (the process carrying it out, and when it started),
+// <team>.stop.pid (the same, of the one calling it off), <team>.settled (which came first, that or registering the team) and
 // <team>.json (what it made, so a second try doesn't refuse its own repository).
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { appSettings } from "./app.ts";
@@ -20,26 +24,17 @@ import { machineName } from "./machine.ts";
 import { A6G_HOME, FACTORY_ROOT, readRegistry, type RegistryEntry } from "./paths.ts";
 import { unprovenStart } from "./signed-asks.ts";
 import { accounts, subscriptionState } from "./subscriptions.ts";
-import { holdOf, startingControl, startOf, type StartState } from "./tasks/controls.ts";
+import { holdOf, startingControl, startOf, type StartState, startUnderWay } from "./tasks/controls.ts";
 import { type MongoClientLike, storeOver } from "./tasks/mongo.ts";
-import {
-  GITHUB_LOGIN,
-  githubRepoOf,
-  REPO_NAME,
-  repoOf,
-  START_TEAM,
-  type StartAsk,
-  startEnded,
-  startFrom,
-  type StartStep,
-  STEP_WORDS,
-} from "./tasks/start.ts";
+import { GITHUB_LOGIN, githubRepoOf, READS, REPO_NAME, repoOf, START_TEAM, type StartAsk, startFrom, type StartStep, STEP_WORDS } from "./tasks/start.ts";
 import type { Store } from "./tasks/store.ts";
 import { readJson, writeJson } from "./util.ts";
 
 export const ORDERS = join(A6G_HOME, "orders");
 export const orderLog = (team: string): string => join(ORDERS, `${team}.log`);
 const orderPid = (team: string): string => join(ORDERS, `${team}.pid`);
+const stopPid = (team: string): string => join(ORDERS, `${team}.stop.pid`);
+const settledFile = (team: string): string => join(ORDERS, `${team}.settled`);
 const orderFile = (team: string): string => join(ORDERS, `${team}.json`);
 // The database a project from the web app keeps its tasks in: team.json's default (lib/config.ts).
 export const ORDERS_DATABASE = "a6g";
@@ -156,6 +151,7 @@ export function machineProjects(now = new Date(), github: () => string | null = 
         return { name, percent: reading && Date.parse(reading.resetsAt) > now.getTime() ? reading.percent : null };
       }),
     github: github(),
+    reads: [...READS],
   };
 }
 
@@ -244,46 +240,96 @@ export function refusalOf(
   return null;
 }
 
-// The process recorded as carrying out an ask, and when it started: a number alone may be another program's by now. One
-// an earlier version kept has no start.
-function orderOwner(team: string): { pid: number; started: string | null } | null {
+// A process kept by its number and when it started: a number alone may be another program's by now. One an earlier
+// version kept has no start.
+export interface Kept {
+  pid: number;
+  started: string | null;
+}
+function readKept(file: string): Kept | null {
   try {
-    const [number = "", started = ""] = readFileSync(orderPid(team), "utf8").split("\n");
+    const [number = "", started = ""] = readFileSync(file, "utf8").split("\n");
     const pid = Number(number.trim());
     return Number.isInteger(pid) && pid > 0 ? { pid, started: started.trim() || null } : null;
   } catch {
     return null;
   }
 }
+const still = (kept: Kept | null): boolean => kept !== null && sameProcess(kept.pid, kept.started);
+const keptText = (pid: number): string => `${pid}\n${processStart(pid) ?? ""}\n`;
+
+// The process carrying out an ask, and whether it's still there.
+export const orderOwner = (team: string): Kept | null => readKept(orderPid(team));
 export const orderProcess = (team: string): number | null => orderOwner(team)?.pid ?? null;
-// Whether that process is still there.
-export function orderRunning(team: string): boolean {
-  const owner = orderOwner(team);
-  return owner !== null && sameProcess(owner.pid, owner.started);
-}
+export const orderRunning = (team: string): boolean => still(orderOwner(team));
 export function keepOrderPid(team: string, pid: number): void {
   mkdirSync(ORDERS, { recursive: true });
-  writeFileSync(orderPid(team), `${pid}\n${processStart(pid) ?? ""}\n`);
+  const text = keptText(pid);
+  // Another try: whether the one before it was called off says nothing of this one.
+  if (!existsSync(orderPid(team)) || readFileSync(orderPid(team), "utf8") !== text) rmSync(settledFile(team), { force: true });
+  writeFileSync(orderPid(team), text);
+}
+// The process calling one off.
+export const stopRunning = (team: string): boolean => still(readKept(stopPid(team)));
+export const stopProcess = (team: string): number | null => readKept(stopPid(team))?.pid ?? null;
+export function keepStopPid(team: string, pid: number): void {
+  mkdirSync(ORDERS, { recursive: true });
+  writeFileSync(stopPid(team), keptText(pid));
 }
 
-// Starts `a6g projects start <team>` in a process of its own, which outlives this one; everything it prints goes to
+// Which came first for the ask `control`: calling it off, or registering its team, after which it isn't a start any more.
+// Each asks here before it goes ahead, and whether it may is the answer. The file appears whole and is never replaced
+// (a link to one that's there fails), so of two at once exactly one goes ahead.
+export type Settled = "stop" | "register";
+const settledAs = (team: string, control: string): Settled | null => {
+  try {
+    const [of, which] = readFileSync(settledFile(team), "utf8").trim().split(" ");
+    return of === control && (which === "stop" || which === "register") ? which : null;
+  } catch {
+    return null;
+  }
+};
+export function settleOrder(team: string, control: string, which: Settled): boolean {
+  mkdirSync(ORDERS, { recursive: true });
+  // One left by another ask under the name.
+  if (existsSync(settledFile(team)) && settledAs(team, control) === null) rmSync(settledFile(team), { force: true });
+  const mine = `${settledFile(team)}.${process.pid}`;
+  writeFileSync(mine, `${control} ${which}\n`);
+  try {
+    linkSync(mine, settledFile(team));
+  } catch {
+  } finally {
+    rmSync(mine, { force: true });
+  }
+  return settledAs(team, control) === which;
+}
+export const orderCalledOff = (team: string, control: string): boolean => settledAs(team, control) === "stop";
+
+// What each program a start runs carries in its environment, and so does whatever that starts: how one it left running
+// is told from anybody else's (lib/calling-off.ts).
+export const START_MARK = "A6G_START";
+export const startMark = (team: string, control: string): string => `${team}/${control}`;
+
+// Starts `a6g projects <what> <team>` in a process of its own, which outlives this one; everything it prints goes to
 // the ask's log.
-export function launchOrder(team: string): void {
+function launch(what: "start" | "stop", team: string, keep: (team: string, pid: number) => void): void {
   mkdirSync(ORDERS, { recursive: true });
   const out = openSync(orderLog(team), "a");
   try {
-    const child = spawn(process.execPath, [join(FACTORY_ROOT, "bin", "a6g.ts"), "projects", "start", team], {
+    const child = spawn(process.execPath, [join(FACTORY_ROOT, "bin", "a6g.ts"), "projects", what, team], {
       detached: true,
       stdio: ["ignore", out, out],
       cwd: A6G_HOME,
       env: process.env,
     });
-    if (child.pid) keepOrderPid(team, child.pid);
+    if (child.pid) keep(team, child.pid);
     child.unref();
   } finally {
     closeSync(out);
   }
 }
+export const launchOrder = (team: string): void => launch("start", team, keepOrderPid);
+export const launchStop = (team: string): void => launch("stop", team, keepStopPid);
 
 export interface Ask {
   team: string;
@@ -327,14 +373,20 @@ async function runsHere(team: string, store: Store, control: string): Promise<bo
   return entry !== null && (existsSync(join(entry.run, "planner-thread")) || holdOf(await store.controls.all()) !== null);
 }
 
+// Whether a start can still be called off: not once its team is being registered here, when it's stopped as a team is.
+export const mayStop = (team: string, state: StartState): boolean => state.step !== "register" && registeredBy(state.control.id, team) === null;
+
 // The watchdog's part, at each of its runs: an ask nobody has picked up is refused in words, or picked up and started
 // (one at a time: the rest wait for the next run); one whose process is gone without a last word is said to have
-// stopped; and one that stopped, whose team its operator then set up and started here by hand, to have started. `launch` starts an ask's process, and `tell` lets the operator know through this machine's own channels.
+// stopped; one asked to be called off is; and one that stopped, whose team its operator then set up and started here by
+// hand, is said to have started. `launch` starts an ask's process, `stop` the one that calls it off, and `tell` lets the
+// operator know through this machine's own channels.
 export async function takeOrders(deps: {
   client: MongoClientLike;
   database?: string;
   log: (text: string) => void;
   launch?: (team: string) => void;
+  stop?: (team: string) => void;
   tell?: (team: string, ask: StartAsk, repo: string) => Promise<void> | void;
   now?: number;
 }): Promise<void> {
@@ -342,10 +394,8 @@ export async function takeOrders(deps: {
   if (!setting) return;
   const here = machineName();
   const asks = await asksFor(deps.client, deps.database ?? ORDERS_DATABASE, setting.machine.id, deps.now);
-  // Under way: picked up, and not yet started, failed or refused.
-  const under = (state: StartState): boolean => state.step !== "waiting" && state.step !== "expired" && !startEnded(state.step);
   // One at a time, whatever it's for: a try whose ask was cleared or made again meanwhile is at it until its next step.
-  let busy = asks.some(({ team }) => orderRunning(team));
+  let busy = asks.some(({ team }) => orderRunning(team) || stopRunning(team));
   for (const { team, store, state } of asks) {
     const say = (progress: Parameters<typeof startingControl>[2]) => store.controls.create(startingControl(team, here, progress));
     const of = state.control.id;
@@ -364,7 +414,16 @@ export async function takeOrders(deps: {
       deps.log(`picked up the web app's ask to start ${team} (${checked.title}) on ${underHome(repo)}: a6g projects shows how it goes`);
       (deps.launch ?? launchOrder)(team);
       await deps.tell?.(team, checked, repo);
-    } else if (under(state) && !orderRunning(team)) {
+    } else if (stopRunning(team)) {
+      // It says what came of it itself.
+    } else if (state.stopping && mayStop(team, state)) {
+      const forged = unprovenStart(state.stopping);
+      if (forged) deps.log(`left the start of ${team} to go on, though it was asked to stop: ${forged}`);
+      else {
+        deps.log(`stopping the start of ${team}, as asked from the web app`);
+        (deps.stop ?? launchStop)(team);
+      }
+    } else if (startUnderWay(state) && !orderRunning(team)) {
       const at = state.step as StartStep;
       await say({
         of,

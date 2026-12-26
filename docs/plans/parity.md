@@ -326,3 +326,5 @@ Each off until a team's `team.json` says `"journeys": { "whole": true }` ([whole
 - **Command:** `setup` (makes a machine ready to run projects from the web app, and says how it stands: `--check`): the
   operator's. A machine's report says the same list (`health.needs`).
 - **Command:** `clean` (a team's finished worktrees: which can go, what the rest hold, and `--remove`): the operator's.
+- **Calling off a start** from the web app: the control `stop-start` (`of` says which ask), given with a code, on the start's
+  card; `a6g projects` gains `stop`. A Mac that reads it says so in its report (`projects.reads`), and the app asks no other.

@@ -1,4 +1,4 @@
-// a6g projects [start <team>]
+// a6g projects [start <team> | stop <team>]
 //
 // The projects the web app asked this machine to start (lib/orders.ts, docs/plans/run-from-the-site.md).
 //
@@ -6,6 +6,8 @@
 //                               addressed to it with where it stands
 //   a6g projects start <team>   carries one out: the watchdog starts it in a process of its own when it picks an ask
 //                               up; the operator runs it to carry on one that stopped
+//   a6g projects stop <team>    calls off one that's under way, as the web app's Stop does (lib/calling-off.ts): what it
+//                               had made stays, and nothing is registered
 //
 // Carrying one out: a look at what this machine needs for it (lib/readiness.ts), so that it stops with every fault at once
 // and before anything is spent; the repository (made, when it's new, and on GitHub too when asked; cloned from GitHub, or forked to
@@ -23,6 +25,7 @@ import { join } from "node:path";
 import { appSettings } from "../app.ts";
 import { channels } from "../channels.ts";
 import { loadTeam } from "../config.ts";
+import { callOff } from "../calling-off.ts";
 import { answers, contexts, forStart, type Pin, pinOf, running, startEngine, useEngine } from "../docker.ts";
 import { inTheWay, type MachineNeed, type NeedId } from "../fleet.ts";
 import { machineName } from "../machine.ts";
@@ -32,6 +35,9 @@ import {
   githubAccount,
   keepOrderMade,
   keepOrderPid,
+  keepStopPid,
+  mayStop,
+  orderCalledOff,
   orderMade,
   offeredRepos,
   orderLog,
@@ -44,6 +50,11 @@ import {
   projectsSetting,
   refusalOf,
   registeredBy,
+  settleOrder,
+  START_MARK,
+  startMark,
+  stopProcess,
+  stopRunning,
   underHome,
 } from "../orders.ts";
 import { defaultRunDir, FACTORY_ROOT, readRegistry } from "../paths.ts";
@@ -63,6 +74,8 @@ import {
   startingControl,
   startOf,
   type StartState,
+  startUnderWay,
+  stopStartControl,
 } from "../tasks/controls.ts";
 import { driver, type MongoClientLike } from "../tasks/mongo.ts";
 import { readUri } from "../tasks/mongoUri.ts";
@@ -74,7 +87,7 @@ import { setupUnattended } from "./init.ts";
 import { githubRepo, remoteUrl } from "./pr.ts";
 import { machineNeeds } from "./watchdog.ts";
 
-const USAGE = "usage: a6g projects [start <team>]";
+const USAGE = "usage: a6g projects [start <team> | stop <team>]";
 
 // One command of a step: its exit status and everything it printed.
 export type Sh = (command: string, args: string[], options: { cwd: string; timeoutMin?: number }) => { code: number; out: string };
@@ -114,7 +127,8 @@ class Stop extends Error {
   }
 }
 
-// The ask was cleared on the web app, or made again, while this was at it: the newer word stands, and this says no more.
+// The ask was cleared on the web app, made again or called off while this was at it: the newer word stands, and this
+// says no more.
 class Withdrawn extends Error {}
 
 // What a pause from an ask to set up and wait says: the one a later ask to start at once lifts.
@@ -316,7 +330,9 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
   let step: StartStep = "picked-up";
   // What a step did that the operator should know, said with the next step (the repository cloned or forked).
   const begin = async (next: StartStep, note: string | null = null): Promise<void> => {
-    if (startOf(await deps.store.controls.all())?.control.id !== of) throw new Withdrawn();
+    if (startOf(await deps.store.controls.all())?.control.id !== of) throw new Withdrawn("its ask was cleared on the web app, or made again");
+    // Whatever calls it off says so itself. From here on it can't be: its team is registered, and stopped as one.
+    if (orderCalledOff(team, of) || (next === "register" && !settleOrder(team, of, "register"))) throw new Withdrawn("it was called off");
     step = next;
     await say(next, null, undefined, note);
     console.info(`a6g: ${team}: ${STEP_WORDS[next].toLowerCase()}${note ? ` (${note})` : ""}`);
@@ -355,7 +371,11 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
   const lookForDocker = (pin: Pin | null): void => {
     const docker = deps.docker ?? { answers, start: startEngine };
     if (!needsDocker(checkout) || docker.answers(pin)) return;
+    // Every team's here from now on, so it isn't this start's to end when it's called off.
+    const { [START_MARK]: mark } = process.env;
+    delete process.env[START_MARK];
     const said = docker.start(pin);
+    if (mark) process.env[START_MARK] = mark;
     console.info(`a6g: ${team}: ${said}`);
     for (let tries = 0; tries < ENGINE_WAIT.tries; tries++) {
       (deps.wait ?? pause)(ENGINE_WAIT.ms);
@@ -605,8 +625,8 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     console.info(`a6g: ${team} is ${waits ? "set up and paused, as asked" : "started"}: a6g status ${team}`);
     return true;
   } catch (error) {
-    if (error instanceof Withdrawn) {
-      console.info(`a6g: ${team} stops here: its ask was cleared on the web app, or made again`);
+    if (error instanceof Withdrawn || orderCalledOff(team, of)) {
+      console.info(`a6g: ${team} stops here: ${error instanceof Withdrawn ? error.message : "it was called off"}`);
       return false;
     }
     const problem = error instanceof Stop ? error.message : `Something went wrong on ${here}.`;
@@ -639,11 +659,13 @@ function standing({ team, state }: Ask, dir: string): string {
   const words =
     state.step === "expired"
       ? "never picked up: it was dropped after a day"
-      : state.step === "failed"
-        ? `stopped while ${STEP_WORDS[state.stoppedAt ?? "failed"].toLowerCase()}: ${[state.problem, state.said ? `(${state.said})` : null, state.fix, state.command].filter(Boolean).join(" ")}`
-        : state.step === "refused"
-          ? `refused: ${state.problem ?? ""}`
-          : STEP_WORDS[state.step].toLowerCase();
+      : state.calledOff
+        ? `called off while ${STEP_WORDS[state.stoppedAt ?? "failed"].toLowerCase()}: ${[state.problem, state.said ? `(${state.said})` : null, state.fix, state.command].filter(Boolean).join(" ")}`
+        : state.step === "failed"
+          ? `stopped while ${STEP_WORDS[state.stoppedAt ?? "failed"].toLowerCase()}: ${[state.problem, state.said ? `(${state.said})` : null, state.fix, state.command].filter(Boolean).join(" ")}`
+          : state.step === "refused"
+            ? `refused: ${state.problem ?? ""}`
+            : STEP_WORDS[state.step].toLowerCase();
   return `  ${team}  ${state.ask.title}, on ${underHome(repo)}: ${words}${orderRunning(team) ? " (under way now)" : ""}`;
 }
 
@@ -667,7 +689,10 @@ async function show(): Promise<number> {
     const asks = await asksFor(client, ORDERS_DATABASE, setting.machine.id);
     if (!asks.length) console.info("  Nothing has been asked of it.");
     for (const ask of asks) console.info(standing(ask, setting.dir));
-    if (asks.length) console.info(`  Each one's log is in ${underHome(ORDERS)}; a6g projects start <team> carries on one that stopped.`);
+    if (asks.length)
+      console.info(
+        `  Each one's log is in ${underHome(ORDERS)}; a6g projects start <team> carries on one that stopped, and a6g projects stop <team> calls off one under way.`
+      );
   } finally {
     await client.close();
   }
@@ -687,11 +712,38 @@ async function start(team: string): Promise<number> {
     if (ask.state.step === "expired") die(`that ask was never picked up, and was dropped after a day: ask again from the web app`);
     // The watchdog wrote this process's own id before starting it; anyone else's is another try, still at it.
     if (orderRunning(team) && orderProcess(team) !== process.pid) die(`${team} is being set up right now (its log: ${underHome(orderLog(team))})`);
+    if (stopRunning(team)) die(`${team} is being called off right now (its log: ${underHome(orderLog(team))})`);
     keepOrderPid(team, process.pid);
+    process.env[START_MARK] = startMark(team, ask.state.control.id);
     const ok = await carryOut(team, ask.state, { store: ask.store, setting });
     const { step } = startOf(await ask.store.controls.all()) ?? {};
     if (!ok && (step === "failed" || step === "refused")) await tellStopped(team, ask.state);
     return ok ? 0 : 1;
+  } finally {
+    await client.close();
+  }
+}
+
+// Calls off a start that's under way: the web app asked (the watchdog ran this), or the operator is at the terminal.
+async function stop(team: string): Promise<number> {
+  const setting = projectsSetting() ?? die("this machine starts no projects for the web app: a6g connect app --projects <dir> lets it");
+  const client = await graph();
+  try {
+    const ask = (await asksFor(client, ORDERS_DATABASE, setting.machine.id)).find((a) => a.team === team);
+    if (!ask) die(`the web app hasn't asked this machine to start a team named ${team} (a6g projects lists what it asked)`);
+    const { state, store } = ask;
+    if (state.step === "waiting") die(`nothing has begun on ${team} yet: withdraw it on the web app's Teams page`);
+    const registered = `${team} is registered, so it isn't a start any more: a6g pause ${team} stops the team`;
+    if (state.step === "started" || (startUnderWay(state) && !mayStop(team, state))) die(registered);
+    if (!startUnderWay(state) && !orderRunning(team))
+      die(`the start of ${team} isn't under way: it ${state.calledOff ? "was called off" : `stopped (${state.problem ?? state.step})`}`);
+    if (stopRunning(team) && stopProcess(team) !== process.pid) die(`${team} is being called off already (its log: ${underHome(orderLog(team))})`);
+    keepStopPid(team, process.pid);
+    // Said on the web app too, where the card then says that it's stopping.
+    if (!state.stopping && startUnderWay(state)) await store.controls.create(stopStartControl(team, "operator", state.control.id));
+    if (!(await callOff(team, state, { store, setting, engine: () => engineForStart(team, orderPaths(state.ask, setting.dir).checkout), tail })))
+      die(registered);
+    return 0;
   } finally {
     await client.close();
   }
@@ -714,5 +766,6 @@ export async function projects(argv: string[]): Promise<number> {
   const [sub, team, ...rest] = argv;
   if (!sub) return show();
   if (sub === "start" && team && !rest.length) return start(team);
+  if (sub === "stop" && team && !rest.length) return stop(team);
   die(USAGE);
 }
