@@ -102,7 +102,7 @@ function MacChoice({
         </div>
       ) : null}
       <fieldset className={`choices macs${machines.length > 1 ? " pair" : ""}`} id="start-machine">
-        <legend>{machines.length > 1 ? `${machines.length} of your Macs can start it` : "One of your Macs can start it"}</legend>
+        <legend>{machines.length > 1 ? `${machines.length} of your Macs can be asked` : "One of your Macs can be asked"}</legend>
         {machines.map((m) => (
           <Choice
             key={m.id}
@@ -114,6 +114,7 @@ function MacChoice({
               <span className="mac-name">
                 <b className="code">{m.name}</b>
                 <span className={`chip ${m.up ? "ok" : "caution"}`}>{m.up ? "reporting" : "not reporting"}</span>
+                {m.trouble.length ? <span className="chip caution">would stop now</span> : null}
                 {m.newer ? null : <span className="chip caution">older factory</span>}
               </span>
             }
@@ -142,12 +143,12 @@ function MacChoice({
         </p>
       )}
       {machine.trouble.length ? (
-        <div className="notice attention" role="status">
+        <div className="notice would-stop" role="status">
           <p>
-            {machine.name} sees an ask, but a start on it would stop{machine.trouble.length > 1 ? `, for ${machine.trouble.length} reasons` : ""}. Put it
-            right first, on {machine.name}:
+            A start on {machine.name} would stop now{machine.trouble.length > 1 ? `, for ${machine.trouble.length} reasons. Put them` : ". Put it"} right
+            on it first:
           </p>
-          <ul className="plain">
+          <ul className="plain reasons">
             {machine.trouble.map(({ said, command }) => (
               <li key={said}>
                 {said}

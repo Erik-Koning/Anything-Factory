@@ -62,7 +62,6 @@ export default async function StartPage({ searchParams }: { searchParams: Search
   // Which of their subscriptions are closed, and why: a start on none but those would stop.
   const reported = await machineSubscriptions(asked.map((machine) => machine.id));
   const machines: StartMachine[] = asked
-    .sort((a, b) => Number(online(b, now)) - Number(online(a, now)) || a.name.localeCompare(b.name))
     .map((machine) => ({
       id: machine.id,
       name: machine.name,
@@ -80,7 +79,9 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       // Whether it reads an ask's newer choices (its report says which GitHub account it uses, or none), and which.
       newer: machine.projects?.github !== undefined,
       github: machine.projects?.github ?? null,
-    }));
+    }))
+    // The first is the one chosen until they say otherwise: one that reports, and that a start wouldn't stop on.
+    .sort((a, b) => Number(b.up) - Number(a.up) || Number(a.trouble.length > 0) - Number(b.trouble.length > 0) || a.name.localeCompare(b.name));
   // The rest of theirs, by name: linked, and not to be asked yet.
   const others: OtherMac[] = linked
     .flatMap((machine) => {

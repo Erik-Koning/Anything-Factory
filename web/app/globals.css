@@ -1252,6 +1252,20 @@ main:focus {
   margin: 0;
   padding: 0;
 }
+/* Reasons, each with the command that puts it right: a reason stays with its own command, apart from the next. */
+.reasons {
+  display: grid;
+  gap: 14px;
+}
+.reasons > li > .command {
+  margin: 6px 0 0;
+}
+.notice.would-stop {
+  --tone: var(--warn-line);
+}
+.notice.would-stop > p {
+  margin: 0 0 12px;
+}
 .rows > li {
   padding: 14px 0;
   border-top: 1px solid var(--line);

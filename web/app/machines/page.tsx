@@ -166,13 +166,10 @@ function MachineCard({
                 : "no repository without a team"}
               {mine && can(viewer, "projects:start") ? (
                 <>
-                  {" "}
-                  <span className="nowrap">
-                    ·{" "}
-                    <Link className="nowrap" href={`/new?machine=${machine.id}`}>
-                      Start one
-                    </Link>
-                  </span>
+                  <br />
+                  <Link className="nowrap" href={`/new?machine=${machine.id}`}>
+                    Start one
+                  </Link>
                 </>
               ) : null}
               {/* The GitHub account it clones, forks and makes repositories as; an older factory doesn't say. */}
@@ -192,7 +189,7 @@ function MachineCard({
               {lacks.length ? (
                 <details className="more lacks">
                   <summary>{lacks.length === 1 ? "A start would stop now" : `A start would stop now, for ${lacks.length} reasons`}</summary>
-                  <ul className="plain">
+                  <ul className="plain reasons">
                     {lacks.map(({ said, command }) => (
                       <li key={said}>
                         {said}

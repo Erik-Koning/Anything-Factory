@@ -3438,7 +3438,7 @@ test("the admin chooses which of their Macs starts a project: each linked one is
   await machines.updateOne({ _id: attic._id }, { $set: { projects: null, projectsKnown: true, ...now } });
   await page.goto("/new");
   // The one that reports is chosen at first; the other's a click away, and says it's asleep.
-  await expect(page.getByText("2 of your Macs can start it")).toBeVisible();
+  await expect(page.getByText("2 of your Macs can be asked")).toBeVisible();
   await expect(mac("loft")).toBeChecked();
   await expect(mac("cellar")).toBeEnabled();
   await expect(page.locator(".macs label").filter({ hasText: "cellar" })).toContainText("not reporting");
@@ -3473,7 +3473,7 @@ test("the admin chooses which of their Macs starts a project: each linked one is
   await machines.updateOne({ _id: attic._id }, { $set: { projects: offers, ...now } });
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(mac("attic")).toBeEnabled();
-  await expect(page.getByText("3 of your Macs can start it")).toBeVisible();
+  await expect(page.getByText("3 of your Macs can be asked")).toBeVisible();
   await expect(mac("cellar")).toBeChecked();
   await expect(field("Title")).toHaveValue("Shop three");
   await expect(field("What should exist when the team is done")).toHaveValue("A shop.");
