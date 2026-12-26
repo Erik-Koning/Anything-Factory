@@ -34,6 +34,7 @@ import { operatorOnly } from "../session.ts";
 import * as t3 from "../t3.ts";
 import { mongoStore } from "../tasks/mongo.ts";
 import { hasUri, readUri } from "../tasks/mongoUri.ts";
+import { shellWord } from "../tasks/start.ts";
 import type { Store } from "../tasks/store.ts";
 import { die, git, gitOk, hash, parseArgs, readJson, text as optionText, which, writeJson } from "../util.ts";
 
@@ -67,8 +68,6 @@ export async function nameTaken(store: Pick<Store, "team" | "tasks" | "controls"
     return "a team's controls are recorded under it";
   return null;
 }
-
-const shellWord = (text: string): string => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 
 export async function init(argv: string[]): Promise<number> {
   operatorOnly("init");

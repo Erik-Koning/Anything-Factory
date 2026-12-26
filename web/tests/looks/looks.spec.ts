@@ -190,7 +190,7 @@ async function moreMacs(): Promise<void> {
       problem: "2 things are in the way on studio-mini.",
       said: "T3 Code 0.1.9 is installed, but its server doesn't answer; git has no email address to commit with",
       fix: "a6g setup says what puts each right, and does what it can; the start then carries on. On studio-mini:",
-      command: "a6g setup && a6g projects start bird-counts",
+      command: "a6g setup; a6g projects start bird-counts",
     },
   ]);
 }

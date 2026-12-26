@@ -20,7 +20,7 @@ import { type Approval, designOpen, FOUNDATION, journeyDue, nowIso, Refused, typ
 import type { MapAsk } from "./map.ts";
 import type { CheckAsk } from "./your-checks.ts";
 import type { SecretAsk } from "./sealed.ts";
-import { SILENT_MINUTES, START_EXPIRES_HOURS, type StartAsk, startEnded, type StartProgress, type StartStep } from "./start.ts";
+import { SILENT_MINUTES, START_EXPIRES_HOURS, type StartAsk, startCommand, startEnded, type StartProgress, type StartStep } from "./start.ts";
 
 export const HOLD_SCOPES = ["now", "tasks", "journeys"] as const;
 export type HoldScope = (typeof HOLD_SCOPES)[number];
@@ -550,7 +550,7 @@ export interface StartState {
   stoppedAt: StartStep | null;
   problem: string | null;
   // For one that stopped: what the command that failed said, what to do about it at the machine, and the command to
-  // run there.
+  // run there, when it's one the factory gives (start.ts startCommand).
   said: string | null;
   fix: string | null;
   command: string | null;
@@ -581,7 +581,7 @@ export function startOf(controls: Control[], now = Date.now()): StartState | nul
     problem: said?.starting?.problem ?? null,
     said: said?.starting?.said ?? null,
     fix: said?.starting?.fix ?? null,
-    command: said?.starting?.command ?? null,
+    command: startCommand(said?.starting?.command, control.team, control.start),
     notes: steps.flatMap((c) => (c.starting?.note ? [c.starting.note] : [])),
     asked: control.at,
     at: said?.at ?? control.at,
