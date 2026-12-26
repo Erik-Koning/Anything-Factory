@@ -2,6 +2,9 @@
 import { type ReactNode, useActionState, useEffect, useRef, useState } from "react";
 import { BRANCH_NAME, githubRepoOf, REPO_NAME, slugOf, START_LIMITS, START_TEAM } from "../../../lib/tasks/start.ts";
 import { Command } from "../../components/command.tsx";
+import { OFF_WORDS, type OtherMac, whyOff } from "../../components/mac-standing.ts";
+import { LinkMacSteps, MacSteps } from "../../components/mac-steps.tsx";
+import { Refresh } from "../../components/refresh.tsx";
 import { SubscriptionOrder } from "../../components/subscription-order.tsx";
 import { startProjectAction, type StartFormState } from "./actions.ts";
 
@@ -46,14 +49,145 @@ function Choice({ label, hint, ...input }: { label: ReactNode; hint: ReactNode }
   );
 }
 
-// The form that asks a Mac to start a project, in the order the Mac goes: what to build, where its code comes from,
-// how the team works with you, what it may spend, and when it starts. The short name and a new repository's folder
+// The Mac the project is asked of: every Mac linked to the person's account, never only those that can be asked. One that
+// can't is there to see, with why and what to run on it, since a choice that's missing without a word reads as a form
+// that's broken. It's always a choice to look at, also with one Mac to choose.
+function MacChoice({
+  machines,
+  others,
+  machine,
+  lost,
+  baseURL,
+  onChoose,
+}: {
+  machines: StartMachine[];
+  others: OtherMac[];
+  machine: StartMachine;
+  // The Mac that was wanted, by name, when it can't be asked and the form is set to another.
+  lost: string | null;
+  baseURL: string;
+  onChoose: (id: string) => void;
+}) {
+  // Someone reading what to run on a Mac is about to run it: from then on the page looks for that Mac's report.
+  const [looking, setLooking] = useState(false);
+  const look = (event: React.SyntheticEvent<HTMLDetailsElement>) => {
+    if (event.currentTarget.open) setLooking(true);
+  };
+  return (
+    <>
+      {lost ? (
+        <p className="notice attention" role="status">
+          {lost} can&apos;t be asked to start projects now, so this is set to {machine.name}.
+        </p>
+      ) : null}
+      <fieldset className={`choices macs${machines.length > 1 ? " pair" : ""}`} id="start-machine">
+        <legend>{machines.length > 1 ? `${machines.length} of your Macs can start it` : "One of your Macs can start it"}</legend>
+        {machines.map((m) => (
+          <Choice
+            key={m.id}
+            name="machine"
+            value={m.id}
+            checked={m.id === machine.id}
+            onChange={() => onChoose(m.id)}
+            label={
+              <span className="mac-name">
+                <b className="code">{m.name}</b>
+                <span className={`chip ${m.up ? "ok" : "caution"}`}>{m.up ? "reporting" : "not reporting"}</span>
+                {m.newer ? null : <span className="chip caution">older factory</span>}
+              </span>
+            }
+            hint={
+              <>
+                Starts projects in <code>{m.dir}</code>
+                {m.newer ? (
+                  m.github ? (
+                    <>
+                      , on GitHub as <span className="code">{m.github}</span>
+                    </>
+                  ) : (
+                    ", not signed in to GitHub"
+                  )
+                ) : null}
+                . {m.teams.length ? `Runs ${m.teams.length} team${m.teams.length === 1 ? "" : "s"} now.` : "Runs no team yet."}
+              </>
+            }
+          />
+        ))}
+      </fieldset>
+      {machine.up ? null : (
+        <p className="hint">
+          {machine.name} hasn&apos;t reported for a quarter of an hour. The ask waits for it for a day; nothing starts until it&apos;s on with its watchdog
+          running.
+        </p>
+      )}
+      {others.length ? (
+        <fieldset className="choices macs-off">
+          <legend>
+            {others.length === 1 ? "One more is linked, but can't be asked yet" : `${others.length} more are linked, but can't be asked yet`}
+          </legend>
+          {others.map((mac) => (
+            <div key={mac.id} className="mac-off">
+              <Choice
+                name="machine"
+                value={mac.id}
+                checked={false}
+                disabled
+                label={
+                  <span className="mac-name">
+                    <b className="code">{mac.name}</b>
+                    <span className="chip caution">{OFF_WORDS[mac.standing].chip}</span>
+                    {mac.up || mac.standing === "silent" ? null : <span className="chip caution">not reporting</span>}
+                  </span>
+                }
+                hint={whyOff(mac)}
+              />
+              <details className="more" onToggle={look}>
+                <summary>
+                  {OFF_WORDS[mac.standing].how} <span className="sr">on {mac.name}</span>
+                </summary>
+                <MacSteps mac={mac} />
+                <p className="hint">{mac.name} can be chosen here by itself once it reports. What you&apos;ve typed stays.</p>
+              </details>
+            </div>
+          ))}
+        </fieldset>
+      ) : null}
+      <details className="more" onToggle={look}>
+        <summary>Use a Mac that isn&apos;t listed</summary>
+        <LinkMacSteps baseURL={baseURL} />
+        <p className="hint">Only Macs linked to your own account are here. One linked to someone else&apos;s starts projects for them alone.</p>
+      </details>
+      {looking ? <Refresh every={20} forMinutes={20} /> : null}
+    </>
+  );
+}
+
+// The form that asks a Mac to start a project: which Mac first, since what the rest offers depends on it, then in the
+// order the Mac goes: what to build, where its code comes from, how the team works with you, what it may spend, and when
+// it starts. The short name and a new repository's folder
 // follow the title until one of them is typed in; what was typed comes back with a refusal; and the last panel says
 // the whole ask back before it's sent, since leaving something blank is a choice too.
-export function StartForm({ machines, taken, initial }: { machines: StartMachine[]; taken: string[]; initial: StartFormState }) {
+export function StartForm({
+  machines,
+  others,
+  wanted,
+  baseURL,
+  taken,
+  initial,
+}: {
+  machines: StartMachine[];
+  // Their other linked Macs, which can't be asked yet.
+  others: OtherMac[];
+  // The Mac the form was opened for: an ask made again, or a Mac's own card.
+  wanted: { id: string; name: string } | null;
+  baseURL: string;
+  taken: string[];
+  initial: StartFormState;
+}) {
   const [state, action, pending] = useActionState(startProjectAction, initial);
   const [machineId, setMachineId] = useState(state.machine || machines[0]?.id || "");
-  const machine = machines.find((m) => m.id === machineId) ?? machines[0];
+  const asked = machines.find((m) => m.id === machineId);
+  const machine = asked ?? machines[0];
   const [repo, setRepo] = useState<StartFormState["repo"]>(state.repo);
   const [title, setTitle] = useState(state.title);
   const [name, setName] = useState(state.name);
@@ -85,6 +219,16 @@ export function StartForm({ machines, taken, initial }: { machines: StartMachine
   }, [state]);
   if (!machine) return null;
 
+  // What was picked from the last Mac's own (its subscriptions, and the word that someone's code may run on it) isn't
+  // carried to another.
+  const choose = (id: string) => {
+    setMachineId(id);
+    setUse(state.use);
+    setTrusted(false);
+  };
+  // It was asked for by name, and can't be asked: said, never swapped for another without a word.
+  const lost =
+    asked || !machineId ? null : (others.find((mac) => mac.id === machineId)?.name ?? (wanted?.id === machineId ? wanted.name : "The Mac you chose"));
   const typedTitle = (value: string) => {
     setTitle(value);
     const slug = slugOf(value);
@@ -112,7 +256,7 @@ export function StartForm({ machines, taken, initial }: { machines: StartMachine
   const createTaken = makes && create !== "" && machine.repos.includes(create);
   const createWrong = makes && create !== "" && !REPO_NAME.test(create);
   const githubThere = named !== null && machine.repos.includes(named.name);
-  const folder = makes ? create : source === "existing" ? existing || machine.repos[0] || "" : (named?.name ?? "");
+  const folder = makes ? create : source === "existing" ? (machine.repos.includes(existing) ? existing : (machine.repos[0] ?? "")) : (named?.name ?? "");
   const canBase = machine.newer && (source === "existing" || source === "github");
   const baseWrong = canBase && base !== "" && !BRANCH_NAME.test(base);
   const onGithub = source === "github" || source === "new-github";
@@ -172,10 +316,27 @@ export function StartForm({ machines, taken, initial }: { machines: StartMachine
         </p>
       ) : null}
 
+      <section className="panel step" aria-labelledby="step-mac">
+        <h2 id="step-mac">
+          <span className="num" aria-hidden="true">
+            1
+          </span>
+          Which Mac runs it
+        </h2>
+        <MacChoice machines={machines} others={others} machine={machine} lost={lost} baseURL={baseURL} onChoose={choose} />
+        {machine.newer ? null : (
+          <div className="older stack">
+            <p className="hint">
+              {machine.name} runs an older factory, so it can&apos;t start from GitHub or take the team&apos;s rules from this form. {update}
+            </p>
+          </div>
+        )}
+      </section>
+
       <section className="panel step" aria-labelledby="step-what">
         <h2 id="step-what">
           <span className="num" aria-hidden="true">
-            1
+            2
           </span>
           What to build
         </h2>
@@ -268,57 +429,14 @@ export function StartForm({ machines, taken, initial }: { machines: StartMachine
       <section className="panel step" aria-labelledby="step-where">
         <h2 id="step-where">
           <span className="num" aria-hidden="true">
-            2
+            3
           </span>
-          Where it runs
+          Where the code comes from
         </h2>
-        {machines.length > 1 ? (
-          <label>
-            Mac
-            <select name="machine" value={machine.id} onChange={(event) => setMachineId(event.target.value)}>
-              {machines.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                  {m.up ? "" : " (not reporting)"}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : (
-          <input type="hidden" name="machine" value={machine.id} />
-        )}
-        <p className="where">
-          <b className="code">{machine.name}</b>
-          <span className={`chip ${machine.up ? "ok" : "caution"}`}>{machine.up ? "reporting" : "not reporting"}</span>
-          {machine.newer ? null : <span className="chip caution">older factory</span>}
-          <span className="muted">
-            starts projects in <code>{machine.dir}</code>
-            {machine.newer ? (
-              login ? (
-                <>
-                  , on GitHub as <b className="code">{login}</b>
-                </>
-              ) : (
-                ", not signed in to GitHub"
-              )
-            ) : null}
-          </span>
-        </p>
-        {machine.up ? null : (
-          <p className="hint">
-            {machine.name} hasn't reported for a quarter of an hour. The ask waits for it for a day; nothing starts until it's on with its watchdog
-            running.
-          </p>
-        )}
-        {machine.newer ? null : (
-          <div className="older stack">
-            <p className="hint">
-              {machine.name} runs an older factory, so it can&apos;t start from GitHub or take the team&apos;s rules from this form. {update}
-            </p>
-          </div>
-        )}
         <fieldset className="choices" id="repo-github">
-          <legend>Where the code comes from</legend>
+          <legend>
+            On <span className="code">{machine.name}</span>
+          </legend>
           <Choice
             name="repo"
             value="new"
@@ -560,7 +678,7 @@ export function StartForm({ machines, taken, initial }: { machines: StartMachine
       <section className="panel step how" aria-labelledby="step-how">
         <h2 id="step-how">
           <span className="num" aria-hidden="true">
-            3
+            4
           </span>
           How it works with you
         </h2>
@@ -675,7 +793,7 @@ export function StartForm({ machines, taken, initial }: { machines: StartMachine
       <section className="panel step" aria-labelledby="step-spend">
         <h2 id="step-spend">
           <span className="num" aria-hidden="true">
-            4
+            5
           </span>
           What it may spend
         </h2>
@@ -740,7 +858,7 @@ export function StartForm({ machines, taken, initial }: { machines: StartMachine
       <section className="panel step commit" aria-labelledby="step-start">
         <h2 id="step-start">
           <span className="num" aria-hidden="true">
-            5
+            6
           </span>
           Start it
         </h2>

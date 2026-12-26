@@ -6776,12 +6776,54 @@ a.button.s {
   color: var(--ink-2);
   font: 600 12px/1 var(--font-code);
 }
-.step .where {
+/* The Macs a project can be asked of, each a choice: its name, then how it is. */
+.mac-name {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 4px 10px;
   margin: 0;
+  color: var(--ink);
+  font-size: 14.5px;
+  /* A Mac's name as it's written, also where it's a heading. */
+  letter-spacing: normal;
+  text-transform: none;
+}
+.macs label.check > span,
+.macs-off label.check > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* One that can't be asked yet: there to see, plainly not to pick, with what to do about it under it. */
+.macs-off {
+  gap: 14px;
+}
+.mac-off {
+  display: grid;
+  gap: 4px;
+}
+.mac-off > label.check.choice {
+  background: var(--well);
+  box-shadow: none;
+  color: var(--ink-2);
+  cursor: not-allowed;
+}
+.mac-off > label.check.choice:hover {
+  border-color: var(--line);
+}
+.mac-off > details {
+  padding-left: 13px;
+}
+ul.macs-off {
+  display: grid;
+  margin: 16px 0;
+}
+ul.macs-off > .mac-off {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+ul.macs-off > .mac-off > details {
+  padding-left: 0;
 }
 input.code,
 b.code,

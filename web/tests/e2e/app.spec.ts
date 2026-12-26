@@ -3097,7 +3097,12 @@ test("the admin asks a Mac of theirs to start a project: each step as the Mac sa
   await page.goto("/new");
   await expect(page.getByText("None of your Macs starts projects yet, so there's no form here yet.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Turn it on at one of your Macs" })).toBeVisible();
-  await expect(page.getByText("a6g connect app --projects ~/code")).toBeVisible();
+  // Their one Mac is there by name, with why it can't be asked and what to run on it, open.
+  const only = page.locator(".mac-off");
+  await expect(only).toHaveCount(1);
+  await expect(only).toContainText("attic");
+  await expect(only).toContainText("not turned on");
+  await expect(page.getByText("mkdir -p ~/code && a6g connect app --projects ~/code && a6g connect app --test")).toBeVisible();
 
   // Their Mac reports that it does, with what it offers.
   const attic = await accounts.collection<{ _id: string }>("machines").findOne({ name: "attic" });
@@ -3115,7 +3120,11 @@ test("the admin asks a Mac of theirs to start a project: each step as the Mac sa
   // A Mac on an older factory is offered only what it reads.
   await expect(page.getByText("One on GitHub")).toHaveCount(0);
   await expect(page.getByText("attic runs an older factory, so it can't start from GitHub or take the team's rules from this form.")).toBeVisible();
-  await expect(page.locator("p.where")).toContainText("older factory");
+  // The Mac is the form's first choice, and there to see with only one to choose.
+  await expect(page.getByRole("heading", { name: "Which Mac runs it" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /^attic/ })).toBeChecked();
+  await expect(page.locator(".macs")).toContainText("older factory");
+  await expect(page.locator(".mac-off")).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Its aim", exact: true })).toHaveCount(0);
   // The key waits for the form; a name that's taken is said as it's typed.
   const send = page.getByRole("button", { name: "Start the project" });
@@ -3292,7 +3301,7 @@ test("the admin starts a project from someone else's GitHub repository, with the
   await page.goto("/machines");
   await expect(card(page, "attic")).toContainText("On GitHub as octocat");
   await page.goto("/new");
-  await expect(page.locator("p.where")).toContainText("on GitHub as octocat");
+  await expect(page.locator(".macs")).toContainText("on GitHub as octocat");
   await field("Title").fill("Hello");
   await field("What should exist when the team is done").fill("Say hello in French too.");
   await page.getByRole("radio", { name: /One on GitHub/ }).check();
@@ -3377,6 +3386,111 @@ test("the admin starts a project from someone else's GitHub repository, with the
   await machines.updateOne({ _id: attic?._id ?? "" }, { $unset: { projects: "", projectsKnown: "" } });
   for (const name of ["controls", "stakeholders"]) await graph.collection(name).deleteMany({ team: "hello" });
   await graph.collection<{ _id: string }>("counters").deleteMany({ _id: { $in: ["hello:controls", "hello:stakeholders"] } });
+});
+
+test("the admin chooses which of their Macs starts a project: each linked one is there, one that can't be asked with why and what to run", async () => {
+  const { page } = admin;
+  const { graph, accounts } = await databases();
+  const field = (name: string) => page.getByRole("textbox", { name, exact: true });
+  const mac = (name: string) => page.getByRole("radio", { name: new RegExp(`^${name}`) });
+  const machines = accounts.collection<{ _id: string }>("machines");
+  const attic = await machines.findOne({ name: "attic" });
+  if (!attic) throw new Error("no attic");
+  const offers = { dir: "~/code", repos: ["blog-engine"], subscriptions: [{ name: "default", percent: 41 }], github: "octocat" };
+  const now = { at: new Date(), lastSeenAt: new Date() };
+  // Three more of theirs: two that start projects, one of them asleep since yesterday, and one linked that never reported.
+  const more = (n: number, name: string, fields: object) => ({
+    ...attic,
+    ...now,
+    _id: `m${String(n).repeat(24)}`,
+    name,
+    tokenHash: `e2e-${name}`,
+    teams: [],
+    ...fields,
+  });
+  await machines.insertMany([
+    more(1, "loft", { projects: offers, projectsKnown: true }),
+    more(2, "cellar", {
+      projects: { ...offers, dir: "~/work", repos: ["notes"], subscriptions: [], github: null },
+      projectsKnown: true,
+      at: new Date(Date.now() - 86_400_000),
+    }),
+    more(3, "shed", { projects: null, projectsKnown: false, at: null }),
+  ]);
+  await machines.updateOne({ _id: attic._id }, { $set: { projects: null, projectsKnown: true, ...now } });
+  await page.goto("/new");
+  // The one that reports is chosen at first; the other's a click away, and says it's asleep.
+  await expect(page.getByText("2 of your Macs can start it")).toBeVisible();
+  await expect(mac("loft")).toBeChecked();
+  await expect(mac("cellar")).toBeEnabled();
+  await expect(page.locator(".macs label").filter({ hasText: "cellar" })).toContainText("not reporting");
+  // Those that can't be asked are there, each with its reason: never left out.
+  await expect(page.getByText("2 more are linked, but can't be asked yet")).toBeVisible();
+  await expect(mac("attic")).toBeDisabled();
+  await expect(mac("shed")).toBeDisabled();
+  const off = (name: string) => page.locator(".mac-off").filter({ hasText: name });
+  await expect(off("shed")).toContainText("no report yet");
+  await expect(off("attic")).toContainText("it hasn't been told that it may start projects");
+
+  // Another Mac: what the form offers is that one's, and nothing picked from the first is carried over.
+  await field("Title").fill("Shop three");
+  await field("What should exist when the team is done").fill("A shop.");
+  await page.getByText("One already on this Mac").click();
+  await expect(page.getByRole("combobox", { name: "Repository" })).toHaveValue("blog-engine");
+  await page.getByRole("button", { name: "Add default to the list" }).click();
+  const recap = page.locator("dl.recap");
+  await expect(recap).toContainText("loft");
+  await mac("cellar").check();
+  await expect(recap).toContainText("cellar's own login");
+  await expect(page.getByRole("combobox", { name: "Repository" })).toHaveValue("notes");
+  await expect(page.getByRole("radio", { name: /One on GitHub/ })).toBeDisabled();
+  await expect(page.getByText("cellar hasn't reported for a quarter of an hour.")).toBeVisible();
+  await expect(field("Title")).toHaveValue("Shop three");
+
+  // What to run on the attic; once it has, it's a choice here by itself, with what was typed still there. It runs a team
+  // from the task database already, so it isn't asked to connect to it again.
+  await off("attic").getByText("How to turn it on").click();
+  await expect(off("attic").locator(".command code")).toHaveText(["mkdir -p ~/code && a6g connect app --projects ~/code && a6g connect app --test"]);
+  await machines.updateOne({ _id: attic._id }, { $set: { projects: offers, ...now } });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(mac("attic")).toBeEnabled();
+  await expect(page.getByText("3 of your Macs can start it")).toBeVisible();
+  await expect(mac("cellar")).toBeChecked();
+  await expect(field("Title")).toHaveValue("Shop three");
+  await expect(field("What should exist when the team is done")).toHaveValue("A shop.");
+
+  // The ask goes to the one chosen.
+  await page.getByRole("textbox", { name: /Code from your authenticator/ }).fill(await freshCode(page, state().admin.totpURI));
+  await page.getByRole("button", { name: "Start the project" }).click();
+  await expect(page.locator(".toast")).toContainText("Asked cellar to start Shop three.");
+  expect(await graph.collection("controls").findOne({ team: "shop-three", kind: "start" })).toMatchObject({
+    start: { machine: `m${"2".repeat(24)}`, machineName: "cellar", repo: { existing: "notes" }, use: [] },
+  });
+  await page.locator("#start-shop-three").getByRole("button", { name: "Withdraw Shop three" }).click();
+  await expect(page.locator(".toast")).toContainText("Withdrawn");
+
+  // From a Mac's own card, the form opens with that Mac chosen; for one that can't be asked, it says so.
+  await page.goto("/machines");
+  await card(page, "cellar").getByRole("link", { name: "Start one" }).click();
+  await expect(page).toHaveURL(/\/new\?machine=m2+$/);
+  await expect(mac("cellar")).toBeChecked();
+  await page.goto(`/new?machine=m${"3".repeat(24)}`);
+  await expect(page.getByText("shed can't be asked to start projects now, so this is set to attic.")).toBeVisible();
+  await mac("loft").check();
+  await expect(page.getByText("shed can't be asked to start projects now")).toHaveCount(0);
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/new");
+  await page.getByText("Use a Mac that isn't listed").click();
+  await expect(page.getByText(/^mkdir -p ~\/code && a6g connect app --url /)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  // As it was.
+  await machines.deleteMany({ name: { $in: ["loft", "cellar", "shed"] } });
+  await machines.updateOne({ _id: attic._id }, { $unset: { projects: "", projectsKnown: "" } });
+  for (const name of ["controls", "stakeholders"]) await graph.collection(name).deleteMany({ team: "shop-three" });
+  await graph.collection<{ _id: string }>("counters").deleteMany({ _id: { $in: ["shop-three:controls", "shop-three:stakeholders"] } });
 });
 
 test("an admin session without its second factor is refused every admin page and action", async ({ browser }) => {

@@ -4,12 +4,15 @@ import { notFound } from "next/navigation";
 import { online } from "../../../lib/fleet.ts";
 import { Command } from "../../components/command.tsx";
 import { Refresh } from "../../components/refresh.tsx";
+import { keepsTasksHere, macStanding, OFF_WORDS, type OtherMac, whyOff } from "../../components/mac-standing.ts";
+import { LinkMacSteps, MacSteps } from "../../components/mac-steps.tsx";
 import { MARKS } from "../../components/start-marks.ts";
-import { Notice, param, type SearchParams } from "../../components/ui.tsx";
+import { Chip, Notice, param, type SearchParams } from "../../components/ui.tsx";
 import { can } from "../../server/access.ts";
 import { config } from "../../server/config.ts";
 import { allTeams } from "../../server/factory.ts";
 import { linkedMachines } from "../../server/machines.ts";
+import { UPDATE_FACTORY } from "../../server/machine-health.ts";
 import { startFor, startingMachines, startOpen, starts } from "../../server/starts.ts";
 import { requireViewer } from "../../server/viewer.ts";
 import type { StartFormState } from "./actions.ts";
@@ -44,8 +47,9 @@ const EMPTY: StartFormState = {
   use: [],
 };
 
-// An admin asks one of their own Macs to start a team (docs/plans/run-from-the-site.md). The form shows only for a Mac
-// whose operator said at its terminal that it starts projects; until then the page says how.
+// An admin asks one of their own Macs to start a team (docs/plans/run-from-the-site.md). The form shows once one of them
+// starts projects, which its operator says at its terminal; until then the page says how. Either way every Mac linked to
+// their account is there, one that can't be asked with why and what to run on it.
 export default async function StartPage({ searchParams }: { searchParams: SearchParams }) {
   // The machines and the names taken (every team that published its settings: those taken off the site keep theirs),
   // read beside the session.
@@ -67,8 +71,19 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       newer: machine.projects?.github !== undefined,
       github: machine.projects?.github ?? null,
     }));
-  // Asked again after one stopped: the form opens with what that one said.
-  const again = param((await searchParams)["again"]);
+  // The rest of theirs, by name: linked, and not to be asked yet.
+  const others: OtherMac[] = linked
+    .flatMap((machine) => {
+      const up = online(machine, now);
+      const standing = macStanding(machine, up);
+      if (standing === "ready" || standing === "quiet") return [];
+      return [{ id: machine.id, name: machine.name, standing, up, factory: machine.factory, database: keepsTasksHere(machine.teams) }];
+    })
+    .sort((a, b) => Number(b.up) - Number(a.up) || a.name.localeCompare(b.name));
+  // Asked again after one stopped: the form opens with what that one said. From a Mac's own card: with that Mac chosen.
+  const params = await searchParams;
+  const again = param(params["again"]);
+  const from = linked.find((machine) => machine.id === param(params["machine"]));
   // Names taken: those teams', and the asks open.
   const [started, before] = await Promise.all([starts(new Set(teams.map((team) => team.name))), again ? startFor(again) : Promise.resolve(null)]);
   const open = started.filter(startOpen);
@@ -102,7 +117,8 @@ export default async function StartPage({ searchParams }: { searchParams: Search
           autoResume: before.ask.limits?.autoResume ?? false,
           use: before.ask.use,
         }
-      : EMPTY;
+      : { ...EMPTY, machine: from?.id ?? "" };
+  const wanted = before && !startOpen(before) ? { id: before.ask.machine, name: before.ask.machineName } : from ? { id: from.id, name: from.name } : null;
   return (
     <>
       <p className="small">
@@ -118,7 +134,7 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       <Notice searchParams={searchParams} />
       {machines.length ? (
         <div className="start-layout">
-          <StartForm machines={machines} taken={taken} initial={initial} />
+          <StartForm machines={machines} others={others} wanted={wanted} baseURL={config().baseURL} taken={taken} initial={initial} />
           <aside className="panel next-steps" aria-labelledby="what-happens">
             <h2 id="what-happens">What happens next</h2>
             {/* The same six steps, in the same words, as the marks on a project being started (components/start-marks.ts). */}
@@ -135,51 +151,48 @@ export default async function StartPage({ searchParams }: { searchParams: Search
           </aside>
         </div>
       ) : (
-        // Until a Mac starts projects there's no form: what the operator does next comes first, said as an action,
-        // then the commands in order; why it's done at the Mac and not here is under its own heading.
+        // Until a Mac starts projects there's no form: each of the person's Macs is there with why it can't be asked and
+        // the commands that change that, in order; why it's done at the Mac and not here is under its own heading.
         <section className="panel how" aria-labelledby="no-mac">
           <p className="how-state">
             {linked.length ? "None of your Macs starts projects yet" : "No Mac is linked to your account yet"}, so there&apos;s no form here yet.
           </p>
-          <h2 id="no-mac">{linked.length ? "Turn it on at one of your Macs" : "Link a Mac, then turn it on there"}</h2>
-          <p>
-            Run these in a terminal on the Mac that should start projects. The form to say what to build shows here by itself once that Mac reports, within
-            five minutes.
-          </p>
-          <ol className="setup">
-            <li>
-              <span>Check its factory version knows how. This prints whether the Mac starts projects, and in which folder.</span>
-              <Command>a6g projects</Command>
-              <details className="how-update">
-                <summary>It doesn&apos;t know the command?</summary>
-                <p>
-                  Update the factory first. Run this in the folder you installed it from on that Mac (your clone of Anything Factory), and nowhere else:
-                </p>
-                <Command>git pull && npm install && node bin/a6g.ts self-install</Command>
+          <h2 id="no-mac">{linked.length ? "Turn it on at one of your Macs" : "Link a Mac and turn it on there"}</h2>
+          <p>The form to say what to build shows here by itself, within half a minute of a Mac reporting that it starts projects.</p>
+          {others.length ? (
+            <>
+              <ul className="plain macs-off">
+                {others.map((mac) => (
+                  <li key={mac.id} className="mac-off">
+                    <h3 className="mac-name">
+                      <span className="code">{mac.name}</span>
+                      <Chip tone="caution">{OFF_WORDS[mac.standing].chip}</Chip>
+                      {mac.up || mac.standing === "silent" ? null : <Chip tone="caution">not reporting</Chip>}
+                    </h3>
+                    <p className="hint">{whyOff(mac)}</p>
+                    {/* One Mac: what to run is what the page is for. More: each opens on its own. */}
+                    <details className="more" open={others.length === 1 || mac.id === from?.id}>
+                      <summary>
+                        {OFF_WORDS[mac.standing].how} <span className="sr">on {mac.name}</span>
+                      </summary>
+                      <MacSteps mac={mac} />
+                    </details>
+                  </li>
+                ))}
+              </ul>
+              <details className="more">
+                <summary>Use a Mac that isn&apos;t listed</summary>
+                <LinkMacSteps baseURL={config().baseURL} />
               </details>
-            </li>
-            {linked.length ? null : (
-              <li>
-                <span>Link it to your account. It shows a code, which you approve here.</span>
-                <Command>{`a6g connect app --url ${config().baseURL}`}</Command>
-              </li>
-            )}
-            <li>
-              <span>Connect it to the task database, where a project started from here keeps its tasks.</span>
-              <Command>a6g connect mongo</Command>
-            </li>
-            <li>
-              <span>
-                Name the folder it may start projects in. It uses repositories in that folder, or makes new ones there, and touches nothing outside it.
-              </span>
-              <Command>a6g connect app --projects ~/code</Command>
-            </li>
-          </ol>
-          {linked.length ? (
-            <p className="small">
-              <Link href="/machines">See your Macs</Link> and what each one reports.
-            </p>
-          ) : null}
+            </>
+          ) : (
+            <LinkMacSteps baseURL={config().baseURL} />
+          )}
+          <details className="how-update">
+            <summary>a6g doesn&apos;t know one of these?</summary>
+            <p>Its factory is too old. Update it in the folder you installed it from on that Mac (your clone of Anything Factory), and nowhere else:</p>
+            <Command>{UPDATE_FACTORY}</Command>
+          </details>
           <details>
             <summary>Why it&apos;s turned on at the Mac</summary>
             <p className="small">

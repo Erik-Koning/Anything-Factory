@@ -2,11 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { type MachineSubscription, type MachineTeam, online } from "../../../lib/fleet.ts";
 import { Command } from "../../components/command.tsx";
+import { CONNECT_DATABASE, TURN_ON } from "../../components/mac-standing.ts";
+import { FOLDER_HINT } from "../../components/mac-steps.tsx";
 import { SubmitButton } from "../../components/submit-button.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../components/ui.tsx";
 import { can, roleIn, type Viewer, visibleMachines } from "../../server/access.ts";
 import { allTeams, retirements } from "../../server/factory.ts";
-import { type Problem, problemsOf } from "../../server/machine-health.ts";
+import { type Problem, problemsOf, UPDATE_FACTORY } from "../../server/machine-health.ts";
 import { linkedMachines, type Machine, machineSubscriptions, ownersOf } from "../../server/machines.ts";
 import { requireViewer } from "../../server/viewer.ts";
 import { offSite } from "../../server/views.ts";
@@ -75,9 +77,13 @@ export default async function MachinesPage({ searchParams }: { searchParams: Sea
             </Link>{" "}
             once you&apos;ve turned that on at its own terminal. It can&apos;t be turned on from here, and it holds for the one folder you name:
           </p>
-          <Command>a6g connect app --projects ~/code</Command>
+          <Command>{TURN_ON}</Command>
+          <p className="hint">
+            {FOLDER_HINT} A project started from here keeps its tasks in the task database, so a Mac that runs no team from it yet needs this too:
+          </p>
+          <Command>{CONNECT_DATABASE}</Command>
           <p className="hint">A Mac that needs a newer factory: update it first, in the folder you installed the factory from on that Mac.</p>
-          <Command>git pull && npm install && node bin/a6g.ts self-install</Command>
+          <Command>{UPDATE_FACTORY}</Command>
         </section>
       </div>
     </>
@@ -164,7 +170,7 @@ function MachineCard({
                   {" "}
                   <span className="nowrap">
                     ·{" "}
-                    <Link className="nowrap" href="/new">
+                    <Link className="nowrap" href={`/new?machine=${machine.id}`}>
                       Start one
                     </Link>
                   </span>
@@ -198,6 +204,8 @@ function MachineCard({
                 </>
               ) : null}
             </>
+          ) : !machine.at ? (
+            <span className="muted">not known until it reports</span>
           ) : (
             // How to update it is the same on every Mac: said on each, whoever's it is.
             <>

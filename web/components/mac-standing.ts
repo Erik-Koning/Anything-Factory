@@ -1,0 +1,52 @@
+// Whether a linked Mac can be asked to start a project, and if not, why: what Start a project says beside each of the
+// person's Macs, so one that can't be chosen is still there to see, with the way to change that. Worked out from its
+// last report. Pure: the page, the form and the unit tests read it.
+import type { MachineTeam } from "../../lib/fleet.ts";
+
+// "ready": it starts projects and reports. "quiet": it starts them, but isn't reporting now: an ask waits for it.
+// "off": its operator hasn't said at its terminal that it may. "old": its factory can't. "silent": it's linked, and has
+// never reported.
+export type MacStanding = "ready" | "quiet" | "off" | "old" | "silent";
+
+export interface Reporting {
+  projects: object | null;
+  canStart: boolean;
+  at: string | null;
+}
+export function macStanding(machine: Reporting, up: boolean): MacStanding {
+  if (machine.projects) return up ? "ready" : "quiet";
+  if (!machine.at) return "silent";
+  return machine.canStart ? "off" : "old";
+}
+
+// A linked Mac that can't be asked yet, as the page hands it to the form.
+export interface OtherMac {
+  id: string;
+  name: string;
+  standing: Exclude<MacStanding, "ready" | "quiet">;
+  // Whether it reports now, and its factory's version, when it said.
+  up: boolean;
+  factory: string | null;
+  // Whether it keeps a team's tasks in the task database already, so it needn't be connected to it again.
+  database: boolean;
+}
+export const keepsTasksHere = (teams: readonly Pick<MachineTeam, "store">[]): boolean => teams.some((team) => team.store === "mongo");
+
+export const OFF_WORDS: Record<OtherMac["standing"], { chip: string; how: string }> = {
+  off: { chip: "not turned on", how: "How to turn it on" },
+  old: { chip: "older factory", how: "How to update it and turn it on" },
+  silent: { chip: "no report yet", how: "How to get it reporting" },
+};
+export const whyOff = ({ standing, factory }: Pick<OtherMac, "standing" | "factory">): string =>
+  standing === "off"
+    ? "It's linked, but it hasn't been told that it may start projects. That's said once, at its own terminal."
+    : standing === "old"
+      ? `Its factory${factory ? ` (${factory})` : ""} is too old to start projects from here.`
+      : "It's linked, but it hasn't reported yet, so what it can do isn't known.";
+
+// What's run at the Mac. Each makes the folder first, since a6g refuses one that isn't there; a Mac that's linked already
+// then reports at once, where its watchdog would take up to five minutes.
+export const CONNECT_DATABASE = "a6g connect mongo";
+export const REPORT_NOW = "a6g connect app --test";
+export const TURN_ON = `mkdir -p ~/code && a6g connect app --projects ~/code && ${REPORT_NOW}`;
+export const linkAndTurnOn = (baseURL: string): string => `mkdir -p ~/code && a6g connect app --url ${baseURL} --projects ~/code`;

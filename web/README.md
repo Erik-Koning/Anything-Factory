@@ -131,17 +131,20 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   "no Mac runs it" (here and on its pages). For an admin, above the rows: the projects their Macs are starting, each
   with how far it has got, and **Start a project**; below them, the teams the linked Macs run that this page doesn't
   show and why (tasks in files on that Mac, or not published yet), and the teams taken off the site.
-- `/new` Start a project (admins): what to build, a Mac of your own that starts projects and where the code comes
-  from (a new repository, on GitHub too when the Mac is signed in there; one in its folder; or one on GitHub by
-  `owner/name`, cloned, or forked to the Mac's account when that can't push to it, with a tick to trust someone
-  else's code), its base branch, who chooses the platform and the stack, its aim (a finish line or cycles), who
-  approves new work, how readily it asks, what it may do on GitHub, a budget, the subscriptions in order, whether it
-  starts once set up or waits for you, and your authenticator's code. A Mac on an older factory is offered only the
-  choices it reads; Machines says which GitHub account a Mac uses. It records a control of kind `start` under the new team's name (`lib/tasks/start.ts`), which
-  the Mac picks up at its next full run and answers step by step; the Teams page shows each step, and for one that
-  stopped: why, what the failing command said, what to do, and the command to run. With no Mac that starts projects
-  yet, the page says how to turn that on at the Mac's terminal (`a6g connect app --projects <dir>`): it can't be
-  turned on from here. The plan is `docs/plans/run-from-the-site.md`.
+- `/new` Start a project (admins): which of your Macs runs it, what to build, and where the code comes from (a new
+  repository, on GitHub too when the Mac is signed in there; one in its folder; or one on GitHub by `owner/name`,
+  cloned, or forked to the Mac's account when that can't push to it, with a tick to trust someone else's code), its
+  base branch, who chooses the platform and the stack, its aim (a finish line or cycles), who approves new work, how
+  readily it asks, what it may do on GitHub, a budget, the subscriptions in order, whether it starts once set up or
+  waits for you, and your authenticator's code. A Mac on an older factory is offered only the choices it reads;
+  Machines says which GitHub account a Mac uses. Every Mac linked to your account is listed: one that can't be asked
+  yet (not turned on, an older factory, no report yet) says why and what to run on it, and can be chosen by itself
+  once it reports, with what you've typed kept. `?machine=<id>` opens the form with that Mac chosen. It records a
+  control of kind `start` under the new team's name (`lib/tasks/start.ts`), which the Mac picks up at its next full
+  run and answers step by step; the Teams page shows each step, and for one that stopped: why, what the failing
+  command said, what to do, and the command to run. With no Mac that starts projects yet, the page lists your Macs the
+  same way in place of the form. That's turned on at the Mac's terminal (`a6g connect app --projects <dir>`): it can't
+  be turned on from here. The plan is `docs/plans/run-from-the-site.md`.
 - `/machines` Machines: your linked machines (an admin's: every one, with its owner), those reporting first, each with
   its last report and the address it came from, when it was linked, whether it starts projects (and in which folder),
   and the teams registered on it: lead or worker, state, planner, members at work and checkout (a team whose tasks

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Start a project says which Mac, first.** The web app's form now opens with a choice of Mac. It used to show only the
+  Macs that start projects, and no choice at all when there was one, so your others were missing without a word. Now
+  every Mac linked to your account is there, and one that can't be asked yet (not turned on, an older factory, no report
+  yet) says why and what to run on it. It can be chosen by itself once it reports, with what you've typed kept.
+  - A Mac is still turned on only at its own terminal. The command the site gives makes the folder first, since `a6g`
+    refuses one that isn't there, and reports at once.
+  - **Start one** on a Mac's card opens the form with that Mac chosen. When the Mac you wanted can't be asked, the form says
+    which one it's set to instead.
+  - Changing the Mac no longer carries over the last one's repository, subscriptions, or your word that you trust the code.
+
 ## 0.9.0: The complete factory, and whole journeys
 
 - **Code can do the routine, and the planner decides (`a6g handoffs`, `a6g dispatch`).** Two thirds of what the planner
