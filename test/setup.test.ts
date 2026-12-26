@@ -1,5 +1,6 @@
 // A machine made ready for projects from the web app (a6g setup, lib/readiness.ts): the one list of what it needs, what
 // of it a report carries, and the command that goes through it, in a home of its own against a stand-in for the web app.
+import { a6g, fakeKeychain, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -11,7 +12,6 @@ import { PACKAGE } from "../lib/paths.ts";
 import { LEAST_GB, type MachineFacts, needsOf } from "../lib/readiness.ts";
 import { FAKE_DRIVER } from "./fake-driver.ts";
 import { fakeWorld } from "./fake-t3.ts";
-import { a6g, fakeKeychain, write } from "./helpers.ts";
 
 const NOW = Date.parse("2026-12-25T12:00:00Z");
 const well: MachineFacts = {
