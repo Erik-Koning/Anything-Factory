@@ -194,10 +194,13 @@ export function trustMade(run: string, control: Control): void {
 }
 export const isAsk = (control: Pick<Control, "kind">): boolean => ACTS.has(control.kind);
 
-// Why an ask to start a project isn't picked up on a machine that takes only signed ones, or null.
-export function unprovenStart(control: Control): string | null {
-  if (!signedOnly() || provenBy(control, controlKey())) return null;
+// Why an ask isn't the web app's as far as this machine can tell, or null: for one that's only ever taken signed, whatever
+// else this machine takes (lib/tasks/mac.ts).
+export function unproven(control: Control): string | null {
+  if (provenBy(control, controlKey())) return null;
   return controlKey()
     ? "It isn't signed by the web app this Mac is linked to, and this Mac takes only signed asks."
     : "This Mac takes only signed asks, and has no key of the web app's yet to check one with: its next report fetches it. Ask again in a few minutes.";
 }
+// Why an ask to start a project isn't picked up on a machine that takes only signed ones, or null.
+export const unprovenStart = (control: Control): string | null => (signedOnly() ? unproven(control) : null);

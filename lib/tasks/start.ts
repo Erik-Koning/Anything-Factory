@@ -93,8 +93,9 @@ export const newerAsk = (ask: StartAsk): boolean =>
   "github" in ask.repo || ("create" in ask.repo && ask.repo.publish !== undefined) || NEWER_ASK.some((key) => ask[key] !== undefined);
 
 // What a machine of this version acts on besides, each named in its report (lib/fleet.ts MachineProjects `reads`): "stop",
-// an ask to call a start off (controls.ts stopStartControl). The app sends what a machine doesn't name to no machine.
-export const READS = ["stop"] as const;
+// an ask to call a start off (controls.ts stopStartControl), and "mac", one about its part in a team (mac.ts). The app
+// sends what a machine doesn't name to no machine.
+export const READS = ["stop", "mac"] as const;
 export type Reads = (typeof READS)[number];
 export const readsOf = (projects: { reads?: readonly string[] } | null | undefined, name: Reads): boolean => projects?.reads?.includes(name) === true;
 

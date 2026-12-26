@@ -63,6 +63,7 @@ import { answers, applyTeamControls, ensureWatchdog, keptWorktrees, mergedWorktr
 import { isThisMachine, machineId, machineName } from "../machine.ts";
 import { inTheWay, inTheWayWords, keepRecord, takeOffRecord } from "../on-team.ts";
 import { holdLead, mayLead } from "../lead.ts";
+import { stopLeaving } from "../leaving.ts";
 import { bringForward, dataUnfitFor, noteUpgrade, settingsLostIn, upgradeDone, upgradeRecord, wentBack } from "../upgrade.ts";
 import { describeBackup } from "./backup.ts";
 import { describeLead, leaseInTheWay, letLeaseGo, releaseLead, subscriptionsAtRegister, takeOver } from "../takeover.ts";
@@ -164,6 +165,7 @@ export async function register(argv: string[]): Promise<number> {
   const code = registerTeam(home, { force: Boolean(options["force"]), worker: Boolean(options["worker"]), engine: engineOption(options["docker"]) });
   if (code === 0 && !readRegistry(loadTeam(home).name)?.worker) await fileAtRegister(home);
   if (code === 0) {
+    stopLeaving(run);
     await dropLease(team, run);
     await goOnRecord(team, run);
     await publishTeam(home);

@@ -216,11 +216,15 @@ export function applyControls(
     if (control.kind === "action") continue;
     // So does storing a secret the operator set on the web app (lib/secret-set.ts).
     if (control.kind === "secret") continue;
+    // And seeing to what another Mac needs before it can join the team (lib/macs.ts).
+    if (control.kind === "mac") continue;
     now.push(control.id);
     // The lead's word on an action: the web app's to read.
     if (control.kind === "acted") continue;
     // The ask that started this team and its machine's word on each step: done with before the team was (start.ts).
     if (control.kind === "start" || control.kind === "starting") continue;
+    // The word on an ask to one Mac about its part in the team: the web app's to read.
+    if (control.kind === "mac-said") continue;
     // Whether the web app lists the team: the app's to read, nothing for the run folder.
     if (control.kind === "retire" || control.kind === "restore") continue;
     // The budget's warning, which the watchdog gave as it recorded it: the web app's to email.

@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { saveLink, setProjects } from "../lib/app.ts";
 import { UNATTENDED_MIN } from "../lib/commands/init.ts";
-import { type Sh, carryOut, tail } from "../lib/commands/projects.ts";
+import { type Sh, tail } from "../lib/carrying-out.ts";
+import { carryOut } from "../lib/commands/projects.ts";
 import { TEAM_NAME } from "../lib/config.ts";
 import { parseReport } from "../lib/fleet.ts";
 import { guardedFolder, keepOrderPid, machineProjects, offeredRepos, orderRunning, projectsSetting, refusalOf, takeOrders } from "../lib/orders.ts";
@@ -158,7 +159,7 @@ describe("what a machine offers to start", () => {
     assert.deepEqual(projectsSetting(), { dir, machine: { id: MACHINE, name: "studio" } });
     assert.deepEqual(
       machineProjects(new Date(), () => null),
-      { dir, repos: ["shop"], subscriptions: [{ name: "default", percent: null }], github: null, reads: ["stop"] }
+      { dir, repos: ["shop"], subscriptions: [{ name: "default", percent: null }], github: null, reads: ["stop", "mac"] }
     );
     assert.equal(machineProjects(new Date(), () => "octocat")?.github, "octocat", "the GitHub account it clones and forks as");
     assert.equal(setProjects(null), true);

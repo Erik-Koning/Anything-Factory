@@ -17,6 +17,7 @@
 // emails it too (web/server/events.ts). Nothing applies it.
 import { type Agreement, DEFAULT_AGREEMENT, normalised } from "./agreement.ts";
 import { type Approval, designOpen, FOUNDATION, journeyDue, nowIso, Refused, type Doc, type Task, WITHHELD } from "./model.ts";
+import type { MacAsk, MacProgress } from "./mac.ts";
 import type { MapAsk } from "./map.ts";
 import type { CheckAsk } from "./your-checks.ts";
 import type { SecretAsk } from "./sealed.ts";
@@ -115,7 +116,8 @@ export interface Control extends Doc {
   // them. `retire` and `restore` take the team off the web app and put it back (retiredOf); only the app reads them. `action` asks the team's lead to do something at once
   // (TEAM_ACTIONS), and `acted` is the lead's word on it. `warning` is the budget's word to the operator (its note).
   // `secret` asks the lead to store a secret the operator sealed to it (sealed.ts); the lead's word on it is an `acted`
-  // too.
+  // too. `mac` asks one Mac to build for the team, leave it or lead it, and `mac-said` is that Mac's word on it, or the
+  // lead's (mac.ts).
   kind:
     | "pause"
     | "resume"
@@ -131,7 +133,9 @@ export interface Control extends Doc {
     | "action"
     | "acted"
     | "warning"
-    | "secret";
+    | "secret"
+    | "mac"
+    | "mac-said";
   // "operator" (the CLI), "web:<stakeholder id>" (an admin on the web app), "budget" (the watchdog, at a limit),
   // "reset" (the watchdog, ending a pause asked to end at the usage limit's reset), or "machine:<name>" (a machine's
   // word on an ask to start a team).
@@ -162,6 +166,9 @@ export interface Control extends Doc {
   start?: StartAsk | null;
   // Starting: where the machine has got with an ask.
   starting?: StartProgress | null;
+  // An ask to one Mac about its part in the team, and where it, or the lead, has got with one.
+  mac?: MacAsk | null;
+  macSaid?: MacProgress | null;
   // An ask to call a start off: the id of the ask that started it, so it says nothing of another under the same name.
   of?: string | null;
   // An action: what the lead is asked to do, and for allow, the commit.
@@ -420,6 +427,24 @@ export const stopStartControl = (team: string, by: string, of: string, at = nowI
   by,
   at,
   of,
+});
+
+// An ask to one Mac about its part in the team (mac.ts), and a machine's word on it.
+export const macControl = (team: string, by: string, ask: MacAsk, at = nowIso()): Omit<Control, "id" | "version"> => ({
+  ...blank,
+  team,
+  kind: "mac",
+  by,
+  at,
+  mac: ask,
+});
+export const macSaidControl = (team: string, machine: string, progress: MacProgress, at = nowIso()): Omit<Control, "id" | "version"> => ({
+  ...blank,
+  team,
+  kind: "mac-said",
+  by: `machine:${machine}`,
+  at,
+  macSaid: progress,
 });
 
 // The team off the web app from now on (`note`: why, for the record), or back on it. Its tasks and history stay; only

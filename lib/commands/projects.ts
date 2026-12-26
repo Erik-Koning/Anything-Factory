@@ -1,4 +1,4 @@
-// a6g projects [start <team> | stop <team>]
+// a6g projects [start | stop | join | leave | lead <team>]
 //
 // The projects the web app asked this machine to start (lib/orders.ts, docs/plans/run-from-the-site.md).
 //
@@ -8,6 +8,8 @@
 //                               up; the operator runs it to carry on one that stopped
 //   a6g projects stop <team>    calls off one that's under way, as the web app's Stop does (lib/calling-off.ts): what it
 //                               had made stays, and nothing is registered
+//   a6g projects join|leave|lead <team>
+//                               carries out what the web app asked of this machine's part in a team (lib/commands/macs.ts)
 //
 // Carrying one out: a look at what this machine needs for it (lib/readiness.ts), so that it stops with every fault at once
 // and before anything is spent; the repository (made, when it's new, and on GitHub too when asked; cloned from GitHub, or forked to
@@ -19,15 +21,14 @@
 // ends with a6g projects start <team>, which does what's left: a setup that passes its check is taken as it is, whoever
 // finished it, and a team that's registered is only started. Everything the steps print goes to ~/.a6g/orders/<team>.log.
 import { platform } from "../platform/index.ts";
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appSettings } from "../app.ts";
 import { channels } from "../channels.ts";
-import { loadTeam } from "../config.ts";
 import { callOff, endCleared } from "../calling-off.ts";
+import { engineByHand, engineForStart, graph, jsonOf, lookForDocker, pause, run, type Sh, Stop, tail } from "../carrying-out.ts";
 import { detect, draftOperator } from "../detect.ts";
-import { answers, contexts, forStart, type Pin, pinOf, running, startEngine, useEngine } from "../docker.ts";
+import { type Pin, useEngine } from "../docker.ts";
 import { inTheWay, type MachineNeed, type NeedId } from "../fleet.ts";
 import { machineName } from "../machine.ts";
 import {
@@ -37,6 +38,7 @@ import {
   keepOrderMade,
   keepOrderPid,
   keepStopPid,
+  macKey,
   mayStop,
   orderCalledOff,
   orderMade,
@@ -79,55 +81,18 @@ import {
   startUnderWay,
   stopStartControl,
 } from "../tasks/controls.ts";
-import { driver, type MongoClientLike } from "../tasks/mongo.ts";
-import { readUri } from "../tasks/mongoUri.ts";
 import { githubRepoOf, repoOf, type StartAsk, type StartStep, startFrom, STEP_WORDS } from "../tasks/start.ts";
 import type { Store } from "../tasks/store.ts";
+import { macOrders } from "../macs.ts";
+import { macAskWords, type MacState, macStepWords } from "../tasks/mac.ts";
 import { plain } from "../untrusted.ts";
 import { die } from "../util.ts";
 import { setupUnattended } from "./init.ts";
+import { carryOnMac } from "./macs.ts";
 import { githubRepo, remoteUrl } from "./pr.ts";
 import { machineNeeds } from "./watchdog.ts";
 
-const USAGE = "usage: a6g projects [start <team> | stop <team>]";
-
-// One command of a step: its exit status and everything it printed.
-export type Sh = (command: string, args: string[], options: { cwd: string; timeoutMin?: number }) => { code: number; out: string };
-
-// Runs it, and prints the command and what it said, which is the ask's log when the watchdog started this.
-const run: Sh = (command, args, { cwd, timeoutMin = 15 }) => {
-  const done = spawnSync(command, args, { cwd, encoding: "utf8", timeout: timeoutMin * 60_000, maxBuffer: 32 * 1024 * 1024, env: process.env });
-  const out = `${done.stdout ?? ""}${done.stderr ?? ""}${done.error ? `\n${done.error.message}` : ""}`;
-  process.stdout.write(`$ ${[command.split("/").at(-1), ...args].join(" ")}\n${out}${out.endsWith("\n") ? "" : "\n"}`);
-  return { code: done.error ? 1 : (done.status ?? 1), out };
-};
-
-// The end of what a command said, as one plain line for the web app: its last lines that say anything.
-export function tail(out: string, max = 300): string {
-  const lines = out
-    .replace(/\u001b\[[0-9;]*[A-Za-z]/g, "")
-    // A remote's address can hold a user and a token (https://x-access-token:…@github.com/…): never shown.
-    .replace(/([a-z+]+:\/\/)[^\s@/]+@/gi, "$1")
-    .split(/\r?\n/)
-    .map((line) => plain(line).trim())
-    .filter(Boolean);
-  const text = lines.slice(-3).join(" · ");
-  return text.length > max ? `…${text.slice(-(max - 1))}` : text || "it said nothing";
-}
-
-// A step that can't go on: why, in a sentence; what the command that failed last said, in its own words; and what
-// the operator can do about it at this machine (the words, and the command).
-class Stop extends Error {
-  said: string | null;
-  fix: string | null;
-  command: string | null;
-  constructor(problem: string, said: string | null = null, fix: string | null = null, command: string | null = null) {
-    super(problem);
-    this.said = said;
-    this.fix = fix;
-    this.command = command;
-  }
-}
+const USAGE = "usage: a6g projects [start | stop | join | leave | lead <team>]";
 
 // The ask was cleared on the web app, made again or called off while this was at it: the newer word stands, and this
 // says no more.
@@ -209,9 +174,6 @@ export interface CarryDeps {
 
 // What a start needs of this machine, of all that one can (lib/fleet.ts NEEDS): the rest it has, being asked at all.
 const FOR_A_START: readonly NeedId[] = ["claude", "t3", "subscription", "git", "disk"];
-// How long a Docker app gets to come up once it's started.
-const ENGINE_WAIT = { tries: 36, ms: 5_000 };
-
 // The first of the subscriptions the ask chose that's open, as the team's roles will be on, not this Mac's own login
 // unless that's the one chosen (null); and when none of them is, why and until when.
 function subscriptionFor(ask: Pick<StartAsk, "use">): { configDir: string | null; closed: string | null } {
@@ -225,35 +187,6 @@ function subscriptionFor(ask: Pick<StartAsk, "use">): { configDir: string | null
     configDir: logins.find((account) => account.name === on)?.configDir ?? null,
     closed: may.length && !on ? may.map((sub) => describeWait({ why: gateOf(sub).why ?? `${sub} is closed`, until: gateOf(sub).until })).join("; ") : null,
   };
-}
-
-// Whether a team's rules say that it runs on Docker, as a6g register reads them.
-function needsDocker(checkout: string): boolean {
-  try {
-    const team = loadTeam(checkout, { strict: false });
-    return team.environment.needsDocker || team.sandbox !== null;
-  } catch {
-    return false;
-  }
-}
-
-// The Docker engine for a team being started here (lib/docker.ts forStart); null when there's none to choose or it
-// can't be said which, and register then says so.
-function engineForStart(team: string, checkout: string): Pin | null {
-  const engines = contexts();
-  const chosen = forStart({ previous: pinOf(team, checkout), engines, up: running(engines), host: process.env.DOCKER_HOST });
-  return "problem" in chosen ? null : chosen.pin;
-}
-
-// What to run when register couldn't choose between the Docker engines running here: register on the first of them, then
-// the rest of the start. Null when that isn't what stopped it.
-function engineByHand(out: string, checkout: string, team: string, here: string): [string, string] | null {
-  const engines = /Docker engines are running here \(([^)]+)\)/.exec(out)?.[1]?.split(", ") ?? [];
-  if (engines.length < 2) return null;
-  return [
-    `Say which Docker engine is the team's (${engines.join(" or ")}). To carry on with it on ${engines[0]}, on ${here}:`,
-    `a6g register ${underHome(checkout)} --docker ${engines[0]} && a6g projects start ${team}`,
-  ];
 }
 
 // Records what the ask chose for the team, as whoever asked: the budget, the subscriptions, how readily it asks the
@@ -281,17 +214,6 @@ async function recordChoices(team: string, { ask, control: { id, by } }: { ask: 
   if (!since.has("agreement")) {
     if (ask.level) await make(agreementControl(team, by, { ...DEFAULT_AGREEMENT, level: ask.level }));
     else if (agreementOf(controls).control) await make(agreementControl(team, by, DEFAULT_AGREEMENT));
-  }
-}
-
-const pause = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
-// The JSON object gh printed (gh api), or null.
-function jsonOf<T>(out: string): T | null {
-  try {
-    return JSON.parse(out.slice(out.indexOf("{"))) as T;
-  } catch {
-    return null;
   }
 }
 
@@ -376,22 +298,6 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
       `a6g setup says what puts each right, and does what it can; the start then carries on. On ${here}:`,
       `a6g setup && ${carryOn[1]}`
     );
-  };
-  // Docker, for a project whose rules say it runs on it: started when it isn't running, as the watchdog does for a team.
-  const lookForDocker = (pin: Pin | null): void => {
-    const docker = deps.docker ?? { answers, start: startEngine };
-    if (!needsDocker(checkout) || docker.answers(pin)) return;
-    // Every team's here from now on, so it isn't this start's to end when it's called off.
-    const { [START_MARK]: mark } = process.env;
-    delete process.env[START_MARK];
-    const said = docker.start(pin);
-    if (mark) process.env[START_MARK] = mark;
-    console.info(`a6g: ${team}: ${said}`);
-    for (let tries = 0; tries < ENGINE_WAIT.tries; tries++) {
-      (deps.wait ?? pause)(ENGINE_WAIT.ms);
-      if (docker.answers(pin)) return;
-    }
-    throw new Stop(`The project needs Docker, which isn't running on ${here}.`, plain(said), `Start it, then, on ${here}:`, carryOn[1]);
   };
   try {
     await lookFirst();
@@ -592,7 +498,7 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     // reach the same one, rather than register refusing a machine that runs several.
     const engine = (deps.engine ?? engineForStart)(team, checkout);
     useEngine(engine);
-    lookForDocker(engine);
+    lookForDocker(checkout, engine, { docker: deps.docker, wait: deps.wait, here, carryOn: carryOn[1], team });
 
     const check = async () => {
       await begin("check");
@@ -626,7 +532,12 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
 
     await begin("register", asked ? `The setup agent left you a note: ${asked}` : null);
     const taken = a6g(["register", checkout], checkout);
-    if (taken.code !== 0) throw new Stop("a6g register didn't take it.", tail(taken.out), ...(engineByHand(taken.out, checkout, team, here) ?? carryOn));
+    if (taken.code !== 0)
+      throw new Stop(
+        "a6g register didn't take it.",
+        tail(taken.out),
+        ...(engineByHand(taken.out, `a6g register ${underHome(checkout)}`, carryOn[1], here) ?? carryOn)
+      );
     const started = a6g(["start", team], checkout);
     if (started.code !== 0) throw new Stop("The team is registered, but didn't start.", tail(started.out), ...carryOn);
 
@@ -653,16 +564,6 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
   }
 }
 
-// This machine's connection to the task graphs, where the asks are (a6g connect mongo).
-async function graph(): Promise<MongoClientLike> {
-  const uri = readUri();
-  if (!uri) die("the asks are in MongoDB, and this machine isn't connected to it: a6g connect mongo");
-  const { MongoClient } = await driver();
-  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, appName: "a6g" });
-  await client.connect();
-  return client;
-}
-
 // Where an ask stands, in a line.
 function standing({ team, state }: Ask, dir: string): string {
   const { repo } = orderPaths(state.ask, dir);
@@ -678,6 +579,14 @@ function standing({ team, state }: Ask, dir: string): string {
             : STEP_WORDS[state.step].toLowerCase();
   return `  ${team}  ${state.ask.title}, on ${underHome(repo)}: ${words}${orderRunning(team) ? " (under way now)" : ""}`;
 }
+
+// The same for an ask about this machine's part in a team.
+const macStanding = (team: string, state: MacState): string =>
+  `  ${team}  ${macAskWords(state.ask)}: ${
+    state.step === "failed"
+      ? `stopped while ${macStepWords({ ...state, step: state.stoppedAt ?? "failed" }).toLowerCase()}: `
+      : `${macStepWords(state).toLowerCase()}${state.problem ? ": " : ""}`
+  }${[state.problem, state.said ? `(${state.said})` : null, state.fix, state.command].filter(Boolean).join(" ")}${orderRunning(macKey(team)) ? " (under way now)" : ""}`;
 
 async function show(): Promise<number> {
   const linked = appSettings();
@@ -697,8 +606,10 @@ async function show(): Promise<number> {
   const client = await graph();
   try {
     const asks = await asksFor(client, ORDERS_DATABASE, setting.machine.id);
-    if (!asks.length) console.info("  Nothing has been asked of it.");
+    const macs = await macOrders(client, ORDERS_DATABASE, setting.machine.id);
+    if (!asks.length && !macs.length) console.info("  Nothing has been asked of it.");
     for (const ask of asks) console.info(standing(ask, setting.dir));
+    for (const { team, state } of macs) console.info(macStanding(team, state));
     if (asks.length)
       console.info(
         `  Each one's log is in ${underHome(ORDERS)}; a6g projects start <team> carries on one that stopped, and a6g projects stop <team> calls off one under way.`
@@ -786,5 +697,6 @@ export async function projects(argv: string[]): Promise<number> {
   if (!sub) return show();
   if (sub === "start" && team && !rest.length) return start(team);
   if (sub === "stop" && team && !rest.length) return stop(team);
+  if ((sub === "join" || sub === "leave" || sub === "lead") && team && !rest.length) return carryOnMac(sub, team);
   die(USAGE);
 }

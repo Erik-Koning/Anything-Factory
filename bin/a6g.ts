@@ -149,8 +149,10 @@ Set up and run a team (the operator)
                                       ·  a6g disconnect <kind> --team <t>   (docs/connections.md says what each may do)
   a6g mcp allow <name> --scopes read,requests,answers,control,trail --teams <a,b> [--days 30]   a token for your own assistant
                                       to reach those teams as an MCP server (a6g mcp)  ·  a6g mcp list|revoke <name>
-  a6g projects [start|stop <team>]    the projects the web app asked this machine to start, and where each stands;
-                                      start carries on one that stopped, stop calls off one that's under way
+  a6g projects [start|stop|join|leave|lead <team>]
+                                      what the web app asked of this machine, and where each stands: a project to start,
+                                      or its part in a team that runs elsewhere.
+                                      All but stop carry on one that stopped; stop calls off a start under way
   a6g ditto <team> [--grant [--server <ditto-mcp.js>] [--categories <codes> | --all] [--sensitive]] [--off]
                                       connect a team to your Ditto, your own record of your taste: makes its grant
                                       there and keeps the token in the Keychain. Alone, it shows what's connected
