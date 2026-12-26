@@ -263,7 +263,8 @@ function engineByHand(out: string, checkout: string, team: string, here: string)
 // never of what's been said since this one: that's the operator's newer word.
 async function recordChoices(team: string, { ask, control: { id, by } }: { ask: StartAsk; control: Control }, store: Store): Promise<void> {
   const { [team]: theirs, ...uses } = teamUses();
-  if (!(theirs && readRegistry(team))) setTeamUses(ask.use.length ? { ...uses, [team]: { "*": ask.use } } : uses);
+  const orders = { ...(ask.use.length ? { "*": ask.use } : {}), ...ask.roles };
+  if (!(theirs && readRegistry(team))) setTeamUses(Object.keys(orders).length ? { ...uses, [team]: orders } : uses);
   const controls = await store.controls.all();
   const since = new Set(controls.slice(controls.findIndex((c) => c.id === id) + 1).map((c) => c.kind));
   // Made here, from the ask as it was checked: a machine that takes only signed asks takes these (lib/signed-asks.ts).
@@ -283,6 +284,20 @@ async function recordChoices(team: string, { ask, control: { id, by } }: { ask: 
     if (ask.level) await make(agreementControl(team, by, { ...DEFAULT_AGREEMENT, level: ask.level }));
     else if (agreementOf(controls).control) await make(agreementControl(team, by, DEFAULT_AGREEMENT));
   }
+}
+
+// Leaves out the order of a role that the team turned out not to have: the ask is made before its setup says which it has.
+function trimOrders(team: string, checkout: string): void {
+  const uses = teamUses();
+  const orders = Object.entries(uses[team] ?? {});
+  let roles: string[];
+  try {
+    roles = Object.keys(loadTeam(checkout, { strict: false }).roles);
+  } catch {
+    return;
+  }
+  const kept = orders.filter(([role]) => role === "*" || roles.includes(role));
+  if (kept.length < orders.length) setTeamUses({ ...uses, [team]: Object.fromEntries(kept) });
 }
 
 const pause = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -627,6 +642,7 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     }
 
     await begin("register", asked ? `The setup agent left you a note: ${asked}` : null);
+    trimOrders(team, checkout);
     const taken = a6g(["register", checkout], checkout);
     if (taken.code !== 0) throw new Stop("a6g register didn't take it.", tail(taken.out), ...(engineByHand(taken.out, checkout, team, here) ?? carryOn));
     const started = a6g(["start", team], checkout);

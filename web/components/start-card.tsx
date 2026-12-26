@@ -2,6 +2,7 @@
 // and, when it stopped or its Mac went quiet, why, what to do about it and the command to run. Withdrawn while it waits;
 // stopped, with a code, while it's under way; asked again or cleared once it's over.
 import Link from "next/link";
+import { Fragment } from "react";
 import { stopStartAction, withdrawStartAction } from "../app/new/actions.ts";
 import { GITHUB_REPO, repoOf, STEP_WORDS } from "../../lib/tasks/start.ts";
 import { noStop, type Start, startOpen } from "../server/starts.ts";
@@ -14,7 +15,7 @@ import { CodeField } from "./team-controls.tsx";
 import { Ago, Chip } from "./ui.tsx";
 
 // A mark's state in a sign as well as a colour, for anyone who can't tell the two bars apart.
-const SIGN = { done: "✓", now: "▸", stopped: "✕", held: "‖", todo: "" } as const;
+const SIGN = { done: "✓", now: "▸", stopped: "✕", off: "■", held: "‖", todo: "" } as const;
 
 // A note the Mac wrote, its repositories as names (owner/name), each a link to it on GitHub.
 function NoteText({ text }: { text: string }) {
@@ -62,8 +63,8 @@ function StopStart({ start, why }: { start: Start; why: string | null }) {
             registered, and it spends nothing more.
           </p>
           <p className="hint">
-            What it has made stays: its files on {ask.machineName}, which this card then names, and anything it made on GitHub. Ask again under the same
-            name to go on from there.
+            What it has made stays: its files on {ask.machineName}, and anything on GitHub. This card then says where, and gives the command that goes on
+            from there; asking again starts it over.
           </p>
           <CodeField id={`${id}-code`} />
           <div className="inline">
@@ -77,8 +78,8 @@ function StopStart({ start, why }: { start: Start; why: string | null }) {
 }
 
 // `published`: the team has its own row by now, though its start hasn't ended. `stops`: whether its Mac's version reads
-// an ask to stop.
-export function StartCard({ start, up, published, stops }: { start: Start; up: boolean; published: boolean; stops: boolean }) {
+// an ask to stop. `ahead`: those its Mac does before it.
+export function StartCard({ start, up, published, stops, ahead }: { start: Start; up: boolean; published: boolean; stops: boolean; ahead: Start[] }) {
   const { ask, step, team, lost } = start;
   const ended = step === "failed" || step === "refused" || step === "expired" || lost !== null;
   const { name: folder, create } = repoOf(ask);
@@ -105,12 +106,14 @@ export function StartCard({ start, up, published, stops }: { start: Start; up: b
             : index > at
               ? "todo"
               : step === "failed" || lost
-                ? "stopped"
+                ? off
+                  ? "off"
+                  : "stopped"
                 : "now";
   const chip = lost
     ? { text: lost === "unlinked" ? "Mac not linked" : "gone quiet", tone: "warn" }
     : step === "waiting"
-      ? { text: "waiting for the Mac", tone: "caution" }
+      ? { text: ahead.length ? "waiting its turn" : "waiting for the Mac", tone: "caution" }
       : step === "expired"
         ? { text: "not picked up", tone: "warn" }
         : step === "failed"
@@ -166,7 +169,7 @@ export function StartCard({ start, up, published, stops }: { start: Start; up: b
                 <span className="sr">
                   {state === "done"
                     ? ", done"
-                    : state === "stopped"
+                    : state === "stopped" || state === "off"
                       ? ", stopped here"
                       : state === "now"
                         ? ", under way"
@@ -203,7 +206,22 @@ export function StartCard({ start, up, published, stops }: { start: Start; up: b
         </>
       ) : step === "waiting" ? (
         <p className="small">
-          Asked <Ago at={start.asked} />. {ask.machineName} looks every minute.
+          Asked <Ago at={start.asked} />.{" "}
+          {ahead.length ? (
+            <>
+              It waits behind{" "}
+              {ahead.map((other, index) => (
+                <Fragment key={other.team}>
+                  {index ? ", then " : ""}
+                  <a href={`#start-${other.team}`}>{other.ask.title}</a>
+                </Fragment>
+              ))}
+              {ahead.length > 1 ? "," : ""} on {ask.machineName}, which sets up one project at a time. It starts by itself once{" "}
+              {ahead.length > 1 ? "those are" : "that's"} done.
+            </>
+          ) : (
+            `${ask.machineName} looks every minute.`
+          )}
           {up === false ? ` It isn't reporting now, so nothing starts until it's on with its watchdog running.` : ""}
         </p>
       ) : step === "expired" ? (

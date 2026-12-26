@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { online } from "../../../lib/fleet.ts";
+import { readsOf } from "../../../lib/tasks/start.ts";
 import { percentWords } from "../../components/budget-words.ts";
 import { Refresh } from "../../components/refresh.tsx";
 import { keepsTasksHere, macStanding, OFF_WORDS, type OtherMac, whyOff } from "../../components/mac-standing.ts";
@@ -14,7 +15,7 @@ import { config } from "../../server/config.ts";
 import { allTeams } from "../../server/factory.ts";
 import { linkedMachines, machineSubscriptions } from "../../server/machines.ts";
 import { waysOf } from "../../server/machine-health.ts";
-import { startFor, startingMachines, startOpen, starts } from "../../server/starts.ts";
+import { queueOn, startFor, startingMachines, startOpen, starts } from "../../server/starts.ts";
 import { requireViewer } from "../../server/viewer.ts";
 import type { StartFormState } from "./actions.ts";
 import { StartForm, type StartMachine } from "./start-form.tsx";
@@ -46,6 +47,8 @@ const EMPTY: StartFormState = {
   total: "",
   autoResume: false,
   use: [],
+  planner: [],
+  builders: [],
 };
 
 // An admin asks one of their own Macs to start a team (docs/plans/run-from-the-site.md). The form shows once one of them
@@ -79,6 +82,7 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       // Whether it reads an ask's newer choices (its report says which GitHub account it uses, or none), and which.
       newer: machine.projects?.github !== undefined,
       github: machine.projects?.github ?? null,
+      byRole: readsOf(machine.projects, "roles"),
     }))
     // The first is the one chosen until they say otherwise: one that reports, and that a start wouldn't stop on.
     .sort((a, b) => Number(b.up) - Number(a.up) || Number(a.trouble.length > 0) - Number(b.trouble.length > 0) || a.name.localeCompare(b.name));
@@ -108,6 +112,8 @@ export default async function StartPage({ searchParams }: { searchParams: Search
   // Names taken: those teams', and the asks open.
   const [started, before] = await Promise.all([starts(new Set(teams.map((team) => team.name))), again ? startFor(again) : Promise.resolve(null)]);
   const open = started.filter(startOpen);
+  // What each Mac has to do before it picks another up, by title.
+  const queues = Object.fromEntries(machines.map(({ id }) => [id, queueOn(id, open).map((start) => start.ask.title)]));
   const taken = [...teams.map((team) => team.name), ...open.map((start) => start.team)];
   // Those of theirs that are over, whose names and repositories one asked again may take up. A Mac linked again as another
   // is the same one by its name.
@@ -144,6 +150,8 @@ export default async function StartPage({ searchParams }: { searchParams: Search
           total: String(before.ask.limits?.total ?? ""),
           autoResume: before.ask.limits?.autoResume ?? false,
           use: before.ask.use,
+          planner: before.ask.roles?.["planner"] ?? [],
+          builders: before.ask.roles?.["builder"] ?? [],
         }
       : { ...EMPTY, machine: from?.id ?? "" };
   const wanted =
@@ -163,7 +171,16 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       <Notice searchParams={searchParams} />
       {machines.length ? (
         <div className="start-layout">
-          <StartForm machines={machines} others={others} wanted={wanted} baseURL={config().baseURL} taken={taken} earlier={earlier} initial={initial} />
+          <StartForm
+            machines={machines}
+            queues={queues}
+            others={others}
+            wanted={wanted}
+            baseURL={config().baseURL}
+            taken={taken}
+            earlier={earlier}
+            initial={initial}
+          />
           <aside className="panel next-steps" aria-labelledby="what-happens">
             <h2 id="what-happens">What happens next</h2>
             {/* The same six steps, in the same words, as the marks on a project being started (components/start-marks.ts). */}

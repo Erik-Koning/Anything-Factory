@@ -16,7 +16,7 @@ import { type Limits, Refused, stakeholderOf, startFromWeb, stopStartFromWeb, te
 import { waysOf } from "../../server/machine-health.ts";
 import { linkedMachines, type Machine } from "../../server/machines.ts";
 import { takeRequestAllowance } from "../../server/people.ts";
-import { noStop, OPEN_STARTS, startFor, startingMachines, startOpen, starts, STARTS_A_DAY } from "../../server/starts.ts";
+import { noStop, OPEN_STARTS, queueOn, startFor, startingMachines, startOpen, starts, STARTS_A_DAY } from "../../server/starts.ts";
 import { checkCode } from "../../server/step-up.ts";
 import { allowed, authHeaders, getViewer, NotAllowed, record } from "../../server/viewer.ts";
 
@@ -24,6 +24,8 @@ const text = (form: FormData, key: string): string => {
   const value = form.get(key);
   return typeof value === "string" ? value : "";
 };
+
+const texts = (form: FormData, key: string): string[] => form.getAll(key).filter((value): value is string => typeof value === "string");
 
 // Why the Mac chosen can't be asked: it could when the form was opened, and has reported since.
 function notNow(machine: Machine | undefined): string {
@@ -64,6 +66,9 @@ export interface StartFormState {
   total: string;
   autoResume: boolean;
   use: string[];
+  // The planner's own order, and the builders' and testers'; none: they follow the one for everyone.
+  planner: string[];
+  builders: string[];
 }
 
 // An ask from the form. What was typed comes back with a refusal, so a wrong code doesn't lose the goal.
@@ -94,7 +99,9 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
     weekly: text(form, "weekly").trim(),
     total: text(form, "total").trim(),
     autoResume: text(form, "autoResume") === "yes",
-    use: form.getAll("use").filter((value): value is string => typeof value === "string"),
+    use: texts(form, "use"),
+    planner: texts(form, "usePlanner"),
+    builders: texts(form, "useBuilders"),
   };
   const again = (error: string): StartFormState => ({ error, ...fields });
   let viewer = null;
@@ -157,7 +164,15 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
     if (canBase && fields.base && !BRANCH_NAME.test(fields.base))
       return again("The base is a branch's name, like main or develop, or blank for the default.");
     const known = machine.projects.subscriptions.map((sub) => sub.name);
-    if (fields.use.some((sub) => !known.includes(sub))) return again(`Choose the subscriptions from ${machine.name}'s own.`);
+    if ([...fields.use, ...fields.planner, ...fields.builders].some((sub) => !known.includes(sub)))
+      return again(`Choose the subscriptions from ${machine.name}'s own.`);
+    const roles = {
+      ...(fields.planner.length ? { planner: fields.planner } : {}),
+      ...(fields.builders.length ? { builder: fields.builders, tester: fields.builders } : {}),
+    };
+    // One on an older factory would pass the roles' orders over without a word.
+    if (Object.keys(roles).length && !readsOf(machine.projects, "roles"))
+      return again(`${machine.name} runs an older factory, which takes one order for every role: update it first.`);
     // The budget, as the team's own form takes it: dollars, or percent of a subscription's week; blank for none.
     const amount = (key: "daily" | "weekly" | "total"): number | null => {
       const value = fields[key].replace(/^\$/, "").replace(/%$/, "");
@@ -184,6 +199,7 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
       technical: fields.technical,
       limits,
       use: fields.use,
+      roles,
       // The rules chosen on the form, for a Mac that reads them; one that doesn't gets none, as before.
       ...(newer
         ? {
@@ -201,7 +217,8 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
     // A Mac on an older factory would act on part of it and drop the rest: it gets only what it reads.
     if (!newer && newerAsk(ask)) return again(`${machine.name} runs an older factory, which can't take these choices: update it first.`);
     const mine = new Set(startingMachines(await linkedMachines(), viewer.userId).map((m) => m.id));
-    const open = (await starts(new Set())).filter((start) => startOpen(start) && mine.has(start.ask.machine)).length;
+    const asks = await starts(new Set());
+    const open = asks.filter((start) => startOpen(start) && mine.has(start.ask.machine)).length;
     if (open >= OPEN_STARTS) return again(`${OPEN_STARTS} projects are being started on your Macs already: wait for one to finish, or withdraw one.`);
     const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
     if (wrong) return again(wrong);
@@ -209,7 +226,12 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
       return again(`You've asked for ${STARTS_A_DAY} projects today, the most a day.`);
     const from = (await stakeholderOf(fields.name, viewer, "operator")).id;
     const control = await startFromWeb(fields.name, ask, from);
-    said = `Asked ${machine.name} to start ${ask.title}. It looks every minute; each step shows here as it goes.`;
+    const ahead = queueOn(machine.id, asks).map((start) => start.ask.title);
+    said = `Asked ${machine.name} to start ${ask.title}. ${
+      ahead.length
+        ? `It waits behind ${ahead.join(", then ")}, and starts by itself once ${ahead.length === 1 ? "that's" : "those are"} done.`
+        : "It looks every minute; each step shows here as it goes."
+    }`;
     await record(viewer, {
       action: "project.asked",
       outcome: "ok",
@@ -221,7 +243,7 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
           : fields.repo === "existing"
             ? `in ${repoName}`
             : `a new repository ${repoName}${fields.repo === "new-github" ? ` on GitHub (${fields.publish})` : ""}`
-      }${limits ? ", with a budget" : ""}${ask.use.length ? `, on ${ask.use.join(", then ")}` : ""}${ask.hold ? ", to wait once set up" : ""}`,
+      }${limits ? ", with a budget" : ""}${ask.use.length ? `, on ${ask.use.join(", then ")}` : ""}${fields.planner.length ? `, its planner on ${fields.planner.join(", then ")}` : ""}${fields.builders.length ? `, its builders and testers on ${fields.builders.join(", then ")}` : ""}${ask.hold ? ", to wait once set up" : ""}`,
     });
   } catch (error) {
     const reason = reasonOf(error);
