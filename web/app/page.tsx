@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
 import { ActionForm } from "../components/action-form.tsx";
+import { Command } from "../components/command.tsx";
+import { moveSteps } from "../components/move-steps.ts";
 import { Refresh } from "../components/refresh.tsx";
 import { AtWork, PlannerState, Working } from "../components/pixel-loader.tsx";
 import { StartCard } from "../components/start-card.tsx";
@@ -40,9 +42,7 @@ export const metadata: Metadata = { title: "Teams" };
 // Why a team a linked Mac runs isn't on this page: what the site reads is a team's store in MongoDB.
 const unshownWhy = (store: MachineTeam["store"]): ReactNode =>
   store === "files" ? (
-    <>
-      keeps its tasks in files there (<code>a6g task migrate --to mongo</code> brings them here)
-    </>
+    <>keeps its tasks in files there</>
   ) : store === "mongo" ? (
     <>
       isn&apos;t published yet (<code>a6g register</code> publishes it)
@@ -392,6 +392,21 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
               . <Link href="/machines">Machines</Link> lists what each Mac runs.
             </p>
           ) : null}
+          {unshown
+            .filter(({ team }) => team.store === "files")
+            .map(({ machine, team }) => (
+              <details key={`${machine.id}:${team.name}`} className="more">
+                <summary>How to bring {team.title || team.name} here</summary>
+                <ol className="setup">
+                  {moveSteps(team, machine.name).map(({ says, command }) => (
+                    <li key={command}>
+                      <span>{says}</span>
+                      <Command>{command}</Command>
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            ))}
           {offTeams.length ? (
             <p>
               Taken off the site:{" "}

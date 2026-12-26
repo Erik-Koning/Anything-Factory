@@ -6239,7 +6239,7 @@ details > * + * {
   margin: 0;
 }
 /* A command inside the note: mono, without the chip a command gets elsewhere, so the line stays quiet. */
-.teams-foot code {
+.teams-foot p code {
   display: inline;
   padding: 0;
   background: none;
