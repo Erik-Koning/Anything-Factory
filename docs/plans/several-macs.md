@@ -64,8 +64,9 @@ The faults (E1 to E11) take away what stops a team. This adds what a person did 
 1. **`a6g clean <team>`** lists the worktrees of finished tasks, says of each why it's safe to remove (merged by commit
    or by content, no changes, nobody at work), and removes those when told to (`--remove`). One that holds anything of
    its own is only listed.
-2. **A rebase that changes nothing isn't reviewed again.** When the branch's own change is the same after it, line for
-   line, the verdict stands; the checks still run.
+2. **A rebase that changes nothing isn't reviewed again.** Found built already, for the planner (`--rebased-from`) and for
+   code (`task.rebased`): the approval holds when git finds every commit the same, its surroundings too. Looking only at
+   the lines themselves would let approved lines move to where nobody approved them, so it stays as strict as it is.
 3. **Stuck work says so.** The board and the site show why nothing has started: held by load, by a subscription, by a
    used-up task, by the planner. One line, and what to do.
 
