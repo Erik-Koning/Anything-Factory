@@ -590,17 +590,25 @@ Approve it only if you started this, here, just now. The code works for ${minute
     console.error(`a6g: ${outcome.problem}. Nothing was saved.`);
     return 1;
   }
+  // The app gave this machine another place than it had, for another person's account or on another app: the one it had is
+  // ended first, with the token only this machine holds, and what it let that one ask of it isn't the new one's.
+  const before = appSettings();
+  const moved = previous && (previous.url !== base || before?.machine.id !== outcome.token.machine.id) ? previous : null;
+  const left = moved ? await unlinkSelf(moved) : null;
   if (!saveLink(base, outcome.token))
     die(`the app linked this machine, but its token couldn't be kept in the ${platform.vault}; unlink it from the web app's Machines page`, 1);
   // Kept either way, like a6g connect mongo's, so a network that changes the host's name doesn't change which machine this is.
   saveMachineName(name);
-  // A link to another app ends there too.
-  if (previous && previous.url !== base) await unlinkSelf(previous);
   console.info(`a6g: ${name} is linked to ${outcome.token.account || "your account"} on ${base}.
   The watchdog reports it and its teams there every five minutes; a machine that reports nothing for ${IDLE_DAYS} days is
   unlinked. Unlink it from the app's Machines page, or with a6g disconnect app. Its token is in the ${platform.vault}, and
   ${APP_FILE} says what it's linked to.`);
+  if (moved && left)
+    console.warn(`a6g: its link before this one couldn't be ended (${left}): whoever it was linked to unlinks it, from Machines on ${moved.url}`);
   if (projects !== undefined) keepProjects(projects);
+  else if (before?.projects && !appSettings()?.projects)
+    console.info(`  It started projects for the account it was linked to, in ${before.projects.dir}, and starts no projects for the web app now:
+  a6g connect app --projects ${before.projects.dir} turns that on for this one.`);
   const linked = readAppLink();
   const sent = linked ? await sendReport(linked, machineReport()) : null;
   if (sent && !sent.ok) console.error(`a6g: its first report didn't go through: ${sent.problem}. The watchdog tries again in five minutes.`);

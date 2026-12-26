@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { carryOut, type Sh } from "../lib/commands/projects.ts";
 import { parseReport } from "../lib/fleet.ts";
-import { githubAccount, refusalOf, takeOrders } from "../lib/orders.ts";
+import { githubAccount, keepOrderPid, refusalOf, takeOrders } from "../lib/orders.ts";
 import { teamUses } from "../lib/subscriptions.ts";
 import { agreementOf, budgetControl, holdOf, limitsOf, startControl, startOf } from "../lib/tasks/controls.ts";
 import { storeOver } from "../lib/tasks/mongo.ts";
@@ -617,6 +617,43 @@ describe("a machine takes an ask from GitHub", () => {
     } finally {
       forget();
     }
+  });
+
+  test("a start whose ask was cleared, or asked again, stops at its next step, and says no more of it", async () => {
+    for (const next of [null, ask({ title: "Hello again" })]) {
+      const w = world({ "octocat/hello": { push: true } });
+      await w.store.controls.create(startControl("hello", "web:s1", ask()));
+      const first = await state(w.store);
+      // Cleared, or asked again, while the setup agent works: the app lets it be once this machine has been quiet for long.
+      const { controls } = w.store;
+      const create: typeof controls.create = async (control) => {
+        const made = await controls.create(control);
+        if (control.starting?.step === "setup") await controls.create(startControl("hello", "web:s1", next));
+        return made;
+      };
+      const store = { ...w.store, controls: { ...controls, create } };
+      assert.equal(await carryOut("hello", first, { ...w.deps, store }), false);
+      assert.deepEqual(
+        w.ran.map((line) => line.split(" ")[0]),
+        ["init"],
+        "nothing registered or started"
+      );
+      assert.deepEqual(await steps(w.store), ["repository", "draft", "setup"]);
+      assert.equal(startOf(await w.store.controls.all())?.step, next ? "waiting" : undefined);
+    }
+  });
+
+  test("an ask made again waits for the try before it to stop", async () => {
+    const w = world({ "octocat/hello": { push: true } });
+    await w.store.controls.create(startControl("hello", "web:s1", ask({ repo: { create: "hello" } })));
+    const launched: string[] = [];
+    const look = () => takeOrders({ client: w.client, log: () => {}, launch: (team) => void launched.push(team) });
+    keepOrderPid("hello", process.pid);
+    await look();
+    assert.deepEqual(launched, [], "another try is still at it");
+    rmSync(join(A6G_HOME, "orders", "hello.pid"));
+    await look();
+    assert.deepEqual(launched, ["hello"]);
   });
 
   test("a start that stopped, and whose team its operator then started by hand, is said to have started", async () => {

@@ -31,6 +31,8 @@ const app = {
   base: "",
   polls: 0,
   answer: "approve" as "approve" | "refuse",
+  // The place the app gives this machine: another one when it's linked to another person's account.
+  machine: `m${"0".repeat(24)}`,
   report: "ok" as "ok" | "rotate" | "unknown" | "proxy" | "otherkey" | "signs",
   seen: [] as Seen[],
 };
@@ -69,7 +71,7 @@ const server = createServer(async (request, response) => {
       access_token: TOKEN,
       token_type: "Bearer",
       expires_in: 2_592_000,
-      machine: { id: `m${"0".repeat(24)}`, name: "studio" },
+      machine: { id: app.machine, name: "studio" },
       account: "d•••@example.com",
     });
   }
@@ -143,7 +145,12 @@ describe("a6g connect app", () => {
     assert.match(linked.out, /studio is linked to d•••@example\.com on http:\/\/127\.0\.0\.1:\d+\./);
     // As RFC 8628 has them: forms, and no token of an earlier link to replace.
     const [asked] = seen("/api/machines/link");
-    assert.deepEqual([asked?.type, asked?.auth, asked?.body], ["application/x-www-form-urlencoded", undefined, { client_id: "a6g-cli", name: "studio" }]);
+    // Its own id goes with it, which says it's the same machine when it's linked again.
+    const { id } = JSON.parse(read(join(home, "machine.json"))) as { id: string };
+    assert.deepEqual(
+      [asked?.type, asked?.auth, asked?.body],
+      ["application/x-www-form-urlencoded", undefined, { client_id: "a6g-cli", name: "studio", machine_id: id }]
+    );
     assert.deepEqual(
       seen("/api/machines/token").map((s) => [s.type, s.body]),
       [1, 2].map(() => ["application/x-www-form-urlencoded", { grant_type: DEVICE_GRANT, device_code: "D".repeat(43), client_id: "a6g-cli" }]),
@@ -212,6 +219,33 @@ describe("a6g connect app", () => {
     const count = app.seen.length;
     assert.notEqual((await a6g(["connect", "app", "--test"])).code, 0);
     assert.equal(app.seen.length, count);
+    keep(keychain, { url: app.base, token: NEXT });
+  });
+
+  test("linked again to the same account, it keeps where it starts projects; to another one, the old link ends first and it's asked anew", async () => {
+    const projects = () => (JSON.parse(read(join(home, "app.json"))) as { projects?: { dir: string } }).projects;
+    const file = join(home, "app.json");
+    writeFileSync(file, JSON.stringify({ ...(JSON.parse(read(file)) as object), projects: { dir: "/code" } }));
+    app.seen.length = 0;
+    const again = await a6g(["connect", "app", "--url", app.base, "--machine", "studio", "--no-open"]);
+    assert.equal(again.code, 0, again.out);
+    assert.deepEqual(projects(), { dir: "/code" });
+    assert.equal(seen("/api/machines/self").length, 0, "the same place: nothing to end");
+    keep(keychain, { url: app.base, token: NEXT });
+
+    // Approved by another person: the place it had is ended with the token it had, before the new one takes its place.
+    app.machine = `m${"1".repeat(24)}`;
+    app.seen.length = 0;
+    const moved = await a6g(["connect", "app", "--url", app.base, "--machine", "studio", "--no-open"]);
+    assert.equal(moved.code, 0, moved.out);
+    assert.deepEqual(
+      seen("/api/machines/self").map((s) => [s.method, s.auth]),
+      [["DELETE", `Bearer ${NEXT}`]]
+    );
+    assert.equal(projects(), undefined);
+    assert.match(moved.out, /starts no projects for the web app now.*a6g connect app --projects/s);
+    assert.deepEqual(stored(keychain), { url: app.base, token: TOKEN });
+    app.machine = `m${"0".repeat(24)}`;
     keep(keychain, { url: app.base, token: NEXT });
   });
 

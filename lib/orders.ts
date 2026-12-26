@@ -344,7 +344,8 @@ export async function takeOrders(deps: {
   const asks = await asksFor(deps.client, deps.database ?? ORDERS_DATABASE, setting.machine.id, deps.now);
   // Under way: picked up, and not yet started, failed or refused.
   const under = (state: StartState): boolean => state.step !== "waiting" && state.step !== "expired" && !startEnded(state.step);
-  let busy = asks.some(({ team, state }) => under(state) && orderRunning(team));
+  // One at a time, whatever it's for: a try whose ask was cleared or made again meanwhile is at it until its next step.
+  let busy = asks.some(({ team }) => orderRunning(team));
   for (const { team, store, state } of asks) {
     const say = (progress: Parameters<typeof startingControl>[2]) => store.controls.create(startingControl(team, here, progress));
     const of = state.control.id;

@@ -58,6 +58,7 @@ import {
   pauseControl,
   resumeControl,
   startingControl,
+  startOf,
   type StartState,
 } from "../tasks/controls.ts";
 import { driver, type MongoClientLike } from "../tasks/mongo.ts";
@@ -108,6 +109,9 @@ class Stop extends Error {
     this.command = command;
   }
 }
+
+// The ask was cleared on the web app, or made again, while this was at it: the newer word stands, and this says no more.
+class Withdrawn extends Error {}
 
 // What a pause from an ask to set up and wait says: the one a later ask to start at once lifts.
 const WAIT_NOTE = "Set up from the web app: waiting for you to start it";
@@ -272,6 +276,7 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
   let step: StartStep = "repository";
   // What a step did that the operator should know, said with the next step (the repository cloned or forked).
   const begin = async (next: StartStep, note: string | null = null): Promise<void> => {
+    if (startOf(await deps.store.controls.all())?.control.id !== of) throw new Withdrawn();
     step = next;
     await say(next, null, undefined, note);
     console.info(`a6g: ${team}: ${STEP_WORDS[next].toLowerCase()}${note ? ` (${note})` : ""}`);
@@ -338,9 +343,11 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
         note = `Forked ${full} to ${fork}: ${who} can't push to the original. Its pull requests go to the fork.`;
       } else note = `Cloned ${full}: ${who} can push to it.`;
       keepOrderMade(team, { control: of, repo });
-      // A fork is made in the background: a clone right after may not find it yet.
+      // A fork is made in the background: a clone right after may not find it yet. Not for longer than a few minutes: past
+      // that it's something else, and the app takes a start that says nothing for long to be over (SILENT_MINUTES).
+      const giveUp = Date.now() + 300_000;
       let cloned = gh(deps.setting.dir, ["repo", "clone", source, repo, "--", "--quiet"], 30);
-      for (let tries = 0; cloned.code !== 0 && !canPush && tries < 6; tries++) {
+      for (let tries = 0; cloned.code !== 0 && !canPush && tries < 6 && Date.now() < giveUp; tries++) {
         (deps.wait ?? pause)(5_000);
         cloned = gh(deps.setting.dir, ["repo", "clone", source, repo, "--", "--quiet"], 30);
       }
@@ -531,6 +538,10 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     console.info(`a6g: ${team} is ${waits ? "set up and paused, as asked" : "started"}: a6g status ${team}`);
     return true;
   } catch (error) {
+    if (error instanceof Withdrawn) {
+      console.info(`a6g: ${team} stops here: its ask was cleared on the web app, or made again`);
+      return false;
+    }
     const problem = error instanceof Stop ? error.message : `Something went wrong on ${here}.`;
     const said = error instanceof Stop ? error.said : tail((error as Error).message);
     const fix = error instanceof Stop ? error.fix : carryOn[0];
@@ -611,7 +622,8 @@ async function start(team: string): Promise<number> {
     if (orderRunning(team) && orderProcess(team) !== process.pid) die(`${team} is being set up right now (its log: ${underHome(orderLog(team))})`);
     keepOrderPid(team, process.pid);
     const ok = await carryOut(team, ask.state, { store: ask.store, setting });
-    if (!ok) await tellStopped(team, ask.state);
+    const { step } = startOf(await ask.store.controls.all()) ?? {};
+    if (!ok && (step === "failed" || step === "refused")) await tellStopped(team, ask.state);
     return ok ? 0 : 1;
   } finally {
     await client.close();

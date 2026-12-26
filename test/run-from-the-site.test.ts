@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { saveLink, setProjects } from "../lib/app.ts";
+import { UNATTENDED_MIN } from "../lib/commands/init.ts";
 import { type Sh, carryOut, tail } from "../lib/commands/projects.ts";
 import { TEAM_NAME } from "../lib/config.ts";
 import { parseReport } from "../lib/fleet.ts";
@@ -17,7 +18,7 @@ import { applySubscriptionControls, subscriptionsView } from "../lib/steer.ts";
 import { type Control, limitsOf, startControl, startingControl, startOf, subscriptionsControl } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { storeOver } from "../lib/tasks/mongo.ts";
-import { START_SUBSCRIPTION, START_TEAM, type StartAsk, slugOf, startFrom } from "../lib/tasks/start.ts";
+import { SILENT_MINUTES, START_SUBSCRIPTION, START_TEAM, type StartAsk, slugOf, startFrom } from "../lib/tasks/start.ts";
 import { instance } from "../lib/t3.ts";
 import { fakeMongo } from "./fake-mongo.ts";
 
@@ -97,6 +98,13 @@ describe("an ask to start a team", () => {
     assert.equal(startOf([asked, doc("k2", startControl("shop-two", "web:s1", null, at(1)))], now), null, "withdrawn");
     assert.equal(startOf([asked], now + 25 * 3_600_000)?.step, "expired");
     assert.equal(startOf([asked, picked], now + 25 * 3_600_000)?.step, "setup", "one that was picked up isn't dropped");
+    // It's over, though, once its machine has said nothing for longer than any step can take; the last step stands.
+    const silentAfter = SILENT_MINUTES * 60_000;
+    assert.ok(SILENT_MINUTES > UNATTENDED_MIN, "the setup agent alone may take that long");
+    assert.equal(startOf([asked, picked], Date.parse(at(2)) + silentAfter)?.lost, null);
+    assert.equal(startOf([asked, picked], Date.parse(at(2)) + silentAfter + 1000)?.lost, "silent");
+    assert.equal(startOf([asked, picked, failed], now + 25 * 3_600_000)?.lost, null, "one that ended isn't lost");
+    assert.equal(startOf([asked], now + 25 * 3_600_000)?.lost, null);
   });
 });
 

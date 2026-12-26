@@ -17,6 +17,9 @@ import { UNSHOWN } from "./untrusted.ts";
 
 // A machine's name, as the task graph knows it too (lib/machine.ts).
 export const MACHINE_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
+// Its id, which never changes, as that file makes one, and as a store or the web app may hold it. It says which machine
+// this is, and proves nothing: a team's other machines may read it.
+export const MACHINE_UID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 // --- The link (RFC 8628) ------------------------------------------------------------------------------------------
 

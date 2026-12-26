@@ -207,8 +207,9 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
   redirect(withNotice("/", { ok: said }));
 }
 
-// Withdraws an ask its machine hasn't picked up, or clears one that ended (stopped, refused, or dropped) from the Teams
-// page. One under way can't be: the team is paused once it's registered.
+// Withdraws an ask its machine hasn't picked up, or clears one that's over (stopped, refused, dropped or lost) from the
+// Teams page. One under way can't be: the team is paused once it's registered. A machine that turns out to be at one
+// cleared as lost stops at its next step (lib/commands/projects.ts).
 export async function withdrawStartAction(form: FormData): Promise<void> {
   const team = text(form, "team");
   if (!START_TEAM.test(team)) redirect("/");

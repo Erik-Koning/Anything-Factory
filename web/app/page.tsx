@@ -85,10 +85,7 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
   const unshown = viewer.admin
     ? linked.flatMap((machine) => machine.teams.filter((t) => t.part === "lead" && !published.has(t.name)).map((team) => ({ machine, team })))
     : [];
-  const upOf = (id: string): boolean | null => {
-    const machine = linked.find((m: Machine) => m.id === id);
-    return machine ? online(machine) : null;
-  };
+  const upOf = (id: string): boolean => linked.some((machine: Machine) => machine.id === id && online(machine));
   // What's open to start with, for someone who hasn't left their own: the teams with something waiting, else the first.
   const first = asking[0]?.team.name ?? rows[0]?.team.name;
   const openAtFirst = new Set(asking.length ? asking.map((c) => c.team.name) : first ? [first] : []);

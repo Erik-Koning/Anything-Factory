@@ -783,9 +783,11 @@ A Mac that runs a team and goes quiet for half an hour (or whose T3 Code hasn't 
 person and to admins, once, and again when it's back; so are a project that didn't start, to the admin who asked,
 and the budget's warnings and pauses, to admins, each a choice in their notification settings. Admins and
 the members of a team link machines, ten each. Unlink one from its card or with `a6g disconnect app`; one that reports
-nothing for 30 days, or whose person is banned or no longer on a team as a member, is unlinked too. Linking a Mac
-again replaces its old link only because the CLI shows the old token: a machine someone else names after yours is a
-second one, never yours replaced. `a6g connect app --test` reports now; `--url` names a deployment of the app other
+nothing for 30 days, or whose person is banned or no longer on a team as a member, is unlinked too. Unlinking a Mac,
+from either side, withdraws the projects it was asked to start and hadn't picked up. A Mac linked again to the same
+account keeps its place there, by the token it shows or, once it has stopped reporting, by its own id: a machine
+someone else names after yours is a second one, never yours replaced. Linked to another account, it ends the old link
+first, and starts projects for the new one only once you say so again. `a6g connect app --test` reports now; `--url` names a deployment of the app other
 than `https://app.anythingfactory.dev` (https, or http://localhost for one on this Mac), which the Mac keeps until
 it's linked elsewhere, and `--machine` the Mac's name.
 

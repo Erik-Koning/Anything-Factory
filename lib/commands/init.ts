@@ -341,7 +341,7 @@ export const UNATTENDED_TOOLS = [
   "Bash(chmod *)",
   "Bash(bash -n *)",
 ];
-const UNATTENDED_MIN = 45;
+export const UNATTENDED_MIN = 45;
 
 // Runs the setup agent with nobody there, on a checkout `a6g init --no-interview` drafted: it reads the repository and
 // the goal in the brief, decides what it would have asked, and proves the result (plugin/agents/setup.md, "When the
