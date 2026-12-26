@@ -17,7 +17,7 @@ const NOW = Date.parse("2026-12-20T12:00:00.000Z");
 const ago = (hours: number): string => new Date(NOW - hours * 3_600_000).toISOString();
 const ID = (n: number): string => `00000000-0000-4000-8000-00000000000${n}`;
 const on = (n: number, name: string, more: Partial<TeamMachine> = {}): TeamMachine => ({
-  ...{ team: "shop", machine: ID(n), name, formerly: [], part: "lead", since: ago(100), seen: ago(0), factory: "0.9.1" },
+  ...{ team: "shop", machine: ID(n), name, formerly: [], part: "lead", since: ago(100), seen: ago(0), factory: "0.10.0" },
   ...more,
 });
 

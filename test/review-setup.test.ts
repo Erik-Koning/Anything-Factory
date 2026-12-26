@@ -247,7 +247,7 @@ describe("the teams on this machine load as they did before this review", () => 
               roles: plannerWrite(team),
               contact: null,
               push: withoutPullRequest(team["push"]),
-              // gate.timeLimit is new in 0.9.1.
+              // gate.timeLimit is new in 0.10.0.
               gate: { ...(team["gate"] as object), timeLimitMin: null },
               // 0.4.0: "files" is the task graph, and the task graph's settings are new.
               board: (team["board"] as { type?: string }).type === "files" ? { type: "tasks" } : team["board"],
