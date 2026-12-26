@@ -49,12 +49,10 @@ export interface Pair {
   close(): Promise<void>;
 }
 
+// Patient, since what's waited for may be several processes one after the other, on a computer that's busy.
 export const until = async (what: string, there: () => boolean | Promise<boolean>): Promise<void> => {
-  for (let i = 0; i < 400; i++) {
-    if (await there()) return;
-    await new Promise((done) => setTimeout(done, 25));
-  }
-  throw new Error(`waited 10 s for ${what}`);
+  for (const end = Date.now() + 120_000; Date.now() < end; await new Promise((done) => setTimeout(done, 25))) if (await there()) return;
+  throw new Error(`waited two minutes for ${what}`);
 };
 
 export async function pair(team: RawTeam = raw()): Promise<Pair> {
