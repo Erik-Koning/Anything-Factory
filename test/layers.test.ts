@@ -1,5 +1,6 @@
 // Which layer decides a setting (lib/layers.ts), and a team held to what its organisation locks: its own file may only be
 // stricter, wherever the factory reads it (lib/config.ts, lib/handoffs.ts, lib/budget.ts, lib/steer.ts).
+import "./helpers.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";

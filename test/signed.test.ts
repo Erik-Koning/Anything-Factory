@@ -1,3 +1,4 @@
+import "./helpers.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { actionControl } from "../lib/tasks/controls.ts";

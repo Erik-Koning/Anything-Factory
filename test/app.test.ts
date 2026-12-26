@@ -1,7 +1,7 @@
 // Linking this machine to the web app (a6g connect app, lib/app.ts): the device authorization grant against a local
 // stand-in for the app, the token in the Keychain and nowhere else, its replacement each week, the watchdog's report,
 // and unlinking. The app's own side is proven end to end in web/tests/e2e/app.spec.ts.
-import { publicKeyText, signingKeyFrom } from "../lib/tasks/signed.ts";
+import { a6g, fakeKeychain, ROOT } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -10,8 +10,8 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { appUrl, cleaned } from "../lib/app.ts";
 import { DEVICE_GRANT, parseReport } from "../lib/fleet.ts";
+import { publicKeyText, signingKeyFrom } from "../lib/tasks/signed.ts";
 import { fakeWorld } from "./fake-t3.ts";
-import { a6g, fakeKeychain, ROOT } from "./helpers.ts";
 
 const TOKEN = `a6gm_${"T".repeat(43)}`;
 const NEXT = `a6gm_${"N".repeat(43)}`;
