@@ -22,7 +22,8 @@
 // Settings, from the environment of the deploy:
 //   A6G_WEB_SENDER   the address email comes from (required), at a domain verified in SES: no-reply@anythingfactory.dev.
 //   A6G_WEB_DOMAIN   the app's own domain, in a Route 53 hosted zone of this account (a certificate is made for it).
-//                    Without it the app is served on CloudFront's own *.cloudfront.net address. Passkeys belong to
+//                    Each stage has its own. Without it, or with none (which production has to say), the app is served
+//                    on CloudFront's own *.cloudfront.net address. Passkeys belong to
 //                    the domain they were made on, so choose it before people add theirs.
 //   A6G_WEB_REGION   where Lightsail runs it (us-east-2: the account's organization allows Lightsail, SSM and ECR there,
 //                    and it's near the database's region).
@@ -52,7 +53,7 @@ export default $config({
   },
   async run() {
     const path = await import("node:path");
-    const { deploySettings } = await import("./scripts/deploy-settings.ts");
+    const { deploySettings, siteName } = await import("./scripts/deploy-settings.ts");
     const { domain, sender, power, scale, alerts, database, authDatabase } = deploySettings(process.env, $app.stage);
 
     const mongodbUri = new sst.Secret("MongodbUri");
@@ -129,7 +130,7 @@ export default $config({
     const ALL_VIEWER_EXCEPT_HOST = "b689b0a8-53d0-40ab-baf2-68738e2966ac";
     const ORIGIN = "lightsail";
     const cdn = new sst.aws.Cdn("WebCdn", {
-      comment: `Anything Factory web (${$app.stage})`,
+      comment: siteName($app.stage),
       ...(domain ? { domain } : {}),
       origins: [
         {
