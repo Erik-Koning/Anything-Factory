@@ -30,7 +30,7 @@ import { firstLook, forgetTrusted, keepTrusted } from "../signed-asks.ts";
 import { type Contact, contactInForce, DEFAULT_CONTACT, type MessageKind, messageKind, nextAllowed, recordSent, registeredContact } from "../contact.ts";
 import { answers as dockerAnswers, DOCKER_APPS, startEngine } from "../docker.ts";
 import { HEARTBEAT_FILE, heartbeatSettings, hostOf, ping } from "../heartbeat.ts";
-import { doctorDue, machineHealth, noteT3, startDoctor } from "../machine-health.ts";
+import { doctorDue, machineHealth, noteDatabase, noteT3, startDoctor } from "../machine-health.ts";
 import { sweepTeamEnvs } from "../branch-env.ts";
 import { budgetCheck, budgetedGroups, capsFor, capsNow } from "../budget.ts";
 import { findLoops, HELD, lastStep, loopLimitsOf, stopWords, type TaskLoop, teamStopWords, type TeamLoop } from "../loops.ts";
@@ -590,10 +590,12 @@ async function takeAsksHeld(reach: Channel[], glog: (text: string) => void): Pro
         },
       });
       rmSync(mark, { force: true });
+      noteDatabase(null);
     } finally {
       await client.close();
     }
   } catch (error) {
+    noteDatabase((error as Error).message);
     failed(`couldn't read the web app's asks to start a project: ${cleaned((error as Error).message.replace(/mongodb(\+srv)?:\/\/\S+/g, "(MongoDB)"))}`);
   }
 }

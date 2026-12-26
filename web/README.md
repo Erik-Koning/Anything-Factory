@@ -138,15 +138,19 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   readily it asks, what it may do on GitHub, a budget, the subscriptions in order, whether it starts once set up or
   waits for you, and your authenticator's code. A Mac on an older factory is offered only the choices it reads;
   Machines says which GitHub account a Mac uses. Every Mac linked to your account is listed: one that can't be asked
-  yet (not turned on, an older factory, no report yet) says why and what to run on it, and can be chosen by itself
-  once it reports, with what you've typed kept. `?machine=<id>` opens the form with that Mac chosen. It records a
-  control of kind `start` under the new team's name (`lib/tasks/start.ts`), which the Mac picks up within a minute and
-  answers step by step; the Teams page shows each step, and for one that stopped: why, what the failing command said,
-  what to do, and the command to run, until the Mac says the team started (also one its operator finished by hand
-  there) or an admin clears it. One whose Mac has said nothing for an hour and a half, longer than any step takes, or
-  isn't linked any more, says so and can be cleared or asked again; it's under way again if the Mac says another step.
-  With no Mac that starts projects yet, the page lists your Macs the
-  same way in place of the form. That's turned on at the Mac's terminal (`a6g connect app --projects <dir>`): it can't
+  yet (not turned on, an older factory, no report yet, or one that would see no ask: no database it can read, or no
+  watchdog) says why and what to run on it, and can be chosen by itself once it reports, with what you've typed kept.
+  One that sees an ask and would stop at it (T3 Code or Claude Code missing or not answering, no subscription open)
+  can be chosen, and says what and what to run (the report's `health.ready`). The form stays on the Mac it shows: when
+  the one you came for can be asked after all, it offers it. `?machine=<id>` opens the form with that Mac chosen. It
+  records a control of kind `start` under the new team's name (`lib/tasks/start.ts`), which the Mac picks up within a
+  minute and answers step by step; the Teams page shows each step, and for one that stopped: why, what the failing
+  command said, what to do, and the command to run, until the Mac says the team started (also one its operator
+  finished by hand there) or an admin clears it. Asked again, it opens as you left it, on the same repository, which is
+  that name's own though the Mac no longer offers it. One whose Mac has said nothing for an hour and a half, longer
+  than any step takes, or isn't linked any more, says so and can be cleared or asked again; it's under way again if the
+  Mac says another step. With no Mac that starts projects yet, the page lists your Macs the same way in place of the
+  form. That's turned on at the Mac's terminal (`a6g connect app --projects <dir>`): it can't
   be turned on from here. The plan is `docs/plans/run-from-the-site.md`.
 - `/machines` Machines: your linked machines (an admin's: every one, with its owner), those reporting first, each with
   its last report and the address it came from, when it was linked, whether it starts projects (and in which folder),

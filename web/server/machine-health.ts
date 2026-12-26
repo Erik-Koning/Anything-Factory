@@ -9,6 +9,23 @@ import { type MachineHealth, type MachineTeam, ONLINE_MIN, outOfRange } from "..
 // six of its reports missed, so a restart or a moment off the network isn't news. The page marks one "not reporting"
 // after ONLINE_MIN.
 export const QUIET_MIN = 30;
+// What's in the way of a project asked of a machine, as its last report said (lib/fleet.ts ReadyCheck), each with the
+// command there that puts it right: of its seeing an ask at all, or of a start once it has. Nothing from a factory
+// version that doesn't say.
+const SEEN_BY = ["database", "watchdog"];
+export interface InTheWay {
+  said: string;
+  command: string | null;
+}
+export function inTheWay(health: Pick<MachineHealth, "ready"> | null): { asks: InTheWay[]; starts: InTheWay[] } {
+  const stops = (health?.ready ?? []).filter((check) => check.state === "stop");
+  const said = (seen: boolean): InTheWay[] =>
+    stops
+      .filter((check) => SEEN_BY.includes(check.id) === seen)
+      .map((check) => ({ said: check.said ?? `It says its ${check.id} isn't ready.`, command: check.command }));
+  return { asks: said(true), starts: said(false) };
+}
+
 // The command that updates the factory on a Mac, as the Machines page gives it.
 export const UPDATE_FACTORY = "git pull && npm install && node bin/a6g.ts self-install";
 

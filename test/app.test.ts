@@ -1,7 +1,7 @@
 // Linking this machine to the web app (a6g connect app, lib/app.ts): the device authorization grant against a local
 // stand-in for the app, the token in the Keychain and nowhere else, its replacement each week, the watchdog's report,
 // and unlinking. The app's own side is proven end to end in web/tests/e2e/app.spec.ts.
-import { a6g, fakeKeychain, ROOT } from "./helpers.ts";
+import { a6g, atTerminal, fakeKeychain, ROOT, tmp } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -10,7 +10,9 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { appUrl, cleaned } from "../lib/app.ts";
 import { DEVICE_GRANT, parseReport } from "../lib/fleet.ts";
+import { forgetUri, storeUri } from "../lib/tasks/mongoUri.ts";
 import { publicKeyText, signingKeyFrom } from "../lib/tasks/signed.ts";
+import { FAKE_DRIVER } from "./fake-driver.ts";
 import { fakeWorld } from "./fake-t3.ts";
 
 const TOKEN = `a6gm_${"T".repeat(43)}`;
@@ -271,6 +273,39 @@ describe("a6g connect app", () => {
     assert.ok(!existsSync(join(keychain, "a6g-app")) && !existsSync(join(home, "app.json")));
     assert.match((await a6g(["disconnect", "app"])).out, /wasn't linked/);
     assert.match((await a6g(["connect"])).out, /^app {2}not linked: a6g connect app/m);
+  });
+
+  test("the first link asks what to call the machine, whatever a command before it took for its name", async () => {
+    // a6g connect mongo keeps the host's name when it's given none, and every member of a team sees it once it's linked.
+    writeFileSync(
+      join(home, "machine.json"),
+      JSON.stringify({ ...(JSON.parse(read(join(home, "machine.json")) || "{}") as object), name: "somebodys-mac" })
+    );
+    app.seen.length = 0;
+    const linked = await atTerminal(["connect", "app", "--url", app.base, "--no-open"], { cwd: home, typed: "bench" });
+    assert.equal(linked.code, 0, linked.out);
+    assert.match(linked.out, /What should the web app call this machine\? \(team members see it\) \[somebodys-mac\]/);
+    assert.equal(seen("/api/machines/link").at(-1)?.body?.["name"], "bench");
+    // Linked, it has its name: it isn't asked for again.
+    assert.doesNotMatch((await atTerminal(["connect", "app", "--url", app.base, "--no-open"], { cwd: home })).out, /What should/);
+  });
+
+  test("a report asked for at the terminal says how the task database answers now, not at the watchdog's last look", async () => {
+    const file = join(tmp("a6g-mongo-"), "documents.json");
+    const env = { NODE_OPTIONS: FAKE_DRIVER };
+    const code = tmp("a6g-code-");
+    writeFileSync(join(home, "app.json"), JSON.stringify({ ...(JSON.parse(read(join(home, "app.json"))) as object), projects: { dir: code } }));
+    const database = async () => {
+      assert.equal((await a6g(["connect", "app", "--test"], { env })).code, 0);
+      return parseReport(seen("/api/machines/report").at(-1)?.body)?.health?.ready?.find((check) => check.id === "database");
+    };
+    assert.equal((await database())?.said, "It isn't connected to the task database, where projects are asked for, so it sees no ask.");
+    storeUri(`mongodb://localhost${file}`);
+    writeFileSync(file, "not what it wrote");
+    assert.equal((await database())?.state, "stop");
+    writeFileSync(file, "{}");
+    assert.deepEqual(await database(), { id: "database", state: "ready", said: null, command: null });
+    forgetUri();
   });
 
   test("the watchdog reports at the end of a run of every team, and stops when the app no longer knows the machine", async () => {

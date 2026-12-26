@@ -787,7 +787,9 @@ nothing for 30 days, or whose person is banned or no longer on a team as a membe
 from either side, withdraws the projects it was asked to start and hadn't picked up. A Mac linked again to the same
 account keeps its place there, by the token it shows or, once it has stopped reporting, by its own id: a machine
 someone else names after yours is a second one, never yours replaced. Linked to another account, it ends the old link
-first, and starts projects for the new one only once you say so again. `a6g connect app --test` reports now; `--url` names a deployment of the app other
+first, and starts projects for the new one only once you say so again. A report also says whether a project asked of the
+Mac would get through (it reads the task database, its watchdog runs, T3 Code and Claude Code are there, a subscription
+is open), which **Start a project** goes by. `a6g connect app --test` checks that and reports now; `--url` names a deployment of the app other
 than `https://app.anythingfactory.dev` (https, or http://localhost for one on this Mac), which the Mac keeps until
 it's linked elsewhere, and `--machine` the Mac's name.
 

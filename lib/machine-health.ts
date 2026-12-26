@@ -1,21 +1,24 @@
 // How this machine is, as its report to the web app says it (lib/fleet.ts MachineHealth): T3 Code's and Claude Code's
 // versions against the ranges this factory supports, since when T3 Code hasn't answered the watchdog, the watchdog's
-// own job, the Docker engine of each team that needs one, and what a6g doctor found last.
+// own job, the Docker engine of each team that needs one, what a6g doctor found last, and what a project started from the
+// app needs here.
 //
 // Doctor takes a while (it starts a browser, asks GitHub, reads every team), so a report never runs it: the watchdog
 // starts it at most hourly, as a process of its own that never holds up a run (startDoctor), and every run of doctor,
 // the operator's at the terminal too, keeps what it found in ~/.a6g/doctor.json, where the next report reads it. Its
 // lines go as doctor said them, cut short, with the home folder as ~ and nothing a page can't show (lib/untrusted.ts).
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { claudeCodeVersion } from "./claude-code.ts";
 import * as docker from "./docker.ts";
-import type { MachineEngine, MachineHealth } from "./fleet.ts";
+import type { MachineEngine, MachineHealth, ReadyCheck } from "./fleet.ts";
 import { REPORT_LIMITS } from "./fleet.ts";
 import { A6G_HOME, entryOf, FACTORY_ROOT, PACKAGE, type RegistryEntry } from "./paths.ts";
+import { accounts, describeWait, gate, subscriptionLimits, subscriptionState } from "./subscriptions.ts";
 import * as t3 from "./t3.ts";
+import { hasUri } from "./tasks/mongoUri.ts";
 import { plain } from "./untrusted.ts";
 import { readJson, writeJson } from "./util.ts";
 
@@ -110,6 +113,62 @@ function t3DownSince(): string | null {
   }
 }
 
+// Notes how the watchdog's last look for projects asked of this machine went, in the task database: null when it read them,
+// or what went wrong, without its address, which holds a password.
+const DATABASE_FILE = join(A6G_HOME, "orders", "database.json");
+export function noteDatabase(problem: string | null, now = new Date()): void {
+  mkdirSync(dirname(DATABASE_FILE), { recursive: true });
+  writeJson(DATABASE_FILE, { at: now.toISOString(), problem: problem?.replace(/mongodb(\+srv)?:\/\/\S+/g, "(MongoDB)") ?? null });
+}
+
+// What a project asked for on the app needs here, for the report. The first two say whether this machine sees an ask at
+// all; the rest, whether a start gets through. Nothing's asked of the network: the database is as the watchdog found it,
+// and isn't spoken of before that.
+export function readyChecks({
+  watchdog,
+  claude,
+  t3: t3Version,
+}: {
+  watchdog: MachineHealth["watchdog"];
+  claude: string | null;
+  t3: string | null;
+}): ReadyCheck[] {
+  const ready = (id: string): ReadyCheck => ({ id, state: "ready", said: null, command: null });
+  const stop = (id: string, said: string, command: string | null): ReadyCheck => ({ id, state: "stop", said: shortLine(said), command });
+  const connected = hasUri();
+  const looked = connected ? readJson<{ problem: string | null } | null>(DATABASE_FILE, null) : null;
+  const names = accounts().map((account) => account.name);
+  const [state, limits] = [subscriptionState(), subscriptionLimits()];
+  const gates = names.map((name) => ({ name, ...gate(name, state, limits, names) }));
+  // Signed out, or in to another account: that's put right here. One that's used up opens by itself.
+  const signIn = gates.find((g) => g.kind === "account");
+  return [
+    ...(connected
+      ? looked
+        ? [
+            looked.problem === null
+              ? ready("database")
+              : stop("database", `It couldn't read what's asked of it in the task database when it last looked: ${looked.problem}`, "a6g connect mongo"),
+          ]
+        : []
+      : [stop("database", "It isn't connected to the task database, where projects are asked for, so it sees no ask.", "a6g connect mongo")]),
+    watchdog.installed ? ready("watchdog") : stop("watchdog", "Its watchdog isn't running, and nothing else there sees an ask.", "a6g watchdog install"),
+    !t3Version
+      ? stop("t3", "It has no T3 Code its watchdog can find, which runs a team's agents.", "a6g doctor")
+      : t3DownSince()
+        ? stop("t3", "T3 Code isn't answering there, and it runs a team's agents.", "t3 service restart")
+        : ready("t3"),
+    claude ? ready("claude") : stop("claude", "It has no Claude Code its watchdog can find, which sets a team up.", "a6g doctor"),
+    gates.some((g) => g.open)
+      ? ready("subscriptions")
+      : stop(
+          "subscriptions",
+          `No subscription on it is open: ${gates.map((g) => describeWait({ why: g.why ?? `${g.name} is closed`, until: g.until })).join("; ")}`,
+          signIn ? `a6g subscriptions signin ${signIn.name}` : null
+        ),
+  ];
+}
+
 // The Docker engine of each team in `teams` that needs one, asked once per engine; `answers` is lib/docker.ts's, for
 // the tests.
 export function dockerHealth(
@@ -143,11 +202,18 @@ export function machineHealth({
   teams: Pick<RegistryEntry, "name" | "needsDocker" | "docker">[];
   watchdog: MachineHealth["watchdog"];
 }): MachineHealth {
+  const [t3Version, claude] = [t3.installedVersion(), claudeCodeVersion()];
+  // Checks that can't be made say nothing, and the rest of its health still goes.
+  let ready: ReadyCheck[] | null = null;
+  try {
+    ready = readyChecks({ watchdog, claude, t3: t3Version });
+  } catch {}
   return {
-    t3: { version: t3.installedVersion(), range: t3.SUPPORTED, down: t3DownSince() },
-    claude: { version: claudeCodeVersion(), range: PACKAGE.a6g.claudeCode },
+    t3: { version: t3Version, range: t3.SUPPORTED, down: t3DownSince() },
+    claude: { version: claude, range: PACKAGE.a6g.claudeCode },
     watchdog,
     docker: dockerHealth(teams),
     doctor: lastFindings(),
+    ...(ready ? { ready } : {}),
   };
 }

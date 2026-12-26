@@ -41,7 +41,8 @@ import {
   unlinkSelf,
 } from "../app.ts";
 import { IDLE_DAYS } from "../fleet.ts";
-import { guardedFolder } from "../orders.ts";
+import { noteDatabase } from "../machine-health.ts";
+import { asksFor, guardedFolder, ORDERS_DATABASE, projectsSetting } from "../orders.ts";
 import { MACHINE_NAME, machineName, saveMachineName, savedMachineName } from "../machine.ts";
 import { driver, MONGO_URI, shownUri } from "../tasks/mongo.ts";
 import { forgetUri, hasUri, readUri, storeUri } from "../tasks/mongoUri.ts";
@@ -520,10 +521,32 @@ function takeSigned(on: boolean): number {
   return 0;
 }
 
+// Reads what the web app asked of this machine, as the watchdog does each minute, only to say in its report whether it
+// can: whoever has just put the database right hears so now.
+async function lookAtDatabase(): Promise<void> {
+  const setting = projectsSetting();
+  const uri = setting ? readUri() : null;
+  if (!setting || !uri) return;
+  try {
+    const { MongoClient } = await driver();
+    const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, appName: "a6g" });
+    await client.connect();
+    try {
+      await asksFor(client, ORDERS_DATABASE, setting.machine.id);
+    } finally {
+      await client.close();
+    }
+    noteDatabase(null);
+  } catch (error) {
+    noteDatabase((error as Error).message);
+  }
+}
+
 // Sends this machine's report now, as the watchdog does at the end of every run.
 async function reportNow(): Promise<number> {
   const link = readAppLink();
   if (!link) die("this machine isn't linked to the web app: a6g connect app");
+  await lookAtDatabase();
   const sent = await sendReport(link, machineReport());
   if (!sent.ok) {
     console.error(`a6g: the web app didn't take the report: ${sent.problem}`);
@@ -557,8 +580,9 @@ async function connectApp(argv: string[]): Promise<number> {
   const base = appUrl(given);
   if (!base) die(`--url: the web app's address, https://… (or http://localhost:<port> for one on ${platform.here}), not ${given}`);
   let name = text(options["machine"]);
-  // The host's name often names its owner, and every member of a team sees a machine's name: asked, the first time.
-  if (name === undefined && !savedMachineName() && process.stdin.isTTY)
+  // The host's name often names its owner, and every member of a team sees a machine's name: asked, the first time it's
+  // linked, also when a command before it (a6g connect mongo) kept the host's.
+  if (name === undefined && (!savedMachineName() || !appSettings()) && process.stdin.isTTY)
     name = (await ask(`What should the web app call this machine? (team members see it) [${machineName()}]: `)) || machineName();
   name ??= machineName();
   if (!MACHINE_NAME.test(name)) die("--machine: lowercase letters, digits and dashes, such as studio");
@@ -616,6 +640,7 @@ Approve it only if you started this, here, just now. The code works for ${minute
   else if (before?.projects && !appSettings()?.projects)
     console.info(`  It started projects for the account it was linked to, in ${before.projects.dir}, and starts no projects for the web app now:
   a6g connect app --projects ${before.projects.dir} turns that on for this one.`);
+  await lookAtDatabase();
   const linked = readAppLink();
   const sent = linked ? await sendReport(linked, machineReport()) : null;
   if (sent && !sent.ok) console.error(`a6g: its first report didn't go through: ${sent.problem}. The watchdog tries again in five minutes.`);

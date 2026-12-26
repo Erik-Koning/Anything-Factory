@@ -204,6 +204,18 @@ export interface MachineHealth {
   // What a6g doctor found when it last ran here, and with which factory version: its failures and its warnings, a
   // short line each. Null before it has run.
   doctor: { at: string; version: string; fails: string[]; warns: string[] } | null;
+  // What a project asked of it from the app needs there, check by check, as the machine found it. Absent from a version
+  // that doesn't say.
+  ready?: ReadyCheck[];
+}
+// One thing a machine needs, by a name of its own ("database", "watchdog", "t3", "claude", "subscriptions"): it's ready,
+// to be looked at, or in the way of a start; then what's the matter, in a sentence, and the command there that puts it
+// right. The app shows one it doesn't know as it's said.
+export interface ReadyCheck {
+  id: string;
+  state: "ready" | "look" | "stop";
+  said: string | null;
+  command: string | null;
 }
 export interface MachineEngine {
   team: string;
@@ -246,6 +258,7 @@ export const REPORT_LIMITS = {
   usage: 4000,
   findings: 20,
   finding: 300,
+  checks: 40,
 } as const;
 
 const STATES: readonly TeamState["state"][] = ["active", "pausing", "paused", "idle", "complete"];
@@ -440,6 +453,22 @@ const isFindings = (value: unknown): value is string[] =>
   Array.isArray(value) && value.length <= REPORT_LIMITS.findings && value.every((line) => isText(line, REPORT_LIMITS.finding));
 
 // How the machine is: undefined when any part is wrong.
+// A command a check may name: one of the factory's own tools with plain words after it. A page shows it to be run, so
+// nothing a shell would read as more, and no address, is taken from a report.
+const CHECK_COMMAND = /^(?:a6g|t3|gh) [a-z][a-z0-9 -]{0,80}$/;
+// The checks that can be read; one that can't is left out, and so are all when they're no list.
+function parseReady(value: unknown): ReadyCheck[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.slice(0, REPORT_LIMITS.checks).flatMap((each): ReadyCheck[] => {
+    if (!isObject(each)) return [];
+    const { id, state } = each;
+    const said = orNull(each["said"], (v): v is string => isText(v, REPORT_LIMITS.finding));
+    const command = orNull(each["command"], (v): v is string => typeof v === "string" && CHECK_COMMAND.test(v));
+    if (typeof id !== "string" || !/^[a-z][a-z0-9-]{0,40}$/.test(id) || said === undefined || command === undefined) return [];
+    return state === "ready" || state === "look" || state === "stop" ? [{ id, state, said, command }] : [];
+  });
+}
+
 function parseHealth(value: unknown): MachineHealth | undefined {
   if (!isObject(value)) return undefined;
   const { t3, claude, watchdog, docker, doctor } = value;
@@ -476,12 +505,14 @@ function parseHealth(value: unknown): MachineHealth | undefined {
     if (!isFindings(doctor["fails"]) || !isFindings(doctor["warns"])) return undefined;
     found = { at: doctor["at"], version: doctor["version"], fails: doctor["fails"], warns: doctor["warns"] };
   }
+  const checks = parseReady(value["ready"]);
   return {
     t3: { version: t3Version, range: t3["range"] as string, down },
     claude: { version: claudeVersion, range: claude["range"] as string },
     watchdog: { installed: watchdog["installed"], lastRun },
     docker: engines,
     doctor: found,
+    ...(checks ? { ready: checks } : {}),
   };
 }
 
