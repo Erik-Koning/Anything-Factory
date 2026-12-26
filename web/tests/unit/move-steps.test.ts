@@ -19,5 +19,5 @@ test("moving a team's tasks here says each step: connect, pause, copy, say so in
   );
   assert.match(steps[0]?.says ?? "", /on attic/);
   assert.match(steps[2]?.says ?? "", /~\/code\/notes-a6g/, "where its tasks are: those after it are run there too");
-  assert.match(steps[3]?.says ?? "", /"tasks": \{"store": "mongo"\}/);
+  assert.match(steps[3]?.says ?? "", /"store": "mongo" beside what's in it already/, "its other settings of tasks stay");
 });

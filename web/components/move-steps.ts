@@ -13,7 +13,10 @@ export const moveSteps = (team: { name: string; home: string }, machine: string)
     says: `In the team's checkout (${team.home}), as the steps after this one, copy its tasks. Every one keeps its number.`,
     command: "a6g task migrate --to mongo",
   },
-  { says: 'Set "tasks": {"store": "mongo"} in .a6g/team.json there, and commit it.', command: 'git commit -m "Tasks in MongoDB" .a6g/team.json' },
+  {
+    says: `Under "tasks" in .a6g/team.json there, set "store": "mongo" beside what's in it already, and commit it.`,
+    command: 'git commit -m "Tasks in MongoDB" .a6g/team.json',
+  },
   { says: "Register it again, which publishes it here.", command: "a6g register" },
   { says: "Start it again.", command: `a6g resume ${team.name}` },
 ];
