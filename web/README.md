@@ -154,7 +154,7 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   Mac says another step. With no Mac that starts projects yet, the page lists your Macs the same way in place of the
   form. That's turned on at the Mac's terminal (`a6g connect app --projects <dir>`): it can't
   be turned on from here. The plan is `docs/plans/run-from-the-site.md`.
-- `/machines` Machines: your linked machines (an admin's: every one, with its owner), those reporting first, each with
+- `/machines` Machines: your linked machines (an admin's: every one, with its owner), one that needs someone first, then those reporting, each with
   its last report and the address it came from, when it was linked, whether it starts projects (and in which folder),
   and the teams registered on it: lead or worker, state, planner, members at work and checkout (a team whose tasks
   are in files is named, with no pages here); and Unlink. A machine with a problem says it at the top of its card,
