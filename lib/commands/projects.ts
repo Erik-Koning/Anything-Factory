@@ -26,6 +26,7 @@ import { appSettings } from "../app.ts";
 import { channels } from "../channels.ts";
 import { loadTeam } from "../config.ts";
 import { callOff } from "../calling-off.ts";
+import { detect, draftOperator } from "../detect.ts";
 import { answers, contexts, forStart, type Pin, pinOf, running, startEngine, useEngine } from "../docker.ts";
 import { inTheWay, type MachineNeed, type NeedId } from "../fleet.ts";
 import { machineName } from "../machine.ts";
@@ -134,9 +135,10 @@ class Withdrawn extends Error {}
 // What a pause from an ask to set up and wait says: the one a later ask to start at once lifts.
 const WAIT_NOTE = "Set up from the web app: waiting for you to start it";
 
-// The rules an ask chose (a6g init --base --mode --approval --push), put into a draft that's there already: init keeps a
-// draft it finds, so an ask made again with other choices would otherwise run on the first one's.
-export function applyRules(checkout: string, ask: Pick<StartAsk, "base" | "mode" | "approval" | "push">): void {
+// What an ask chose that a6g init drafts from (--title, --non-technical, --base, --mode, --approval, --push), put into a
+// draft that's there already: init keeps a draft it finds, so an ask made again with other choices would otherwise run on
+// the first one's.
+export function applyRules(repo: string, checkout: string, ask: Pick<StartAsk, "title" | "technical" | "base" | "mode" | "approval" | "push">): void {
   const file = join(checkout, ".a6g", "team.json");
   let team: Record<string, unknown>;
   try {
@@ -146,6 +148,13 @@ export function applyRules(checkout: string, ask: Pick<StartAsk, "base" | "mode"
   }
   const object = (value: unknown): Record<string, unknown> =>
     value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  team["title"] = ask.title;
+  // Only another answer than the draft has: the same one leaves what the setup made of it.
+  if ((object(team["operator"])["technical"] !== false) !== ask.technical) {
+    const operator = draftOperator(detect(repo), ask.technical);
+    if (operator) team["operator"] = operator;
+    else delete team["operator"];
+  }
   if (ask.base) team["base"] = ask.base;
   if (ask.mode) team["mode"] = ask.mode;
   if (ask.approval === "operator") team["approval"] = { ...object(team["approval"]), mode: "operator" };
@@ -570,7 +579,7 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
       // a6g init keeps a draft that's there: the goal in it is put as the operator has it now.
       if (again) {
         rewriteGoal(join(checkout, ".a6g", "brief.md"), ask.goal);
-        applyRules(checkout, ask);
+        applyRules(repo, checkout, ask);
       }
     }
     if (!drafted) {

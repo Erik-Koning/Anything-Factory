@@ -269,6 +269,9 @@ export const hasApp = (found: Detected): boolean =>
 // Who the team works for, where the draft knows: an operator init was told isn't technical is never asked about the
 // platform or the stack; a technical one with nothing built yet agrees the foundation before features are built on it
 // (the design check-in). Any other draft says nothing, and the team reads as it always did.
+export const draftOperator = (found: Detected, technical: boolean): RawTeam["operator"] | null =>
+  !technical ? { technical: false } : found.empty && hasApp(found) ? { designCheckIn: true } : null;
+
 export function draftTeam(
   found: Detected,
   {
@@ -281,7 +284,7 @@ export function draftTeam(
 ): RawTeam {
   const policies: Record<string, string> = {};
   const app = hasApp(found);
-  const operator = technical === false ? { technical: false } : found.empty && app ? { designCheckIn: true } : null;
+  const operator = draftOperator(found, technical !== false);
   // Where its end-to-end tests are; or, where journeys are whole and there are none yet, where they'll go: each state of
   // a journey has one.
   const tests = found.e2eDir ? `^${found.e2eDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/` : wholeJourneys ? "^e2e/" : null;
