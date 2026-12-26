@@ -544,7 +544,7 @@ else if (a === "api" && file) {
       // The lead leaves it to the one it's for, and keeps its own.
       assert.doesNotMatch(p.studio.log(), /subscriptions/);
       assert.deepEqual((await there("studio"))?.use, {});
-      assert.deepEqual((await p.store.team())?.status?.machines, true);
+      assert.deepEqual((await p.store.team())?.status?.machines, { lead: "studio", named: true, may: [], pushes: true });
 
       // Asked again between two full runs: within the minute.
       await p.store.controls.create(proven(choose([]), APP));

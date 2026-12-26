@@ -26,6 +26,11 @@ const ALLOWED = new Set([
   "lib/tasks/principles.ts",
   "lib/tasks/spend.ts",
   "lib/tasks/start.ts",
+  // An ask to one Mac about its part in a team, and the record each machine of a team keeps of itself: pure.
+  "lib/tasks/mac.ts",
+  "lib/tasks/on-team.ts",
+  // When a machine has spent what the team may there: pure, as the watchdog judges it.
+  "lib/budget.ts",
   "lib/tasks/direction.ts",
   "lib/tasks/sealed.ts",
   "lib/fleet.ts",

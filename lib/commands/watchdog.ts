@@ -130,7 +130,7 @@ import { actingAs, noteStart, tendTeamTrail } from "../trail.ts";
 import { answers, die, hash, localTime, QUIET, readJson, which, writeFileAtomic, writeJson } from "../util.ts";
 import { ideasHeld } from "../release.ts";
 import { settleTeamWaits } from "../waits.ts";
-import { leased } from "../lead.ts";
+import { leased, mayLead } from "../lead.ts";
 import { releasedSince, releaseNow } from "../release-elsewhere.ts";
 import { sayOnTeam } from "../on-team.ts";
 import { keepLead, ownOf } from "../takeover.ts";
@@ -1799,6 +1799,15 @@ export async function reportTeamState(entry: RegistryEntry): Promise<void> {
   if (entry.tasks?.store === "mongo" && !entry.worker) await reportState(entry, entry.run, () => {});
 }
 
+// What the team's rules say of the machines it runs on (tasks/teams.ts MachinesRules), as its lead has them.
+function machinesRules({ home, tasks }: RegistryEntry): NonNullable<TeamState["machines"]> {
+  let pushes = false;
+  try {
+    pushes = Boolean(loadTeam(home, { strict: false }).push);
+  } catch {}
+  return { lead: machineName(), named: Boolean(tasks?.lead), may: mayLead(tasks), pushes };
+}
+
 // Where a team stands on this machine: on its lead, the planner and the members it started; on a worker, the members
 // its watchdog started that are still at work.
 function teamState(entry: RegistryEntry, run: string): TeamState {
@@ -1826,7 +1835,7 @@ function teamState(entry: RegistryEntry, run: string): TeamState {
       : {
           subscriptions: subscriptionsOf(entry),
           untilReset: true,
-          machines: true,
+          machines: machinesRules(entry),
           held: heldSettings(entry.home),
           map: mapOfTeam(entry),
           ...(signedOnly() ? { signedOnly: true } : {}),

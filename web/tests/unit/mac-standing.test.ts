@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { MachineNeed, NeedId } from "../../../lib/fleet.ts";
 import { whyClosed } from "../../components/subscription-words.ts";
 import { waysOf } from "../../server/machine-health.ts";
-import { hasSetup, keepsTasksHere, linkAndSetUp, macStanding, OFF_WORDS, REPORT_NOW, TURN_ON, whyOff } from "../../components/mac-standing.ts";
+import { hasSetup, JOINS, keepsTasksHere, linkAndSetUp, macStanding, OFF_WORDS, REPORT_NOW, TURN_ON, whyOff } from "../../components/mac-standing.ts";
 
 const at = "2026-12-25T12:00:00.000Z";
 const projects = { dir: "~/code", repos: [], subscriptions: [] };
@@ -72,6 +72,8 @@ test("the reason names what's missing, and an older factory's version when it sa
   assert.match(whyOff({ standing: "off", factory: "0.9.0" }), /hasn't been told that it may start projects/);
   assert.match(whyOff({ standing: "old", factory: "0.7.2" }), /^Its factory \(0\.7\.2\) is too old/);
   assert.match(whyOff({ standing: "old", factory: null }), /^Its factory is too old/);
+  // Wanted for a team that's there already, it says that.
+  assert.equal(whyOff({ standing: "old", factory: "0.9.0" }, JOINS), "Its factory (0.9.0) is too old to join a team from here.");
   assert.match(whyOff({ standing: "silent", factory: null }), /it hasn't reported yet/);
   assert.match(
     whyOff({ standing: "cut-off", factory: null, way: [{ said: "It has no database.", command: null }] }),

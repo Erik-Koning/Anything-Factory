@@ -4,35 +4,17 @@
 import Link from "next/link";
 import { Fragment } from "react";
 import { stopStartAction, withdrawStartAction } from "../app/new/actions.ts";
-import { GITHUB_REPO, repoOf, STEP_WORDS } from "../../lib/tasks/start.ts";
+import { repoOf, STEP_WORDS } from "../../lib/tasks/start.ts";
 import { noStop, type Start, startOpen } from "../server/starts.ts";
 import { ActionForm } from "./action-form.tsx";
 import { Command } from "./command.tsx";
+import { Marks, type MarkState } from "./marks.tsx";
+import { NoteText } from "./note-text.tsx";
 import { CloseDialog, Dialog, OpenDialog } from "./overlays.tsx";
 import { MARKS } from "./start-marks.ts";
 import { SubmitButton } from "./submit-button.tsx";
 import { CodeField } from "./team-controls.tsx";
 import { Ago, Chip } from "./ui.tsx";
-
-// A mark's state in a sign as well as a colour, for anyone who can't tell the two bars apart.
-const SIGN = { done: "✓", now: "▸", stopped: "✕", off: "■", held: "‖", todo: "" } as const;
-
-// A note the Mac wrote, its repositories as names (owner/name), each a link to it on GitHub.
-function NoteText({ text }: { text: string }) {
-  return (
-    <>
-      {text.split(/(\b[A-Za-z0-9-]+\/[A-Za-z0-9._-]+[A-Za-z0-9_-])/).map((part, index) =>
-        GITHUB_REPO.test(part) ? (
-          <a key={index} className="code" href={`https://github.com/${part}`} rel="noreferrer">
-            {part}
-          </a>
-        ) : (
-          part
-        )
-      )}
-    </>
-  );
-}
 
 // Stopping a start under way, or why it can't be from here, beside a key that then can't be pressed.
 function StopStart({ start, why }: { start: Start; why: string | null }) {
@@ -92,7 +74,7 @@ export function StartCard({ start, up, published, stops, ahead }: { start: Start
   // Asked to stop, and not too late for it.
   const stopping = why ? null : start.stopping;
   const at = waits ? MARKS.length - 1 : MARKS.findIndex((mark) => mark.step === (step === "failed" ? start.stoppedAt : step));
-  const mark = (index: number): keyof typeof SIGN =>
+  const mark = (index: number): MarkState =>
     waits
       ? index < at
         ? "done"
@@ -153,41 +135,11 @@ export function StartCard({ start, up, published, stops, ahead }: { start: Start
           </>
         )}
       </p>
-      <ol className="marks" aria-label={`How far ${ask.title} has got`}>
-        {MARKS.map(({ step: name, label }, index) => {
-          const state = mark(index);
-          return (
-            <li key={name} className={state} aria-current={state === "now" ? "step" : undefined}>
-              <span className="dot" aria-hidden="true" />
-              <span className="mark-name">
-                {SIGN[state] ? (
-                  <span className="sign" aria-hidden="true">
-                    {SIGN[state]}{" "}
-                  </span>
-                ) : null}
-                {state === "held" ? "Waiting" : label}
-                <span className="sr">
-                  {state === "done"
-                    ? ", done"
-                    : state === "stopped" || state === "off"
-                      ? ", stopped here"
-                      : state === "now"
-                        ? ", under way"
-                        : state === "held"
-                          ? ", for you"
-                          : ""}
-                </span>
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-      {/* On a phone the marks are bars alone: the step they've reached is said once, under them. */}
-      {current && (step !== "started" || waits) ? (
-        <p className="marks-now" aria-hidden="true">
-          {SIGN[mark(at)]} Step {at + 1} of {MARKS.length}: {waits ? "Waiting for you" : current.label}
-        </p>
-      ) : null}
+      <Marks
+        label={`How far ${ask.title} has got`}
+        marks={MARKS.map(({ label }, index) => ({ label: mark(index) === "held" ? "Waiting" : label, state: mark(index) }))}
+        reached={current && (step !== "started" || waits) ? { at, label: waits ? "Waiting for you" : current.label } : null}
+      />
       {lost === "unlinked" ? (
         <>
           <p className="notice error">

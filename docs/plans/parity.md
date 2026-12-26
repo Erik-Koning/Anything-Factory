@@ -334,6 +334,9 @@ Each off until a team's `team.json` says `"journeys": { "whole": true }` ([whole
   and `mac-said` is that Mac's word on it, or the lead's (`lib/tasks/mac.ts`). Always signed and addressed to the Mac by the
   web app's id for it, and taken only by a Mac that starts projects for the web app; a Mac that reads it says so
   (`projects.reads`), and an older factory passes over both. `a6g projects` gains `join`, `leave` and `lead`: the operator's.
+- **Web page:** `t/[team]/macs` puts another Mac on a team, and the team's Overview shows those it has, to who runs it. What the site
+  needs to know of the team's rules for that is in its published state (`status.machines`: its lead, whether the rules name it,
+  who may lead, and whether the team pushes); a team whose lead doesn't say so has the factory to update there first.
 - **What a team may spend on one of its machines:** `a6g budget` takes `--machine`, and a `budget` control's limits hold them by
   the machine's name (`machines`). Once there, that machine starts nobody more until the next day or week.
 - **Each machine's own subscriptions, from the web app:** the control `subscriptions` may name the machine it's for

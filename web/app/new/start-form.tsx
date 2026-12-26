@@ -1,10 +1,9 @@
 "use client";
-import { type ReactNode, useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { BRANCH_NAME, githubRepoOf, REPO_NAME, slugOf, START_LIMITS, START_TEAM } from "../../../lib/tasks/start.ts";
 import { Command } from "../../components/command.tsx";
-import { OFF_WORDS, type OtherMac, whyOff } from "../../components/mac-standing.ts";
-import { LinkMacSteps, MacSteps, UpdateFactory } from "../../components/mac-steps.tsx";
-import { Refresh } from "../../components/refresh.tsx";
+import { Choice, MacsOff, MacTrouble, TrustTick } from "../../components/mac-choice.tsx";
+import type { OtherMac } from "../../components/mac-standing.ts";
 import { carriesOn, type Earlier } from "../../components/start-choices.ts";
 import { SubscriptionOrder } from "../../components/subscription-order.tsx";
 import type { SubscriptionOption } from "../../components/subscription-words.ts";
@@ -45,19 +44,6 @@ const LEVELS = [
   ["hands-off", "Hands-off", "It decides all it can and asks you only what it can't, writing down each call it made for you to review."],
 ] as const;
 
-// One choice of a group: a radio, its name, and what it means, under it.
-function Choice({ label, hint, ...input }: { label: ReactNode; hint: ReactNode } & React.InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <label className="check choice">
-      <input type="radio" {...input} />
-      <span>
-        {label}
-        <span className="hint">{hint}</span>
-      </span>
-    </label>
-  );
-}
-
 // The Mac the project is asked of: every Mac linked to the person's account, never only those that can be asked. One that
 // can't is there to see, with why and what to run on it, since a choice that's missing without a word reads as a form
 // that's broken. It's always a choice to look at, also with one Mac to choose.
@@ -77,11 +63,6 @@ function MacChoice({
   baseURL: string;
   onChoose: (id: string) => void;
 }) {
-  // Someone reading what to run on a Mac is about to run it: from then on the page looks for that Mac's report.
-  const [looking, setLooking] = useState(false);
-  const look = (event: React.SyntheticEvent<HTMLDetailsElement>) => {
-    if (event.currentTarget.open) setLooking(true);
-  };
   return (
     <>
       {away ? (
@@ -144,61 +125,8 @@ function MacChoice({
           running.
         </p>
       )}
-      {machine.trouble.length ? (
-        <div className="notice would-stop" role="status">
-          <p>
-            A start on {machine.name} would stop now{machine.trouble.length > 1 ? `, for ${machine.trouble.length} reasons. Put them` : ". Put it"} right
-            on it first:
-          </p>
-          <ul className="plain reasons">
-            {machine.trouble.map(({ said, command }) => (
-              <li key={said}>
-                {said}
-                {command ? <Command>{command}</Command> : null}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {others.length ? (
-        <fieldset className="choices macs-off">
-          <legend>
-            {others.length === 1 ? "One more is linked, but can't be asked yet" : `${others.length} more are linked, but can't be asked yet`}
-          </legend>
-          {others.map((mac) => (
-            <div key={mac.id} className="mac-off">
-              <Choice
-                name="machine"
-                value={mac.id}
-                checked={false}
-                disabled
-                label={
-                  <span className="mac-name">
-                    <b className="code">{mac.name}</b>
-                    <span className="chip caution">{OFF_WORDS[mac.standing].chip}</span>
-                    {mac.up || mac.standing === "silent" ? null : <span className="chip caution">not reporting</span>}
-                  </span>
-                }
-                hint={whyOff(mac)}
-              />
-              <details className="more" onToggle={look}>
-                <summary>
-                  {OFF_WORDS[mac.standing].how} <span className="sr">on {mac.name}</span>
-                </summary>
-                <MacSteps mac={mac} />
-                <p className="hint">{mac.name} can be chosen here by itself once it reports. What you&apos;ve typed stays.</p>
-              </details>
-            </div>
-          ))}
-        </fieldset>
-      ) : null}
-      <details className="more" onToggle={look}>
-        <summary>Use a Mac that isn&apos;t listed</summary>
-        <LinkMacSteps baseURL={baseURL} />
-        <UpdateFactory />
-        <p className="hint">Only Macs linked to your own account are here. One linked to someone else&apos;s starts projects for them alone.</p>
-      </details>
-      {looking ? <Refresh every={20} forMinutes={20} /> : null}
+      <MacTrouble what={`A start on ${machine.name}`} trouble={machine.trouble} />
+      <MacsOff others={others} baseURL={baseURL} alone="One linked to someone else's starts projects for them alone." />
     </>
   );
 }
@@ -716,14 +644,9 @@ export function StartForm({
           </fieldset>
         ) : null}
         {source === "github" && named && theirs ? (
-          <label className={`check trust ids${trusted ? "" : " needed"}`} id="start-trusted">
-            <input type="checkbox" name="trusted" value="yes" checked={trusted} onChange={(event) => setTrusted(event.target.checked)} />
-            <span>
-              I trust the code in <code>{named.full}</code> to run on <code>{machine.name}</code>
-              {trusted ? null : <span className="needed-word">needed to start</span>}
-              <span className="hint">Setting the team up installs its packages and runs its scripts and tests there.</span>
-            </span>
-          </label>
+          <TrustTick id="start-trusted" repo={named.full} mac={machine.name} trusted={trusted} needed="needed to start" onChange={setTrusted}>
+            Setting the team up installs its packages and runs its scripts and tests there.
+          </TrustTick>
         ) : null}
         {canBase ? (
           <div className="field">

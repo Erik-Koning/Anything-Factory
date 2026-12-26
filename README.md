@@ -776,6 +776,13 @@ for those at work or stops them, hands back what they had claimed, and unregiste
 leave: make another Mac the lead first, which `tasks.standby` has to name, or stop the team. `a6g projects` shows each ask,
 and `a6g projects join|leave|lead <team>` carries on one that stopped; its log is `~/.a6g/orders/<team>.mac.log`.
 
+You ask for all of it on the team's page, under **Macs** on its Overview, each time with a code from your authenticator.
+There's a line for each Mac the team runs on: whether it leads, builds or stands by, who is at work there, when it was last
+heard from, and what the team spent on it today and this week. Behind ⋯ on that line are its subscriptions, a limit on what
+the team spends there, making it the lead, and taking it off the team; one that can't be done from there says why, and what
+to run instead. **Put another Mac on it** lists every Mac you've linked, one that can't be asked with what to do about it, and
+says what the team does differently from then on before you agree. How far a Mac has got shows on the Overview, step by step.
+
 On a team on several machines:
 
 - **Limits are per machine:** each worker runs up to the role's `limit` of its own.

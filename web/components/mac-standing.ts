@@ -43,13 +43,15 @@ export const OFF_WORDS: Record<OtherMac["standing"], { chip: string; how: string
   old: { chip: "older factory", how: "How to update it and turn it on" },
   silent: { chip: "no report yet", how: "How to get it reporting" },
 };
-export const whyOff = ({ standing, factory, way = [] }: Pick<OtherMac, "standing" | "factory" | "way">): string =>
+// What a Mac is wanted for, where that isn't a project to start: building for a team that's there (server/macs-view.ts).
+export const JOINS = "join a team from here";
+export const whyOff = ({ standing, factory, way = [] }: Pick<OtherMac, "standing" | "factory" | "way">, wanted = "start projects from here"): string =>
   standing === "cut-off"
     ? `It may start projects, but it wouldn't see an ask. ${way.map(({ said }) => said).join(" ")}`
     : standing === "off"
       ? "It's linked, but it hasn't been told that it may start projects. That's said once, at its own terminal."
       : standing === "old"
-        ? `Its factory${factory ? ` (${factory})` : ""} is too old to start projects from here.`
+        ? `Its factory${factory ? ` (${factory})` : ""} is too old to ${wanted}.`
         : "It's linked, but it hasn't reported yet, so what it can do isn't known.";
 
 // What's run at the Mac: one command, which asks for whatever is missing there, reports, and ends with what's left to do. A

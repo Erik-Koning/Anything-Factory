@@ -7,6 +7,7 @@ import { refresh, revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import type { ActionResult } from "../../../components/action-result.ts";
+import { JOINS, whyOff } from "../../../components/mac-standing.ts";
 import { clip, withNotice } from "../../../components/ui.tsx";
 import { agreementFrom, DEFAULT_AGREEMENT, isLevel, isReserved, LEVEL_NAMES, levelAt, TOPICS } from "../../../../lib/tasks/agreement.ts";
 import { DIRECTION_LIMITS, DIRECTION_VERDICTS, type DirectionVerdict, VERDICT_WORDS } from "../../../../lib/tasks/direction.ts";
@@ -37,14 +38,18 @@ import {
   answerDirectionAsOperator,
   askDirectionFromWeb,
   budgetFromWeb,
+  controlsOf,
   decideAsOperator,
   decisionsOf,
   describeHold,
   type HoldScope,
+  inUnit,
   isHoldScope,
   isTeamAction,
   levelFromWeb,
   limitsOf,
+  machineLimitsFromWeb,
+  macFromWeb,
   pauseFromWeb,
   Refused,
   restoreFromWeb,
@@ -56,14 +61,32 @@ import {
   storeFor,
   subscriptionsFromWeb,
   tasksFor,
+  type TeamDoc,
   teamDoc,
   withdrawPrincipleAsOperator,
 } from "../../../server/factory.ts";
 import { answerText, asRecommended, shownAs, waitingOf } from "../../../server/inbox.ts";
 import { organisationOfTeam } from "../../../server/organisations.ts";
+import { linkedMachines } from "../../../server/machines.ts";
+import { macsOn } from "../../../server/macs.ts";
+import {
+  busyWith,
+  joining,
+  joinsFrom,
+  leads,
+  nameOf,
+  noLead,
+  noLeave,
+  noLimit,
+  noSubscriptions,
+  type NotNow,
+  type OnTeam,
+  ownRepo,
+} from "../../../server/macs-view.ts";
 import { memberships, takeRequestAllowance } from "../../../server/people.ts";
 import { askerCan, Waits, WENT_WRONG, yesTo } from "../../../server/approvals.ts";
 import { checkCode } from "../../../server/step-up.ts";
+import { type MacAsk, macAskWords, macOf, macsOf } from "../../../../lib/tasks/mac.ts";
 import { mapAskOf, mapAskWords } from "../../../../lib/tasks/map.ts";
 import { aboutWords, type CheckAsk, checkAskWords, yourChecks } from "../../../../lib/tasks/your-checks.ts";
 import { quietSince } from "../../../server/views.ts";
@@ -755,6 +778,17 @@ export async function siteAction(form: FormData): Promise<ActionResult> {
   return result;
 }
 
+// A limit as it was typed: dollars, or percent of a subscription's week; null for none.
+function amountIn(typed: string, unit: "usd" | "subscription", what: string): number | null {
+  const value = typed.trim().replace(/^\$/, "").replace(/%$/, "");
+  if (!value) return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0 || n > (unit === "subscription" ? 10_000 : 1_000_000))
+    throw new Refused(unit === "subscription" ? `${what} is a percentage, from 0 to 10,000.` : `${what} is dollars, from 0 to 1,000,000.`);
+  return n === 0 ? null : Math.round(n * 100) / 100;
+}
+const inWords = (n: number | null, unit: "usd" | "subscription"): string => (n === null ? "none" : unit === "subscription" ? `${n}%` : `$${n}`);
+
 // An admin sets the team's budget, as the operator, with a code from their authenticator. Each limit is dollars
 // (API-equivalent), blank for none; the lead's watchdog holds the team to it from its next run.
 export async function budgetAction(form: FormData): Promise<ActionResult> {
@@ -768,17 +802,7 @@ export async function budgetAction(form: FormData): Promise<ActionResult> {
     viewer = person;
     // Dollars, or percent of a subscription's week (over 100 for more than one subscription's worth).
     const unit = text(form, "unit") === "subscription" ? "subscription" : "usd";
-    const amount = (key: keyof typeof amounts): number | null => {
-      const value = amounts[key].replace(/^\$/, "").replace(/%$/, "");
-      if (!value) return null;
-      const n = Number(value);
-      const max = unit === "subscription" ? 10_000 : 1_000_000;
-      if (!Number.isFinite(n) || n < 0 || n > max)
-        throw new Refused(
-          unit === "subscription" ? `The ${key} budget is a percentage, from 0 to 10,000.` : `The ${key} budget is dollars, from 0 to 1,000,000.`
-        );
-      return n === 0 ? null : Math.round(n * 100) / 100;
-    };
+    const amount = (key: keyof typeof amounts): number | null => amountIn(amounts[key], unit, `The ${key} budget`);
     const limits = { daily: amount("daily"), weekly: amount("weekly"), total: amount("total") };
     // When spending that goes nowhere is stopped: blank is the factory's, 0 turns it off, dollars otherwise.
     const loops: { task?: number | null; team?: number | null } = {};
@@ -802,7 +826,7 @@ export async function budgetAction(form: FormData): Promise<ActionResult> {
     const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
     if (wrong) throw new Refused(wrong);
     const from = (await stakeholderOf(team, viewer, "operator")).id;
-    const money = (n: number | null) => (n === null ? "none" : unit === "subscription" ? `${n}%` : `$${n}`);
+    const money = (n: number | null): string => inWords(n, unit);
     const own = limits.daily !== null || limits.weekly !== null || limits.total !== null;
     const said = [
       own
@@ -847,7 +871,8 @@ export async function budgetAction(form: FormData): Promise<ActionResult> {
 // An admin chooses the Claude subscriptions the team runs on, as the operator, with a code from their authenticator:
 // every role's list, or one role's own, in order (none clears it). Which login a team's agents use, and so whose limits
 // they spend, changes only for someone holding their second factor at that moment. The lead's watchdog writes the list
-// and moves the roles within a minute (lib/steer.ts).
+// and moves the roles within a minute (lib/steer.ts). With `machine`, those of another of the team's Macs, which takes them
+// itself.
 export async function subscriptionsAction(form: FormData): Promise<ActionResult> {
   const team = text(form, "team");
   if (!TEAM_PARAM.test(team)) return { error: "No such team." };
@@ -861,23 +886,30 @@ export async function subscriptionsAction(form: FormData): Promise<ActionResult>
     if (use.length > 8 || use.some((name) => !/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)))
       throw new Refused("Choose the subscriptions from the team's Mac's own.");
     if (role !== null && !/^[a-z][a-z0-9-]{0,40}$/.test(role)) throw new Refused("Choose a role from the list.");
-    if (!(await teamDoc(team))) throw new Refused("No such team.");
+    const on = await macNamed(team, text(form, "machine"));
+    const refused = on && noSubscriptions(on.team, on.mac, on.macs);
+    if (refused) throw new Refused(told(refused));
     const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
     if (wrong) throw new Refused(wrong);
     const from = (await stakeholderOf(team, viewer, "operator")).id;
+    // The lead's own are the team's, whichever way they were asked for.
+    const { machine, record } = on && !leads(on.team, on.mac, on.macs) ? on.mac : {};
+    const there = machine && record ? { id: machine.id, record } : undefined;
     const whose = role ? `The ${role === "planner" ? "planner" : `${role}s`}` : "The team";
+    const where = there ? ` on ${there.record.name}` : "";
     const said = use.length
-      ? `${whose} ${role && role !== "planner" ? "run" : "runs"} on ${use.join(", then ")}`
+      ? `${whose} ${role && role !== "planner" ? "run" : "runs"} on ${use.join(", then ")}${where}`
       : role
-        ? `${whose} ${role === "planner" ? "follows" : "follow"} the team's list`
-        : "The team runs on its Mac's own login";
+        ? `${whose} ${role === "planner" ? "follows" : "follow"} the team's list${where}`
+        : `The team runs on ${there?.record.name ?? "its Mac"}'s own login`;
     const control = await subscriptionsFromWeb(team, {
       role,
       use,
       from,
+      ...(there ? { on: there } : {}),
       yes: () => yesTo(person, team, "rules", { action: "subscriptionsAction", form, says: `change the subscriptions: ${said}`, coded: true }),
     });
-    result = { ok: `${said}. The team's Mac applies it within a minute, and moves each role once nothing of it is at work.` };
+    result = { ok: `${said}. ${there ? "It" : "The team's Mac"} applies it within a minute, and moves each role once nothing of it is at work.` };
     logged(viewer, { action: "team.subscriptions", outcome: "ok", team, target: control.id, detail: said });
   } catch (error) {
     result = outcomeOf(error);
@@ -886,6 +918,151 @@ export async function subscriptionsAction(form: FormData): Promise<ActionResult>
   }
   refresh();
   return result;
+}
+
+// The Mac of the team that a form names by the app's id for it, with the others it's judged beside; null when it names none.
+async function macNamed(team: string, id: string): Promise<{ team: TeamDoc; mac: OnTeam; macs: OnTeam[] } | null> {
+  const doc = await teamDoc(team);
+  if (!doc) throw new Refused("No such team.");
+  if (!id) return null;
+  const macs = await macsOn(doc);
+  const mac = macs.find(({ machine }) => machine?.id === id);
+  if (!mac) throw new Refused("That Mac isn't on the team any more.");
+  return { team: doc, mac, macs };
+}
+// Why something can't be asked of a Mac now, as a toast has room for: the page shows the command apart.
+const told = ({ why, command }: NotNow): string => (command ? `${why.replace(/:$/, "")}: ${command}` : why);
+
+// What the team may spend on one of its Macs, a day and a week, by an admin with a code: at a limit that Mac starts nobody
+// more until the next day or week does, and the others go on (lib/budget.ts machinesSpent). It's named as its record has it,
+// linked here or not, since each Mac holds itself to the budget it reads.
+export async function machineLimitsAction(form: FormData): Promise<ActionResult> {
+  const team = text(form, "team");
+  if (!TEAM_PARAM.test(team)) return { error: "No such team." };
+  let result: ActionResult;
+  let viewer = null;
+  try {
+    const person = await allowedRight("rules", team);
+    viewer = person;
+    const doc = await teamDoc(team);
+    if (!doc) throw new Refused("No such team.");
+    const refused = noLimit(doc);
+    if (refused) throw new Refused(told(refused));
+    const macs = await macsOn(doc);
+    const name = text(form, "name");
+    if (!macs.some((mac) => nameOf(mac) === name)) throw new Refused("That Mac isn't on the team any more.");
+    const unit = inUnit(limitsOf(await storeFor(team).controls.all())) ?? (text(form, "unit") === "subscription" ? "subscription" : "usd");
+    const daily = amountIn(text(form, "daily"), unit, "A day's limit");
+    const weekly = amountIn(text(form, "weekly"), unit, "A week's limit");
+    const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
+    if (wrong) throw new Refused(wrong);
+    const from = (await stakeholderOf(team, viewer, "operator")).id;
+    const said =
+      daily === null && weekly === null
+        ? `no limit of its own on ${name}`
+        : `at most ${inWords(daily, unit)} a day and ${inWords(weekly, unit)} a week on ${name}${unit === "subscription" ? ", of a subscription's week" : ""}`;
+    const control = await machineLimitsFromWeb(
+      team,
+      {
+        machine: name,
+        daily,
+        weekly,
+        unit,
+        from,
+        yes: () => yesTo(person, team, "rules", { action: "machineLimitsAction", form, says: `set what it may spend on one Mac: ${said}`, coded: true }),
+      },
+      macs.flatMap(({ record }) => record ?? [])
+    );
+    result = { ok: `The team has ${said}. ${name} holds to it from its next run.` };
+    logged(viewer, { action: "team.budget", outcome: "ok", team, target: control.id, detail: said, trail: said });
+  } catch (error) {
+    result = outcomeOf(error);
+    if (result.error) logged(viewer ?? (await getViewer()), { action: "team.budget", outcome: "refused", team, target: null, detail: result.error ?? "" });
+  }
+  refresh();
+  return result;
+}
+
+// An admin asks one Mac to build for the team, to leave it or to lead it (lib/tasks/mac.ts), with a code, since it makes
+// that Mac run the team's code, or stop. Only one of the person's own Macs is put on a team, as with a project to start;
+// one that's on it already may be asked by whoever runs the team.
+export async function macAction(form: FormData): Promise<ActionResult> {
+  const team = text(form, "team");
+  if (!TEAM_PARAM.test(team)) return { error: "No such team." };
+  const what = text(form, "do");
+  let result: ActionResult;
+  let viewer = null;
+  let joined = false;
+  try {
+    const person = await allowedRight("run", team);
+    viewer = person;
+    const ask = what === "join" ? await joinAsked(person.userId, team, form) : await macAsked(team, what, form);
+    const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
+    if (wrong) throw new Refused(wrong);
+    const from = (await stakeholderOf(team, viewer, "operator")).id;
+    const words = macAskWords(ask);
+    const control = await macFromWeb(team, ask, {
+      from,
+      yes: () => yesTo(person, team, "run", { action: "macAction", form, says: `ask ${words}`, one: true, coded: true }),
+    });
+    result = { ok: `Asked ${words}. It looks every minute, and says here how it goes.` };
+    joined = ask.do === "join";
+    logged(viewer, { action: "team.mac", outcome: "ok", team, target: control.id, detail: words, trail: words });
+  } catch (error) {
+    result = outcomeOf(error);
+    if (result.error) logged(viewer ?? (await getViewer()), { action: "team.mac", outcome: "refused", team, target: null, detail: result.error ?? "" });
+  }
+  if (joined) redirect(withNotice(`/t/${team}`, result) + "#macs");
+  refresh();
+  return result;
+}
+// To leave or to lead: a Mac that's on the team, and can.
+async function macAsked(team: string, what: string, form: FormData): Promise<MacAsk> {
+  if (what !== "leave" && what !== "lead") throw new Refused("Say whether the Mac is to join the team, leave it or lead it.");
+  const on = await macNamed(team, text(form, "machine"));
+  if (!on?.mac.machine) throw new Refused("Choose the Mac.");
+  const { mac, macs } = on;
+  const stop = text(form, "stop") === "now" ? "now" : "finish";
+  const busy = busyWith(macOf(await controlsOf(team), on.mac.machine.id), what === "leave" && stop === "now");
+  const refused = (what === "leave" ? noLeave(on.team, mac, macs) : noLead(on.team, mac, macs)) ?? busy;
+  if (refused) throw new Refused(told(refused));
+  const its = { machine: on.mac.machine.id, name: nameOf(mac) };
+  return what === "lead" ? { do: "lead", ...its } : { do: "leave", ...its, stop };
+}
+// To join: a Mac of the person's that can be asked, the team's code from where the form said it comes, and their word that
+// it may run there, where it isn't that Mac's own account's.
+async function joinAsked(userId: string, team: string, form: FormData): Promise<MacAsk> {
+  const doc = await teamDoc(team);
+  if (!doc) throw new Refused("No such team.");
+  const [macs, linked, controls] = await Promise.all([macsOn(doc), linkedMachines(), controlsOf(team)]);
+  const from = joinsFrom(doc, macs);
+  if ("why" in from) throw new Refused(told(from));
+  const mine = linked.filter((machine) => machine.userId === userId);
+  const { able, others, asked } = joining(mine, macs, macsOf(controls));
+  const id = text(form, "machine");
+  const mac = able.find((one) => one.id === id);
+  if (!mac) {
+    const not = others.find((one) => one.id === id);
+    const name = mine.find((one) => one.id === id)?.name;
+    throw new Refused(
+      not
+        ? `${not.name} can't be asked now. ${whyOff(not, JOINS)}`
+        : name && asked.includes(name)
+          ? `${name} was asked to join the team already.`
+          : name
+            ? `${name} is on the team already.`
+            : "Choose a Mac of yours that takes work from here."
+    );
+  }
+  if (text(form, "repo") !== from.repo || text(form, "branch") !== from.branch)
+    throw new Refused(`The team's code is ${from.repo} on ${from.branch} now, which isn't what this page showed. Look at it again.`);
+  const trusted = text(form, "trusted") === "yes";
+  if (!trusted && !ownRepo(from.repo, mac.github)) throw new Refused(`Tick that you trust ${from.repo}'s code to run on ${mac.name}.`);
+  const use = form.getAll("use").filter((value): value is string => typeof value === "string");
+  const known = linked.find((one) => one.id === id)?.projects?.subscriptions.map((sub) => sub.name) ?? [];
+  const unknown = use.filter((name) => !known.includes(name));
+  if (unknown.length) throw new Refused(`${mac.name} has no subscription named ${unknown.join(", ")}.`);
+  return { do: "join", machine: mac.id, name: mac.name, repo: from.repo, branch: from.branch, use, ...(trusted ? { trusted } : {}) };
 }
 
 // An admin reviews what the team decided in the operator's place: agrees with it, or overturns it and says what to do

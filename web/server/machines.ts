@@ -560,6 +560,17 @@ export async function linkedMachines({ teams }: { teams?: readonly string[] } = 
   return docs.map(view);
 }
 
+// The linked machines that say they run `team`, or whose own id is one of `own`, each with that id: what a team's records
+// call a machine by (lib/tasks/on-team.ts), read to match the two here (server/macs.ts) and never given to a page.
+export async function linkedByOwnId(team: string, own: readonly string[], now = new Date()): Promise<{ uid: string | null; machine: Machine }[]> {
+  const { uid: _hidden, ...projection } = VIEW.projection;
+  const docs = await machines()
+    .find({ lastSeenAt: { $gt: idleSince(now) }, $or: [{ "teams.name": team }, { uid: { $in: [...own] } }] }, { projection })
+    .sort({ lastSeenAt: -1 })
+    .toArray();
+  return docs.map((doc) => ({ uid: doc.uid ?? null, machine: view(doc) }));
+}
+
 // The subscriptions each of `ids` last reported, by machine id: only machines whose factory version reports them.
 export async function machineSubscriptions(ids: readonly string[]): Promise<Map<string, MachineSubscription[]>> {
   if (!ids.length) return new Map();

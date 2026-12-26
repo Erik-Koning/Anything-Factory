@@ -4067,6 +4067,7 @@ test("pages fit a phone's width without scrolling sideways", async ({ browser })
     "/t/shop/agreement",
     "/t/shop/direction",
     "/t/shop/inbox",
+    "/t/shop/macs",
     "/inbox",
     "/admin/people",
     "/admin/audit",
