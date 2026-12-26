@@ -32,7 +32,7 @@ import { answers as dockerAnswers, DOCKER_APPS, startEngine } from "../docker.ts
 import { HEARTBEAT_FILE, heartbeatSettings, hostOf, ping } from "../heartbeat.ts";
 import { doctorDue, machineHealth, noteT3, startDoctor } from "../machine-health.ts";
 import { sweepTeamEnvs } from "../branch-env.ts";
-import { budgetCheck, budgetedGroups, capsFor, capsNow } from "../budget.ts";
+import { budgetCheck, budgetedGroups, capsFor, capsNow, spentOut } from "../budget.ts";
 import { findLoops, HELD, lastStep, loopLimitsOf, stopWords, type TaskLoop, teamStopWords, type TeamLoop } from "../loops.ts";
 import {
   applyControls,
@@ -1807,11 +1807,27 @@ async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void
   const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
   let all: Awaited<ReturnType<typeof store.tasks.all>>;
   let hold: ReturnType<typeof holdOf> = null;
+  let spent: ReturnType<typeof spentOut> = null;
   try {
     all = await store.tasks.all();
-    hold = holdOf(await store.controls.all());
+    const controls = await store.controls.all();
+    hold = holdOf(controls);
+    // What the team has spent, as this run counted it just now (trackUsage): the lead that would pause it may be off.
+    const spend = readJson<Spend | null>(join(entry.run, "spend.json"), null);
+    if (spend) {
+      const caps = await capsNow(store, keptOrganisation(entry.name, entry.run), entry.name, spend);
+      spent = spentOut(entry.name, readLimits(entry.run), spend, controls, all, caps);
+    }
   } finally {
     await store.close();
+  }
+  if (spent) {
+    const mark = join(entry.run, `.worker-${spent.period.replace(/[^\w-]/g, "-")}`);
+    if (!existsSync(mark))
+      log(
+        `starts nobody here: ${spent.said}. The pause is the lead's to make; builders start here again once there's room in the budget, or you resume the team past it`
+      );
+    return writeFileSync(mark, "");
   }
   const skip = (() => {
     try {

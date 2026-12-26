@@ -18,6 +18,7 @@ import {
   refreshCheckout,
 } from "../lib/tasks/machines.ts";
 import { newTask, type Task, withEvent } from "../lib/tasks/model.ts";
+import { budgetControl } from "../lib/tasks/controls.ts";
 import { decide } from "../lib/tasks/decide.ts";
 import { keyHash } from "../lib/tasks/requests.ts";
 import { repoOfRemote, settingsOf } from "../lib/tasks/teams.ts";
@@ -27,6 +28,7 @@ import { machineReport } from "../lib/commands/watchdog.ts";
 import { markMoved, migrate } from "../lib/tasks/migrate.ts";
 import { openStore, update } from "../lib/tasks/store.ts";
 import { storeOver } from "../lib/tasks/mongo.ts";
+import { encodePath } from "../lib/usage.ts";
 import { letGo } from "../lib/takeover.ts";
 import { fakeMongo } from "./fake-mongo.ts";
 
@@ -708,6 +710,45 @@ describe("the watchdog and the task graph", () => {
       assert.match(starts()[0] ?? "", /--provider a6g-fixture-builder .*--worktree a6g\/next/);
       assert.match(starts()[0] ?? "", /a6g task claim/);
       assert.ok(!w.calls().some((c) => c.startsWith("t3 thread send")), "no planner on a worker");
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("a worker starts nobody once the team's budget is spent, says so once, and leaves the pause to the lead", async () => {
+    const { w, store } = await world({ worker: true, limits: { builder: 2 }, branch: "a6g/next" });
+    try {
+      await store.tasks.createAs("1", newTask({ team: "fixture", title: "t", kind: "feature", status: "approved", by: "planner" }));
+      const transcripts = join(w.root, "home", ".claude", "projects", encodePath(w.home));
+      const now = new Date().toISOString();
+      write(transcripts, {
+        "b.jsonl": `${[
+          { type: "agent-setting", agentSetting: "a6g:builder" },
+          {
+            ...{ type: "assistant", timestamp: now, gitBranch: "a6g/b9-x", requestId: "r1" },
+            message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 1_000_000, output_tokens: 100_000 } },
+          },
+        ]
+          .map((line) => JSON.stringify(line))
+          .join("\n")}\n`,
+      });
+      const limits = { daily: 2, weekly: null, total: null, since: "2026-10-01T00:00:00.000Z", autoResume: true };
+      await store.controls.create(budgetControl("fixture", "operator", limits));
+      const starts = () => w.calls().filter((c) => c.startsWith("t3 thread start")).length;
+      const said = () =>
+        (readFileSync(join(w.run, "watchdog.log"), "utf8").match(/starts nobody here: \$6\.00 of the \$2\.00 a day budget is spent/g) ?? []).length;
+      for (const _ of [1, 2]) assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
+      assert.deepEqual([starts(), said()], [0, 1], readFileSync(join(w.run, "watchdog.log"), "utf8"));
+      assert.deepEqual(
+        (await store.controls.all()).map((c) => c.kind),
+        ["budget"],
+        "no pause of its own"
+      );
+      assert.equal(existsSync(join(w.run, "paused")), false);
+      // More to spend: it builds again.
+      await store.controls.create(budgetControl("fixture", "operator", { ...limits, daily: 50 }));
+      await w.a6g("watchdog", "run", "fixture");
+      assert.equal(starts(), 1);
     } finally {
       await w.close();
     }

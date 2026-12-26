@@ -179,6 +179,21 @@ export function budgetCheck(
 }
 const emptyMove = (): BudgetMove => ({ warn: [], control: null, why: null });
 
+// For a machine that only builds, before it starts another member: the limit that would have the lead pause the team as
+// things are, with the period it's for, or null. The lead may be off, and what the team may spend holds all the same. The
+// pause itself is the lead's to make, and one the operator resumed past stays lifted here too.
+export function spentOut(
+  team: string,
+  limits: Limits | null,
+  spend: Spend,
+  controls: Control[],
+  all: Task[],
+  caps: readonly Cap[]
+): { period: string; said: string } | null {
+  const { control } = budgetCheck(team, limits, spend, controls, all, false, caps);
+  return control?.kind === "pause" ? { period: (control.trigger ?? "").replace(/:hard$/, ""), said: control.note } : null;
+}
+
 // The limits from above the team, each against what counts for it. A team only the budget paused, one of those by a cap,
 // starts again once every one of them allows it: a cap that's gone, or no longer reached, where it ends by itself; and
 // the team's own as it always did, at the end of its period.
