@@ -3239,8 +3239,10 @@ test("the admin asks a Mac of theirs to start a project: each step as the Mac sa
   await expect(page.getByText("attic has a repository named shop-two already")).toHaveCount(0);
   await expect(page.getByText("or carries on with what the start before this one made there")).toBeVisible();
   await expect(send).toBeEnabled();
-  // Under another name it's someone's own.
+  // Under another name the folder follows it, and that one, typed, is someone's own.
   await field("Short name").fill("shop-three");
+  await expect(field("Folder")).toHaveValue("shop-three");
+  await field("Folder").fill("shop-two");
   await expect(page.getByText("attic has a repository named shop-two already")).toBeVisible();
   await expect(send).toBeDisabled();
   await machinesNow.updateOne({ _id: attic?._id ?? "" }, { $set: { "projects.repos": ["blog-engine"] } });
