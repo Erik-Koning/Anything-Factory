@@ -117,7 +117,12 @@ describe("an ask to one Mac about its part in a team", () => {
       [may(joins), may(joins, "naming"), may(joins, "waits"), may(joins, "repository"), may(joins, "register")],
       [true, true, true, true, false]
     );
-    assert.deepEqual([may(leaves("finish"), "leaving"), may(leaves("now"), "leaving"), may(leaves("now"), "failed")], [true, false, true]);
+    // Until those at work there have finished, which it says it waits for.
+    const waiting = { ...stands(leaves("finish"), ["leaving"], [], "k1"), problem: "The builder finishes first." };
+    assert.deepEqual(
+      [macWithdraws(waiting), may(leaves("finish"), "leaving"), may(leaves("now"), "leaving"), may(leaves("now"), "failed")],
+      [true, false, false, true]
+    );
     assert.deepEqual([may({ do: "lead", machine: MINI, name: "mini" }, "leading"), may(joins, "done"), macWithdraws(waits)], [false, false, false]);
   });
 

@@ -261,7 +261,7 @@ describe("a machine takes an ask from GitHub", () => {
       "Cloned octocat/hello: octocat can push to it.",
       "Set up, and waiting for you: resume it from its overview when you're ready.",
     ]);
-    assert.deepEqual(w.gh.slice(0, 2), ["api repos/octocat/hello", `repo clone octocat/hello ${join(w.s.dir, "hello")} -- --quiet`]);
+    assert.deepEqual(w.gh.slice(0, 2), ["api repos/octocat/hello", `repo clone octocat/hello ${join(w.s.dir, ".hello.cloning-a6g")} -- --quiet`]);
     assert.ok(!w.gh.some((line) => line.includes("forks")), "nothing forked");
     assert.match(w.ran[0] ?? "", / --base develop --mode cycles --approval thresholds --push pull-request$/);
     const all = await w.store.controls.all();

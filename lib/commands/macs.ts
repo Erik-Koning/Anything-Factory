@@ -14,14 +14,15 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join as path } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { interruptTeam } from "../actions.ts";
-import { took, tookOf } from "../asks-taken.ts";
+import { type LastWord, took, tookOf } from "../asks-taken.ts";
 import { cloneWhole, type DockerDeps, engineByHand, engineForStart, graph, jsonOf, lookForDocker, run, type Sh, Stop, tail } from "../carrying-out.ts";
 import { channels } from "../channels.ts";
 import { loadTeam } from "../config.ts";
 import { type Pin, useEngine } from "../docker.ts";
 import { inTheWay, type MachineNeed, type NeedId } from "../fleet.ts";
-import { holdsLead, leaseCopy, mayLead } from "../lead.ts";
+import { holdsLead, inForce, leaseCopy, mayLead } from "../lead.ts";
 import { leaving, stopLeaving } from "../leaving.ts";
 import { isThisMachine, machineName, machineNames } from "../machine.ts";
 import { asSigned, joinPath, macOrders, macRefusal } from "../macs.ts";
@@ -48,8 +49,9 @@ import { accounts, loginOf, setTeamUses, teamUses } from "../subscriptions.ts";
 import * as t3 from "../t3.ts";
 import { macSaidControl } from "../tasks/controls.ts";
 import { type MacAsk, type MacDoes, macAskWords, macEnded, macFrom, macOf, type MacState, type MacStep, macStepWords } from "../tasks/mac.ts";
-import { fetchRemote, remoteOf } from "../tasks/machines.ts";
+import { fetchRemote, remoteOf, strangeRules } from "../tasks/machines.ts";
 import { move, OPERATOR, type Task } from "../tasks/model.ts";
+import { SILENT_MINUTES } from "../tasks/start.ts";
 import type { Store } from "../tasks/store.ts";
 import { die } from "../util.ts";
 import { githubRepo, remoteUrl } from "./pr.ts";
@@ -107,12 +109,12 @@ interface Carrying {
   a6g: (args: string[], cwd: string) => { code: number; out: string };
   begin: (step: MacStep, note?: string | null) => Promise<void>;
   // Says why it waits, once, and ends this process.
-  wait: (step: "waits" | "leaving", why: string) => Promise<never>;
+  wait: (step: "waits" | "leaving" | "leading", why: string) => Promise<never>;
 }
 
 // The team's rules, as every Mac of it reads them. Until they name a lead, this Mac would lead the team too.
 async function rulesNameALead(
-  { team, here, carryOn, wait }: Pick<Carrying, "team" | "here" | "carryOn" | "wait">,
+  { team, deps, here, carryOn, wait }: Pick<Carrying, "team" | "deps" | "here" | "carryOn" | "wait">,
   { repo, branch, gh }: { repo: string; branch: string; gh: (args: string[]) => { code: number; out: string } }
 ): Promise<void> {
   const read = gh(["api", `repos/${repo}/contents/.a6g/team.json?ref=${encodeURIComponent(branch)}`]);
@@ -127,7 +129,9 @@ async function rulesNameALead(
       "waits",
       "The team's rules don't name its lead yet, which another Mac needs before it can build. The lead puts that in and pushes it, which takes a few minutes while it runs."
     );
-  if (isThisMachine(lead, team))
+  // One that led the team once builds for it like any other, since whoever leads now has the lead by its lease.
+  const held = isThisMachine(lead, team) ? inForce(await deps.store.lead?.read()) : null;
+  if (isThisMachine(lead, team) && !(held && !isThisMachine(held.machine, team)))
     throw new Stop(
       `The team's rules name ${lead} as its lead, which is what ${here} is called.`,
       null,
@@ -160,7 +164,7 @@ async function joinTeam({ team, ask, deps, here, carryOn, sh, a6g, begin, wait }
         `Ask its owner to let ${who} write to it. Then, on ${here}:`,
         carryOn[1]
       );
-    await rulesNameALead({ team, here, carryOn, wait }, { repo, branch, gh });
+    await rulesNameALead({ team, deps, here, carryOn, wait }, { repo, branch, gh });
   }
 
   await begin("repository");
@@ -226,6 +230,8 @@ async function leaveTeam({ team, ask, deps, here, carryOn, a6g, begin, wait }: C
         `${at.length === 1 ? `The ${at[0]}` : `${at.length} members`} at work on ${here} ${at.length === 1 ? "finishes" : "finish"} first.`
       );
   }
+  // From here on it's done, whatever is asked: the last moment it can be taken back.
+  if (ask.stop !== "now") await begin("leaving");
   // What they hadn't handed in, for any Mac to claim.
   const names = machineNames(team);
   const freed: Task[] = [];
@@ -250,11 +256,21 @@ async function leaveTeam({ team, ask, deps, here, carryOn, a6g, begin, wait }: C
 // Whether this machine may lead, by the team's rules with these tasks.
 const mayHere = (tasks: { lead?: string | null; standby?: readonly string[] } | undefined, team: string): boolean =>
   [tasks?.lead, ...(tasks?.standby ?? [])].some((name) => isThisMachine(name, team));
-async function leadTeam({ team, deps, here, carryOn, sh, a6g, begin, wait }: Carrying): Promise<string | null> {
-  const entry = readRegistry(team);
-  if (!entry) throw new Stop(`${here} isn't on ${team} any more.`);
-  // It finished taking over by itself since an earlier look.
-  if (!entry.worker) return null;
+// Whether the only change of the team's rules in `tip` beside this checkout's is that this machine may lead: what the ask
+// is for, as the lead put it in (lib/commands/name-lead.ts).
+function onlyLetsItLead(home: string, tip: string, team: string, sh: Sh): boolean {
+  type Raw = { tasks?: { standby?: string[] } & Record<string, unknown> };
+  const [was, is] = ["HEAD", tip].map((at) => jsonOf<Raw>(sh("git", ["show", `${at}:.a6g/team.json`], { cwd: home }).out));
+  if (!was || !is) return false;
+  const without = ({ tasks: { standby: _standby, ...tasks } = {}, ...raw }: Raw): object => ({ ...raw, tasks });
+  const [before, after] = [was.tasks?.standby ?? [], is.tasks?.standby ?? []];
+  return (
+    isDeepStrictEqual(without(was), without(is)) &&
+    before.every((name) => after.includes(name)) &&
+    after.every((name) => before.includes(name) || isThisMachine(name, team))
+  );
+}
+async function readyToLead(entry: RegistryEntry, { team, deps, here, carryOn, sh, a6g, begin, wait }: Carrying): Promise<void> {
   await nothingInTheWay({ deps, here, carryOn }, TO_LEAD, "taking the lead");
   if (!mayLead(entry.tasks).some((name) => isThisMachine(name, team))) {
     const own = loadTeam(entry.home, { strict: false });
@@ -267,8 +283,13 @@ async function leadTeam({ team, deps, here, carryOn, sh, a6g, begin, wait }: Car
         "waits",
         `The team's rules don't say yet that ${here} may lead it. The lead puts that in and pushes it, which takes a few minutes while it runs.`
       );
+    // Where the team merges through its host, others can change the rules there: those wait for this machine's operator.
+    const strange =
+      strangeRules(entry.home, own, tip, "HEAD", [".a6g/team.json"]) ??
+      (onlyLetsItLead(entry.home, tip, team, sh) ? null : strangeRules(entry.home, own, tip, "HEAD"));
+    if (strange) throw new Stop(`${strange}.`, null, ...carryOn);
     await begin("register");
-    const moved = sh("git", ["pull", "--quiet", "--ff-only", remote, own.branch], { cwd: entry.home });
+    const moved = sh("git", ["merge", "--quiet", "--ff-only", tip], { cwd: entry.home });
     if (moved.code !== 0) throw new Stop(`git couldn't bring ${underHome(entry.home)} up to date.`, tail(moved.out), ...carryOn);
     const taken = a6g(["register", entry.home, "--worker"], entry.home);
     if (taken.code !== 0) throw new Stop("a6g register didn't take the team's rules.", tail(taken.out), ...carryOn);
@@ -276,13 +297,22 @@ async function leadTeam({ team, deps, here, carryOn, sh, a6g, begin, wait }: Car
   if (!(await deps.store.lead?.read()))
     await wait("waits", "The team's lead hasn't said yet that another may take over from it, which takes it a minute while it runs.");
   await begin("leading");
+}
+async function leadTeam(carrying: Carrying): Promise<string | null> {
+  const { team, here, carryOn, a6g, wait } = carrying;
+  const entry = readRegistry(team);
+  if (!entry) throw new Stop(`${here} isn't on ${team} any more.`);
+  // It finished taking over by itself since an earlier look.
+  if (!entry.worker) return null;
+  // Once it has the lead nothing is in the way any more: what's left of taking over is gone on with.
+  if (!holdsLead(entry)) await readyToLead(entry, carrying);
   const began = a6g(["start", team, "--take-over"], entry.home);
   // The lease says who leads, whatever else that command had to do and couldn't.
   const now = readRegistry(team) ?? entry;
   if (!holdsLead(now)) throw new Stop(`${here} didn't take the lead.`, tail(began.out), ...carryOn);
   if (now.worker)
     await wait(
-      "waits",
+      "leading",
       `${here} has the lead now, and is still taking over: ${leaseCopy(now.run)?.lease.waits ?? tail(began.out)}. It tries again each minute.`
     );
   return began.code === 0 ? null : `Its watchdog didn't run for the team right after, and tries again each minute: ${tail(began.out)}`;
@@ -297,8 +327,17 @@ export async function carryOutMac(team: string, state: MacState, deps: MacDeps):
   const of = state.control.id;
   const sh = deps.sh ?? run;
   let step: MacStep = "picked-up";
-  const say = (next: MacStep, more: Partial<Parameters<typeof macSaidControl>[2]> = {}) =>
-    deps.store.controls.create(macSaidControl(team, here, { of, step: next, problem: null, ...more }));
+  const said = (word: LastWord) => deps.store.controls.create(macSaidControl(team, here, { of, ...word }));
+  const say = (next: MacStep, more: Partial<LastWord> = {}) => said({ step: next, problem: null, ...more });
+  // The last word is kept here too: when the store is away for it, the watchdog says it again (lib/macs.ts).
+  const end = async (is: "over" | "stopped", word: LastWord): Promise<void> => {
+    took(state.control, is, { said: word });
+    try {
+      await said(word);
+    } catch (error) {
+      console.error(`a6g: and couldn't say so to the web app yet: ${tail((error as Error).message)}`);
+    }
+  };
   const stillAsked = async (): Promise<MacState> => {
     const now = macOf(asSigned(await deps.store.controls.all()), state.ask.machine);
     if (now?.control.id !== of) throw new Withdrawn("another ask was made of this machine");
@@ -309,39 +348,37 @@ export async function carryOutMac(team: string, state: MacState, deps: MacDeps):
   const refusal = "problem" in checked ? checked.problem : (unproven(state.control) ?? macRefusal(checked, team, deps.setting, deps.github));
   // One that leaves may have been taken off the team by an earlier try, which didn't get to say so.
   const on = readRegistry(team);
-  const left = state.ask.do === "leave" && on === null && (state.own === "leaving" || state.own === "picked-up");
+  const left = state.ask.do === "leave" && on === null && ["leaving", "picked-up", "failed"].includes(state.own ?? "");
   // And one that was still taking over leads now.
   const led = state.ask.do === "lead" && on !== null && !on.worker && (state.own === "waits" || state.own === "leading" || state.own === "failed");
   if ("problem" in checked || (refusal && !left && !led)) {
-    took(state.control, "over");
-    await say("refused", { problem: refusal });
+    await end("over", { step: "refused", problem: refusal });
     console.info(`a6g: refused the ask of ${macAskWords(state.ask)} (${team}): ${refusal}`);
     return "stopped";
   }
   const carryOn = [`Once that's put right, on ${here}:`, `a6g projects ${checked.do} ${team}`] as const;
   if (checked.do === "join" && !readRegistry(team)) keepOrderMade(macKey(team), { control: of, checkout: joinPath(checked.repo ?? "", deps.setting.dir) });
+  let note: string | null;
   try {
-    const note = await CARRY[checked.do]({
+    note = await CARRY[checked.do]({
       ...{ team, ask: checked, deps, here, carryOn, sh },
       a6g: (args, cwd) => sh(process.execPath, [path(FACTORY_ROOT, "bin", "a6g.ts"), ...args], { cwd }),
-      begin: async (next, said = null) => {
+      begin: async (next, remark = null) => {
         await stillAsked();
         step = next;
-        await say(next, said ? { note: said } : {});
+        await say(next, remark ? { note: remark } : {});
         console.info(`a6g: ${team}: ${macStepWords({ ask: checked, step: next }).toLowerCase()}`);
       },
       wait: async (next, why) => {
-        const { step: last, problem } = await stillAsked();
+        const { step: last, problem, at } = await stillAsked();
         // The lead said that it can't (lib/commands/name-lead.ts): that's the last word on the ask.
         if (macEnded({ step: last })) throw new Withdrawn("the team's lead said it can't");
-        if (last !== next || problem !== why) await say(next, { problem: why });
+        // One that has the lead says so again now and then, or it would count as gone quiet (lib/tasks/mac.ts silentAfter).
+        const long = next === "leading" && Date.now() - Date.parse(at) > (SILENT_MINUTES / 2) * 60_000;
+        if (last !== next || problem !== why || long) await say(next, { problem: why });
         throw new Waits(why);
       },
     });
-    took(state.control, "over");
-    await say("done", note ? { note } : {});
-    console.info(`a6g: ${team}: ${macStepWords({ ask: checked, step: "done" }).toLowerCase()}${note ? ` (${note})` : ""}`);
-    return "done";
   } catch (error) {
     if (error instanceof Waits) {
       console.info(`a6g: ${team} waits: ${error.message}`);
@@ -352,20 +389,22 @@ export async function carryOutMac(team: string, state: MacState, deps: MacDeps):
       console.info(`a6g: ${team} stops here: ${error.message}`);
       return "stopped";
     }
-    const { problem, said, fix, command } =
-      error instanceof Stop
+    const word: LastWord = {
+      ...{ step: "failed", stoppedAt: step },
+      ...(error instanceof Stop
         ? { problem: error.message, said: error.said, fix: error.fix, command: error.command }
-        : { problem: `Something went wrong on ${here}.`, said: tail((error as Error).message), fix: carryOn[0], command: carryOn[1] };
-    console.error(`a6g: ${team} stopped while ${macStepWords({ ask: checked, step }).toLowerCase()}: ${problem}${said ? ` (${said})` : ""}`);
-    took(state.control, "stopped");
-    try {
-      await say("failed", { stoppedAt: step, problem, said, fix, command });
-    } catch (saying) {
-      console.error(`a6g: and couldn't say so to the web app: ${tail((saying as Error).message)}`);
-    }
-    await tellStopped(team, checked, problem);
+        : { problem: `Something went wrong on ${here}.`, said: tail((error as Error).message), fix: carryOn[0], command: carryOn[1] }),
+    };
+    console.error(
+      `a6g: ${team} stopped while ${macStepWords({ ask: checked, step }).toLowerCase()}: ${word.problem}${word.said ? ` (${word.said})` : ""}`
+    );
+    await end("stopped", word);
+    await tellStopped(team, checked, word.problem ?? "");
     return "stopped";
   }
+  await end("over", { step: "done", problem: null, ...(note ? { note } : {}) });
+  console.info(`a6g: ${team}: ${macStepWords({ ask: checked, step: "done" }).toLowerCase()}${note ? ` (${note})` : ""}`);
+  return "done";
 }
 
 // One that stopped, through this machine's own channels: the web app shows it too, to whoever looks.

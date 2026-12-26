@@ -74,7 +74,8 @@ a6g upgrade <team>        # it waits for its members, moves the pin, and commits
 a6g status <team>
 ```
 
-On a team that several Macs work on, the lead first, then `a6g register` on each of the others.
+On a team that several Macs work on, the lead first, then `a6g register` on each of the others. Give none of them a limit
+of its own before all of them have it: a factory older than 0.10.0 passes over one, and drops it at its next `a6g budget`.
 
 **Back:** `a6g upgrade <team> --back`.
 

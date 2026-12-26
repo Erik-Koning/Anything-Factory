@@ -69,7 +69,7 @@ import { holdLead, holdsLead, mayLead } from "../lead.ts";
 import { stopLeaving } from "../leaving.ts";
 import { bringForward, dataUnfitFor, noteUpgrade, settingsLostIn, upgradeDone, upgradeRecord, wentBack } from "../upgrade.ts";
 import { describeBackup } from "./backup.ts";
-import { describeLead, leaseInTheWay, letLeaseGo, releaseLead, subscriptionsAtRegister, takeOver } from "../takeover.ts";
+import { describeLead, learnWhoLeads, leaseInTheWay, letLeaseGo, releaseLead, subscriptionsAtRegister, takeOver } from "../takeover.ts";
 import { isLead, leadName, multiMachine, remoteOf } from "../tasks/machines.ts";
 import { noteTrail } from "../trail.ts";
 import { underHome } from "../orders.ts";
@@ -162,6 +162,7 @@ export async function register(argv: string[]): Promise<number> {
   const run = before?.run ?? defaultRunDir(team.name);
   const held = await leaseInTheWay(team, run);
   if (held) die(`${team.name} isn't registered here with .a6g/team.json as it is now, which names nobody to stand by: ${held}`);
+  await learnWhoLeads(team, run);
   const gone = await clearTheWay(team, run, { worker: Boolean(options["worker"]), force: Boolean(options["force"]) });
   await bringForward(team, run, (text) => console.info(`  ${text}`));
   if (!options["worker"] && isLead(team) && (!before || before.worker)) await bringSubscriptions(team, run, gone);

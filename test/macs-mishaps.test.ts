@@ -1,16 +1,18 @@
 // What can go wrong while a team changes its Macs from the web app (docs/plans/several-macs.md B): a merge under way, a
 // remote that says no, a process that ends halfway, T3 Code away. Whatever does, the team goes on merging, it has one lead,
 // and the next try works. Each over two Macs, as test/macs.test.ts.
-import { a6g, git, write } from "./helpers.ts";
+import { a6g, git, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import type { MacAsk } from "../lib/tasks/mac.ts";
-import { macsOf } from "../lib/tasks/mac.ts";
+import { type MacStep, macsOf, macWithdraws } from "../lib/tasks/mac.ts";
+import { macWithdrawnControl } from "../lib/tasks/controls.ts";
+import { proven } from "../lib/tasks/signed.ts";
 import { newTask, type Task } from "../lib/tasks/model.ts";
-import { type Pair, until } from "./pair.ts";
-import { ask, at, joins, log, MINI, reach, watch, withPair } from "./two-macs.ts";
+import { type Machine, type Pair, until } from "./pair.ts";
+import { APP, ask, at, joins, log, MINI, reach, STUDIO, watch, withPair } from "./two-macs.ts";
 
 const lead: MacAsk = { do: "lead", machine: MINI, name: "mini" };
 const ATTIC = "maaaaaaaaaaaaaaaaaaaaaaaa";
@@ -23,8 +25,8 @@ const rules = (p: Pair) => {
     changed: git(p.studio.home, "status", "--porcelain"),
   };
 };
-// A task built and approved on studio, its branch only there.
-async function built(p: Pair, title: string): Promise<{ id: string; branch: string }> {
+// A task built and approved on studio, its branch only there, or on the remote too, as a submit leaves it on several Macs.
+async function built(p: Pair, title: string, pushed = false): Promise<{ id: string; branch: string }> {
   const task = await p.store.tasks.create(newTask({ team: "fixture", title, kind: "feature", status: "approved", by: "planner" }));
   const branch = `a6g/b${task.id}-work`;
   const tree = join(p.studio.root, `tree-${task.id}`);
@@ -33,6 +35,7 @@ async function built(p: Pair, title: string): Promise<{ id: string; branch: stri
   git(tree, "add", ".");
   git(tree, "commit", "-qm", `work for #${task.id}`);
   const tip = git(tree, "rev-parse", "HEAD");
+  if (pushed) git(tree, "push", "-q", "origin", branch);
   await p.store.tasks.replace({ ...((await p.store.tasks.get(task.id)) as Task), status: "review", branch, sha: tip });
   const said = await a6g(["verdict", "review", branch, "approve", "--sha", tip, "--risk", "low", "--note", "ok"], {
     cwd: p.studio.home,
@@ -41,9 +44,33 @@ async function built(p: Pair, title: string): Promise<{ id: string; branch: stri
   assert.equal(said.code, 0, said.out);
   return { id: task.id, branch };
 }
-const refuses = (p: Pair, script: string): void => {
-  write(join(p.bare, "hooks"), { "pre-receive": `#!/bin/sh\n${script}\n` });
-  chmodSync(join(p.bare, "hooks", "pre-receive"), 0o755);
+const hook = (p: Pair, name: string, script: string): void => {
+  write(join(p.bare, "hooks"), { [name]: `#!/bin/sh\n${script}\n` });
+  chmodSync(join(p.bare, "hooks", name), 0o755);
+};
+const refuses = (p: Pair, script: string): void => hook(p, "pre-receive", script);
+// What the planner does beside a job: a document of its own, committed in the lead's checkout without the merges' lock.
+const plannerCommits = (p: Pair): string =>
+  `if grep -q "refs/heads/a6g/next"; then
+  unset $(env | sed -n 's/^\\(GIT_[A-Z_]*\\)=.*/\\1/p')
+  cd ${p.studio.home} && mkdir -p docs && echo plan > docs/plan.md && git add docs/plan.md && git -c user.name=Planner -c user.email=p@example.com commit -qm "The plan" || exit 1
+fi`;
+const withdraw = async (p: Pair): Promise<void> =>
+  void (await p.store.controls.create(proven(macWithdrawnControl("fixture", "web:s1", (await at(p)).control.id), APP)));
+// The store takes no word of `m`'s that says one of `steps`, until it's let. Resolves to how many it refused.
+function away(p: Pair, m: Machine, ...steps: MacStep[]): { refused: number; back: () => void } {
+  const words = new RegExp(`"step":"(${steps.join("|")})"`);
+  const said = { refused: 0, back: () => void (p.db.gate = () => {}) };
+  p.db.gate = (request) => {
+    if (request.machine !== m.name || request.collection !== "controls" || !words.test(JSON.stringify(request.args))) return;
+    said.refused++;
+    throw new Error("the store is away");
+  };
+  return said;
+}
+const actionsLog = (p: Pair): string => {
+  const file = join(p.studio.run, "actions.log");
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
 };
 const lets = (p: Pair): void => rmSync(join(p.bare, "hooks", "pre-receive"));
 
@@ -126,7 +153,239 @@ describe("the lead names a Mac in the team's rules", { timeout: 900_000 }, () =>
   );
 });
 
+describe("while the rules are changed", { timeout: 900_000 }, () => {
+  test(
+    "what the planner commits meanwhile stays, whether the remote takes the rules or not",
+    withPair(async (p) => {
+      const plan = () => [git(p.studio.home, "log", "--format=%s", "--grep", "The plan"), readFileSync(join(p.studio.home, "docs", "plan.md"), "utf8")];
+      refuses(p, `${plannerCommits(p)}\necho protected >&2; exit 1`);
+      await ask(p, joins);
+      await watch(p.studio);
+      await reach(p, p.studio, "failed");
+      assert.deepEqual([plan(), rules(p).here.lead, rules(p).there.lead, rules(p).changed], [["The plan", "plan\n"], undefined, undefined, ""]);
+
+      git(p.studio.home, "reset", "-q", "--hard", "HEAD~1");
+      refuses(p, plannerCommits(p));
+      await ask(p, joins);
+      await watch(p.studio);
+      await reach(p, p.studio, "named");
+      assert.deepEqual([plan(), rules(p).here.lead, rules(p).there.lead, rules(p).changed], [["The plan", "plan\n"], "studio", "studio", ""]);
+      // The remote's is in it, so the next merge pushes both.
+      git(p.studio.home, "merge-base", "--is-ancestor", git(p.bare, "rev-parse", "a6g/next"), "HEAD");
+    })
+  );
+
+  test(
+    "one that's withdrawn before its turn comes changes nothing",
+    withPair(async (p) => {
+      const held = p.studio.start("lock", "merge", "--", "sh", "-c", `while [ ! -e ${p.goOn}2 ]; do sleep 0.05; done`);
+      await ask(p, joins);
+      await watch(p.studio);
+      await reach(p, p.studio, "naming");
+      await until("the job to wait for its turn", () => /waiting for a merge slot/.test(actionsLog(p)));
+      const was = git(p.bare, "rev-parse", "a6g/next");
+      await withdraw(p);
+      writeFileSync(`${p.goOn}2`, "");
+      await held.done;
+      await until("the job to end", () => /left its rules as they were/.test(actionsLog(p)));
+      assert.deepEqual([rules(p).here.lead, rules(p).there.lead, git(p.bare, "rev-parse", "a6g/next")], [undefined, undefined, was]);
+    })
+  );
+
+  test(
+    "a process that ends right after the push leaves no merge waiting, also once the ask is taken back",
+    withPair(async (p) => {
+      const pid = join(p.studio.a6gHome, "orders", "fixture.lead.pid");
+      hook(p, "post-receive", `grep -q "refs/heads/a6g/next" && kill -9 $(cut -d' ' -f1 ${pid}); exit 0`);
+      await ask(p, joins);
+      await watch(p.studio);
+      await until("the rules to be on the remote", () => rules(p).there.lead === "studio");
+      rmSync(join(p.bare, "hooks", "post-receive"));
+      assert.deepEqual([rules(p).here.lead, rules(p).changed], [undefined, ""]);
+      await withdraw(p);
+      const { branch } = await built(p, "One", true);
+      await watch(p.studio);
+      await until("the checkout to have them", () => rules(p).here.lead === "studio" && p.studio.entry().tasks?.lead === "studio");
+      const merged = await p.studio.a6g("merge", branch, "--no-after");
+      assert.equal(merged.code, 0, merged.out);
+    })
+  );
+
+  test(
+    "a branch that another Mac took further isn't in the way of who may lead",
+    withPair(async (p) => {
+      const { branch } = await built(p, "One", true);
+      await watch(p.mini);
+      const more = git(p.bare, "commit-tree", `${branch}^{tree}`, "-p", branch, "-m", "reworked on mini");
+      git(p.bare, "update-ref", `refs/heads/${branch}`, more);
+      await watch(p.studio);
+      await ask(p, lead);
+      await watch(p.studio);
+      await reach(p, p.studio, "named");
+      assert.deepEqual([rules(p).there.standby, git(p.bare, "rev-parse", branch)], [["mini"], more]);
+    }, "worker")
+  );
+
+  test(
+    "a job that couldn't say its first word is run again",
+    withPair(async (p) => {
+      const store = away(p, p.studio, "naming", "failed");
+      await ask(p, joins);
+      await watch(p.studio);
+      await until("a word that was refused twice", () => store.refused > 1);
+      store.back();
+      await until("the job to end", async () => {
+        await watch(p.studio);
+        return (await at(p)).step === "named";
+      });
+      assert.equal(rules(p).there.lead, "studio");
+    })
+  );
+});
+
+describe("a Mac leaves", { timeout: 900_000 }, () => {
+  test(
+    "and can't be kept from the moment it hands back what was claimed there",
+    withPair(async (p) => {
+      await watch(p.mini);
+      const could: boolean[] = [];
+      p.db.gate = async (request) => {
+        if (request.machine !== "mini" || request.collection !== "tasks" || !/mini left the team/.test(JSON.stringify(request.args))) return;
+        could.push(macWithdraws(await at(p)));
+      };
+      const claim = { role: "builder", machine: "mini", worktree: "/wt/b1", at: "", until: new Date(Date.now() + 3_600_000).toISOString() };
+      const task = await p.store.tasks.create(newTask({ team: "fixture", title: "Half built", kind: "feature", status: "building", by: "planner" }));
+      await p.store.tasks.replace({ ...task, claim });
+      await ask(p, { do: "leave", machine: MINI, name: "mini", stop: "finish" });
+      await watch(p.mini);
+      await reach(p, p.mini, "done");
+      assert.deepEqual([[...new Set(could)], (await p.store.tasks.get(task.id))?.status], [[false], "approved"]);
+    }, "worker")
+  );
+});
+
+describe("a Mac's last word", { timeout: 900_000 }, () => {
+  test(
+    "is said again when the store was away for it: of a leave that was done, and of one that stopped",
+    withPair(async (p) => {
+      await watch(p.mini);
+      const leave = { do: "leave", machine: MINI, name: "mini", stop: "now" } as const;
+      // What it has claimed can't be read, which stops it halfway; and nor can it say so.
+      const store = away(p, p.mini, "failed");
+      const words = p.db.gate;
+      p.db.gate = (request) => {
+        if (request.machine === "mini" && request.collection === "tasks" && existsSync(join(p.mini.run, "leaving"))) throw new Error("the store is away");
+        return words(request);
+      };
+      await ask(p, leave);
+      await watch(p.mini);
+      await until("the word that it stopped", () => store.refused > 0);
+      store.back();
+      assert.equal((await at(p)).step, "leaving");
+      await watch(p.mini);
+      const stopped = await at(p);
+      assert.equal(stopped.step, "failed", JSON.stringify(stopped));
+      assert.doesNotMatch(stopped.problem ?? "", /without saying why|acted on once already/);
+      assert.ok(existsSync(join(p.mini.run, "leaving")), "nobody starts there until it's settled");
+
+      const second = away(p, p.mini, "done");
+      await ask(p, leave);
+      await watch(p.mini);
+      await until("the word that it's done", () => second.refused > 0);
+      second.back();
+      await watch(p.mini);
+      assert.deepEqual([(await at(p)).step, existsSync(join(p.mini.a6gHome, "teams", "fixture.json"))], ["done", false]);
+    }, "worker")
+  );
+});
+
 describe("a Mac takes the lead", { timeout: 900_000 }, () => {
+  test(
+    "of one that's heard from in the same moment, as it is each minute",
+    withPair(async (p) => {
+      await watch(p.studio);
+      let beaten = false;
+      p.db.gate = async (request) => {
+        if (request.machine !== "mini" || request.collection !== "leads" || request.op.startsWith("find") || beaten) return;
+        beaten = true;
+        await watch(p.studio);
+      };
+      await ask(p, lead);
+      await watch(p.mini);
+      await reach(p, p.mini, "done");
+      assert.deepEqual([beaten, (await p.store.lead?.read())?.machine], [true, "mini"]);
+    }, "standby")
+  );
+
+  test(
+    "and takes in no other change of the rules, where the team merges through its host",
+    withPair(
+      async (p) => {
+        await watch(p.studio);
+        await watch(p.mini);
+        const clone = join(p.studio.root, "elsewhere");
+        git(p.bare, "clone", "-q", "-b", "a6g/next", p.bare, clone);
+        const change = (edit: (team: { tasks: { standby?: string[] }; gate: { full: string } }) => void): void => {
+          const file = join(clone, ".a6g", "team.json");
+          const team = JSON.parse(readFileSync(file, "utf8"));
+          edit(team);
+          writeFileSync(file, `${JSON.stringify(team, null, 2)}\n`);
+          git(clone, "-c", "user.name=Else", "-c", "user.email=e@example.com", "commit", "-qam", "rules, changed on the host");
+          git(clone, "push", "-q", "origin", "a6g/next");
+        };
+        const gate = (): string => JSON.parse(readFileSync(join(p.mini.home, ".a6g", "team.json"), "utf8")).gate.full;
+        const own = gate();
+        change((team) => {
+          team.tasks.standby = ["mini"];
+          team.gate.full = "echo another";
+        });
+        await ask(p, lead);
+        await watch(p.mini);
+        await reach(p, p.mini, "failed");
+        assert.match(
+          (await at(p)).problem ?? "",
+          /changes the team's own rules \(\.a6g\/team\.json\), and this machine takes those only from its operator/
+        );
+        assert.equal(gate(), own);
+        // That it may lead is what it was asked for.
+        change((team) => void (team.gate.full = own));
+        await ask(p, lead);
+        await watch(p.mini);
+        await reach(p, p.mini, "leading", "waits", "done", "failed");
+        assert.deepEqual(JSON.parse(readFileSync(join(p.mini.home, ".a6g", "team.json"), "utf8")).tasks.standby, ["mini"], JSON.stringify(await at(p)));
+      },
+      "worker",
+      { merge: { through: "github", repo: "octocat/fixture" } }
+    )
+  );
+
+  test(
+    "and the one before it, once it left, builds for the team again when it's asked to",
+    withPair(async (p) => {
+      const app = join(p.studio.a6gHome, "app.json");
+      write(p.studio.a6gHome, { "app.json": { ...JSON.parse(readFileSync(app, "utf8")), projects: { dir: tmp("a6g-studio-projects-") } } });
+      write(join(p.studio.root, "home"), { ".claude.json": { oauthAccount: { accountUuid: "acct-two", planDisplayName: "Max 20x" } } });
+      const studio = async (step: string): Promise<void> =>
+        until(`studio: ${step}`, async () => {
+          const state = macsOf(await p.store.controls.all()).find((each) => each.ask.machine === STUDIO);
+          assert.ok(state?.step !== "failed" && state?.step !== "refused", JSON.stringify(state));
+          return state?.step === step;
+        });
+      await watch(p.studio);
+      await ask(p, lead);
+      await watch(p.mini);
+      await reach(p, p.mini, "done");
+      await watch(p.studio);
+      await ask(p, { do: "leave", machine: STUDIO, name: "studio", stop: "now" });
+      await watch(p.studio);
+      await studio("done");
+      await ask(p, { ...joins, machine: STUDIO, name: "studio" });
+      await watch(p.studio);
+      await studio("done");
+      assert.deepEqual([p.studio.entry().worker, (await p.store.lead?.read())?.machine], [true, "mini"]);
+    }, "standby")
+  );
+
   test(
     "of a team whose rules didn't let it: the lead puts it in them, and the Mac takes them in and leads",
     withPair(async (p) => {
@@ -172,8 +431,9 @@ describe("a Mac takes the lead", { timeout: 900_000 }, () => {
       refuses(p, "echo protected >&2; exit 1");
       await ask(p, lead);
       await watch(p.mini);
-      await reach(p, p.mini, "waits");
-      assert.match((await at(p)).problem ?? "", /mini has the lead now, and is still taking over/);
+      await until("mini to say so", async () => /mini has the lead now, and is still taking over/.test((await at(p)).problem ?? ""));
+      // It's past taking back.
+      assert.deepEqual([(await at(p)).step, macWithdraws(await at(p))], ["leading", false]);
       assert.equal((await p.store.lead?.read())?.machine, "mini");
       await ask(p, { do: "leave", machine: MINI, name: "mini", stop: "finish" });
       await watch(p.mini);

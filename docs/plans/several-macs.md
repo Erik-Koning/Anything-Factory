@@ -43,8 +43,8 @@ what it may spend. Everything below hangs on that.
    page says what to do. The first time, the lead names itself in `team.json`, and the page says what that changes: from
    then on each finished task's branch is pushed, and each merge.
 3. **Take one off it.** It lets its members finish, or stops them, and unregisters. Its checkout stays.
-4. **Move the lead** to a Mac the team lets stand by (`tasks.standby`), through the take-over that's there
-   (`lib/takeover.ts`): the numbered lease, the old lead fenced off first.
+4. **Move the lead** to a Mac of the team, through the take-over that's there (`lib/takeover.ts`): the numbered lease, the
+   old lead fenced off first. Where the rules don't let that Mac stand by yet (`tasks.standby`), the lead puts it there first.
 5. **Each Mac's own subscriptions**, in order, from the same panel: the lead's as today, a worker's by an ask to it.
 6. **A cap on one Mac** (`limits.machines`), beside the team's budget and in its unit. A Mac that reaches it starts
    nothing more until the day or week turns; the team goes on elsewhere.
@@ -115,16 +115,35 @@ licence stay the operator's.
 - [x] F1 the guide; F2 the scales (and `npm run looks`, a picture of each page)
 - [x] F3 the pages
 - [x] Docs, parity, changelog, version
-- [ ] An independent review, its findings fixed or answered
+- [x] An independent review, its findings fixed or answered
 
 ## Review
 
-The first review (`bug-fixes-0.9.1.md`) covered part A, D1, E and F. B, C and D3 were built after it, each tested by whoever
-built it and read again as it was merged; nobody apart from them has reviewed those yet.
+The first review (`bug-fixes-0.9.1.md`) covered part A, D1, E and F. B, C and D3 were built after it, and read by three people
+who hadn't written them (2026-12-25): one the site's half, one the Mac's, and one what had been changed for those two. Nobody
+found a way to two leads, or an ask carried out by another Mac than the one it was for, or without a signature. What they
+found, and what became of it:
 
-Before the release:
+| #   | Found                                                                                                                           | What became of it                                                                                                                                                                                     |
+| --- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T1  | What was asked of a Mac couldn't be taken back or cleared, and a Mac that's gone for good stayed on the list                    | built: withdraw, clear, and taking it off with a code or `a6g unregister <team> --machine <name>`                                                                                                     |
+| T2  | Whoever asked heard nothing when it wasn't done                                                                                 | built: an email when a Mac can't do it, stops, or never answers                                                                                                                                       |
+| T3  | An ask that was over could be carried out again by whoever can write to the team's store                                        | fixed: the Mac keeps what it did with each (`lib/asks-taken.ts`)                                                                                                                                      |
+| T4  | A Mac that had the lead but hadn't finished taking over could leave, and the team was without one                               | fixed: it can't leave, and goes on taking over                                                                                                                                                        |
+| T5  | Naming the lead changed the checkout beside a merge, and rules that couldn't be pushed held up every merge after                | fixed: it takes its turn with the merges, and the checkout takes the change in only once the remote has it. The planner's commits meanwhile stay, and a process that ends at any line is gone on with |
+| T6  | A Mac could be made the lead only after changing the rules by hand                                                              | built: the lead puts it in them. Where the team merges through its host, the Mac takes in that change alone, and any other waits for its operator as before                                           |
+| T7  | An ask withdrawn while the lead waited for its turn was carried out all the same                                                | fixed: looked at again once its turn comes, and before the push                                                                                                                                       |
+| T8  | A last word that the store was away for turned a finished ask into a refused one                                                | fixed: it's said again at the next look                                                                                                                                                               |
+| T9  | A clone cut short was taken for a whole one                                                                                     | fixed: it's put in place once it's whole, for a start too                                                                                                                                             |
+| T10 | A Mac's own limit was lost under its new name until its use was counted again, and offered for factories that don't hold to one | fixed                                                                                                                                                                                                 |
+| T11 | A deleted team's other Macs went on, and nobody was told                                                                        | fixed: each is asked to leave, and one that can't be asked is named                                                                                                                                   |
+| T12 | A branch that another Mac had taken further kept anybody from being made the lead                                               | fixed                                                                                                                                                                                                 |
+| T13 | The one that led first couldn't be put back on the team once it had left                                                        | fixed: the lease says who leads, at `a6g register` too                                                                                                                                                |
+| T14 | A member's link to the site counted as the team's Mac                                                                           | fixed                                                                                                                                                                                                 |
 
-- The independent review of B, C and D3.
-- On the finished tree: the whole factory suite, all web tests, and the three groups of browser tests. The last whole runs
-  were before the panel of B and before D3.
-- CI, which needs a push.
+Left as it is, for the operator to decide: what a Mac says of itself is shown on the site as it was written, so somebody who
+can write to the team's store could put a command in it (one to be copied is shown only when the factory gives it); and an ask
+to start a project has no record on the Mac of having been carried out, as these have.
+
+Not tried on real Macs: joining, leaving and leading have run over two stand-ins with a real store, git and signatures. CI needs
+a push.

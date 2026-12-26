@@ -286,7 +286,7 @@ test("unlinking a Mac withdraws what it was asked of its part in a team and hadn
   const joining = await last();
   await mac(op, { do: "leave", machine: MINI, stop: "finish" });
   const leaving = await last();
-  await store().controls.create(macSaidControl("shop", "mini", { of: leaving.id, step: "leaving", problem: null }));
+  await store().controls.create(macSaidControl("shop", "mini", { of: leaving.id, step: "leaving", problem: "The builder finishes first." }));
   const { unlinkMachine } = await import("../../server/machines.ts");
   assert.deepEqual((await unlinkMachine(ATTIC, op.id))?.withdrawn, ["to join shop"]);
   const back = await last();
@@ -381,6 +381,14 @@ test("a deleted team's other Macs are asked to leave it, and one that can't be a
   assert.match(gone.ok ?? "", /mini was asked to leave it too\. shed can't be asked from here, and starts nobody more for it: a6g unregister shop there/);
   const all = await store().controls.all();
   assert.ok(all.some((c) => c.kind === "mac-withdrawn" && c.of === joins));
+  // One at the step that can't be taken back isn't on the team's list yet: it leaves as soon as it's on it.
+  const { othersLeave } = await import("../../server/mac-asks.ts");
+  await s.factory.macFromWeb("shop", { do: "join", machine: ATTIC, name: "attic", repo: "octocat/shop", branch: "a6g/next", use: [] }, { from: "s1" });
+  await store().controls.create(macSaidControl("shop", "attic", { of: (await last()).id, step: "register", problem: null }));
+  const doc = await s.factory.teamDoc("shop");
+  assert.ok(doc);
+  assert.deepEqual(await othersLeave(doc, [], "s1", () => Promise.resolve([])), { asked: ["attic"], there: [] });
+  assert.deepEqual((await last()).mac, { do: "leave", machine: ATTIC, name: "attic", stop: "now" });
   assert.deepEqual(
     all.filter((c) => c.kind === "mac" && c.mac?.do === "leave").map((c) => [c.mac?.name, c.mac?.do === "leave" && c.mac.stop]),
     [["mini", "now"]]

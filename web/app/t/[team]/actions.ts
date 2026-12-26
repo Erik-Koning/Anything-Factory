@@ -1148,11 +1148,12 @@ export async function forgetMacAction(form: FormData): Promise<ActionResult> {
     const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
     if (wrong) throw new Refused(wrong);
     const words = `take ${name}, which is gone, off the team`;
-    await yesTo(person, team, "run", { action: "forgetMacAction", form, says: words, one: true, coded: true });
+    const yes = await yesTo(person, team, "run", { action: "forgetMacAction", form, says: words, one: true, coded: true });
     await storeFor(team).machines?.remove(mac.record.machine);
     // What it was asked and never did isn't waited for either.
     const asked = mac.machine ? macOf(await controlsOf(team), mac.machine.id) : null;
-    if (asked && macWithdraws(asked)) await macWithdrawnFromWeb(team, asked.control.id, { from: (await stakeholderOf(team, viewer, "operator")).id });
+    if (asked && macWithdraws(asked))
+      await macWithdrawnFromWeb(team, asked.control.id, { from: (await stakeholderOf(team, viewer, "operator")).id, yes: () => Promise.resolve(yes) });
     result = { ok: `${name} is off the team. If it's on again after all, it puts itself back within a few minutes.` };
     logged(viewer, { action: "team.mac", outcome: "ok", team, target: name, detail: words, trail: words });
   } catch (error) {

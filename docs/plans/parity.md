@@ -338,7 +338,9 @@ Each off until a team's `team.json` says `"journeys": { "whole": true }` ([whole
   web app's id for it, and taken only by a Mac that starts projects for the web app; a Mac that reads it says so
   (`projects.reads`), and an older factory passes over both. `a6g projects` gains `join`, `leave` and `lead`: the operator's.
   `mac-withdrawn` takes back an ask that has changed nothing yet, or clears one that stopped. What a Mac has done with each ask
-  is also kept on the Mac (`~/.a6g/orders/asks-taken.json`), so none is carried out twice whatever the team's store says.
+  is also kept on the Mac (`~/.a6g/orders/asks-taken.json`, and `asks-led.json` for what its lead saw to), so none is carried
+  out twice whatever the team's store says. `rules-pushing.json` in the run folder is there while a change of the team's rules
+  is on its way to the remote.
 - **Taking a machine that's gone for good off a team's list:** `a6g unregister` takes `--machine`, the operator's, as the web
   app does with a code. Refused for the lead, and for one heard from within a day.
 - **Web page:** `t/[team]/macs` puts another Mac on a team, and the team's Overview shows those it has, to who runs it. What the site

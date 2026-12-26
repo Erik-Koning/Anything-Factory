@@ -15,7 +15,7 @@
 // Stopped at any point, the next minute goes on: each step can be done twice.
 //
 // Production doesn't come along: a release stays with the machine that put it live (lib/release-elsewhere.ts).
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { loadTeam, type Team, throughHost } from "./config.ts";
@@ -329,7 +329,8 @@ const keptWords = (home: string, kept: string): string =>
   `Commits only this machine's checkout had are no longer in it: they're in ${home} as the branch ${kept}, and nobody else has them. Merge it back if the team should have them.`;
 
 // This machine takes the lead from whichever has it. `was`: the lease as read when that was decided; one that changed
-// since stops it.
+// since stops it. Asked for by a person, a lead that was heard from meanwhile, which it is each minute, is taken over from
+// all the same.
 export async function takeLead(entry: RegistryEntry, store: Store, was: Lease, by: Lease["by"]): Promise<Taken> {
   const me = machineName();
   if (!store.lead || !mayLead(entry.tasks).some((m) => isThisMachine(m, entry.name)))
@@ -345,11 +346,19 @@ export async function takeLead(entry: RegistryEntry, store: Store, was: Lease, b
   if ("why" in able) return able;
   const aside = able.kept ? ` ${keptWords(entry.home, able.kept)}` : "";
   const at = new Date().toISOString();
-  const lease: Lease = {
-    ...{ number: was.number + 1, machine: me, beat: 1, at, since: at, by, from: was.machine },
-    ...(was.turns ? { turns: was.turns } : {}),
-  };
-  if (!(await store.lead.swap(lease, was))) return { why: `the lead changed or was heard from in the same moment; look again.${aside}` };
+  const over = (from: Lease): Lease => ({
+    ...{ number: from.number + 1, machine: me, beat: 1, at, since: at, by, from: from.machine },
+    ...(from.turns ? { turns: from.turns } : {}),
+  });
+  let lease = over(was);
+  let from = was;
+  for (let tries = 0; !(await store.lead.swap(lease, from)); tries++) {
+    const now: Lease | null = by === "command" && tries < 5 ? await store.lead.read() : null;
+    if (!now || now.ended || now.number !== was.number || now.machine !== was.machine)
+      return { why: `the lead changed or was heard from in the same moment; look again.${aside}` };
+    from = now;
+    lease = over(now);
+  }
   keepCopy(entry.run, lease, false);
   noteTrail(entry, entry.run, { does: "lead.taken", target: `lease ${lease.number}`, detail: `from machine:${was.machine}` });
   const taken = await finishTakeover(entry, store, lease);
@@ -723,6 +732,24 @@ export async function leaseInTheWay(team: Settled, run: string): Promise<string 
   if (lead !== null && oneMachine(lease.machine, lead, machines))
     return `${has}: a6g register there first, which lets it go, then a6g register --worker here`;
   return `${has}, and tasks.lead is ${lead ?? "nobody"}, so there would be two leads. Name ${lease.machine} in tasks.lead, or put tasks.standby back and run a6g start ${team.name} --take-over on ${lead ?? "the machine that's to lead"}; then a6g register on the one that leads, which lets the lease go, and a6g register --worker on the other`;
+}
+// Before it's registered, on the machine that tasks.lead names: a team it was taken off left no copy of the lease here
+// (releaseLead), and without one it would take itself for the lead though another has taken over since.
+export async function learnWhoLeads(team: Settled, run: string): Promise<void> {
+  if (team.tasks.store !== "mongo" || !leased(team.tasks) || !isThisMachine(team.tasks.lead, team.name) || leaseCopy(run)) return;
+  try {
+    const store = await openStore(team, run);
+    try {
+      const lease = inForce(await store.lead?.read());
+      if (!lease || isThisMachine(lease.machine, team.name)) return;
+      mkdirSync(run, { recursive: true });
+      keepCopy(run, lease, false);
+    } finally {
+      await store.close();
+    }
+  } catch {
+    // Whoever leads is asked again before anything only the lead does (lib/lead.ts holdLead).
+  }
 }
 // Then, once it's registered: the lease goes, and its number stays for the next. Resolves to what to say, or null.
 export async function letLeaseGo(team: Settled, run: string): Promise<string | null> {

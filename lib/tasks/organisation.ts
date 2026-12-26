@@ -298,7 +298,6 @@ export function needOf(control: Pick<Control, "kind" | "by" | "action" | "check"
     case "retire":
     case "restore":
     case "mac":
-    case "mac-withdrawn":
       return web ? { right: "run", one: true } : null;
     case "action":
       if (control.action === "allow") return { right: "allow", one: false };
@@ -307,6 +306,10 @@ export function needOf(control: Pick<Control, "kind" | "by" | "action" | "check"
       // Who does each hand-off is a rule; trying a change on the team's history changes none.
       if (control.action === "map") return control.map?.only === "try" ? null : { right: "rules", one: false };
       return web && control.action !== "interrupt" ? { right: "run", one: true } : null;
+    // Taking an ask back starts nothing, and only one the web app signed counts (lib/macs.ts asSigned): it asks whose word it
+    // takes, and withdraws what was asked of a Mac that's unlinked or gone by itself.
+    case "mac-withdrawn":
+      return null;
     default:
       return null;
   }

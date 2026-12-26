@@ -75,5 +75,11 @@ export async function othersLeave(team: TeamDoc, macs: readonly OnTeam[], from: 
       said.asked.push(name);
     } else said.there.push(name);
   }
+  // One that's being registered for the team right now has no record on it yet, and can't be stopped at that: it leaves next.
+  for (const { ask, ...state } of macsOf(controls)) {
+    if (ask.do !== "join" || !macOpen(state) || macWithdraws({ ask, ...state }) || macs.some(({ machine }) => machine?.id === ask.machine)) continue;
+    await macFromWeb(team.name, { do: "leave", machine: ask.machine, name: ask.name, stop: "now" }, { from, yes });
+    said.asked.push(ask.name);
+  }
   return said;
 }

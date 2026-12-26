@@ -63,11 +63,12 @@ export function branchRef(
 // worker takes no change to the team's own rules from it by itself, but for the files its members' work may change. The
 // lead's operator allows such a commit there (a6g harness allow); here theirs brings it in. Why not, or null.
 export type Rules = Pick<Team, "branch" | "push"> & Partial<Pick<Team, "merge" | "roles">>;
-export function strangeRules(cwd: string, team: Rules, theirs: string, known: string): string | null {
+// `but`: files looked at in another way.
+export function strangeRules(cwd: string, team: Rules, theirs: string, known: string, but: readonly string[] = []): string | null {
   const { merge, roles } = team;
   if (!merge || !roles || !throughHost({ merge })) return null;
   const theirsToWrite = (path: string): boolean => FACTORY_PATH.test(path) && Object.keys(roles).some((role) => !factoryWrite(team as Team, role, path));
-  const rules = rulesIn(cwd, theirs, known).filter((path) => !theirsToWrite(path));
+  const rules = rulesIn(cwd, theirs, known).filter((path) => !theirsToWrite(path) && !but.includes(path));
   if (!rules.length) return null;
   return `${remoteOf(team)}'s ${team.branch} (${theirs.slice(0, 9)}) changes the team's own rules (${rules.slice(0, 5).join(" ")}), and this machine takes those only from its operator: once they've read it, git merge --ff-only ${theirs.slice(0, 9)} in the team's checkout here`;
 }

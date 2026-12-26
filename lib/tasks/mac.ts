@@ -74,12 +74,16 @@ export interface MacState {
 }
 export const macEnded = ({ step }: Pick<MacState, "step">): boolean => step === "done" || step === "failed" || step === "refused" || step === "expired";
 export const macOpen = (state: Pick<MacState, "step" | "lost" | "withdrawn">): boolean => !macEnded(state) && !state.lost && !state.withdrawn;
-// Whether it can be withdrawn: not while the Mac registers, takes the lead or stops those at work, which it finishes; and
-// one that's over without being done, to clear it away.
+// Whether it can be withdrawn: not while the Mac registers, takes the lead, stops those at work or, once nobody is, hands back
+// what they had claimed (one that waits for them says so as its problem), which it finishes; and one that's over without
+// being done, to clear it away.
 export const macWithdraws = (state: MacState): boolean =>
   !state.withdrawn &&
   state.step !== "done" &&
-  !(macOpen(state) && (state.step === "register" || state.step === "leading" || (state.step === "leaving" && state.ask.stop === "now")));
+  !(
+    macOpen(state) &&
+    (state.step === "register" || state.step === "leading" || (state.step === "leaving" && (state.ask.stop === "now" || state.problem === null)))
+  );
 
 // Until when a step may go without another word. A Mac waits for the lead at most as long as an ask waits for a Mac, and
 // for those who finish their work there as long as that takes.

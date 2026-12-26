@@ -558,12 +558,13 @@ export class TeamError extends Error {
   }
 }
 
-export function loadTeam(home: string, { strict = true }: { strict?: boolean } = {}): LoadedTeam {
+// `text`: what team.json would say instead, to know whether it could.
+export function loadTeam(home: string, { strict = true, text }: { strict?: boolean; text?: string } = {}): LoadedTeam {
   const file = teamFile(home);
-  if (!existsSync(file)) throw new TeamError(file, ["missing: run a6g init to set up a team here"]);
+  if (text === undefined && !existsSync(file)) throw new TeamError(file, ["missing: run a6g init to set up a team here"]);
   let raw: RawTeam;
   try {
-    raw = JSON.parse(textIn(home, file)) as RawTeam;
+    raw = JSON.parse(text ?? textIn(home, file)) as RawTeam;
   } catch (error) {
     throw new TeamError(file, [`not valid JSON: ${(error as Error).message}`]);
   }

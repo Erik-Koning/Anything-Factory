@@ -9,10 +9,10 @@
 //
 // The team's lead has a part too: another Mac can only build for a team whose rules name its lead, and only take the lead
 // of one whose rules say it may. Where they don't, the lead puts that in them (lib/commands/name-lead.ts).
-import { existsSync, statSync } from "node:fs";
+import { existsSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { startJob } from "./actions.ts";
-import { type Took, took, tookOf } from "./asks-taken.ts";
+import { type LastWord, lastWord, type Took, took, tookOf } from "./asks-taken.ts";
 import { applied, firstUse, markApplied } from "./holds.ts";
 import { holdsLead, mayLead } from "./lead.ts";
 import { leaves, leaving, stopLeaving } from "./leaving.ts";
@@ -38,11 +38,12 @@ import { defaultRunDir, readRegistry, type RegistryEntry } from "./paths.ts";
 import { unproven } from "./signed-asks.ts";
 import { accounts } from "./subscriptions.ts";
 import { type Control, macSaidControl } from "./tasks/controls.ts";
-import { type MacAsk, macAskWords, macEnded, macFrom, macOf, macOpen, type MacProgress, macsOf, type MacState, macStepWords } from "./tasks/mac.ts";
+import { type MacAsk, macAskWords, macEnded, macFrom, macOf, macOpen, macsOf, type MacState, macStepWords } from "./tasks/mac.ts";
 import { type MongoClientLike, storeOver } from "./tasks/mongo.ts";
 import { signatureMark } from "./tasks/signed.ts";
 import { githubRepoOf, START_EXPIRES_HOURS, START_TEAM } from "./tasks/start.ts";
 import type { Store } from "./tasks/store.ts";
+import { readJson, writeJson } from "./util.ts";
 
 // How long a Mac that waits for the team's lead goes before it looks again, when the lead has said nothing.
 const LOOK_AGAIN_MIN = 5;
@@ -131,9 +132,9 @@ function notTaken({ ask, control }: Pick<MacState, "ask" | "control">, now = Dat
 }
 
 // Whether one that waits is due another look: the lead has said something since, or it's been a while; those who finish
-// their work here are looked at each minute.
+// their work here, and a takeover that isn't through yet, are looked at each minute.
 function due(team: string, state: MacState, now: number): boolean {
-  if (state.step === "leaving") return true;
+  if (state.step === "leaving" || state.step === "leading") return true;
   let looked = 0;
   try {
     looked = statSync(join(ORDERS, `${macKey(team)}.pid`)).mtimeMs;
@@ -148,6 +149,11 @@ export interface MacDeps {
   launch?: (team: string, state: MacState) => void;
   tell?: (team: string, ask: MacAsk) => Promise<void> | void;
   now?: number;
+}
+// One that has the lead goes on taking over until it's through, whatever becomes of the process that began it.
+function hasLead(team: string): boolean {
+  const entry = readRegistry(team);
+  return entry !== null && holdsLead(entry);
 }
 const launchMac = (team: string, { ask, control }: MacState): void => launch(ask.do, team, (key, pid) => keepOrderPid(key, pid, control.id), macKey(team));
 
@@ -181,13 +187,21 @@ export async function takeMacAsks(deps: MacDeps): Promise<void> {
     const { control } = state;
     // One this Mac hasn't taken is looked at as a new one, whatever is said of it in the store.
     const mine: Took | null = tookOf(control);
-    const say = (progress: Omit<MacProgress, "of">) => store.controls.create(macSaidControl(team, here, { of: state.control.id, ...progress }));
+    const say = (progress: LastWord) => store.controls.create(macSaidControl(team, here, { of: state.control.id, ...progress }));
+    // It said how that ended, and the store was away for it.
+    const said = lastWord(control);
+    if (said) {
+      await say(said);
+      deps.log(`said again how the web app's ask of ${macAskWords(ask)} (${team}) ended: ${macStepWords({ ask, step: said.step }).toLowerCase()}`);
+      continue;
+    }
     if (own === null || mine !== "open") {
       if (busy && ask.do === "join") continue;
       const refusal = notTaken(state, now) ?? macRefusal(ask, team, setting);
       if (refusal) {
-        if (mine === null) took(control, "over");
-        await say({ step: "refused", problem: refusal });
+        const word: LastWord = { step: "refused", problem: refusal };
+        if (mine === null) took(control, "over", { said: word });
+        await say(word);
         deps.log(`refused the web app's ask of ${macAskWords(ask)} (${team}): ${refusal}`);
         continue;
       }
@@ -199,17 +213,18 @@ export async function takeMacAsks(deps: MacDeps): Promise<void> {
       await say({ step: "picked-up", problem: null });
       deps.log(`picked up the web app's ask of ${macAskWords(ask)} (${team}): a6g projects shows how it goes`);
       await deps.tell?.(team, ask);
-    } else if (own === "waits" || own === "leaving") {
+    } else if (own === "waits" || own === "leaving" || (own === "leading" && hasLead(team))) {
       if ((busy && ask.do === "join") || !due(team, state, now)) continue;
     } else {
-      took(control, "stopped");
-      await say({
+      const word: LastWord = {
         step: "failed",
         stoppedAt: own,
         problem: `It stopped while ${macStepWords({ ask, step: own }).toLowerCase()}, without saying why.`,
         fix: `Its log is ${underHome(orderLog(macKey(team)))} on ${here}. To carry on from where it stopped, there:`,
         command: `a6g projects ${ask.do} ${team}`,
-      });
+      };
+      took(control, "stopped", { said: word });
+      await say(word);
       deps.log(`${ask.do} ${team} stopped at "${own}" without a last word: said so to the web app`);
       continue;
     }
@@ -224,6 +239,16 @@ const leadsPart = (entry: RegistryEntry, { do: what, name }: MacAsk): boolean =>
   what === "join" || (what === "lead" && !mayLead(entry.tasks).includes(name) && !isThisMachine(name, entry.name));
 const nameKey = (team: string): string => `${team}.lead`;
 export const keepNaming = (team: string, control: string): void => keepOrderPid(nameKey(team), process.pid, control);
+// The rules' new commit, from before it's pushed until the lead's checkout has it, with the ask it's for: between the two
+// the remote is ahead of the checkout, and no merge goes on.
+interface RulesPushing {
+  control: string;
+  commit: string;
+}
+const pushingFile = (run: string): string => join(run, "rules-pushing.json");
+export const rulesPushing = (run: string): RulesPushing | null => readJson<RulesPushing | null>(pushingFile(run), null);
+export const keepRulesPushing = (run: string, pushing: RulesPushing | null): void =>
+  pushing ? writeJson(pushingFile(run), pushing) : rmSync(pushingFile(run), { force: true });
 
 // The lead's part, among the operator's other asks: an ask that another Mac build for the team, or lead it, starts one job,
 // which sees to it that the team's rules say so where every Mac reads them; again for one whose job was cut short.
@@ -235,9 +260,17 @@ export function applyMacAsks(
 ): string[] {
   const done = applied(entry.run);
   const log: string[] = [];
+  const running = orderRunning(nameKey(entry.name));
+  // Whatever has become of the ask since: the team's merges wait for this.
+  const half = running ? null : rulesPushing(entry.run);
+  const its = half ? controls.find(({ id }) => id === half.control) : undefined;
+  if (its) {
+    start(entry, its);
+    return [`the change of the team's rules for ${its.id} was cut short after its push: taking it into the checkout`];
+  }
   for (const state of macsOf(asSigned(controls))) {
     const { control, ask } = state;
-    const cutShort = done(control.id) && state.lead === "naming" && !orderRunning(nameKey(entry.name));
+    const cutShort = done(control.id) && tookOf(control, "lead") === "open" && !running;
     if (done(control.id) && !cutShort) continue;
     markApplied(entry.run, [control.id]);
     if (!leadsPart(entry, ask) || !macOpen(state)) continue;
@@ -246,6 +279,7 @@ export function applyMacAsks(
       log.push(`left the ask of ${macAskWords(ask)} (${control.id}) alone: ${forged}`);
       continue;
     }
+    took(control, "open", { part: "lead" });
     start(entry, control);
     log.push(
       `the web app asked ${macAskWords(ask)} (${control.id}): ${cutShort ? "going on with" : "seeing to it that"} ${
