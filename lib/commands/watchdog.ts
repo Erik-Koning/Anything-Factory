@@ -114,6 +114,7 @@ import { ideasHeld } from "../release.ts";
 import { settleTeamWaits } from "../waits.ts";
 import { leased } from "../lead.ts";
 import { releasedSince, releaseNow } from "../release-elsewhere.ts";
+import { sayOnTeam } from "../on-team.ts";
 import { keepLead, ownOf } from "../takeover.ts";
 import { mindBackups } from "./backup.ts";
 
@@ -791,6 +792,8 @@ async function watchTeam(registered: RegistryEntry, reach: Channel[], replies: R
   // Where several machines may lead, whether this one does now (lib/takeover.ts). One that only stands by does no more.
   const entry = await keepLead(registered, { log, alert, once: oncePer });
   if (!entry) return sweep();
+  // That it runs the team, for the other machines there (lib/on-team.ts).
+  await sayOnTeam(entry, { log, alert, once: oncePer });
   if (entry.worker && entry.standsBy === "waits") {
     // What it led before may still be finishing here: what that used counts, and its worktrees are tidied.
     await trackUsage(entry, (text) => oncePer("usage-untracked", 60) && log(text), log);

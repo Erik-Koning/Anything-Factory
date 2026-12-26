@@ -61,10 +61,10 @@ export async function releaseTroubles(entry: Entry, now = Date.now()): Promise<T
     if (entry.worker) return found;
     const [there, live] = [thereNow(releases(entry.home)), releaseNow(entry) ?? ownRelease(entry.home)];
     if (live && wentWrong(live.state)) {
-      const why = there?.id === live.id && isThisMachine(live.machine) && there?.why ? `: ${there.why}` : "";
+      const why = there?.id === live.id && isThisMachine(live.machine, entry.name) && there?.why ? `: ${there.why}` : "";
       add(
         "release",
-        `${live.id ? `release ${live.id}` : "what's live"} ${stateWords({ state: live.state as ReleaseState })}${isThisMachine(live.machine) ? "" : ` (${live.machine} put it live)`}${why}`,
+        `${live.id ? `release ${live.id}` : "what's live"} ${stateWords({ state: live.state as ReleaseState })}${isThisMachine(live.machine, entry.name) ? "" : ` (${live.machine} put it live)`}${why}`,
         live.at
       );
     }

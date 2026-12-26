@@ -204,7 +204,7 @@ interface Far {
   commit: string | null;
 }
 async function elsewhere(at: Here): Promise<Far | null> {
-  const far = await liveElsewhere({ home: at.home, run: at.run, tasks: at.team.tasks }, () => openTeamStore(at.team, at.run, at.home));
+  const far = await liveElsewhere({ name: at.team.name, home: at.home, run: at.run, tasks: at.team.tasks }, () => openTeamStore(at.team, at.run, at.home));
   const commit = far && known(at.home, far.commit);
   return far && { far, commit: commit && onBranch(at, commit) ? commit : null };
 }
@@ -213,7 +213,7 @@ async function mayRelease(at: Here, does = "puts a release live"): Promise<strin
   const named = leadName(at.team);
   const lead = isLead(at.team)
     ? await holdLead(at.team, () => openTeamStore(at.team, at.run, at.home))
-    : isThisMachine(named)
+    : isThisMachine(named, at.team.name)
       ? `${named} hasn't finished taking the team over (a6g status says why)`
       : `${named} leads the team`;
   return typeof lead === "string" ? `${lead}: only the machine that leads ${does}` : null;
@@ -590,7 +590,7 @@ async function rollback(at: Here, named: string | undefined, to: string | undefi
     at,
     named ??
       newest?.id ??
-      refuse(elsewhereNow ? elsewhereWords(elsewhereNow.far) : `no release is live that the factory knows of${mayBeElsewhere(at.team.tasks)}`)
+      refuse(elsewhereNow ? elsewhereWords(elsewhereNow.far) : `no release is live that the factory knows of${mayBeElsewhere(at.team)}`)
   );
   const cant = (now: Release, all: Release[]): string | null => {
     const there = thereNow(all);
@@ -643,7 +643,7 @@ async function takeBackFrom(at: Here, to: string): Promise<number> {
   const { far, commit: there } =
     (await elsewhere(at)) ??
     refuse(
-      `--to is for what another machine put live, and nothing says that one did${mayBeElsewhere(at.team.tasks)}: a6g release rollback takes back what this one did`
+      `--to is for what another machine put live, and nothing says that one did${mayBeElsewhere(at.team)}: a6g release rollback takes back what this one did`
     );
   const live =
     there ?? refuse(`${far.commit.slice(0, 9)}, which ${far.machine} put live, isn't on ${at.team.branch} in this machine's checkout: fetch it first`);
@@ -865,7 +865,7 @@ async function show(at: Here, json: boolean): Promise<number> {
           ? elsewhereWords(far)
           : what
             ? `${there?.id ?? live?.release ?? "what was there before"}, ${what.commit.slice(0, 9)}, since ${since.slice(0, 16)}`
-            : `nothing the factory put there${mayBeElsewhere(at.team.tasks)}`
+            : `nothing the factory put there${mayBeElsewhere(at.team)}`
       }${there && there.state !== "live" ? `: ${stateWords(there)}${there.why ? ` (${there.why})` : ""}` : ""}`
     );
     if (there?.from) console.info(`Before it: ${before ? `${before}, ` : ""}${there.from.slice(0, 9)}`);

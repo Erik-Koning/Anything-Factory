@@ -1,0 +1,106 @@
+// The machines a team runs on. Each says so itself in the team's shared store: one record per machine, by its id, which a
+// rename doesn't change (lib/machine.ts), written when it registers and at every full run of its watchdog, and taken away
+// when it unregisters (lib/on-team.ts). Types and judgments only, so the web app reads them as the CLI does.
+//
+// A record is a machine's own word, and an older factory writes none: what isn't there says nothing, and refuses nothing.
+import type { Lease } from "./lead.ts";
+
+export interface TeamMachine {
+  team: string;
+  // The machine's id.
+  machine: string;
+  // What it's called now, and the names it had whose work is still its own on this team.
+  name: string;
+  formerly: string[];
+  // The lead runs the planner, the reviews and the merge queue; a worker builds, or stands by.
+  part: "lead" | "worker";
+  // Since when it has had that part, and when it was last heard from, both by its own clock.
+  since: string;
+  seen: string;
+  factory: string;
+}
+
+export interface MachinesStore {
+  // Empty, too, where this database user may not read them.
+  all(): Promise<TeamMachine[]>;
+  put(machine: TeamMachine): Promise<void>;
+  remove(machine: string): Promise<void>;
+}
+
+// A name is a machine's own for this long after it was last heard from; then another may have it.
+export const NAME_KEPT_DAYS = 30;
+// Quiet for longer than this, a machine is said to be: its watchdog writes every five minutes.
+export const QUIET_HOURS = 24;
+
+const HOUR = 3_600_000;
+const quietMs = (machine: Pick<TeamMachine, "seen">, now: number): number => Math.max(0, now - (Date.parse(machine.seen) || 0));
+export const isQuiet = (machine: Pick<TeamMachine, "seen">, now: number): boolean => quietMs(machine, now) > QUIET_HOURS * HOUR;
+
+const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
+// "heard from 4 minutes ago", or "not heard from for 3 days" once that's worth knowing.
+export function heardWords(machine: Pick<TeamMachine, "seen">, now: number): string {
+  const minutes = Math.floor(quietMs(machine, now) / 60_000);
+  const long =
+    minutes < 60 ? count(minutes, "minute") : minutes < 48 * 60 ? count(Math.floor(minutes / 60), "hour") : count(Math.floor(minutes / 1440), "day");
+  return isQuiet(machine, now) ? `not heard from for ${long}` : `heard from ${long} ago`;
+}
+
+export type Named = Pick<TeamMachine, "machine" | "name">;
+const others = (machines: readonly TeamMachine[], me: Pick<Named, "machine">): TeamMachine[] => machines.filter((m) => m.machine !== me.machine);
+
+// The machine that has `me`'s name on the team, or had it: what it holds under that name is still its own. Null when the
+// name is free there.
+export const nameHolder = (machines: readonly TeamMachine[], me: Named, now: number): TeamMachine | null => {
+  const near = others(machines, me).filter((m) => quietMs(m, now) < NAME_KEPT_DAYS * 24 * HOUR);
+  return near.find((m) => m.name === me.name) ?? near.find((m) => m.formerly.includes(me.name)) ?? null;
+};
+// The names other machines of the team have now: one this machine had before means the other there.
+export const namesOfOthers = (machines: readonly TeamMachine[], me: Pick<Named, "machine">): string[] => others(machines, me).map((m) => m.name);
+
+// Which machine leads a team, and what says so.
+export interface TeamLead {
+  name: string;
+  // Its id, where it's on record.
+  machine: string | null;
+  // The lease (a team whose lead may change), team.json's tasks.lead, or, on a team that names none, its record.
+  by: "lease" | "team.json" | "record";
+  // Its record, or null.
+  record: TeamMachine | null;
+}
+// Null when nothing says: a team that names no lead, with none on record. Where several are on record as the lead, it's
+// the one that has been longest, before any that's quiet.
+export function whoLeads(tasks: { lead: string | null }, machines: readonly TeamMachine[], lease: Lease | null = null, now = Date.now()): TeamLead | null {
+  const called = (name: string): TeamMachine | null => machines.find((m) => m.name === name) ?? machines.find((m) => m.formerly.includes(name)) ?? null;
+  const held = lease && !lease.ended ? lease.machine : null;
+  const named = held ?? tasks.lead;
+  if (named) {
+    const record = called(named);
+    return { name: record?.name ?? named, machine: record?.machine ?? null, by: held ? "lease" : "team.json", record };
+  }
+  const [first] = machines
+    .filter((m) => m.part === "lead")
+    .sort((a, b) => Number(isQuiet(a, now)) - Number(isQuiet(b, now)) || a.since.localeCompare(b.since) || a.machine.localeCompare(b.machine));
+  return first ? { name: first.name, machine: first.machine, by: "record", record: first } : null;
+}
+
+// --- Why a machine can't join as it asks, in words -------------------------------------------------------------------
+
+// Another machine of the team has this one's name. `again`: the command that goes on once that's settled.
+export function nameTakenWords(team: string, name: string, holder: TeamMachine, now: number): string {
+  const has =
+    holder.name === name
+      ? `another machine of ${team} is called ${name} (${heardWords(holder, now)})`
+      : `${name} is the name ${holder.name}, another machine of ${team}, had before (${heardWords(holder, now)}), and what's under it there is still that machine's`;
+  return `${has}. Tasks, the lead and what was used are kept by a machine's name, so two can't share one`;
+}
+
+// Another machine leads a team that names no lead.
+export function ledAlreadyWords(team: string, lead: TeamMachine, now: number): string {
+  return `${lead.name} leads ${team} already (${heardWords(lead, now)}), and with two leads both would merge`;
+}
+// How this machine builds for it instead, and how it takes the lead, a step a line.
+export const joinSteps = (team: string, lead: string): string[] => [
+  `To build for it here: in the team's .a6g/team.json, name ${lead} as "lead" in tasks, set push (its machines share code through the remote), and commit that; then a6g register on ${lead}, and a6g register --worker here.`,
+  `To lead it from here instead: a6g unregister ${team} on ${lead} first.`,
+  `If ${lead} is gone for good: a6g register --force here.`,
+];

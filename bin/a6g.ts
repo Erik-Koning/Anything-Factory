@@ -24,6 +24,8 @@ Set up and run a team (the operator)
   a6g register [<checkout>] [--worker]   T3 project, one instance per role, compiled prompts, the registry (alias: sync);
                                       --worker on a machine other than a Mongo team's lead: builders and testers only
                                       --docker <context>: the Docker engine its containers run on, from then on
+                                      --force: go on though T3 Code isn't ready, or though another machine leads the
+                                      team or has this one's name there, when that one is gone for good
   a6g start <team>                    run the watchdog now (it starts the planner); a paused team stays paused
                                       (--take-over: this machine leads the team from now, tasks.standby)
   a6g status [<team>] --json          what's wrong here, for a program: exit 1 when something is

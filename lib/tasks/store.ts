@@ -5,6 +5,7 @@
 import type { Team } from "../config.ts";
 import type { Organisation } from "./organisation.ts";
 import { type Cycle, type Doc, type FeatureRequest, Refused, type Stakeholder, type Task } from "./model.ts";
+import type { MachinesStore } from "./on-team.ts";
 import type { UsageDay } from "./spend.ts";
 import type { Control } from "./controls.ts";
 import type { Trust } from "../signed-asks.ts";
@@ -68,6 +69,8 @@ export interface Store {
   data: DataStore;
   // Which machine leads the team (lead.ts), for a store several machines share.
   lead?: LeadStore;
+  // The machines it runs on (on-team.ts), for a store several machines share.
+  machines?: MachinesStore;
   // The team's settings and state for the web app (teams.ts); a file store has no web app, so it keeps neither.
   publish(settings: TeamSettings): Promise<void>;
   report(state: TeamState): Promise<void>;

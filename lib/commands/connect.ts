@@ -43,6 +43,7 @@ import {
 import { IDLE_DAYS } from "../fleet.ts";
 import { guardedFolder } from "../orders.ts";
 import { MACHINE_NAME, machineName, saveMachineName, savedMachineName, teamsHere } from "../machine.ts";
+import { type InTheWay, nameInTheWay } from "../on-team.ts";
 import { driver, MONGO_URI, shownUri } from "../tasks/mongo.ts";
 import { forgetUri, hasUri, readUri, storeUri } from "../tasks/mongoUri.ts";
 import { hostname } from "node:os";
@@ -399,15 +400,30 @@ function mongoStatus(): void {
   );
 }
 
-// Gives this machine `name`, and where it ran teams under another says what becomes of what they have under that one.
-function nameMachine(name: string): void {
+// Gives this machine `name`, unless another machine of a team it runs has it (lib/on-team.ts); and where it ran teams
+// under another, says what becomes of what they have under that one. False when it keeps the name it has.
+async function nameMachine(name: string): Promise<boolean> {
   const before = machineName();
   const teams = teamsHere();
+  for (const team of teams) {
+    const { tasks, run } = readRegistry(team) ?? {};
+    if (!tasks || !run) continue;
+    let found: InTheWay | null = null;
+    try {
+      found = await nameInTheWay({ name: team, tasks }, run, name);
+    } catch (error) {
+      console.warn(`a6g: couldn't check that no other machine of ${team} is called ${name} (${(error as Error).message.split("\n")[0]})`);
+    }
+    if (!found) continue;
+    console.error(`a6g: this machine is still ${before}: ${found.why}. Choose another name for it.`);
+    return false;
+  }
   saveMachineName(name);
-  if (before === name || !teams.length) return;
+  if (before === name || !teams.length) return true;
   console.info(`a6g: this machine is ${name} now, and was ${before}. It runs ${teams.join(", ")}, and their work carries on: what ${teams.length === 1 ? "it has" : "they have"}
   under ${before} (tasks claimed, the lead, what was used) is still this machine's, and a team.json that names ${before}
   still means this one. Give the name ${before} to no other machine that runs ${teams.length === 1 ? "it" : "them"}.`);
+  return true;
 }
 
 // a6g connect mongo: the connection string, typed at a prompt or piped in (never an argument, which other processes
@@ -418,7 +434,7 @@ async function connectMongo(argv: string[]): Promise<number> {
   if (machine !== undefined && !MACHINE_NAME.test(machine)) die("--machine: lowercase letters, digits and dashes, such as studio");
   // Already connected, and nothing piped in: --machine only renames this machine.
   if (machine && hasUri() && process.stdin.isTTY) {
-    nameMachine(machine);
+    if (!(await nameMachine(machine))) return 1;
     console.info(`a6g: this machine is ${machine} in the task graph`);
     return 0;
   }
@@ -437,11 +453,11 @@ async function connectMongo(argv: string[]): Promise<number> {
   }
   if (!storeUri(uri)) die(`couldn't keep the connection string in the ${platform.vault}`);
   // The name is kept either way, so a network that changes the host's name doesn't change which machine this is.
-  nameMachine(machine ?? machineName());
+  const named = await nameMachine(machine ?? machineName());
   console.info(
     `a6g: connected to ${shownUri(uri)} as the machine ${machineName()}. A team whose team.json says "tasks": {"store": "mongo"} keeps its task graph there.`
   );
-  return 0;
+  return named ? 0 : 1;
 }
 
 function appStatus(): void {
@@ -603,7 +619,7 @@ Approve it only if you started this, here, just now. The code works for ${minute
   if (!saveLink(base, outcome.token))
     die(`the app linked this machine, but its token couldn't be kept in the ${platform.vault}; unlink it from the web app's Machines page`, 1);
   // Kept either way, like a6g connect mongo's, so a network that changes the host's name doesn't change which machine this is.
-  nameMachine(name);
+  await nameMachine(name);
   // A link to another app ends there too.
   if (previous && previous.url !== base) await unlinkSelf(previous);
   console.info(`a6g: ${name} is linked to ${outcome.token.account || "your account"} on ${base}.

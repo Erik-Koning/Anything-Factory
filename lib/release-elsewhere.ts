@@ -38,13 +38,16 @@ export function releaseNow(entry: Pick<RegistryEntry, "home" | "run" | "tasks">)
 export const releasedSince = (entry: Pick<RegistryEntry, "home" | "tasks">, since: number): boolean =>
   leased(entry.tasks) && Date.parse(ownRelease(entry.home)?.at ?? "") > since;
 // Where nothing says which one is live, on a team whose lead may change: another may have stopped before it could say.
-export function mayBeElsewhere(tasks: RegistryEntry["tasks"]): string {
-  const others = mayLead(tasks).filter((machine) => !isThisMachine(machine));
+export function mayBeElsewhere(team: Pick<RegistryEntry, "name" | "tasks">): string {
+  const others = mayLead(team.tasks).filter((machine) => !isThisMachine(machine, team.name));
   return others.length ? `; ${others.join(" or ")} may have put one live as the lead, and a6g release there says` : "";
 }
 // The same as any machine finds it: what this one knows, or what the lead reports, whichever is newer. Null where this
 // machine put it live, or nothing says.
-export async function liveElsewhere(entry: Pick<RegistryEntry, "home" | "run" | "tasks">, open: () => Promise<Store>): Promise<LiveRelease | null> {
+export async function liveElsewhere(
+  entry: Pick<RegistryEntry, "name" | "home" | "run" | "tasks">,
+  open: () => Promise<Store>
+): Promise<LiveRelease | null> {
   const known = releaseNow(entry);
   let reported: LiveRelease | null = null;
   if (leased(entry.tasks))
@@ -59,11 +62,11 @@ export async function liveElsewhere(entry: Pick<RegistryEntry, "home" | "run" | 
       // Out of reach: what's known here is all there is.
     }
   const now = reported && (!known || reported.at > known.at) ? reported : known;
-  return now && !isThisMachine(now.machine) ? now : null;
+  return now && !isThisMachine(now.machine, entry.name) ? now : null;
 }
 // The machine that takes over, from the report of the one before.
-export function keepElsewhere(run: string, there: LiveRelease | null | undefined): LiveRelease | null {
-  if (there && !isThisMachine(there.machine)) writeJson(file(run), there);
+export function keepElsewhere({ name, run }: Pick<RegistryEntry, "name" | "run">, there: LiveRelease | null | undefined): LiveRelease | null {
+  if (there && !isThisMachine(there.machine, name)) writeJson(file(run), there);
   else if (there) rmSync(file(run), { force: true });
   return keptElsewhere(run);
 }

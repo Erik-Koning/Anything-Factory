@@ -957,7 +957,7 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
   if (lead && !MACHINE_NAME.test(lead))
     problems.push(`tasks.lead: a machine's name as a6g connect mongo --machine sets it: lowercase letters, digits and dashes (not "${lead}")`);
   if (store === "mongo" && !lead)
-    warnings.push("tasks.lead: none, so every machine that registers this team merges on its own; name the always-on machine if it runs on several");
+    warnings.push("tasks.lead: none, so the first machine that registers this team leads it; name that one here, with push, before others build for it");
   if (lead && store !== "mongo")
     problems.push('tasks.lead: a team on several machines keeps its tasks in Mongo (tasks.store "mongo"); on one machine, leave lead out');
   if (tasksIn.trail !== undefined && typeof tasksIn.trail !== "boolean") problems.push("tasks.trail: true (keep an audit trail) or false");

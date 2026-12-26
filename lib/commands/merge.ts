@@ -264,7 +264,7 @@ const stillLeads = async (lead: LeadHold | null): Promise<string | null> => (awa
 
 // Why this machine merges nothing: another leads, or it holds the lead itself and hasn't finished taking over.
 const notHere = (team: Parameters<typeof leadName>[0]): string =>
-  isThisMachine(leadName(team))
+  isThisMachine(leadName(team), team.name)
     ? `${machineName()} hasn't finished taking the team over, so it merges nothing yet: a6g status says why`
     : `merges happen on the team's lead machine, ${leadName(team)}`;
 
