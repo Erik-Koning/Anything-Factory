@@ -69,6 +69,28 @@ export const wentWords = (w: Went): string =>
     ? `${w.tasks} reviewed, ${Math.round((100 * w.firstTime) / w.tasks)}% approved first time, ${w.merged} merged; a hand-in to its verdict took ${Math.round(median(w.waits))} min in the middle and ${Math.round(quantile(w.waits, 0.9))} or more for the slowest tenth`
     : "none reviewed yet";
 
+// What code did of each hand-off, how long each had waited, and how many it gave the planner instead.
+export interface DidRow {
+  handoff: string;
+  done: number;
+  waits: number[];
+  told: number;
+}
+export function didOf(ledger: LedgerEntry[], { since }: { since: number }): DidRow[] {
+  const rows = new Map<string, DidRow>();
+  for (const e of ledger) {
+    if ((e.result !== "done" && e.result !== "told") || Date.parse(e.at) < since) continue;
+    const row = rows.get(e.handoff) ?? { handoff: e.handoff, done: 0, waits: [], told: 0 };
+    rows.set(e.handoff, row);
+    if (e.result === "told") row.told++;
+    else {
+      row.done++;
+      row.waits.push(e.waited);
+    }
+  }
+  return [...rows.values()].sort((a, b) => b.done - a.done);
+}
+
 export function reportOf(ledger: LedgerEntry[], all: Task[], { since }: { since: number }): ShadowRow[] {
   const rows = new Map<string, ShadowRow>();
   for (const e of ledger) {

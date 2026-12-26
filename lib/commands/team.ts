@@ -45,6 +45,7 @@ import {
   subscriptionWeek,
   teamUses,
 } from "../subscriptions.ts";
+import { outageWords } from "../outages.ts";
 import { heldFallbacks, plannerBusy, readSteering, retirePlanner, steer } from "../steer.ts";
 import { describeSpend, type Spend } from "../tasks/spend.ts";
 import { blindSettings, compile, promptFile, writePrompt } from "../prompts.ts";
@@ -58,7 +59,7 @@ import { releaseTroubles, stillUp } from "../release/standing.ts";
 import * as t3 from "../t3.ts";
 import { die, git, localTime, type Options, parseArgs, readJson, writeJson } from "../util.ts";
 import { acquireSlot } from "../lock.ts";
-import { answers, applyTeamControls, ensureWatchdog, keptWorktrees, reportTeamState, watchOnce } from "./watchdog.ts";
+import { answers, applyTeamControls, ensureWatchdog, keptWorktrees, mergedWorktrees, reportTeamState, watchOnce } from "./watchdog.ts";
 import { isThisMachine, machineId, machineName } from "../machine.ts";
 import { inTheWay, inTheWayWords, keepRecord, takeOffRecord } from "../on-team.ts";
 import { holdLead, mayLead } from "../lead.ts";
@@ -448,9 +449,8 @@ function registerTeam(
     mode: team.mode,
     ...(worker ? { worker: true } : {}),
     ...(meanwhile ? { standsBy: meanwhile } : {}),
-    ...(worker || meanwhile
-      ? { branch: team.branch, limits: Object.fromEntries((meanwhile ? ["builder"] : roles).map((role) => [role, team.roles[role]?.limit ?? 0])) }
-      : {}),
+    ...(worker || meanwhile ? { limits: Object.fromEntries((meanwhile ? ["builder"] : roles).map((role) => [role, team.roles[role]?.limit ?? 0])) } : {}),
+    branch: team.branch,
     startPrompt:
       team.startPrompt ??
       'Start the team, or pick it up where your log leaves off: read the documents your rules list, then work through "Each time you wake".',
@@ -483,7 +483,7 @@ function registerTeam(
   return 0;
 }
 
-// Each model and the roles on it, in a line: "claude-fable-5-2 for the planner and scaffolder; claude-opus-5-5 for …".
+// Each model and the roles on it, in a line: "claude-fable-5-2 for the planner and scaffolder; claude-opus-5-6 for …".
 export function describeModels(models: Record<string, string>): string {
   const on = new Map<string, string[]>();
   for (const [role, model] of Object.entries(models)) on.set(model, [...(on.get(model) ?? []), role]);
@@ -1032,6 +1032,7 @@ export async function status(argv: string[]): Promise<number> {
     const steering = readSteering(entry.run);
     if (steering && (Object.values(steering.roles).some((on) => on !== null) || Object.keys(steering.waiting).length))
       console.info(`   subscriptions: ${describeSteering(steering)}`);
+    for (const line of outageWords(entry.run)) console.info(`   ${line}`);
     const health = entry.health ?? [];
     if (health.length) {
       const up = await Promise.all(health.map((target) => answers(target)));
@@ -1069,8 +1070,10 @@ export async function status(argv: string[]): Promise<number> {
     const kept = keptWorktrees(entry.run);
     if (kept.length)
       console.info(
-        `   kept ${kept.length} finished worktrees that may hold work (nothing deletes them; look, then git worktree remove): ${kept.join("; ")}`
+        `   kept ${kept.length} finished worktrees that may hold work (nothing deletes them; a6g clean ${entry.name} says what each holds): ${kept.join("; ")}`
       );
+    const merged = mergedWorktrees(entry);
+    if (merged) console.info(`   ${merged}`);
     const log = join(entry.run, "watchdog.log");
     if (existsSync(log)) for (const line of readFileSync(log, "utf8").trim().split("\n").slice(-3)) console.info(`   ${line}`);
   }

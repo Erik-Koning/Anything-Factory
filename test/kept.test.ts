@@ -1,5 +1,6 @@
 // A team's tasks in Mongo, kept on this machine as last read: a whole read brings each task's version and the tasks
 // that changed, never the graph again.
+import "./helpers.ts";
 import { fakeMongo } from "./fake-mongo.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";

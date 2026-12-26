@@ -208,12 +208,16 @@ test("with its records, everything of its teams and of its people goes, and noth
     await graphDb()
       .collection<{ _id: string }>(name)
       .insertMany([{ _id: "blog" }, { _id: "shop" }]);
+  // Which machines ran each team (lib/tasks/on-team.ts).
+  await graphDb()
+    .collection<{ _id: string; team: string }>("machines")
+    .insertMany(["blog", "shop"].map((team) => ({ _id: `${team}:m1`, team, name: "studio" })));
   const { left } = await deleteOrganisation(elsewhere, true);
   assert.deepEqual(left, []);
   await trailWritten();
   const all = await everything();
   assert.doesNotMatch(all, /eve@|"team":"blog"|"blog:|"_id":"blog"|elsewhere/);
-  for (const name of ["leads", "data"]) assert.equal(await graphDb().collection(name).countDocuments({}), 1, `another team's ${name}`);
+  for (const name of ["leads", "data", "machines"]) assert.equal(await graphDb().collection(name).countDocuments({}), 1, `another team's ${name}`);
   assert.match(all, /Gift cards/);
   assert.match(all, /ann@acme\.example/);
 });

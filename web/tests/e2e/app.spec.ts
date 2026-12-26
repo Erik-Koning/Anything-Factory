@@ -2943,9 +2943,11 @@ test("a team no Mac runs is marked and its answers wait; the admin takes it off 
     await expect(page.locator("details#blog > summary")).toContainText("no Mac runs it");
     await expect(page.locator("details#shop > summary")).not.toContainText("no Mac runs it");
     // A team a linked Mac runs with its tasks in files is named under the rows, and why it isn't one.
-    await expect(page.locator(".teams-foot")).toContainText(
-      "Notes on attic keeps its tasks in files there (a6g task migrate --to mongo brings them here)"
-    );
+    const foot = page.locator(".teams-foot");
+    await expect(foot).toContainText("Notes on attic keeps its tasks in files there");
+    await foot.getByText("How to bring Notes here").click();
+    await expect(foot.locator(".command code")).toHaveCount(6);
+    await expect(foot).toContainText("In the team's checkout (~/code/notes-a6g)");
     await page.goto("/t/blog/inbox");
     await expect(page.locator(".team-head")).toContainText("no Mac runs it");
     await expect(page.getByText(/^No Mac runs this team now \(last heard from .*\): an answer waits until one does\.$/)).toBeVisible();
@@ -3229,6 +3231,19 @@ test("the admin asks a Mac of theirs to start a project: each step as the Mac sa
   await expect(field("Short name")).toHaveValue("shop-two");
   await expect(field("What should exist when the team is done")).toHaveValue("A shop that takes orders.\n\nIt ships to Canada.");
   await expect(field("A day, in dollars")).toHaveValue("20");
+  // The folder it was making is there by now, before its first commit or after: that name's own, so it's asked for again.
+  const machinesNow = accounts.collection<{ _id: string }>("machines");
+  await machinesNow.updateOne({ _id: attic?._id ?? "" }, { $set: { "projects.repos": ["blog-engine", "shop-two"] } });
+  await page.reload();
+  await expect(field("Folder")).toHaveValue("shop-two");
+  await expect(page.getByText("attic has a repository named shop-two already")).toHaveCount(0);
+  await expect(page.getByText("or carries on with what the start before this one made there")).toBeVisible();
+  await expect(send).toBeEnabled();
+  // Under another name it's someone's own.
+  await field("Short name").fill("shop-three");
+  await expect(page.getByText("attic has a repository named shop-two already")).toBeVisible();
+  await expect(send).toBeDisabled();
+  await machinesNow.updateOne({ _id: attic?._id ?? "" }, { $set: { "projects.repos": ["blog-engine"] } });
   // Cleared, it's gone from the page: a start with nothing in it.
   await page.goto("/");
   await starting.getByRole("button", { name: "Clear Shop two" }).click();
@@ -3241,7 +3256,10 @@ test("the admin asks a Mac of theirs to start a project: each step as the Mac sa
   await field("Title").fill("Blog engine");
   await field("What should exist when the team is done").fill("Posts, tags and a feed.");
   await page.getByText("One already on this Mac").click();
-  await expect(page.getByRole("combobox", { name: "Repository" })).toHaveValue("blog-engine");
+  // None is picked for them.
+  await expect(page.getByRole("combobox", { name: "Repository" })).toHaveValue("");
+  await expect(page.locator("#start-missing")).toHaveText("Needs a repository.");
+  await page.getByRole("combobox", { name: "Repository" }).selectOption("blog-engine");
   await page.getByText("The team chooses").click();
   await page.getByRole("textbox", { name: /Code from your authenticator/ }).fill(await freshCode(page, state().admin.totpURI));
   await page.getByRole("button", { name: "Start the project" }).click();
@@ -3436,13 +3454,14 @@ test("the admin chooses which of their Macs starts a project: each linked one is
   await field("Title").fill("Shop three");
   await field("What should exist when the team is done").fill("A shop.");
   await page.getByText("One already on this Mac").click();
-  await expect(page.getByRole("combobox", { name: "Repository" })).toHaveValue("blog-engine");
+  await page.getByRole("combobox", { name: "Repository" }).selectOption("blog-engine");
   await page.getByRole("button", { name: "Add default to the list" }).click();
   const recap = page.locator("dl.recap");
   await expect(recap).toContainText("loft");
   await mac("cellar").check();
   await expect(recap).toContainText("cellar's own login");
-  await expect(page.getByRole("combobox", { name: "Repository" })).toHaveValue("notes");
+  await expect(page.getByRole("combobox", { name: "Repository" })).toHaveValue("");
+  await page.getByRole("combobox", { name: "Repository" }).selectOption("notes");
   await expect(page.getByRole("radio", { name: /One on GitHub/ })).toBeDisabled();
   await expect(page.getByText("cellar hasn't reported for a quarter of an hour.")).toBeVisible();
   await expect(field("Title")).toHaveValue("Shop three");
@@ -3466,18 +3485,50 @@ test("the admin chooses which of their Macs starts a project: each linked one is
   expect(await graph.collection("controls").findOne({ team: "shop-three", kind: "start" })).toMatchObject({
     start: { machine: `m${"2".repeat(24)}`, machineName: "cellar", repo: { existing: "notes" }, use: [] },
   });
-  await page.locator("#start-shop-three").getByRole("button", { name: "Withdraw Shop three" }).click();
-  await expect(page.locator(".toast")).toContainText("Withdrawn");
+  // It stopped once the team's checkout was beside the repository, which the Mac doesn't offer any more: asked again, it's
+  // still that one, never the Mac's first; and the Mac, linked again as another since, is the same by its name.
+  const said = storeOver({ db: () => graph, close: async () => {} } as unknown as MongoClientLike, {
+    name: "shop-three",
+    tasks: { store: "mongo", database: state().a6gDatabase, lead: null },
+  });
+  await said.controls.create(startingControl("shop-three", "cellar", { of: "k1", step: "failed", stoppedAt: "setup", problem: "It stopped." }));
+  const cellar = await machines.findOneAndDelete({ name: "cellar" });
+  await machines.insertOne({ ...cellar, _id: `m${"4".repeat(24)}`, projects: { ...offers, dir: "~/work", repos: ["archive"], github: null } } as never);
+  await page.goto("/new?again=shop-three");
+  await expect(mac("cellar")).toBeChecked();
+  await expect(page.getByText("can't be asked to start projects now")).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Repository" })).toHaveValue("notes");
+  // Under another name nothing of it is this one's: the field is empty, and says why.
+  await field("Short name").fill("shop-four");
+  await expect(page.getByRole("combobox", { name: "Repository" })).toHaveValue("");
+  await expect(page.getByText("cellar doesn't offer notes any more")).toBeVisible();
+  await page.goto("/");
+  await page.locator("#start-shop-three").getByRole("button", { name: "Clear Shop three" }).click();
+  await expect(page.locator(".toast")).toContainText("Cleared");
 
   // From a Mac's own card, the form opens with that Mac chosen; for one that can't be asked, it says so.
   await page.goto("/machines");
   await card(page, "cellar").getByRole("link", { name: "Start one" }).click();
-  await expect(page).toHaveURL(/\/new\?machine=m2+$/);
+  await expect(page).toHaveURL(/\/new\?machine=m4+$/);
   await expect(mac("cellar")).toBeChecked();
   await page.goto(`/new?machine=m${"3".repeat(24)}`);
   await expect(page.getByText("shed can't be asked to start projects now, so this is set to attic.")).toBeVisible();
+  // Someone's code is trusted on the Mac shown. The one it was opened for reports while they type: it's offered, and the
+  // form stays as it is until they take it, which trusts nothing there.
+  await page.getByText("One on GitHub").click();
+  await field("Repository on GitHub").fill("someone-else/port");
+  await page.locator("#start-trusted input").check();
+  await off("shed").getByText("How to get it reporting").click();
+  await machines.updateOne({ _id: `m${"3".repeat(24)}` }, { $set: { projects: offers, projectsKnown: true, at: new Date() } });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText("shed can be asked to start projects now. This is still set to attic.")).toBeVisible();
+  await expect(mac("attic")).toBeChecked();
+  await expect(page.locator("#start-trusted input")).toBeChecked();
+  await page.getByRole("button", { name: "Use shed" }).click();
+  await expect(mac("shed")).toBeChecked();
+  await expect(page.locator("#start-trusted input")).not.toBeChecked();
   await mac("loft").check();
-  await expect(page.getByText("shed can't be asked to start projects now")).toHaveCount(0);
+  await expect(page.getByText("shed can be asked to start projects now")).toHaveCount(0);
 
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/new");

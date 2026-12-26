@@ -7,6 +7,7 @@ import { LOOP_DEFAULTS } from "../../lib/loops.ts";
 import { type Limits, limitDollars, percentOf, spendByWork, type Spend, type Task, type UsageDay } from "../server/factory.ts";
 import { axis, dailySpend, dollars } from "../server/views.ts";
 import { ActionForm } from "./action-form.tsx";
+import { percentWords } from "./budget-words.ts";
 import { SubmitButton } from "./submit-button.tsx";
 import { Ago } from "./ui.tsx";
 
@@ -261,6 +262,15 @@ export function SpendPanel({
 // a code from the authenticator. `week` is a subscription's week in dollars, once measured.
 export function BudgetForm({ team, limits, week }: { team: string; limits: Limits | null; week: number | null }) {
   const unit = limits?.unit ?? "usd";
+  // The team's limits on single subscriptions, in the budget's unit: "40% a week, 90% in all".
+  const accounts = Object.entries(limits?.accounts ?? {}).map(([name, own]) => {
+    const each = [
+      [own.daily, "a day"],
+      [own.weekly, "a week"],
+      [own.total, "in all"],
+    ] as const;
+    return { name, says: each.flatMap(([n, per]) => (n === null ? [] : [`${unit === "usd" ? `$${n}` : `${n}%`} ${per}`])).join(", ") };
+  });
   return (
     // Drawn again with the budget as it now stands once one is set.
     <ActionForm key={JSON.stringify(limits)} action={budgetAction} className="stack">
@@ -269,10 +279,7 @@ export function BudgetForm({ team, limits, week }: { team: string; limits: Limit
         <legend>In</legend>
         <label className="check">
           <input type="radio" name="unit" value="subscription" defaultChecked={unit === "subscription"} />
-          <span>
-            Percent of a subscription's week: 60 is three fifths of one subscription's weekly limit, 150 one and a half subscriptions'
-            {week ? ` (one is about ${dollars(week)} API-equivalent now)` : " (checked once the subscription has been measured)"}
-          </span>
+          <span>Percent of a subscription's week: {percentWords(week)}</span>
         </label>
         <label className="check">
           <input type="radio" name="unit" value="usd" defaultChecked={unit === "usd"} />
@@ -296,6 +303,27 @@ export function BudgetForm({ team, limits, week }: { team: string; limits: Limit
           <input id="budget-total" name="total" inputMode="decimal" defaultValue={limits?.total ?? ""} autoComplete="off" />
         </label>
       </div>
+      {accounts.length ? (
+        <fieldset className="choices">
+          <legend>On single subscriptions</legend>
+          <ul className="plain small">
+            {accounts.map(({ name, says }) => (
+              <li key={name}>
+                On <b>{name}</b>: {says}
+              </li>
+            ))}
+          </ul>
+          <p className="hint">
+            At one of these the team moves to its next subscription. They&apos;re set at the Mac (a6g budget {team} --account), and stay as they are
+            whatever you set here. But they&apos;re in {unit === "usd" ? "dollars" : "percent of a subscription's week"}, as the budget is: to change what
+            it&apos;s in, they have to go.
+          </p>
+          <label className="check">
+            <input type="checkbox" name="dropAccounts" value="yes" />
+            <span>Take these away if the budget is no longer in {unit === "usd" ? "dollars" : "percent"}</span>
+          </label>
+        </fieldset>
+      ) : null}
       <p className="hint">
         Spending that goes nowhere: the team&apos;s Mac stops a task that spends this much without moving forward while it goes round in a loop (sent back,
         let go, handed in again), and asks you what to do; and it pauses the team after this much with nothing moving anywhere. Dollars, API-equivalent.

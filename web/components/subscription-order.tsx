@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { type SubscriptionOption, usedWords } from "./subscription-words.ts";
+import { type SubscriptionOption, usedWords, whyClosed } from "./subscription-words.ts";
 
 export type { SubscriptionOption };
 
@@ -55,7 +55,7 @@ export function SubscriptionOrder({
                     {option?.closed ? <span className="chip warn">closed</span> : null}
                   </span>
                   <span className="muted">
-                    {index === 0 ? "first" : "when the ones above are closed"} · {usedWords(option)}
+                    {index === 0 ? "first" : "when the ones above are closed"} · {whyClosed(option) ?? usedWords(option)}
                   </span>
                 </span>
                 <span className="order-keys">
@@ -96,7 +96,7 @@ export function SubscriptionOrder({
                   <b>{option.name}</b>
                   {option.closed ? <span className="chip warn">closed</span> : null}
                 </span>
-                <span className="muted">{usedWords(option)}</span>
+                <span className="muted">{whyClosed(option) ?? usedWords(option)}</span>
               </span>
               <button type="button" className="quiet s" onClick={() => setChosen([...chosen, option.name])} aria-label={`Add ${option.name} to the list`}>
                 Add

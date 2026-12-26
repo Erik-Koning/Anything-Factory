@@ -29,7 +29,7 @@ function hook(name: string, home: string, input: Record<string, unknown>, env: N
 
 const delegate = "mcp__t3-code__delegate_task";
 // The fixture names no models, so its builders, testers and reviewers run on the factory's default for them.
-const OPUS = "claude-opus-5-5";
+const OPUS = "claude-opus-5-6";
 const builderInstance = { target: { providerInstanceId: "a6g-fixture-builder", model: OPUS }, isolation: "worktree" };
 
 describe("the guard audit's findings stay fixed", { concurrency: true }, () => {

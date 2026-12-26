@@ -2,17 +2,19 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { online } from "../../../lib/fleet.ts";
+import { percentWords } from "../../components/budget-words.ts";
 import { Command } from "../../components/command.tsx";
 import { Refresh } from "../../components/refresh.tsx";
 import { keepsTasksHere, macStanding, OFF_WORDS, type OtherMac, whyOff } from "../../components/mac-standing.ts";
 import { LinkMacSteps, MacSteps } from "../../components/mac-steps.tsx";
+import { type Earlier, theMac } from "../../components/start-choices.ts";
 import { MARKS } from "../../components/start-marks.ts";
 import { Chip, Notice, param, type SearchParams } from "../../components/ui.tsx";
 import { can } from "../../server/access.ts";
 import { config } from "../../server/config.ts";
 import { allTeams } from "../../server/factory.ts";
-import { linkedMachines } from "../../server/machines.ts";
-import { UPDATE_FACTORY } from "../../server/machine-health.ts";
+import { linkedMachines, machineSubscriptions } from "../../server/machines.ts";
+import { waysOf, UPDATE_FACTORY } from "../../server/machine-health.ts";
 import { startFor, startingMachines, startOpen, starts } from "../../server/starts.ts";
 import { requireViewer } from "../../server/viewer.ts";
 import type { StartFormState } from "./actions.ts";
@@ -57,7 +59,10 @@ export default async function StartPage({ searchParams }: { searchParams: Search
   if (!can(viewer, "projects:start")) notFound();
   const linked = all.filter((machine) => machine.userId === viewer.userId);
   const now = Date.now();
-  const machines: StartMachine[] = startingMachines(linked, viewer.userId)
+  const asked = startingMachines(linked, viewer.userId);
+  // Which of their subscriptions are closed, and why: a start on none but those would stop.
+  const reported = await machineSubscriptions(asked.map((machine) => machine.id));
+  const machines: StartMachine[] = asked
     .sort((a, b) => Number(online(b, now)) - Number(online(a, now)) || a.name.localeCompare(b.name))
     .map((machine) => ({
       id: machine.id,
@@ -65,7 +70,13 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       up: online(machine, now),
       dir: machine.projects?.dir ?? "",
       repos: machine.projects?.repos ?? [],
-      subscriptions: machine.projects?.subscriptions ?? [],
+      subscriptions: (machine.projects?.subscriptions ?? []).map((sub) => {
+        const closed = reported.get(machine.id)?.find((each) => each.name === sub.name)?.closed;
+        return { ...sub, closed: closed?.why ?? null, resetsAt: closed?.until ?? null };
+      }),
+      percentMeans: percentWords(reported.get(machine.id)?.find((sub) => sub.week)?.week ?? null),
+      // As it stood at its last report: one that isn't reporting may be another matter by now.
+      trouble: online(machine, now) ? waysOf(machine.health).starts : [],
       teams: machine.teams.map((team) => team.name),
       // Whether it reads an ask's newer choices (its report says which GitHub account it uses, or none), and which.
       newer: machine.projects?.github !== undefined,
@@ -77,7 +88,17 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       const up = online(machine, now);
       const standing = macStanding(machine, up);
       if (standing === "ready" || standing === "quiet") return [];
-      return [{ id: machine.id, name: machine.name, standing, up, factory: machine.factory, database: keepsTasksHere(machine.teams) }];
+      return [
+        {
+          id: machine.id,
+          name: machine.name,
+          standing,
+          up,
+          factory: machine.factory,
+          database: keepsTasksHere(machine.teams) || Boolean(machine.health?.needs?.some((need) => need.id === "database" && need.level === "ready")),
+          way: waysOf(machine.health).asks,
+        },
+      ];
     })
     .sort((a, b) => Number(b.up) - Number(a.up) || a.name.localeCompare(b.name));
   // Asked again after one stopped: the form opens with what that one said. From a Mac's own card: with that Mac chosen.
@@ -88,11 +109,18 @@ export default async function StartPage({ searchParams }: { searchParams: Search
   const [started, before] = await Promise.all([starts(new Set(teams.map((team) => team.name))), again ? startFor(again) : Promise.resolve(null)]);
   const open = started.filter(startOpen);
   const taken = [...teams.map((team) => team.name), ...open.map((start) => start.team)];
+  // Those of theirs that are over, whose names and repositories one asked again may take up. A Mac linked again as another
+  // is the same one by its name.
+  const earlier = [...started, ...(before ? [before] : [])].flatMap((start): Earlier[] => {
+    const mac = startOpen(start) ? null : theMac(linked, start.ask.machine, start.ask.machineName);
+    return mac ? [{ team: start.team, machine: mac.id, repo: start.ask.repo }] : [];
+  });
+  const mac = before ? theMac(linked, before.ask.machine, before.ask.machineName) : null;
   const initial: StartFormState =
     before && !startOpen(before)
       ? {
           ...EMPTY,
-          machine: before.ask.machine,
+          machine: mac?.id ?? before.ask.machine,
           repo: "github" in before.ask.repo ? "github" : "existing" in before.ask.repo ? "existing" : before.ask.repo.publish ? "new-github" : "new",
           create: "create" in before.ask.repo ? before.ask.repo.create : "",
           existing: "existing" in before.ask.repo ? before.ask.repo.existing : "",
@@ -118,7 +146,8 @@ export default async function StartPage({ searchParams }: { searchParams: Search
           use: before.ask.use,
         }
       : { ...EMPTY, machine: from?.id ?? "" };
-  const wanted = before && !startOpen(before) ? { id: before.ask.machine, name: before.ask.machineName } : from ? { id: from.id, name: from.name } : null;
+  const wanted =
+    before && !startOpen(before) ? { id: initial.machine, name: mac?.name ?? before.ask.machineName } : from ? { id: from.id, name: from.name } : null;
   return (
     <>
       <p className="small">
@@ -134,7 +163,7 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       <Notice searchParams={searchParams} />
       {machines.length ? (
         <div className="start-layout">
-          <StartForm machines={machines} others={others} wanted={wanted} baseURL={config().baseURL} taken={taken} initial={initial} />
+          <StartForm machines={machines} others={others} wanted={wanted} baseURL={config().baseURL} taken={taken} earlier={earlier} initial={initial} />
           <aside className="panel next-steps" aria-labelledby="what-happens">
             <h2 id="what-happens">What happens next</h2>
             {/* The same six steps, in the same words, as the marks on a project being started (components/start-marks.ts). */}

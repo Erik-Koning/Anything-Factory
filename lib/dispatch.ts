@@ -123,6 +123,9 @@ export interface DispatchInput {
   words?: Record<string, Record<string, Judged>>;
   // Since when each thing code couldn't do has waited, by its key.
   waited?: Record<string, string>;
+  // The same, by its key, for each it tried at its last look: until when it was held by something that isn't code's to
+  // get past (this Mac's load, a subscription, the budget), if it was.
+  before?: Record<string, { heldTill?: string | undefined }> | undefined;
   // Merges that landed since the planner's log last had one, by the merge's own record.
   landed?: { branch: string; sha: string; at: string }[];
   minIdeas?: number | null;
@@ -172,8 +175,10 @@ export interface Due {
   wakeAfterTries?: number;
   // What a walk is made on (lib/walks.ts).
   device?: Device;
-  // What the planner is told of it besides what it is; and how many members the work has had since anything came of one.
+  // What the planner is told of it besides what it is.
   note?: string;
+  // For a start: when anything last came of its task, and how many members have had a go at it since.
+  from?: string;
   tried?: number;
   // For a preview to put up or take down: its name, and the cycle it's of.
   preview?: string;
@@ -210,6 +215,28 @@ const timesTo = (t: Task, status: string): number => t.history.filter((e) => e.t
 // When something last came of a task, or the planner or operator last touched it: a hand-in, a note, an edit. What was
 // tried before that isn't held against it.
 const lastProgress = (t: Task): string => t.history.findLast((e) => e.to === "review" || e.by === "planner" || e.by === "operator")?.at ?? "";
+// What a task that's ready for a member is, to the map: new work, a branch to rebase, or one to change.
+const readyFor = (t: Task): string => (!sentBack(t) ? "task.ready" : t.sha === null ? "merge.conflict" : "review.changes");
+// Whether a member had a go at its work: one that ended because Claude couldn't be reached (lib/outages.ts) didn't.
+const tried = (m: MemberNow): boolean => !m.atWork && !m.outage;
+// The members started for a task that ended with nothing, since anything last came of it. A builder that gives the task
+// back, or loses it, puts it in line again under a new key; however often, it's one piece of work nobody has got through.
+const triesAt = (t: Task, members: MemberNow[]): number => {
+  const from = lastProgress(t);
+  return members.filter((m) => m.task === t.id && m.key.startsWith("start:") && tried(m) && m.at > from).length;
+};
+// Whether a start has had all its tries: code starts no one for it, and the planner has been asked to look.
+const usedUp = (due: Pick<Due, "tried" | "wakeAfterTries">): boolean => due.tried !== undefined && due.tried >= (due.wakeAfterTries ?? TRIES);
+// The same of an approved task. It takes no place in the pace's line, where nothing would come of it and the work behind
+// it would wait for good; it's back in line once it's approved again, noted, changed or given back to code.
+export const outOfTries = (map: Handoffs, t: Task, members: MemberNow[]): boolean =>
+  t.status === "approved" &&
+  routeOf(map, readyFor(t), factsOf(t)).some(
+    (route) =>
+      route.do.includes("start claimant") &&
+      codeTakes(map.mode, { by: route.by, event: route.handoff.on, task: t }) &&
+      usedUp({ tried: triesAt(t, members), ...(route.handoff.wakeAfterTries ? { wakeAfterTries: route.handoff.wakeAfterTries } : {}) })
+  );
 const short = (sha: string | null): string => (sha ?? "none").slice(0, 12);
 
 // How a branch in review stands: what it still needs before it merges.
@@ -292,7 +319,7 @@ export function owed(input: DispatchInput): Due[] {
         add(route, action, main ? rest : { ...rest, key: `${rest.key}:${route.id}:${action.replaceAll(" ", "-")}` });
       }
   };
-  const ended = (key: string): number => members.filter((m) => m.key === key && !m.atWork).length;
+  const ended = (key: string, from: string): number => members.filter((m) => m.key === key && tried(m) && m.at > from).length;
   // What only the hand-offs a team added follow: the rest of these is done without the map (lib/handoffs.ts).
   const added = (event: string, facts: Facts, rest: Rest): void => {
     for (const route of routeOf(map, event, facts).filter((r) => map.own.includes(r.id)))
@@ -388,23 +415,18 @@ export function owed(input: DispatchInput): Due[] {
 
   // Work to start, as the pace orders it. New work that would touch what a branch in review does waits for that branch,
   // so nobody builds on files about to change under them.
-  // Held work takes no place in the pace's line, so what's free to start of it is worked out here, for the planner.
+  // Held work, and work whose tries are used up, takes no place in the pace's line, so what's free to start of it is
+  // worked out here, for the planner.
   const freed = all.flatMap((t) => {
-    const free = t.status === "approved" && isHeld(t) && !input.ideasWait?.includes(t.id);
+    const free = t.status === "approved" && (isHeld(t) || outOfTries(map, t, members)) && !input.ideasWait?.includes(t.id);
     const role = free ? input.roles.find((r) => claimRefusal(t, r, all, hold) === null) : undefined;
     return role ? [{ id: t.id, role }] : [];
   });
   for (const start of [...input.starts.filter((s) => !freed.some((f) => f.id === s.id)), ...freed]) {
     const t = all.find((x) => x.id === start.id);
     if (!t) continue;
-    const back = sentBack(t);
-    if (!back && conflictOf(t, open)) continue;
-    const event = !back ? "task.ready" : t.sha === null ? "merge.conflict" : "review.changes";
-    // A builder that gives the task back, or loses it, puts it in line again under a new key; however often, it's one
-    // piece of work that nobody has got through.
-    const from = lastProgress(t);
-    const tried = members.filter((m) => m.task === t.id && m.key.startsWith("start:") && !m.atWork && m.at > from).length;
-    for (const route of routeOf(map, event, factsOf(t)))
+    if (!sentBack(t) && conflictOf(t, open)) continue;
+    for (const route of routeOf(map, readyFor(t), factsOf(t)))
       for (const action of route.do)
         add(
           route,
@@ -415,7 +437,7 @@ export function owed(input: DispatchInput): Due[] {
             branch: t.branch,
             sha: t.sha,
             since: movedTo(t, "approved"),
-            ...(action === "start claimant" && tried ? { tried } : {}),
+            ...(action === "start claimant" ? { from: lastProgress(t), tried: triesAt(t, members) } : {}),
           },
           start.role
         );
@@ -442,8 +464,9 @@ export function owed(input: DispatchInput): Due[] {
   // Members code started that ended without doing what they were for, once they have been tried again.
   for (const m of members) {
     const most = due.find((d) => d.key === m.key)?.wakeAfterTries ?? TRIES;
-    if (m.atWork || m.settled || ended(m.key) < most || members.some((x) => x.key === m.key && x.atWork)) continue;
     const t = all.find((x) => x.id === m.task) ?? null;
+    const from = t && m.key.startsWith("start:") ? lastProgress(t) : "";
+    if (!tried(m) || m.settled || ended(m.key, from) < most || members.some((x) => x.key === m.key && x.atWork)) continue;
     if (!t || !unfinished(m, t, branches, input.words)) continue;
     if (!due.some((d) => d.key === `stopped:${m.key}`))
       on("member.stopped", factsOf(t), { key: `stopped:${m.key}`, task: t, branch: t.branch, sha: m.sha, since: m.ended ?? m.at });
@@ -782,6 +805,11 @@ const cutOff = (due: Due, mine: MemberNow[]): boolean =>
 const retries = (due: Due): boolean => AGAIN.includes(due.event) && (due.role !== null || due.action.startsWith("run ") || JOBS.includes(due.action));
 
 const times = (n: number): string => (n === 1 ? "once" : `${n} times`);
+const spentWords = (tried: number): string => `${tried === 1 ? "the member" : `${tried} members`} started for it ended without doing it`;
+const AGAIN_ONCE = "code starts another once it has a note, a change or a new approval";
+// The starts that wait for the planner, their tries used up, and why: said for as long as it's so.
+export const spentStarts = (map: Pick<Handoffs, "mode">, dues: Due[]): { due: Due; why: string }[] =>
+  dues.filter((due) => usedUp(due) && codeTakes(map.mode, due)).map((due) => ({ due, why: `${spentWords(due.tried ?? 0)}; ${AGAIN_ONCE}` }));
 export type Next = { due: Due; what: "do" | "tell" | "would" | "wait"; why?: string };
 // What to do about each due now, given what was done before: do it, tell the planner (code tried and couldn't, or it
 // waited too long), leave it for a while (starting it keeps failing), or, in shadow mode, write down that code would
@@ -795,7 +823,11 @@ export function next(input: DispatchInput, dues: Due[]): Next[] {
   return dues.flatMap((due): Next[] => {
     const was = results.get(due.key);
     const mine = members.filter((m) => m.key === due.key);
-    const waited = (now - Date.parse(due.since)) / 60_000;
+    // Late is late for want of code: what else held it doesn't count. The pace held a start until the first look it's
+    // due at, however long ago its task was approved.
+    const before = input.before?.[due.key];
+    const heldTill = before ? Date.parse(before.heldTill ?? "") || 0 : input.before && due.tried !== undefined ? now : 0;
+    const waited = (now - Math.max(Date.parse(due.since), heldTill)) / 60_000;
     if (!codeTakes(map.mode, due)) return map.mode === "shadow" && due.by === "code" && !was ? [{ due, what: "would" }] : [];
     const tell = (why: string): Next[] => (was?.has("told") ? [] : [{ due, what: "tell", why }]);
     const most = due.wakeAfterTries ?? TRIES;
@@ -805,15 +837,17 @@ export function next(input: DispatchInput, dues: Due[]): Next[] {
       if (queued >= most) return tell(`it was queued ${times(queued)}, and ${queued === 1 ? "the" : "each"} merge ended without saying how`);
     } else {
       if (mine.some((m) => m.atWork) || (was?.has("done") && !(retries(due) && mine.length) && !cutOff(due, mine))) return [];
-      const tried = Math.max(mine.length, due.tried ?? 0);
-      if (tried >= most) {
+      const n = due.tried ?? mine.filter(tried).length;
+      if (n >= most) {
         const last = mine.findLast((m) => m.said)?.said;
-        if (stepOf(due.action)) return tell(`the step ${stepOf(due.action)} was run ${times(tried)} and gave no verdict${last ? ` (${last})` : ""}`);
-        return tell(
-          JOBS.includes(due.action)
-            ? `it failed ${tried} times, or was cut off`
-            : `${tried === 1 ? "the member" : `${tried} members`} started for it ended without doing it`
-        );
+        if (stepOf(due.action)) return tell(`the step ${stepOf(due.action)} was run ${times(n)} and gave no verdict${last ? ` (${last})` : ""}`);
+        if (JOBS.includes(due.action)) return tell(`it failed ${n} times, or was cut off`);
+        const why = spentWords(n);
+        if (due.from === undefined) return tell(why);
+        // Told once for each time its tries are used up: that it was late, or used up before somebody touched it, is
+        // other news.
+        const spent = { ...due, key: `spent:${due.key}:${due.from}` };
+        return results.has(spent.key) ? [] : [{ due: spent, what: "tell", why: `${why}; ${AGAIN_ONCE}` }];
       }
     }
     const fails = count(due.key, "failed", now - 60 * 60_000);
@@ -829,7 +863,7 @@ export function next(input: DispatchInput, dues: Due[]): Next[] {
 // --- What waits for the planner ---------------------------------------------------------------------------------------
 
 // A line for everything the planner has to judge or do, as a quiet tick decides by (map ticks "quiet"): with none, and
-// nothing changed, there's nothing to wake it for. What code takes isn't in it.
+// nothing changed, there's nothing to wake it for. What code takes isn't in it, but for a start it has run out of tries at.
 export function forPlanner(
   input: DispatchInput,
   dues: Due[],
@@ -841,7 +875,7 @@ export function forPlanner(
   // A schedule's turn is told as it falls (lib/dispatcher.ts), and a merge's result by the merge, where code logs none.
   const said = (d: Due): boolean => d.event === "schedule" || (d.event === "merge.landed" && map.mode !== "on" && map.mode !== "half");
   const lines = dues
-    .filter((d) => d.by !== "operator" && d.by !== "approver" && !codeTakes(map.mode, d) && !begun(d) && !said(d))
+    .filter((d) => d.by !== "operator" && d.by !== "approver" && (!codeTakes(map.mode, d) || usedUp(d)) && !begun(d) && !said(d))
     .map((d) => `${d.title}: ${d.key}`);
   if (requests) lines.push(`${requests} new requests`);
   if (overturned) lines.push(`${overturned} overturned decisions`);

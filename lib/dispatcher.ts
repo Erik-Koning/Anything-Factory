@@ -20,7 +20,9 @@ import {
   type LedgerEntry,
   type Merged,
   next,
+  outOfTries,
   owed,
+  spentStarts,
   unfinished,
 } from "./dispatch.ts";
 import { genuine, type RecordKind } from "./attest.ts";
@@ -51,6 +53,7 @@ import {
   taskIn,
   waitingNow,
 } from "./members.ts";
+import { endedOn, noteOutages, type Talk, talksSince } from "./outages.ts";
 import { entryOf, FACTORY_ROOT, readRegistry, type RegistryEntry, stateDir } from "./paths.ts";
 import { runner } from "./runner.ts";
 import { UNBOXED } from "./sandbox/boxed.ts";
@@ -113,7 +116,8 @@ export interface DispatchState {
   quiet: boolean;
   pack: string;
   map: string;
-  waiting: { key: string; title: string; task: string | null; since: string; why: string }[];
+  // `heldTill`: until when it waited on something that isn't code's to get past (lib/dispatch.ts before).
+  waiting: { key: string; title: string; task: string | null; since: string; why: string; heldTill?: string | undefined }[];
   // The tasks held out of its hands, why and how each is given back, and what of each is due by hand.
   held?: { task: string; words: string; due: string[] }[];
   // What waits for the planner, and since when it has been the same (lib/commands/watchdog.ts decides a quiet tick by it).
@@ -219,17 +223,26 @@ export interface World {
   team: LoadedTeam;
   map: Handoffs;
 }
+// How far back the team's sessions are read for whether Claude answers.
+const LATELY_MIN = 15;
 // Everything a run reads, at one moment.
 export async function gather(
   { entry, home, run, team, map }: World,
   store: Store,
   now = Date.now()
-): Promise<{ input: DispatchInput; requests: number; overturned: number }> {
+): Promise<{ input: DispatchInput; requests: number; overturned: number; talks: Talk[] }> {
   const all = await store.tasks.all();
   const controls = await store.controls.all();
   const roles = Object.keys(team.roles);
   const own = membersNow(run, now);
-  const members = own && [...own, ...stepsNow(run)];
+  // One that has just ended may have ended for want of Claude (lib/outages.ts), which its transcript says.
+  const ended = own?.filter((m) => !m.atWork && !m.ended) ?? [];
+  const talks = talksSince({ home }, Math.min(now - LATELY_MIN * 60_000, ...ended.map((m) => Date.parse(m.at))));
+  const outageOf = (m: MemberNow): Pick<MemberNow, "outage"> => {
+    const outage = ended.includes(m) ? endedOn(m, talks) : null;
+    return outage ? { outage } : {};
+  };
+  const members = own && [...own.map((m) => ({ ...m, ...outageOf(m) })), ...stepsNow(run)];
   const counts = runningByInstance(
     run,
     roles.flatMap((role) => instancesOf(team, role))
@@ -238,13 +251,13 @@ export async function gather(
   const running = Object.fromEntries(roles.map((role) => [role, instancesOf(team, role).reduce((sum, id) => sum + (counts[id] ?? 0), 0)]));
   // A member just started for a task that hasn't claimed it yet: the task is spoken for.
   const spoken = new Set(members.filter((m) => m.atWork && m.key.startsWith("start:")).map((m) => m.task));
-  // What code leaves alone, or holds until a branch in review on the same files is through, takes no place in line: it
-  // would keep the work behind it from starting.
+  // What code leaves alone, has run out of tries at, or holds until a branch in review on the same files is through,
+  // takes no place in line: it would keep the work behind it from starting.
   const open = all.filter((t) => t.status === "review" && t.branch && t.sha);
   const begun = all.map((t) => {
     if (t.status !== "approved") return t;
     if (spoken.has(t.id)) return { ...t, status: "building" as const };
-    return isHeld(t) || (!sentBack(t) && conflictOf(t, open)) ? { ...t, status: "blocked" as const } : t;
+    return isHeld(t) || outOfTries(map, t, members) || (!sentBack(t) && conflictOf(t, open)) ? { ...t, status: "blocked" as const } : t;
   });
   const holds = ideasHeld(home, team, all)?.holds;
   const pace = await measurePace(team, run, store, { all: begun, counts, skip: holds });
@@ -268,6 +281,7 @@ export async function gather(
   const innovator = team.roles["innovator"];
   const [rules, up] = [previewRules(home, team), previewsUp(home)];
   const previews = rules || up.length ? { rules, up, setup: previewSetup({ home, run, team }) } : null;
+  const last = readDispatchState(run)?.waiting ?? [];
   const input: DispatchInput = {
     map,
     roles,
@@ -281,7 +295,8 @@ export async function gather(
     ledger: [...readLedger(run), ...(await turnsElsewhere(entry, team, store)).map(({ key, at }) => takenThere(key, at, map))],
     findings: findings.map((t) => t.id),
     words,
-    waited: Object.fromEntries((readDispatchState(run)?.waiting ?? []).map((w) => [w.key, w.since])),
+    waited: Object.fromEntries(last.map((w) => [w.key, w.since])),
+    before: Object.fromEntries(last.map(({ key, heldTill }) => [key, { heldTill }])),
     landed: landedSince(home),
     minIdeas: innovator ? (innovator.minQueue ?? DEFAULT_MIN_QUEUE) : null,
     ...(holds ? { ideasWait: all.filter(holds).map((t) => t.id) } : {}),
@@ -311,6 +326,7 @@ export async function gather(
     input,
     requests: (await store.requests.all()).filter((r) => r.status === "new").length,
     overturned: overturnedOpen(await store.decisions.all()).length,
+    talks,
   };
 }
 // What's the planner's of the team's whole journeys: records to finish, members to start on reading one or sitting on its
@@ -371,22 +387,24 @@ function landedSince(home: string): { branch: string; sha: string; at: string }[
 // --- What it does ----------------------------------------------------------------------------------------------------
 
 // `failed`: it was tried and T3 Code didn't say it worked, which is counted (lib/dispatch.ts FAILS); a refusal isn't.
-type Did = { done: true; said: string } | { done: false; why: string; failed?: true };
+// `held`: it waits on something that passes by itself, and that the planner can't start a member past either.
+type Not = { why: string; failed?: true; held?: true };
+type Did = { done: true; said: string } | ({ done: false } & Not);
 
 // Why no member of a role can start now, or null: the same refusals the guard gives the planner (lib/guard.ts).
-function startRefusal({ run, team, home }: World, role: string): string | null {
+function startRefusal({ run, team, home }: World, role: string): Not | null {
   const lane = team.roles[role];
-  if (!lane) return `this team has no ${role}`;
+  if (!lane) return { why: `this team has no ${role}` };
   const waits = waitRefusal(run, role);
-  if (waits) return waits;
+  if (waits) return { why: waits, held: true };
   const busy = LIGHT_ROLES.includes(role) ? null : machineBusy();
-  if (busy) return `this machine is too busy (${busy})`;
+  if (busy) return { why: `this machine is too busy (${busy})`, held: true };
   const drain = join(stateDir(home), "drain");
-  if (existsSync(drain) && readFileSync(drain, "utf8").split(/\s+/).includes(role)) return "the environment is draining for a reset";
+  if (existsSync(drain) && readFileSync(drain, "utf8").split(/\s+/).includes(role)) return { why: "the environment is draining for a reset" };
   const counts = runningByInstance(run, instancesOf(team, role));
-  if (!counts) return "T3 Code's database couldn't be read";
+  if (!counts) return { why: "T3 Code's database couldn't be read" };
   const running = Object.values(counts).reduce((sum, n) => sum + n, 0);
-  return running >= (lane.limit ?? 0) ? `${running} of ${lane.limit} ${role} places are taken` : null;
+  return running >= (lane.limit ?? 0) ? { why: `${running} of ${lane.limit} ${role} places are taken` } : null;
 }
 
 // How far back a thread nobody recorded may have been started and still be the one an earlier run asked for.
@@ -397,7 +415,7 @@ async function startMember(world: World, role: string, due: Due, all: Task[]): P
   if (!release) return { done: false, why: "another start was under way" };
   try {
     const refusal = startRefusal(world, role);
-    if (refusal) return { done: false, why: refusal };
+    if (refusal) return { done: false, ...refusal };
     // The planner may have started one on it since, or before this map was turned on.
     const theirs = due.task ? (runner.atWork(entry.project, instancesOf(team, role)) ?? []).find((x) => taskIn(x.title) === due.task?.id) : undefined;
     const title = titleFor(due, role);
@@ -567,7 +585,12 @@ function settle(run: string, members: MemberNow[], input: DispatchInput): void {
     if (m.atWork || m.settled || m.role === "step") continue;
     const t = input.all.find((x) => x.id === m.task);
     const done = !t || !unfinished(m, t, input.branches, input.words);
-    if (!m.ended || done) changeMember(run, m.thread, { ended: m.ended ?? new Date().toISOString(), ...(done ? { settled: true } : {}) });
+    if (!m.ended || done)
+      changeMember(run, m.thread, {
+        ended: m.ended ?? new Date().toISOString(),
+        ...(done ? { settled: true } : {}),
+        ...(m.outage ? { outage: m.outage } : {}),
+      });
   }
 }
 
@@ -590,12 +613,15 @@ export async function dispatchOnce(
   const said: string[] = [];
   const store = await openTeamStore(team, run, home);
   try {
-    const { input, requests, overturned } = await gather(world, store);
+    const { input, requests, overturned, talks } = await gather(world, store);
     if (!dry && !only) settle(run, input.members, input);
+    if (!dry) noteOutages(world.entry, talks);
     const found = owed(input).filter((due) => !only || only.includes(due.action));
     const { dues, held } = heldForYou(world, found);
     const steps = next(input, dues);
-    const waiting: DispatchState["waiting"] = held.map(({ due, why }) => ({ key: due.key, title: due.title, task: null, since: due.since, why }));
+    const waiting: DispatchState["waiting"] = [...held, ...spentStarts(map, dues)].map(({ due, why }) => ({
+      ...{ key: due.key, title: due.title, task: due.task?.id ?? null, since: due.since, why },
+    }));
     const couldnt: { due: Due; why: string }[] = [];
     const unread = releaseProblem(home);
     if (unread) waiting.push({ key: "release.json", title: "Read .a6g/release.json", task: null, since: new Date().toISOString(), why: unread });
@@ -625,10 +651,13 @@ export async function dispatchOnce(
       );
       for (const { due, why } of unsaid) entry({ ...due, key: putOff(due, why) }, "told", why);
     }
+    // What came of a due in this look, so the planner isn't handed one that was done after all, or that's only held.
+    const settled = new Set<string>();
     for (const { due, what, why } of steps) {
       if (what === "would") entry(due, "would");
-      else if (what === "tell") couldnt.push({ due, why: why ?? "" });
-      else if (what === "wait") waiting.push({ key: due.key, title: due.title, task: due.task?.id ?? null, since: due.since, why: why ?? "" });
+      else if (what === "tell") {
+        if (!settled.has(due.key)) couldnt.push({ due, why: why ?? "" });
+      } else if (what === "wait") waiting.push({ key: due.key, title: due.title, task: due.task?.id ?? null, since: due.since, why: why ?? "" });
       else if (dry) said.push(`would ${due.action}: ${due.key}`);
       // The pause may have come since this run began.
       else if (onlyNow(run)?.includes(due.action) === false) continue;
@@ -641,12 +670,15 @@ export async function dispatchOnce(
         }
         if (due.event === "schedule" && !(await takeTurn(world.entry, team, store, due.key))) continue;
         const did = await act(world, due, input.all, store);
+        if (did.done || did.held) settled.add(due.key);
         if (did.done) {
           entry(due, "done");
           said.push(`${due.title} ${due.key}: ${did.said}`);
         } else {
           if (did.failed) entry(due, "failed", did.why);
-          waiting.push({ key: due.key, title: due.title, task: due.task?.id ?? null, since: due.since, why: did.why });
+          const before = input.before?.[due.key];
+          const heldTill = did.held || (!before && due.tried !== undefined) ? new Date().toISOString() : before?.heldTill;
+          waiting.push({ key: due.key, title: due.title, task: due.task?.id ?? null, since: due.since, why: did.why, heldTill });
         }
       }
     }

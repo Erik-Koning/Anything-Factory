@@ -31,6 +31,7 @@ import { type Contact, contactInForce, DEFAULT_CONTACT, type MessageKind, messag
 import { answers as dockerAnswers, DOCKER_APPS, startEngine } from "../docker.ts";
 import { HEARTBEAT_FILE, heartbeatSettings, hostOf, ping } from "../heartbeat.ts";
 import { doctorDue, machineHealth, noteT3, startDoctor } from "../machine-health.ts";
+import { machineFacts, needsOf } from "../readiness.ts";
 import { sweepTeamEnvs } from "../branch-env.ts";
 import { budgetCheck, budgetedGroups, capsFor, capsNow, spentOut } from "../budget.ts";
 import { findLoops, HELD, lastStep, loopLimitsOf, stopWords, type TaskLoop, teamStopWords, type TeamLoop } from "../loops.ts";
@@ -69,7 +70,7 @@ import { acquireSlot } from "../lock.ts";
 import { A6G_HOME, entryOf, PACKAGE, readRegistry, type RegistryEntry, teamsDir } from "../paths.ts";
 import { platform } from "../platform/index.ts";
 import { operatorOnly } from "../session.ts";
-import { type MachineReport, type MachineSubscription, type MachineTeam, ONLINE_MIN, REPORT_LIMITS } from "../fleet.ts";
+import { type MachineNeed, type MachineReport, type MachineSubscription, type MachineTeam, ONLINE_MIN, REPORT_LIMITS } from "../fleet.ts";
 import { plain } from "../untrusted.ts";
 import { isThisMachine, machineId, machineName } from "../machine.ts";
 import {
@@ -86,6 +87,7 @@ import {
 } from "../tasks/controls.ts";
 import { claimedUnnamed, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, waitsOnlyOnOperator, withEvent } from "../tasks/model.ts";
 import { blendedWeek, byLogin, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
+import { noteOutages, outageNews, outageOf, plannerTurns, talksSince } from "../outages.ts";
 import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
 import {
   type SubscriptionAlert,
@@ -110,7 +112,7 @@ import type { TeamState } from "../tasks/teams.ts";
 import { countsNow, quietNow, waitingNow } from "../members.ts";
 import * as t3 from "../t3.ts";
 import { actingAs, noteStart, tendTeamTrail } from "../trail.ts";
-import { answers, die, hash, QUIET, readJson, which, writeFileAtomic, writeJson } from "../util.ts";
+import { answers, die, hash, localTime, QUIET, readJson, which, writeFileAtomic, writeJson } from "../util.ts";
 import { ideasHeld } from "../release.ts";
 import { settleTeamWaits } from "../waits.ts";
 import { leased } from "../lead.ts";
@@ -126,6 +128,10 @@ const FULL_RUN = join(A6G_HOME, ".stamp-full-run");
 const FULL_EVERY_MIN = 4.5;
 // How long a health address that didn't answer at once is given on its second ask (the first can take ~20 s).
 const HEALTH_PATIENCE_MS = 45_000;
+// How far back the team's sessions are read for how their turns ended (lib/outages.ts): past an hourly tick.
+const TALKS_MIN = 90;
+// Since when the operator has known that the planner's turns fail.
+const PLANNER_FAILING = ".planner-failing";
 const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 
 const { notify } = platform;
@@ -610,7 +616,8 @@ async function takeAsksHeld(reach: Channel[], glog: (text: string) => void): Pro
 // This machine, every team registered on it and how it is (lib/fleet.ts), as a full run sees them. A title goes as one
 // plain line the app takes (team.json's has no limit): one that's too long or holds a newline mustn't stop the whole
 // report.
-export function machineReport(): MachineReport {
+// `needs` is how it stands for starting a project (machineNeeds), asked for by whoever sends the report.
+export function machineReport(needs?: MachineNeed[]): MachineReport {
   const teams: MachineTeam[] = [];
   // The teams whose Docker engine matters now: those not paused or finished.
   const working: RegistryEntry[] = [];
@@ -658,6 +665,7 @@ export function machineReport(): MachineReport {
   let health: MachineReport["health"];
   try {
     health = machineHealth({ teams: working, watchdog: { installed: watchdogLoaded(), lastRun: lastFullRun() } });
+    if (needs) health.needs = needs;
   } catch {}
   // The key the app seals the operator's secrets to (lib/seal-key.ts), on a Mac that leads a team the app shows: made
   // in the Keychain the first time.
@@ -667,6 +675,16 @@ export function machineReport(): MachineReport {
       sealKey = machineSealKey();
     } catch {}
   return { name: machineName(), factory: PACKAGE.version, teams, projects, subscriptions, sealKey, ...(health ? { health } : {}) };
+}
+
+// What this machine needs before it can start a project, each and how it stands (lib/readiness.ts); undefined when that
+// couldn't be told, which a report goes without.
+export async function machineNeeds(lastRun = lastFullRun()): Promise<MachineNeed[] | undefined> {
+  try {
+    return needsOf(await machineFacts({ installed: watchdogLoaded(), lastRun }));
+  } catch {
+    return undefined;
+  }
 }
 
 // When the watchdog's last full run began, or null when it hasn't run one.
@@ -706,7 +724,7 @@ async function reportThisMachine(glog: (text: string) => void): Promise<void> {
       // At most hourly: it's marked started before it starts.
       glog(`couldn't start a6g doctor for the web app: ${cleaned((error as Error).message)}`);
     }
-    const sent = await sendReport(link, machineReport());
+    const sent = await sendReport(link, machineReport(await machineNeeds()));
     if (sent.ok) {
       if (sent.note) failed(sent.note);
       else rmSync(mark, { force: true });
@@ -844,6 +862,16 @@ async function watchTeam(registered: RegistryEntry, reach: Channel[], replies: R
   await tendTeamTrail(entry, { log, say: async (kind, text) => void (oncePer(kind, 60) && (await alert(kind, text))) });
   if (existsSync(join(run, "paused"))) return sweep();
 
+  // Claude out of reach on a subscription (lib/outages.ts): what holds starts on it, and the operator's word when it
+  // lasts and when it's over. The dispatcher looks too, just before it starts anyone.
+  const talks = talksSince(entry, Date.now() - TALKS_MIN * 60_000);
+  noteOutages(entry, talks);
+  for (const { key, text } of outageNews(run)) {
+    if (!oncePer(key, 7 * 1440)) continue;
+    log(text);
+    await alert(key, text);
+  }
+
   // Claims whose lease ran out go back to approved, for another member (lib/tasks/ops.ts); and what's waiting, which
   // wakes an idle cycles team or a finished one.
   let arrived = "";
@@ -976,6 +1004,23 @@ async function watchTeam(registered: RegistryEntry, reach: Channel[], replies: R
   }
   const status = thread.status ?? "unknown";
   const pending = thread.pendingRequestCount ?? 0;
+  // A planner that starts and then fails every turn looks idle, and the team does nothing. (While it waits for a
+  // subscription, or Claude can't be reached on it, the operator hears of that instead.)
+  const failing = join(run, PLANNER_FAILING);
+  const turns = plannerTurns(t3.runsOf(planner), talks);
+  if (turns === "well") {
+    if (existsSync(failing)) {
+      const since = readFileSync(failing, "utf8").trim();
+      rmSync(failing);
+      log("the planner's turns go through again");
+      await alert(`planner-works-${hash(since).slice(0, 12)}`, "The team's planner works again: its latest turn went through.");
+    }
+  } else if (turns && !existsSync(failing) && !plannerWait && !outageOf(run, "planner", readSteering(run)?.roles)) {
+    writeFileSync(failing, `${turns.since}\n`);
+    const text = `The planner's last ${turns.times} turns, since ${localTime(new Date(turns.since)).slice(11, 16)}, all failed${turns.why ? ` ("${turns.why.replace(/[.\s]+$/, "")}")` : ""}, so the team does nothing that needs it. Its thread in T3 Code says more. If the error doesn't pass by itself, a6g rotate ${entry.name} starts a fresh planner.`;
+    log(text);
+    await alert(`planner-failing-${hash(turns.since).slice(0, 12)}`, text);
+  }
   // A reply to the design check-in's message is the operator's answer on the task itself (lib/answers.ts).
   const answered = await answerCheckInByReply(entry, replies, log);
   passReplies(replies, run, (text) => tellPlanner(run, planner, text), seen, log, answered);
@@ -1878,7 +1923,6 @@ async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void
 // How long the worktrees of interrupted, failed or cancelled members are kept.
 const STOPPED_KEEP_MIN = 7 * 1440;
 
-// What a finished member's worktree still holds that removing it would lose, or null when there's nothing.
 // Worktrees of members done with them: each holds a copy of node_modules and build output. Removed only when git
 // shows nothing in them to lose (no change, no untracked file, no commit on no branch), by git itself, which refuses
 // one with changes. Kept: any a member still uses, one with a marker in keep/, and those of interrupted, failed or
@@ -1900,39 +1944,97 @@ export function pruneWorktrees(entry: RegistryEntry): void {
   // Nor does any other process that can't read the checkout; it leaves the turn to one that can.
   if (spawnSync("git", ["-C", entry.home, "rev-parse", "--git-dir"], { stdio: "ignore" }).status !== 0) return;
   if (!oncePer("prune", 60)) return;
-  const pruneAfter = entry.watchdog?.pruneAfterMin ?? 60;
   let freed = 0;
   const kept: string[] = [];
-  for (const path of t3.finishedWorktrees(entry.project, entry.name, {
-    completedAfterMin: pruneAfter,
-    stoppedAfterMin: Math.max(pruneAfter, STOPPED_KEEP_MIN),
-  })) {
-    if (!path.startsWith(`${entry.worktreesDir}/`) || !existsSync(path) || existsSync(join(run, "keep", basename(path)))) continue;
-    const work = workIn(path);
-    if (work) kept.push(`${basename(path)}: ${work}`);
-    else if (
-      spawnSync("git", [...QUIET, "-C", entry.home, "-c", "status.showUntrackedFiles=all", "worktree", "remove", path], { stdio: "ignore" }).status === 0
-    )
-      freed++;
-    else kept.push(`${basename(path)}: git worktree remove refused`);
+  const merged: string[] = [];
+  const branch = branchOf(entry);
+  for (const { name, path, marked } of finishedHere(entry)) {
+    if (marked) continue;
+    const work = workIn(path, branch);
+    if (work === MERGED) merged.push(name);
+    else if (work) kept.push(`${name}: ${work}`);
+    else if (removeWorktree(entry, path)) freed++;
+    else kept.push(`${name}: git worktree remove refused`);
   }
   if (freed) log(`removed ${freed} finished worktrees`);
   if (kept.length && oncePer("prune-kept", 1440)) log(`kept ${kept.length} finished worktrees that may hold work: ${kept.join("; ")}`);
-  // For a6g status and a6g doctor: nothing deletes these, so the operator has to see them.
-  writeFileAtomic(join(run, "worktrees-kept.json"), `${JSON.stringify({ at: new Date().toISOString(), kept }, null, 2)}\n`);
+  noteKept(run, { kept, merged });
+  if (merged.length && oncePer("prune-merged", 1440)) log(mergedWords(entry, merged));
 }
 
-// The worktrees the last prune kept because they may hold work ("t3-1a2b: uncommitted or untracked files").
-export function keptWorktrees(run: string): string[] {
+// A team's integration branch, for whoever can read its checkout: its registry entry's, or its own settings' where that
+// was written before every entry had it.
+export function branchOf({ branch, home }: Pick<RegistryEntry, "branch" | "home">): string | undefined {
   try {
-    const { kept } = JSON.parse(readFileSync(join(run, "worktrees-kept.json"), "utf8")) as { kept?: unknown };
-    return Array.isArray(kept) ? kept.filter((item): item is string => typeof item === "string") : [];
+    return branch ?? loadTeam(home, { strict: false }).branch;
+  } catch {
+    return undefined;
+  }
+}
+
+// The worktrees of the team's finished members that are still there, and whether somebody marked one to be kept
+// (<run>/keep/<its name>).
+export interface FinishedWorktree {
+  name: string;
+  path: string;
+  marked: boolean;
+}
+export function finishedHere(entry: RegistryEntry): FinishedWorktree[] {
+  const after = entry.watchdog?.pruneAfterMin ?? 60;
+  return t3
+    .finishedWorktrees(entry.project, entry.name, { completedAfterMin: after, stoppedAfterMin: Math.max(after, STOPPED_KEEP_MIN) })
+    .filter((path) => path.startsWith(`${entry.worktreesDir}/`) && existsSync(path))
+    .map((path) => ({ name: basename(path), path, marked: existsSync(join(entry.run, "keep", basename(path))) }));
+}
+// By git itself, which refuses one with changes or untracked files.
+export const removeWorktree = ({ home }: Pick<RegistryEntry, "home">, path: string): boolean =>
+  spawnSync("git", [...QUIET, "-C", home, "-c", "status.showUntrackedFiles=all", "worktree", "remove", path], { stdio: "ignore" }).status === 0;
+// For a6g status and a6g doctor: nothing deletes these by itself, so the operator has to see them.
+export const noteKept = (run: string, { kept, merged }: { kept: string[]; merged: string[] }): void =>
+  writeFileAtomic(join(run, "worktrees-kept.json"), `${JSON.stringify({ at: new Date().toISOString(), kept, merged }, null, 2)}\n`);
+const mergedWords = (entry: RegistryEntry, merged: string[]): string =>
+  `${merged.length} finished worktrees hold only work that's merged into ${branchOf(entry) ?? "the integration branch"}, so nothing is lost by removing them (a6g clean ${entry.name} --remove does): ${merged.join("; ")}`;
+
+// The worktrees the last prune kept because they may hold work ("t3-1a2b: uncommitted or untracked files").
+export const keptWorktrees = (run: string): string[] => lastPrune(run, "kept");
+// Those it kept though their work is merged, said in a line, or null when there are none.
+export function mergedWorktrees(entry: RegistryEntry): string | null {
+  const merged = lastPrune(entry.run, "merged");
+  return merged.length ? mergedWords(entry, merged) : null;
+}
+function lastPrune(run: string, which: "kept" | "merged"): string[] {
+  try {
+    const list = (JSON.parse(readFileSync(join(run, "worktrees-kept.json"), "utf8")) as Record<string, unknown>)[which];
+    return Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : [];
   } catch {
     return [];
   }
 }
 
-function workIn(path: string): string | null {
+// Whether all that a commit holds is on a branch already, under whatever ids (rebased, cherry-picked, or squashed into
+// one): merging it would change nothing, or each of its commits is there by what it does, where the branch has changed
+// the same lines since. False whenever that can't be shown.
+export function mergedByContent(dir: string, commit: string, branch: string): boolean {
+  const git = (...args: string[]): string | null => {
+    const out = spawnSync("git", [...QUIET, "-C", dir, ...args], { encoding: "utf8" });
+    return out.status === 0 ? out.stdout.trim() : null;
+  };
+  const tree = git("rev-parse", "--verify", "--quiet", `${branch}^{tree}`);
+  if (tree === null) return false;
+  if (git("merge-tree", "--write-tree", branch, commit) === tree) return true;
+  // What a merge commit itself changed has no patch to compare.
+  if (git("rev-list", "--count", "--merges", `${branch}..${commit}`) !== "0") return false;
+  return (
+    git("cherry", branch, commit)
+      ?.split("\n")
+      .every((line) => line.startsWith("- ")) ?? false
+  );
+}
+
+// What a finished member's worktree still holds that removing it would lose, or null when there's nothing. MERGED: its
+// commits are on no branch, and the integration branch has all they hold.
+export const MERGED = "merged";
+export function workIn(path: string, branch: string | undefined): string | null {
   // A member's files: git starts nothing that's among them.
   // Untracked files count whatever the repository's or the user's git settings say (status.showUntrackedFiles=no).
   const status = spawnSync("git", [...QUIET, "-C", path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], {
@@ -1944,6 +2046,7 @@ function workIn(path: string): string | null {
     const refs = spawnSync("git", [...QUIET, "-C", path, "for-each-ref", "--contains", "HEAD", "--count=1", "refs/heads", "refs/remotes"], {
       encoding: "utf8",
     });
+    if (refs.status === 0 && !refs.stdout.trim() && branch && mergedByContent(path, "HEAD", branch)) return MERGED;
     if (refs.status !== 0 || !refs.stdout.trim()) return "commits on a detached HEAD that no branch has";
   }
   return null;

@@ -4,7 +4,6 @@ import { a6g, baseTeam, makeRepo, ROOT, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { symlinkSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { browserProblem } from "../lib/browser.ts";
@@ -17,7 +16,6 @@ import { newTask, type Task } from "../lib/tasks/model.ts";
 import { openTeamStore } from "../lib/tasks/ops.ts";
 import { fileFailures } from "../lib/verify.ts";
 
-process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(userInfo().homedir, "Library", "Caches", "ms-playwright");
 const noBrowser = browserProblem();
 
 const task = (fields: Partial<Task> & { id: string }): Task => ({

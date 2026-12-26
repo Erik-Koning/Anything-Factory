@@ -513,6 +513,16 @@ test("startEvent: an ask that stopped, was refused or was never picked up, for t
   assert.equal(startEvent("shop-redesign", startOf(failed, at)!, "2026-12-19T09:50:00.000Z"), null, "before `since`");
   const refused = numbered([asked, step({ of: "k1", step: "refused", problem: "shop-redesign isn't in ~/code" }, "2026-12-19T09:01:00.000Z")]);
   assert.equal(startEvent("shop-redesign", startOf(refused, at)!, since)?.title, "studio refused to start Shop redesign");
+  // Quiet for longer than any step takes: news once, from then, unless its Mac says something again.
+  const quiet = startOf(under, Date.parse("2026-12-19T10:36:00.000Z"))!;
+  const silent = startEvent("shop-redesign", quiet, since);
+  assert.deepEqual(
+    [silent?.id, silent?.title, silent?.at],
+    ["start:shop-redesign:k1:quiet", "studio went quiet while starting Shop redesign", "2026-12-19T10:35:00.000Z"]
+  );
+  assert.match(silent?.detail ?? "", /"Setting the team up".*on it: a6g projects start shop-redesign\./);
+  assert.equal(startEvent("shop-redesign", quiet, "2026-12-19T10:40:00.000Z"), null);
+  assert.equal(startEvent("shop-redesign", { ...quiet, lost: "unlinked" }, since), null, "they unlinked its Mac themselves");
   // Never picked up: news a day after it was asked.
   const dropped = startOf(numbered([asked]), Date.parse("2026-12-20T09:30:00.000Z"))!;
   const expired = startEvent("shop-redesign", dropped, "2026-12-20T08:30:00.000Z");

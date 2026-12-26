@@ -53,7 +53,7 @@
     "model": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:[\\]-]{0,99}$",
-      "description": "fable, opus, sonnet or haiku (the newest of the family this version knows), or a model id such as claude-opus-5-5."
+      "description": "fable, opus, sonnet or haiku (the newest of the family this version knows), or a model id such as claude-opus-5-6."
     },
     "role": {
       "type": "object",
@@ -656,6 +656,10 @@
         "concurrency": {
           "type": "integer",
           "minimum": 1
+        },
+        "timeLimit": {
+          "$ref": "#/$defs/duration",
+          "description": "How long one gate may take before it's ended, with all it started (default 2h)."
         },
         "ci": {
           "type": "array",

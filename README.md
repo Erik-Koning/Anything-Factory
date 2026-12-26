@@ -190,6 +190,11 @@ said, until the limit resets or a later reading shows room. When its usage can't
 and since when; after an hour you're told, and again when it's back. Meanwhile your limits on its week go by an estimate:
 its last reading and what this machine used on it since, or, once its week has reset, what it used since then.
 
+Claude can also be out of reach: its API down or overloaded, or a login it refuses. A member that ends on that isn't
+counted as a try at its task. Two of them within ten minutes hold every start on that subscription, and one start tries it
+again after five minutes, then ten, then every twenty, until Claude answers. The board and `a6g status` say so while it
+lasts, and you're told once it has lasted a quarter of an hour, and when it's over.
+
 Each subscription keeps the Claude account it was added with (one added before this version, the account its first
 reading finds). `default` is the one a sign-in anywhere on this Mac moves (`/login` in any Claude Code session), and a
 folder of yours is moved by signing in there; a folder of a6g's (`a6g subscriptions add` without `--config-dir`) only by
@@ -421,7 +426,7 @@ a6g connect whatsapp       # or as well: from your WhatsApp Business number, thr
 ```
 
 With email connected, planners write to you through the watchdog, under `[A6G-Planner] [<team title>]` like
-everything else they send. It also emails you when a planner is waiting for your answer, looks stuck or can't start,
+everything else they send. It also emails you when a planner is waiting for your answer, looks stuck, can't start or fails every turn,
 a member has waited half an hour for an answer in T3 Code (the planner is told after five minutes, and restarts it),
 or T3 Code is down (each at most every 6 hours). With a full-access key and your Resend receiving address, a reply
 goes to that team's planner; the watchdog passes on only mail from your address that its domain signed or that
@@ -802,23 +807,37 @@ A Mac that runs a team and goes quiet for half an hour (or whose T3 Code hasn't 
 person and to admins, once, and again when it's back; so are a project that didn't start, to the admin who asked,
 and the budget's warnings and pauses, to admins, each a choice in their notification settings. Admins and
 the members of a team link machines, ten each. Unlink one from its card or with `a6g disconnect app`; one that reports
-nothing for 30 days, or whose person is banned or no longer on a team as a member, is unlinked too. Linking a Mac
-again replaces its old link only because the CLI shows the old token: a machine someone else names after yours is a
-second one, never yours replaced. `a6g connect app --test` reports now; `--url` names a deployment of the app other
+nothing for 30 days, or whose person is banned or no longer on a team as a member, is unlinked too. Unlinking a Mac,
+from either side, withdraws the projects it was asked to start and hadn't picked up. A Mac linked again to the same
+account keeps its place there, by the token it shows or, once it has stopped reporting, by its own id: a machine
+someone else names after yours is a second one, never yours replaced. Linked to another account, it ends the old link
+first, and starts projects for the new one only once you say so again. A report also says whether a project asked of the
+Mac would get through (it reads the task database, its watchdog runs, T3 Code and Claude Code are there, a subscription
+is open), which **Start a project** goes by. `a6g connect app --test` checks that and reports now; `--url` names a deployment of the app other
 than `https://app.anythingfactory.dev` (https, or http://localhost for one on this Mac), which the Mac keeps until
 it's linked elsewhere, and `--machine` the Mac's name.
+
+**One command for a Mac that's to start projects: `a6g setup`.** It goes through what the Mac needs: the factory itself,
+Claude Code, T3 Code, a name, the task database, your account on the app, the folder, the watchdog, and whether a
+subscription is open, git knows who commits, GitHub is signed in, Docker runs and the disk has room. It asks only for
+what's missing, changes nothing that's right already, and can be run again whenever. `a6g setup --check` only says how the
+Mac stands, with the command for each thing in the way, and so does the Mac's own report to the app. What it sets is
+said next.
 
 **Starting a project from the web app.** A linked Mac starts nothing the app asks for until you say so at its own
 terminal: `a6g connect app --projects ~/code` names the one folder it may start projects in (never Documents, Desktop
 or Downloads, which the watchdog can't read), and `--no-projects` takes it back. From then on its report names the
 repositories directly inside that folder that have no team, and its subscriptions, and an admin sees **Start a
 project** on the app for it. An ask there takes their authenticator's code and is a control in the task graphs'
-database, like a pause, so the Mac also needs `a6g connect mongo`. At its next full run the watchdog picks it up and
-tells you through your own channels, then makes the repository when it's new, drafts the team (`a6g init
---no-interview`), runs the setup agent with nobody there (a fixed list of tools; it writes what it assumed into the
-brief), proves it with `a6g check --run`, registers it with the budget and subscriptions you chose, and starts it. One
-at a time. `a6g projects` shows each ask and where it stands; `a6g projects start <team>` carries on one that stopped,
-and its log is `~/.a6g/orders/<team>.log`. The link itself still only reports: nothing the app answers is acted on.
+database, like a pause, so the Mac also needs `a6g connect mongo`. The watchdog, which looks each minute and is
+installed with this if it wasn't (`--projects` says so), picks it up and tells you through your own channels, then makes the repository when it's new, drafts the team (`a6g init
+--no-interview`), records the budget, subscriptions, agreement and pause you chose, runs the setup agent with nobody
+there (a fixed list of tools; it writes what it assumed into the brief), proves it with `a6g check --run`, registers it
+and starts it. One at a time. `a6g projects` shows each ask and where it stands, and its log is
+`~/.a6g/orders/<team>.log`. One that stopped says why on the app, and `a6g projects start <team>` carries it on from
+where it stopped: a draft you've changed is kept, a setup that passes its check isn't done again, and a team that's
+registered already is only started. When the setup agent can't finish without you, `a6g init <repository> --name <team>`
+first opens its interview on the same draft. The link itself still only reports: nothing the app answers is acted on.
 
 **From GitHub, and the team's rules.** A Mac signed in to GitHub (`gh auth login`) says so in its report, as which
 account, and the form then offers two more places the code can come from: a new repository that's also made on GitHub
@@ -831,8 +850,8 @@ form also chooses what the setup agent would otherwise settle alone: the base br
 you or the team's approver (up to a medium task) approves new work, how readily it asks you, and what it may do on
 GitHub: nothing, push its branch, or push it with a pull request into the base, for you to merge, to the repository
 it pushes to (a fork's, never the original). And whether it starts once set up, or waits, paused, for you to resume
-it. The Mac drafts with `a6g init --base --mode --approval --push`, records the agreement and any pause when it
-registers the team, and the setup agent keeps them. A Mac on an older factory is offered none of these.
+it. The Mac drafts with `a6g init --base --mode --approval --push`, and the setup agent keeps what it says. A Mac on an
+older factory is offered none of these.
 
 **Which teams the web app shows.** **Teams** shows a team whose tasks are in MongoDB once its lead publishes it
 (`a6g register`). `a6g init` keeps a new team's tasks there by default on a Mac connected to MongoDB, and in files
@@ -889,6 +908,7 @@ you connect it: see [docs/connections.md](docs/connections.md). None of it has b
 
 ### Installing a release, and keeping it
 
+- [docs/releasing.md](docs/releasing.md): making a release, and going back from one
 - [docs/administrators.md](docs/administrators.md): installing, upgrading and going back, backups, restoring, and a second
   machine that takes over. A test runs its main commands in an empty home.
 - [docs/security.md](docs/security.md): what agents can and can't reach, where data and keys go, and what's missing for SOC 2.
@@ -1004,14 +1024,8 @@ node bin/a6g.ts check <dir>     # any team's setup, with this checkout's code (w
 node bin/a6g.ts self-install --link
 ```
 
-To make a release:
-
-1. Bump `version` in `package.json` and `plugin/.claude-plugin/plugin.json` (a test keeps them equal).
-2. Note it in `CHANGELOG.md`.
-3. If a role's instructions or default model changed, run the bench ([docs/bench.md](docs/bench.md)) on a team that has cases:
-   once as the last release had it (`--prompt`, `--model`), once as it is now, and compare the two. It spends money.
-4. Run `a6g self-install`.
-5. Run `a6g upgrade <team>` for each team that should move.
+To make a release, from the checks to the site, the Macs and each team, and the way back from each:
+[docs/releasing.md](docs/releasing.md).
 
 ## Known limits
 
@@ -1051,11 +1065,12 @@ To make a release:
   so when it can't. A worker machine's builders are interrupted by that Mac's watchdog at its next full run, not at
   once. The planner interrupts a member stuck waiting on a question or a command's approval (`t3_thread_interrupt`),
   when the watchdog tells it to.
-- **The asks only the operator may make are signed; the others aren't yet.** The web app signs an ask to allow a
-  commit or store a secret (Ed25519, its key derived from its auth secret), and the lead acts on one only with that
-  signature, checked with the key the web app's answer to its first report gave it (kept until `a6g connect app` links
-  it again). A pause, a budget, a restart or taking a team off its Mac aren't signed yet: whoever can write the task
-  graph's database (a member's worker Mac holds its credentials, and teams share a database by default) could still
+- **The asks only the operator may make are signed; the others are once you say so.** The web app signs every ask it
+  makes (Ed25519, its key derived from its auth secret). The lead never allows a commit, stores a secret or changes the
+  hand-off map without that signature, checked with the key the web app's answer to its first report gave it (kept until
+  `a6g connect app` links it again). A pause, a budget, a restart or taking a team off its Mac it takes unsigned until
+  `a6g connect app --signed` on that Mac: until then, whoever can write the task graph's database (a member's worker Mac
+  holds its credentials, and teams share a database by default) could
   ask those. A sealed secret is opened with a key in the lead's Keychain, which a program running as you there, the
   team's own code included, could reach: the site and its database can't open it, but that Mac is trusted as much as
   what runs on it. The lead stores it with its own install of the store, never one from the team's checkout, but the

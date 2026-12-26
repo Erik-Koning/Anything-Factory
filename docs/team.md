@@ -94,6 +94,7 @@ organisation or the team's own file) and what else it can be: `a6g config explai
 | `gate.ci`                 | `[]`                          | With `merge.through`: checks of the host's own CI, by the names it shows, that must pass on the exact commit before it lands. `{"name", "app"}` or `{"name", "status": true}` for another program's (`docs/connections.md`) |
 | `gate.ciFiles`            | `[]`                          | More files those checks are made of, such as the scripts they run (regexes): a branch that changes one needs you                                                                                                            |
 | `gate.concurrency`        | `2`                           | How many gates run at once, across all worktrees (at least 1)                                                                                                                                                               |
+| `gate.timeLimit`          | `"2h"`                        | How long one gate may take. Past that it's ended with all it started, and says that it ran out of time: a gate that hangs would keep every merge waiting                                                                    |
 | `merge.through`           | `"local"`                     | `"github"` or `"gitlab"`: work that has passed every rule here lands as a pull request there (`docs/connections.md`). `local` merges on this machine                                                                        |
 | `merge.repo`              | from the remote               | The repository's path there, `owner/name`, where the remote's address doesn't say it                                                                                                                                        |
 | `merge.wait`              | `"1h"`                        | How long a merge waits for the host's checks and rules, 5m to 24h. One lands at a time, so the others wait behind it                                                                                                        |
@@ -302,7 +303,7 @@ it and check it on Opus, the scaffolder's foundation among them:
 | Role                                                                                                                       | Default            |
 | -------------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | planner, innovator, business-lead, architect                                                                               | `claude-fable-5-2` |
-| builder, scaffolder, tester, reviewer, security-reviewer, ux-specialist, approver, councillor, walker, releaser, responder | `claude-opus-5-5`  |
+| builder, scaffolder, tester, reviewer, security-reviewer, ux-specialist, approver, councillor, walker, releaser, responder | `claude-opus-5-6`  |
 
 A wrong plan costs every task built on it, so the dearer model goes where a mistake travels furthest; most of a
 team's tokens go to building and checking, which stay on Opus. While a subscription has used up Fable's own limit, its
@@ -314,7 +315,7 @@ in the transcripts on its next run, without waiting for a usage report. To chang
   "model": "opus",
   "roles": {
     "planner": { "model": "fable" },
-    "builder": { "limit": 2, "model": "claude-sonnet-5-5" }
+    "builder": { "limit": 2, "model": "claude-sonnet-5-6" }
   }
 }
 ```
@@ -538,7 +539,7 @@ shadow|half|on|off` moves it, and says what to look at before the next step. Com
 | `on`     | Code takes its hand-offs on every task                                            |
 
 `a6g dispatch report <team>` is the evidence: in shadow, whether the team did what code would have, and how much later; in
-half, how each half went; and always the planner's share of what the team spent. `a6g dispatch <team>` shows what code has
+half, how each half went; where code does its work, what it did and how long that had waited; and always the planner's share of what the team spent. `a6g dispatch <team>` shows what code has
 done and what it's waiting on. Two things hold in every mode: code starts nobody past a role's limit, the pace, a pause or a
 drain, and nothing merges without every approval it needs on that exact commit.
 
@@ -633,7 +634,10 @@ branch until two checks of the team's own pass, and starts a role of its own onc
   security review, the gate, the limits and your pause are the merge queue's and the guard's.
 - **What goes wrong is said.** A merge whose process died is queued again, then raised to the planner. A member that ends
   twice without doing its work, one that shows nothing for `watchdog.stuckAfterMin`, a task given back twice, and a
-  start T3 Code keeps failing (three times in an hour) are the planner's too. A team at rest (`idle`, or finished)
+  start T3 Code keeps failing (three times in an hour) are the planner's too. A task whose tries are used up gives its
+  place to the one behind it, and is code's again once somebody notes it, changes it or approves it again. A member that
+  ended because Claude couldn't be reached had no try, and a start that waits on this Mac's load, a subscription or the
+  budget isn't handed to the planner for being late. A team at rest (`idle`, or finished)
   starts nobody until work arrives.
 - **A risk nobody gave counts as high.** A review that approves without one goes to the planner where high risk does.
 

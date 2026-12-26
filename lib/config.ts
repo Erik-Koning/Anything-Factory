@@ -42,6 +42,9 @@ export const BACKUPS_KEPT = 14;
 // How long a member's command runs in the foreground: unless it says, and at most (Claude Code's own are 2 and 10
 // minutes). A run of the end-to-end suite, or the gate, takes longer than ten.
 export const MEMBER_COMMAND_MIN = { usual: 30, most: 120 };
+// How long a gate may take, unless the team says: as long as a member's command may, and as a merge waits for its turn.
+// Past that, one that hangs would keep every other gate and merge waiting.
+const GATE_LIMIT_MIN = 120;
 
 export interface PageSpec {
   id: string;
@@ -123,6 +126,7 @@ export interface RawTeam {
     full?: string | null;
     quick?: string | null;
     concurrency?: number;
+    timeLimit?: string | number;
     ci?: (string | { name: string; app?: string; status?: boolean })[];
     ciFiles?: string[];
   };
@@ -235,7 +239,8 @@ export interface Team {
   branchPrefix: string;
   roles: Record<string, Lane>;
   review: { required: string[]; removedPattern: string | null; maxRounds: number };
-  gate: { full: string | null; quick: string | null; concurrency: number };
+  // `timeLimitMin`: how long one gate may take before it's ended (lib/lock.ts).
+  gate: { full: string | null; quick: string | null; concurrency: number; timeLimitMin: number };
   // How a branch that passed everything lands: here ("local"), or as a pull request on the host the team's remote is on,
   // which its own rules then hold too (lib/connect/land.ts). `repo` is that repository where the remote's address
   // doesn't say, `waitMin` how long a merge waits there for checks and approvals, `ci` (team.json gate.ci) the host's
@@ -1020,7 +1025,9 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
   // A tester's or scaffolder's branches get the assertion default; null turns it off.
   let removedPattern: string | null = roles["tester"] || roles["scaffolder"] ? ASSERTION_PATTERN : null;
   if (review.removedPattern !== undefined) removedPattern = review.removedPattern === null ? null : regex(review.removedPattern, "review.removedPattern");
-  const gate = object(input.gate, "gate", ["full", "quick", "concurrency", "ci", "ciFiles"]) ?? {};
+  const gate = object(input.gate, "gate", ["full", "quick", "concurrency", "timeLimit", "ci", "ciFiles"]) ?? {};
+  const timeLimitMin = duration(gate.timeLimit, "gate.timeLimit", GATE_LIMIT_MIN);
+  if (timeLimitMin === 0) problems.push("gate.timeLimit: longer than nothing (2h unless you say)");
   const full = textOrNull(gate.full, "gate.full") ?? null;
   // quick: null (or left out) is the full gate; "" is none, as 0.2.0 read it.
   const quick = gate.quick === "" ? null : (textOrNull(gate.quick, "gate.quick") ?? full);
@@ -1372,7 +1379,7 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
       removedPattern,
       maxRounds: whole(review.maxRounds, "review.maxRounds", 1) ?? 3,
     },
-    gate: { full, quick, concurrency: whole(gate.concurrency, "gate.concurrency", 1) ?? 2 },
+    gate: { full, quick, concurrency: whole(gate.concurrency, "gate.concurrency", 1) ?? 2, timeLimitMin },
     merge,
     environment: {
       script: textOrNull(environment.script, "environment.script") ?? null,

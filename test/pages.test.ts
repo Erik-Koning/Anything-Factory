@@ -3,7 +3,6 @@ import { validator } from "./jsonschema.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { browserProblem, factoryChromium } from "../lib/browser.ts";
@@ -12,8 +11,6 @@ import { clippedText, differentLooks, keepLooks, recordPages, smallTargets, unkn
 import { pagePlan, parseHarness, readHarness } from "../lib/harness.ts";
 import { stateDir } from "../lib/paths.ts";
 
-// The tests' HOME is a temporary folder; the browser is in the person's own Playwright cache, if it's there at all.
-process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(userInfo().homedir, "Library", "Caches", "ms-playwright");
 const noBrowser = browserProblem();
 
 const page = (body: string, style = "") =>

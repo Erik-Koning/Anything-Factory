@@ -2,7 +2,6 @@ import { baseTeam, commit, git, makeRepo, ROOT, tmp, write } from "./helpers.ts"
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { browserProblem } from "../lib/browser.ts";
@@ -23,7 +22,6 @@ import {
 import { writeJson } from "../lib/util.ts";
 import { moveRefusal, newTask, type Task } from "../lib/tasks/model.ts";
 
-process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(userInfo().homedir, "Library", "Caches", "ms-playwright");
 const noBrowser = browserProblem();
 
 const task = (fields: Partial<Task> & { id: string }): Task => ({

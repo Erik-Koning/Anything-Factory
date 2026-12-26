@@ -178,6 +178,7 @@ export function guardCases(team: Team): GuardCase[] {
     add(builder, "mcp__t3-code__delegate_task", { target: { providerInstanceId: instanceId(team, builder) } }, "refuse", "a member starting members");
   // T3 Code's tools: everyone looks with its browser; nobody starts threads around the limits or asks for a secret.
   add(builder, "mcp__t3-code__preview_open", {}, "allow", "a member looking at a page in T3 Code's browser");
+  add(builder, "mcp__t3-code__t3_preview_close", {}, "allow", "a member closing the page it opened");
   // A walker has only the app (lib/walker.ts).
   if (team.roles["walker"]) {
     add("walker", "Read", { file_path: `${home}/README.md` }, "refuse", "a walker reading the repository");

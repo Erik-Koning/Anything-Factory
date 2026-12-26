@@ -113,6 +113,7 @@ export interface RegistryEntry {
   // does (lib/takeover.ts): it only stands by, or builds as well. Missing on any other team's.
   standsBy?: "waits" | "builds";
   limits?: Record<string, number>;
+  // Its integration branch. Missing in the entry of a team that isn't a worker's, registered before 0.10.0: branchOf.
   branch?: string;
   startPrompt: string;
   registeredAt: string;

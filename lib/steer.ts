@@ -59,6 +59,7 @@ import {
   teamUses,
   untilWords,
 } from "./subscriptions.ts";
+import { outageRefusal, outageWaits, outageWords } from "./outages.ts";
 import { runner } from "./runner.ts";
 import { runningByInstance } from "./members.ts";
 import * as t3 from "./t3.ts";
@@ -124,6 +125,8 @@ export function waitRefusal(run: string | null, role: string): string | null {
   const wait = steering?.waiting[role];
   if (wait)
     return `no ${role} can start now: no subscription it runs on is open (${describeWait(wait)}). Carry on with what needs no ${role}; the watchdog says when they can start again.`;
+  const outage = run && role !== "planner" ? outageRefusal(run, role, steering?.roles) : null;
+  if (outage) return `no ${role} can start now: ${outage}. Carry on with what needs no ${role}.`;
   if (steering && role !== "planner" && Object.hasOwn(steering.moving, role))
     return `no ${role} can start now: the ${who(role)} move from ${named(steering.roles[role] ?? null)} to ${named(steering.moving[role] ?? null)} once those at work have finished. Start them after that; it's soon.`;
   return null;
@@ -145,7 +148,8 @@ export function steeringNote(run: string): string {
   const fallbacks = Object.entries(heldFallbacks(steering))
     .filter(([role]) => role !== "planner")
     .map(([role, fallback]) => `${who(role)} with target.model "${fallback.model}" ${untilWords(fallback.until)} (${fallback.why})`);
-  return `${waiting.length || moving.length ? ` Waiting for a subscription, so start none of them yet: ${[...waiting, ...moving].join("; ")}.` : ""}${
+  const outages = outageWords(run);
+  return `${outages.length ? ` ${outages.join(". ")}.` : ""}${waiting.length || moving.length ? ` Waiting for a subscription, so start none of them yet: ${[...waiting, ...moving].join("; ")}.` : ""}${
     fallbacks.length ? ` On another model than your table's for now, which the guard holds you to: start ${fallbacks.join("; ")}.` : ""
   }`;
 }
@@ -532,7 +536,10 @@ export function subscriptionsView(entry: Pick<RegistryEntry, "name" | "run">, no
     use: teamUses()[entry.name] ?? {},
     roles: steering?.roles ?? {},
     moving: steering?.moving ?? {},
-    waiting: Object.fromEntries(Object.entries(steering?.waiting ?? {}).map(([role, wait]) => [role, { why: wait.why, until: wait.until }])),
+    waiting: {
+      ...outageWaits(entry.run, steering?.roles),
+      ...Object.fromEntries(Object.entries(steering?.waiting ?? {}).map(([role, wait]) => [role, { why: wait.why, until: wait.until }])),
+    },
     models: Object.fromEntries(
       Object.entries(heldFallbacks(steering, now)).map(([role, fallback]) => [
         role,

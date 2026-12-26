@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { acquire, TIMED_OUT, withLock } from "../lib/lock.ts";
+import { acquire, OVERRAN, TIMED_OUT, withLock } from "../lib/lock.ts";
 import { AGENT_MARKERS, teamEnv } from "../lib/util.ts";
 
 describe("lock", { concurrency: true }, () => {
@@ -74,6 +74,42 @@ describe("lock", { concurrency: true }, () => {
     });
     assert.equal(status, 0, out);
     assert.equal(out.trim(), "agent=[] after=abc");
+  });
+});
+
+describe("a gate that never ends", () => {
+  test("is ended at its time limit with all it started, says that it ran out of time, and frees its place", async () => {
+    const home = makeRepo(baseTeam({ gate: { full: "sh hangs.sh", concurrency: 1, timeLimit: "0.05m" } }));
+    const started = join(home, "started");
+    // Heeds no request to stop, nor does what it started.
+    writeFileSync(
+      join(home, "hangs.sh"),
+      `trap "" TERM\nsh -c 'trap "" TERM; echo $$ > ${started}; while :; do sleep 0.1; done' &\nwait\nwait\nwhile :; do sleep 0.1; done\n`
+    );
+    const at = Date.now();
+    const ran = await a6g(["gate"], { cwd: home, env: { A6G_HOME_DIR: home, A6G_TEAM: "fixture", A6G_ROLE: "builder", A6G_RUN: `${home}-run` } });
+    assert.ok(Date.now() - at < 60_000, "it didn't hang");
+    assert.equal(ran.code, OVERRAN, ran.out);
+    assert.match(ran.out, /gate: it wasn't done after 0\.05 minutes.*gate\.timeLimit.*ran out of time, which isn't a check that failed/);
+    const pid = Number(readFileSync(started, "utf8"));
+    assert.throws(() => process.kill(pid, 0), "what it started is gone too");
+    const next = await acquire(home, "gate", { slots: 1, waitMin: 0.01 });
+    assert.ok(next, "the next gate can start");
+    next();
+  });
+
+  test("says that it's still at it on the way; one that ends in time ends as it did", async () => {
+    const home = tmp();
+    const said: string[] = [];
+    const error = console.error;
+    console.error = (text: string) => said.push(text);
+    try {
+      const limit = { min: 1, sayMin: 0.005 };
+      assert.equal(await withLock(home, "gate", ["sh", "-c", "sleep 1; exit 3"], { slots: 1, stdio: "ignore", limit }), 3);
+    } finally {
+      console.error = error;
+    }
+    assert.match(said[0] ?? "", /^gate: still running after 0\.\d+ min; it's ended if it isn't done in 1$/);
   });
 });
 

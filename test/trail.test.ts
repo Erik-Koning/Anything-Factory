@@ -598,7 +598,7 @@ describe("at the terminal", () => {
     const judged = await a6g(["verdict", "review", "a6g/b1-x", "changes", "--sha", sha, "--note", "Ada says no"], { cwd: home, env: env("reviewer") });
     assert.equal(judged.code, 0, judged.out);
     assert.notEqual((await a6g(["merge", "a6g/b1-x"], { cwd: home, env: env("planner") })).code, 0);
-    const starts = { target: { providerInstanceId: "a6g-fixture-builder", model: "claude-opus-5-5" }, isolation: "worktree" };
+    const starts = { target: { providerInstanceId: "a6g-fixture-builder", model: "claude-opus-5-6" }, isolation: "worktree" };
     await holds([
       tool(home, "planner", "mcp__t3-code__delegate_task", starts, "allow", { run }),
       tool(home, "planner", "mcp__t3-code__delegate_task", { ...starts, isolation: "none" }, "refuse", { run }),
@@ -612,7 +612,7 @@ describe("at the terminal", () => {
         ["role:reviewer", "operator", "verdict.review", "branch a6g/b1-x", "changes", sha],
         ["role:planner", "operator", "merge.asked", "branch a6g/b1-x", null, sha],
         ["code:merge-queue", "operator", "merge.refused", "branch a6g/b1-x", null, null],
-        ["role:planner", "operator", "member.started", "role:builder", "claude-opus-5-5", null],
+        ["role:planner", "operator", "member.started", "role:builder", "claude-opus-5-6", null],
       ]
     );
     assert.match(list[3]?.map ?? "", /^[0-9a-f]{12}$/, "the map in force");

@@ -116,7 +116,7 @@ const COLUMNS: Record<string, string[]> = {
     "deleted_at",
   ],
   orchestration_v2_projection_provider_turns: ["thread_id", "started_at", "completed_at", "payload_json"],
-  orchestration_v2_projection_runs: ["thread_id", "ordinal", "status"],
+  orchestration_v2_projection_runs: ["thread_id", "ordinal", "status", "requested_at"],
 };
 const RUNNING = "('running','starting','pending','queued','waiting')";
 const STOPPED = "('interrupted','failed','cancelled')";
@@ -179,6 +179,20 @@ export function startedByInstance(ids: string[]): Record<string, number> | null 
   if (!rows) return null;
   return Object.fromEntries(ids.map((id) => [id, rows.find((row) => row.instance === id)?.n ?? 0]));
 }
+
+// How many threads were started on any team's instances, but for those of the roles in `but`, in the last sinceMin
+// minutes, whoever started them. null when the database can't be read.
+export const startedLately = (sinceMin: number, but: readonly string[]): number | null =>
+  query<{ n: number }>(
+    `select count(*) as n from orchestration_v2_projection_threads where provider_instance_id like 'a6g-%' and created_at >= ${ago(sinceMin)}${but.map((role) => ` and provider_instance_id not like '%-${q(role)}'`).join("")}`
+  )?.[0]?.n ?? null;
+
+// How many threads were started on these instances since a moment, whoever started them. null when the database can't be
+// read.
+export const startedSince = (ids: string[], since: string): number | null =>
+  query<{ n: number }>(
+    `select count(*) as n from orchestration_v2_projection_threads where created_at >= '${q(since)}' and provider_instance_id in (${ids.map((id) => `'${q(id)}'`).join(",")})`
+  )?.[0]?.n ?? null;
 
 // The latest member on these instances that has finished: when it started and when it ended (ISO). null when there's
 // none, or the database can't be read.
@@ -284,6 +298,11 @@ export function threadRuns(threads: string[]): ThreadRun[] | null {
     )?.map((row) => ({ ...row, gone: Boolean(row.gone) })) ?? null
   );
 }
+// How a thread's latest turns went, the oldest first: when each was asked for, and T3 Code's word for it.
+export const runsOf = (thread: string, most = 20): { at: string; status: string }[] =>
+  query<{ at: string; status: string }>(
+    `select requested_at as at, status from orchestration_v2_projection_runs where thread_id = '${q(thread)}' order by ordinal desc limit ${most}`
+  )?.reverse() ?? [];
 export const runAtWork = (run: Pick<ThreadRun, "status" | "gone">): boolean =>
   !run.gone && run.status !== null && ["queued", "preparing", "starting", "running", "waiting"].includes(run.status);
 export const waitingThreads = (threads: string[], waitMin: number, now = Date.now()): WaitingMember[] =>

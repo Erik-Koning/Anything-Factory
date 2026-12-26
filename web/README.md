@@ -130,7 +130,8 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   that one. The figure of what waits on you is a link to it. A team whose lead hasn't reported for 15 minutes is marked
   "no Mac runs it" (here and on its pages). For an admin, above the rows: the projects their Macs are starting, each
   with how far it has got, and **Start a project**; below them, the teams the linked Macs run that this page doesn't
-  show and why (tasks in files on that Mac, or not published yet), and the teams taken off the site.
+  show and why (tasks in files on that Mac, with each step that brings them here, or not published yet), and the teams
+  taken off the site.
 - `/new` Start a project (admins): which of your Macs runs it, what to build, and where the code comes from (a new
   repository, on GitHub too when the Mac is signed in there; one in its folder; or one on GitHub by `owner/name`,
   cloned, or forked to the Mac's account when that can't push to it, with a tick to trust someone else's code), its
@@ -138,12 +139,19 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   readily it asks, what it may do on GitHub, a budget, the subscriptions in order, whether it starts once set up or
   waits for you, and your authenticator's code. A Mac on an older factory is offered only the choices it reads;
   Machines says which GitHub account a Mac uses. Every Mac linked to your account is listed: one that can't be asked
-  yet (not turned on, an older factory, no report yet) says why and what to run on it, and can be chosen by itself
-  once it reports, with what you've typed kept. `?machine=<id>` opens the form with that Mac chosen. It records a
-  control of kind `start` under the new team's name (`lib/tasks/start.ts`), which the Mac picks up at its next full
-  run and answers step by step; the Teams page shows each step, and for one that stopped: why, what the failing
-  command said, what to do, and the command to run. With no Mac that starts projects yet, the page lists your Macs the
-  same way in place of the form. That's turned on at the Mac's terminal (`a6g connect app --projects <dir>`): it can't
+  yet (not turned on, an older factory, no report yet, or one that would see no ask: no database it can read, or no
+  watchdog) says why and what to run on it, and can be chosen by itself once it reports, with what you've typed kept.
+  One that sees an ask and would stop at it (T3 Code or Claude Code missing or not answering, no subscription open)
+  can be chosen, and says what and what to run (the report's `health.needs`). The form stays on the Mac it shows: when
+  the one you came for can be asked after all, it offers it. `?machine=<id>` opens the form with that Mac chosen. It
+  records a control of kind `start` under the new team's name (`lib/tasks/start.ts`), which the Mac picks up within a
+  minute and answers step by step; the Teams page shows each step, and for one that stopped: why, what the failing
+  command said, what to do, and the command to run, until the Mac says the team started (also one its operator
+  finished by hand there) or an admin clears it. Asked again, it opens as you left it, on the same repository, which is
+  that name's own though the Mac no longer offers it. One whose Mac has said nothing for an hour and a half, longer
+  than any step takes, or isn't linked any more, says so and can be cleared or asked again; it's under way again if the
+  Mac says another step. With no Mac that starts projects yet, the page lists your Macs the same way in place of the
+  form. That's turned on at the Mac's terminal (`a6g connect app --projects <dir>`): it can't
   be turned on from here. The plan is `docs/plans/run-from-the-site.md`.
 - `/machines` Machines: your linked machines (an admin's: every one, with its owner), those reporting first, each with
   its last report and the address it came from, when it was linked, whether it starts projects (and in which folder),
@@ -199,7 +207,9 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   place. **Budget**: what it has spent today, this week and in all against the budget, how far its subscriptions are
   through their week, and the budget itself (a day, a week, in all, and whether a new day or week resumes a team it
   paused), set with an authenticator code like a pause, in dollars or in percent of a Claude subscription's week (over
-  100% for more than one subscription's worth). Then **Subscriptions**: the Claude subscriptions on the team's Mac with
+  100% for more than one subscription's worth), which holds nothing until the Mac has measured a week. The team's
+  limits on single subscriptions (`a6g budget --account`) are listed there and stay whatever the budget becomes; a
+  change of what it's in takes them away, and is refused until that's ticked. Then **Subscriptions**: the Claude subscriptions on the team's Mac with
   how much of each one's week is used, the order the team takes them in and whose order it is, what each role runs on
   now, and a form that changes the order for every role or for one, with an authenticator code. It records a control
   the lead's watchdog applies within a minute, as `a6g subscriptions use` does at the terminal; a team whose Mac
@@ -365,10 +375,14 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
 OAuth's device authorization grant (RFC 8628). The machine never sees the person's sign-in, and the person never
 handles the machine's token. Admins and the members of a team link machines, at most ten each; contributors don't.
 
-1. The CLI asks `POST /api/machines/link` (a form, or JSON: `client_id=a6g-cli`, `name`) for a code: a device code (32
-   random bytes, kept here only as their hash) and a user code (eight letters without vowels, shown as `BCDF-GHJK`),
-   for ten minutes. An address asks for at most five in 15 minutes. Linking again, the CLI sends its old token
-   (`Authorization: Bearer …`): the new link replaces that machine, and only that one.
+1. The CLI asks `POST /api/machines/link` (a form, or JSON: `client_id=a6g-cli`, `name`, and `machine_id`, the Mac's
+   own id, which an older CLI doesn't send) for a code: a device code (32 random bytes, kept here only as their hash)
+   and a user code (eight letters without vowels, shown as `BCDF-GHJK`), for ten minutes. An address asks for at most
+   five in 15 minutes. Linking again, the CLI sends its old token (`Authorization: Bearer …`): the new link then takes
+   that machine's place, with its id here, so what it was asked to start is still its own. With no token to show (its
+   Keychain lost it, or it was unlinked), the Mac's own id says which it is. That id is no secret, so it counts only
+   among the machines of the person who approves the code, and never for one that's reporting: that one has its token.
+   For another person the machine is always a new one; the CLI ends its old link first, with the token it had.
 2. It shows the user code and opens `/machines/link?code=…`, which only fills the form in. The person signs in as
    anywhere else (their second factor, a confirmed address) and looks the code up: a form post, so a link from
    anywhere else can't spend their looks. Every look and every decision counts, right or wrong, and nothing clears the
@@ -388,7 +402,8 @@ handles the machine's token. Admins and the members of a team link machines, at 
    working for a day, for a CLI that missed it, until the new one is used, and if it's used after that, the link ends
    (RFC 9700's refresh token rotation). An old one that comes back while its successor is unused gets another in the
    successor's place; that successor, if it ever turns up, was someone else's, and the link ends too.
-   `DELETE /api/machines/self` unlinks it (`a6g disconnect app`).
+   `DELETE /api/machines/self` unlinks it (`a6g disconnect app`). However a link ends, the projects its Mac was asked
+   to start and hadn't picked up are withdrawn.
 
 The token reports its machine and does nothing else: no page or Better Auth endpoint takes it, and these endpoints
 take no cookie and set none. It stops working when the machine is unlinked (from its card, or by itself), when its
@@ -579,6 +594,8 @@ without the last nobody could sign in.
 npm test               # tsc, then node --test: the unit tests (access rules, the UV check, TOTP, views, the origin check, import boundaries,
                        #   the Better Auth pin) and the integration tests (the real server/auth.ts over a throwaway local MongoDB)
 npm run test:e2e       # next build, then Playwright against a local MongoDB
+npm run test:e2e:story # one of the three groups CI runs side by side: story, map, organisations (playwright.config.ts)
+npm run looks          # a picture of each page, phone and desk, day and night (tests/looks), into test-results/looks
 npm run test:e2e:atlas # the same against a real cluster, from the repository's .env (below)
 npm run check:infra    # sst install, then tsc against SST's platform: the deployment (sst.config.ts) type-checks
 ```
@@ -697,8 +714,15 @@ The operator deploys the app; teams never do (Article 7). `sst.config.ts` (SST 4
 
 ```sh
 cd web
-A6G_WEB_SENDER=no-reply@anythingfactory.dev A6G_WEB_DOMAIN=app.anythingfactory.dev npx sst deploy --stage production
+export A6G_WEB_SENDER=no-reply@anythingfactory.dev A6G_WEB_DOMAIN=app.anythingfactory.dev
+export A6G_WEB_ALERTS=<who hears when it stops answering>
+npm run deploy -- production            # --look only says what would stop it
 ```
+
+`scripts/deploy.ts` looks before it deploys (what's committed and pushed, the AWS account, Docker, the alarm's address) and
+asks the site after. **Production without `A6G_WEB_ALERTS` is refused:** SST takes away what a deploy no longer asks for,
+so one that left it out would remove the alarm. A stage that shares a cluster with another names databases of its own
+(`A6G_WEB_DATABASE`, `A6G_WEB_AUTH_DATABASE`). [docs/releasing.md](../docs/releasing.md) has the whole release.
 
 It prints the app's `url` and Lightsail's `origin`. Then make the first admin (above) against the production database
 and sign in. A later deploy builds the image again and moves Lightsail to the new digest; the origin secret, the
@@ -753,7 +777,7 @@ Things to know:
      `trail` if it's kept for a number of days only. Without them the site's part of the trail is missing, and the app's
      log says so each time. To delete an organisation from the site, `remove` on `organisations`, `trail` and
      `trail_heads`; to delete its teams' records with it, `remove` on each collection a team has here (`teams`, `tasks`,
-     `requests`, `stakeholders`, `counters`, `cycles`, `controls`, `decisions`, `usage`, `sealed`). Whatever it may not
+     `requests`, `stakeholders`, `counters`, `cycles`, `controls`, `decisions`, `usage`, `machines`, `sealed`, `leads`, `data`). Whatever it may not
      remove, the page says is still there. Give those for the day you need them.
 
    On the accounts database (`a6g_web`): `find`, `insert`, `update` and `remove` on each of Better Auth's collections
@@ -802,7 +826,8 @@ no shell). An admin sets it here, and this server never holds the value:
    ones the page sealed to, the moment is within a quarter of an hour, and no earlier ask for the task still waits.
    It records the ask in the team's controls (kind `secret`: the task, the destination, the Mac and its key id) and
    the ciphertext beside it in `sealed`, which MongoDB drops after an hour (`expiresAt`, and the lead drops any it
-   finds past it). The audit log (`secret.set`) says where it goes and to which key, never the value.
+   finds past it). When the database won't keep the ciphertext, the ask is called off at once (an `acted` control that
+   says why, naming the grant when that's what's missing), so the form is offered again. The audit log (`secret.set`) says where it goes and to which key, never the value.
 4. **The Mac applies it** (`lib/secret-set.ts`). Its watchdog starts a job for the ask within a minute (`a6g act`),
    which opens it with the Keychain's key, checks what it's bound to and reads the destination again against what
    the task asks now, runs exactly those words in the team's checkout with no shell and the value on standard input,

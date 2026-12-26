@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, before, mock, test } from "node:test";
+import { Collection } from "mongodb";
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";
 import type { MachineReport, MachineTeam } from "../../../lib/fleet.ts";
 import { machineSealKey, sealPrivateKey, type Vault } from "../../../lib/seal-key.ts";
@@ -52,7 +53,8 @@ after(async () => {
 // A made-up secret, built here (the leak check refuses a real key's shape in a commit).
 const VALUE = ["donor", "-", "payments", "-", "8c1f", "e9a2", "77b0"].join("");
 const DESTINATION = "sst secret set StripeKey --stage production";
-const IP = "198.51.100.30";
+// An address may ask for only a few codes: each machine links from its own.
+let addresses = 30;
 
 const memoryVault = (): Vault => {
   let text: string | null = null;
@@ -79,6 +81,7 @@ async function person(email: string, role: "admin" | "member", team: string): Pr
 
 // A machine linked to `userId`, as a6g connect app links one, and its report.
 async function linked(userId: string, report: MachineReport): Promise<void> {
+  const IP = `198.51.100.${addresses++}`;
   const started = await startLink({ name: report.name, ip: IP, userAgent: "a6g", replacing: null });
   assert.ok(started);
   assert.ok(await decideLink({ userId, ip: IP }, started.userCode, true, null));
@@ -205,6 +208,36 @@ test("an ask for a destination, key or time other than the one now is refused, a
   const moved = await storeFor("blog").tasks.create(newTask({ team: "blog", title: "Done already", kind: "feature", status: "approved", by: "planner" }));
   assert.match(await refusal(await sealedForm("blog", moved, key)), /doesn't wait on a secret/);
   assert.equal(await graphDb().collection("sealed").countDocuments({ team: "blog" }), 0, "nothing kept for any of them");
+});
+
+test("a sealed value the database won't keep leaves no ask behind: it's said why, and the secret can be set again", async () => {
+  const key = machineSealKey(memoryVault());
+  assert.ok(key);
+  await linked(await person("lin@example.com", "admin", "zine"), { name: "bench", factory: "0.8.35", teams: [leads("zine")], sealKey: key });
+  const task = await blockedTeam("zine");
+  const view = async () => (await secretViewsOf("zine", [task], await storeFor("zine").controls.all())).get(task.id)?.state;
+  const insertOne = Collection.prototype.insertOne;
+  const failing = (error: Error) =>
+    mock.method(Collection.prototype, "insertOne", function (this: Collection, ...args: Parameters<typeof insertOne>) {
+      return this.collectionName === "sealed" ? Promise.reject(error) : insertOne.apply(this, args);
+    });
+  const said = mock.method(console, "error", () => {});
+  for (const [error, why] of [
+    // A site updated over an older one, whose database user hasn't been given the collection.
+    [Object.assign(new Error("not authorized on a6g to execute command"), { code: 13 }), /database user may not keep it.*insert on sealed.*README/s],
+    [new Error("connection 3 to 127.0.0.1:27017 timed out"), /couldn't be kept/],
+  ] as const) {
+    const refused = failing(error);
+    await assert.rejects(setSecretFromWeb("zine", await sealedForm("zine", task, key)), (e) => e instanceof Refused && why.test(e.message));
+    refused.mock.restore();
+    const state = await view();
+    assert.equal(state?.outcome, "failed", "nothing waits for a value that never came");
+    assert.match(state?.said ?? "", why);
+  }
+  assert.equal(said.mock.callCount(), 2, "what the database said is in the site's log");
+  said.mock.restore();
+  await setSecretFromWeb("zine", await sealedForm("zine", task, key));
+  assert.equal((await view())?.outcome, "asked");
 });
 
 test("no key to seal to: no lead, two leads, a member's Mac, or a factory too old to have one; each says what to do", async () => {

@@ -62,6 +62,11 @@ export const START_STEPS = ["picked-up", "repository", "draft", "setup", "check"
 export type StartStep = (typeof START_STEPS)[number];
 export const startEnded = (step: StartStep | "waiting"): boolean => step === "started" || step === "failed" || step === "refused";
 
+// How long a machine may say nothing of a start it's at before that start is taken to be over, in minutes: twice the
+// longest step (the setup agent's 45, lib/commands/init.ts UNATTENDED_MIN; a check has 40). Its Mac may be off or asleep:
+// when it says something again, the start is under way again.
+export const SILENT_MINUTES = 90;
+
 export interface StartProgress {
   // The ask it answers, by its control's id (k1, …).
   of: string;

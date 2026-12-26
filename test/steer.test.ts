@@ -114,7 +114,7 @@ describe("what a subscription allows", () => {
 
 describe("a role on Fable while its subscription has used up Fable's own limit", () => {
   const FABLE = "claude-fable-5-2";
-  const OPUS = "claude-opus-5-5";
+  const OPUS = "claude-opus-5-6";
   const fable = (percent: number, resetsAt: string | null = later(30)) => ({ model: "Fable", percent, ...(resetsAt ? { resetsAt } : {}) });
 
   test("it runs on Opus until that limit resets; the subscription stays open for the rest", () => {
@@ -130,7 +130,7 @@ describe("a role on Fable while its subscription has used up Fable's own limit",
   test("a role on another model, a limit not used up, one since reset, or no reading: its own model", () => {
     const used = state(reading("one", 40, { scoped: [fable(100)] }));
     assert.equal(fallbackFor(OPUS, "one", used, NOW), null);
-    assert.equal(fallbackFor("claude-sonnet-5-5", "one", used, NOW), null);
+    assert.equal(fallbackFor("claude-sonnet-5-6", "one", used, NOW), null);
     assert.equal(fallbackFor(FABLE, "one", state(reading("one", 40, { scoped: [fable(99)] })), NOW), null);
     assert.equal(fallbackFor(FABLE, "one", state(reading("one", 40, { scoped: [fable(100, later(-1))] })), NOW), null);
     assert.equal(fallbackFor(FABLE, "one", state(reading("one", 40, { scoped: [{ model: "Opus", percent: 100 }] })), NOW), null);
@@ -346,7 +346,7 @@ describe("what a team spent on each subscription", () => {
         type: "assistant",
         timestamp: NOW.toISOString(),
         cwd: home,
-        message: { id, model: "claude-opus-5-5", usage: { input_tokens: 1_000_000 } },
+        message: { id, model: "claude-opus-5-6", usage: { input_tokens: 1_000_000 } },
       });
     const session = (login: string, name: string, ids: string[]) => {
       const dir = join(root, login, "projects", encodePath(home));
@@ -453,7 +453,7 @@ describe("a6g subscriptions use and limit, the guard and the watchdog", () => {
       mkdirSync(transcripts, { recursive: true });
       writeFileSync(
         join(transcripts, "b.jsonl"),
-        `${JSON.stringify({ type: "agent-setting", agentSetting: "a6g:builder" })}\n${JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), gitBranch: "a6g/next", message: { id: "m", model: "claude-opus-5-5", usage: { input_tokens: 3_000_000 } } })}\n`
+        `${JSON.stringify({ type: "agent-setting", agentSetting: "a6g:builder" })}\n${JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), gitBranch: "a6g/next", message: { id: "m", model: "claude-opus-5-6", usage: { input_tokens: 3_000_000 } } })}\n`
       );
     };
     return { w, second, homes, readings, steering, spendTwelve };
@@ -481,7 +481,7 @@ describe("a6g subscriptions use and limit, the guard and the watchdog", () => {
         w.home,
         "planner",
         "mcp__t3-code__delegate_task",
-        { target: { providerInstanceId: "a6g-fixture-builder", model: "claude-opus-5-5" }, isolation: "worktree" },
+        { target: { providerInstanceId: "a6g-fixture-builder", model: "claude-opus-5-6" }, isolation: "worktree" },
         { run: w.run, env }
       );
       assert.deepEqual([start.outcome, /the builders move from default to two once those at work have finished/.test(start.said)], ["refuse", true]);
@@ -562,7 +562,7 @@ describe("a6g subscriptions use and limit, the guard and the watchdog", () => {
         w.home,
         "planner",
         delegate,
-        { target: { providerInstanceId: "a6g-fixture-builder", model: "claude-opus-5-5" }, isolation: "worktree" },
+        { target: { providerInstanceId: "a6g-fixture-builder", model: "claude-opus-5-6" }, isolation: "worktree" },
         { run: w.run, env }
       );
       assert.equal(started.outcome, "refuse");
@@ -593,7 +593,7 @@ describe("a6g subscriptions use and limit, the guard and the watchdog", () => {
           w.home,
           "planner",
           delegate,
-          { target: { providerInstanceId: "a6g-fixture-builder", model: "claude-opus-5-5" }, isolation: "worktree" },
+          { target: { providerInstanceId: "a6g-fixture-builder", model: "claude-opus-5-6" }, isolation: "worktree" },
           { run: w.run, env }
         ).outcome,
         "allow"
@@ -813,7 +813,7 @@ describe("a6g subscriptions use and limit, the guard and the watchdog", () => {
 
 describe("the watchdog, status and the guard while a subscription has used up Fable's own limit", () => {
   const FABLE = "claude-fable-5-2";
-  const OPUS = "claude-opus-5-5";
+  const OPUS = "claude-opus-5-6";
   const roles = ["planner", "builder", "scaffolder"];
 
   test("Fable roles start on Opus, a Fable planner restarts on Opus once it's free, and both go back once it resets", async () => {
@@ -881,12 +881,12 @@ describe("the watchdog, status and the guard while a subscription has used up Fa
       assert.match(log(), /retired planner mcp:planner, on claude-fable-5-2: the next one starts on Opus/);
       assert.match(readFileSync(join(w.run, "planner-thread.retired"), "utf8"), /mcp:planner/);
       assert.equal(starts().length, 1, starts().join("\n"));
-      assert.match(starts()[0] ?? "", /--provider a6g-fixture-planner --model claude-opus-5-5 /);
+      assert.match(starts()[0] ?? "", /--provider a6g-fixture-planner --model claude-opus-5-6 /);
       // What a person sees.
       planner("mcp:new-planner", OPUS);
       w.show({ status: "idle", model: OPUS, updatedAt: new Date().toISOString(), pendingRequestCount: 0 });
       const status = (await w.a6g("status", "fixture")).out;
-      assert.match(status, /planner mcp:new-planner \(idle, on claude-opus-5-5\)/);
+      assert.match(status, /planner mcp:new-planner \(idle, on claude-opus-5-6\)/);
       assert.match(
         status,
         new RegExp(
@@ -901,7 +901,7 @@ describe("the watchdog, status and the guard while a subscription has used up Fa
       assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
       assert.match(
         w.calls().find((call) => call.startsWith("t3 thread send mcp:new-planner tick")) ?? "",
-        new RegExp(`start scaffolders with target\\.model "claude-opus-5-5" ${until} \\(default's Fable limit is used up\\)`)
+        new RegExp(`start scaffolders with target\\.model "claude-opus-5-6" ${until} \\(default's Fable limit is used up\\)`)
       );
       const env = { A6G_HOME: w.a6gHome, T3CODE_HOME: w.t3Home, HOME: w.env["HOME"] ?? "" };
       const scaffolder = (model: string) =>
@@ -919,7 +919,7 @@ describe("the watchdog, status and the guard while a subscription has used up Fa
       assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
       assert.match(log(), /the planner runs on Fable again: default's Fable limit has room again/);
       assert.match(log(), /the scaffolders run on Fable again: default's Fable limit has room again/);
-      assert.match(log(), /retired planner mcp:new-planner, on claude-opus-5-5: the next one starts on Fable/);
+      assert.match(log(), /retired planner mcp:new-planner, on claude-opus-5-6: the next one starts on Fable/);
       assert.match(starts().at(-1) ?? "", /--provider a6g-fixture-planner --model claude-fable-5-2 /);
       assert.deepEqual(JSON.parse(readFileSync(join(w.run, "subscription.json"), "utf8")).models, {});
       assert.equal(scaffolder(FABLE).outcome, "allow");
@@ -932,7 +932,7 @@ describe("the watchdog, status and the guard while a subscription has used up Fa
 
 describe("a member on a model this Mac's Claude Code is too old for", () => {
   const FABLE = "claude-fable-5-2";
-  const OPUS = "claude-opus-5-5";
+  const OPUS = "claude-opus-5-6";
   const catalogue = (fable: string) => ({
     manifest: {
       providers: {

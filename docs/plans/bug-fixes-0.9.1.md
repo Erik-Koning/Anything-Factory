@@ -115,8 +115,9 @@ under a former one. A rename says first which teams it touches, and is refused w
 **M2 and M3, who's on a team.** The shared store gets one record per Mac and team, by the Mac's id: its name and former
 names, its part (lead or worker), its version and when it was last here (collection `machines`; only Macs read and
 write it, so the site's database user needs nothing new). Register, start and a rename read it: a second Mac with the
-name, or a second lead, is refused in words that say what to do. A team started from the site with somewhere to push
-names its Mac as the lead from the first day.
+name, or a second lead, is refused in words that say what to do. `a6g init` doesn't name the lead in `team.json`, as
+first planned: that's also what turns a team to several Macs, which push at every submit and merge, and the start form
+promises less. The first Mac to register is the lead on record, and a second one is told how to join it.
 
 **E5, an outage.** A member that ended on the API's own error (not reachable, overloaded, a login refused) isn't a try.
 Two of those within ten minutes hold every start on that subscription, with the reason on the board, and one start

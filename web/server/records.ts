@@ -33,7 +33,7 @@ const idsOf = (userId: string): unknown[] => (ObjectId.isValid(userId) ? [userId
 
 // A team's records in the task graphs' database, one collection each, every document with its team; not the secrets
 // sealed for its Mac, which nobody can read here.
-const TEAM_RECORDS = ["tasks", "requests", "stakeholders", "cycles", "controls", "decisions", "usage"] as const;
+const TEAM_RECORDS = ["tasks", "requests", "stakeholders", "cycles", "controls", "decisions", "usage", "machines"] as const;
 
 // --- A person ----------------------------------------------------------------------------------------------------------
 

@@ -3,7 +3,6 @@ import { a6g, baseTeam, bash, commit, git, holds, makeRepo, tmp, tool, write } f
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { appBehind, noteAppBuild } from "../lib/app-build.ts";
@@ -35,8 +34,6 @@ import {
   walkShare,
 } from "../lib/walks.ts";
 
-// The tests' HOME is a temporary folder; the browser is in the person's own Playwright cache, if it's there at all.
-process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(userInfo().homedir, "Library", "Caches", "ms-playwright");
 const noBrowser = browserProblem();
 
 const at = (minute: number): string => new Date(Date.parse("2026-12-01T12:00:00.000Z") + minute * 60_000).toISOString();

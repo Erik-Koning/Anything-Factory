@@ -577,11 +577,11 @@ describe("a6g init and who the team works for", { concurrency: true }, () => {
     assert.doesNotMatch(fresh.at(-1) ?? "", /isn't technical/);
     const built = { "package.json": { name: "shop", scripts: { dev: "vite" } }, "src/main.ts": "\n" };
     const old = await started(gitRepo(join(tmp("a6g-built-"), "shop"), built), "--model", "Opus", "--non-technical");
-    assert.equal(old[old.indexOf("--model") + 1], "claude-opus-5-5");
+    assert.equal(old[old.indexOf("--model") + 1], "claude-opus-5-6");
     assert.doesNotMatch(old.at(-1) ?? "", /Nothing is built here yet/);
     assert.match(old.at(-1) ?? "", /The draft says the operator isn't technical \(operator\.technical\): whoever started this said so, so it stands\./);
-    const pinned = await started(gitRepo(join(tmp("a6g-built-"), "till"), built), "--model", "claude-sonnet-5-5");
-    assert.equal(pinned[pinned.indexOf("--model") + 1], "claude-sonnet-5-5", "an id is taken as written");
+    const pinned = await started(gitRepo(join(tmp("a6g-built-"), "till"), built), "--model", "claude-sonnet-5-6");
+    assert.equal(pinned[pinned.indexOf("--model") + 1], "claude-sonnet-5-6", "an id is taken as written");
     const repo = gitRepo(join(tmp("a6g-built-"), "stall"), built);
     const refused = await a6g(["init", repo, "--model", "opus; rm -rf ~"], { cwd: repo, env: m.env });
     assert.notEqual(refused.code, 0);

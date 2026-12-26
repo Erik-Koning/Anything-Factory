@@ -7,7 +7,7 @@
 // (a6g projects start <team>, lib/commands/projects.ts), which says each step as a control of kind `starting`. The
 // machine's link to the app stays one way: nothing the app answers a report with is acted on.
 //
-// Per ask, in ~/.a6g/orders: <team>.log (everything its steps printed), <team>.pid (the process carrying it out) and
+// Per ask, in ~/.a6g/orders: <team>.log (everything its steps printed), <team>.pid (the process carrying it out, and when it started) and
 // <team>.json (what it made, so a second try doesn't refuse its own repository).
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -15,11 +15,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { appSettings } from "./app.ts";
 import { type MachineProjects, REPORT_LIMITS } from "./fleet.ts";
+import { sameProcess, startOf as processStart } from "./lock.ts";
 import { machineName } from "./machine.ts";
-import { A6G_HOME, FACTORY_ROOT, readRegistry } from "./paths.ts";
+import { A6G_HOME, FACTORY_ROOT, readRegistry, type RegistryEntry } from "./paths.ts";
 import { unprovenStart } from "./signed-asks.ts";
 import { accounts, subscriptionState } from "./subscriptions.ts";
-import { startingControl, startOf, type StartState } from "./tasks/controls.ts";
+import { holdOf, startingControl, startOf, type StartState } from "./tasks/controls.ts";
 import { type MongoClientLike, storeOver } from "./tasks/mongo.ts";
 import {
   GITHUB_LOGIN,
@@ -47,11 +48,13 @@ export const ORDERS_DATABASE = "a6g";
 export const underHome = (path: string): string => (path.startsWith(`${homedir()}/`) ? `~/${path.slice(homedir().length + 1)}` : path);
 
 // Folders macOS asks before letting a background job read: the watchdog is one, so a project in them can't be started.
+// Compared by their real paths as the disk has them (realpathSync.native): a Mac's takes either case, so ~/documents is
+// ~/Documents, and realpathSync alone gives back the case it was asked with.
 const GUARDED = ["Documents", "Desktop", "Downloads"];
 export function guardedFolder(dir: string): string | null {
   let home = homedir();
   try {
-    home = realpathSync(home);
+    home = realpathSync.native(home);
   } catch {}
   return GUARDED.find((name) => `${dir}/`.startsWith(`${join(home, name)}/`)) ?? null;
 }
@@ -72,7 +75,7 @@ export function projectsSetting(): ProjectsSetting | null {
   const dir = settings?.projects?.dir;
   if (!settings || typeof dir !== "string" || !dir.startsWith("/")) return null;
   try {
-    const real = realpathSync(dir);
+    const real = realpathSync.native(dir);
     return statSync(real).isDirectory() ? { dir: real, machine: settings.machine } : null;
   } catch {
     return null;
@@ -156,11 +159,14 @@ export function machineProjects(now = new Date(), github: () => string | null = 
   };
 }
 
-// What a try at an ask made, so the next try knows its own: the repository it created, and the checkout.
+// What a try at an ask made, so the next try knows its own: the repository it created, the checkout, and whether the
+// team's draft is in it with everything the ask chose recorded (its budget, subscriptions, agreement and wait), which is
+// the operator's to change from then on.
 export interface OrderMade {
   control: string;
   repo?: string;
   checkout?: string;
+  drafted?: boolean;
 }
 export const orderMade = (team: string): OrderMade | null => {
   try {
@@ -180,13 +186,28 @@ export const orderPaths = (ask: Pick<StartAsk, "repo">, dir: string): { repo: st
   return { repo: join(dir, name), checkout: join(dir, `${name}-a6g`) };
 };
 
+// The team registered here that the ask `control` made, in the checkout it made for it, or null: what's left of its start
+// is that ask's to finish.
+export function registeredBy(control: string, team: string): RegistryEntry | null {
+  const entry = readRegistry(team);
+  const made = orderMade(team);
+  return entry && made?.control === control && made.checkout === entry.home ? entry : null;
+}
+
 // Why this machine won't start `team` as asked, in words for the operator, or null when it will. What an earlier ask
 // under the same name made (its repository, its checkout) is that name's own, not someone else's: an ask made again
-// after one stopped carries on with it.
-export function refusalOf(ask: StartAsk, team: string, setting: ProjectsSetting, github: () => string | null = () => githubAccount()): string | null {
+// after one stopped carries on with it. `control` is the ask's own id, for one carried on once its team is registered.
+export function refusalOf(
+  ask: StartAsk,
+  team: string,
+  setting: ProjectsSetting,
+  github: () => string | null = () => githubAccount(),
+  control: string | null = null
+): string | null {
   const here = machineName();
   if (!START_TEAM.test(team)) return `${team} isn't a team's name: lowercase letters, digits and dashes, starting with a letter.`;
-  if (readRegistry(team)) return `${here} already runs a team named ${team}. Give this one another short name.`;
+  if (readRegistry(team) && !(control && registeredBy(control, team)))
+    return `${here} already runs a team named ${team}. Give this one another short name.`;
   const { name, create } = repoOf(ask);
   if (!REPO_NAME.test(name)) return `${name} isn't a folder's name ${here} takes.`;
   const { repo, checkout } = orderPaths(ask, setting.dir);
@@ -223,29 +244,26 @@ export function refusalOf(ask: StartAsk, team: string, setting: ProjectsSetting,
   return null;
 }
 
-// The process recorded as carrying out an ask, or null.
-export function orderProcess(team: string): number | null {
+// The process recorded as carrying out an ask, and when it started: a number alone may be another program's by now. One
+// an earlier version kept has no start.
+function orderOwner(team: string): { pid: number; started: string | null } | null {
   try {
-    const pid = Number(readFileSync(orderPid(team), "utf8").trim());
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
+    const [number = "", started = ""] = readFileSync(orderPid(team), "utf8").split("\n");
+    const pid = Number(number.trim());
+    return Number.isInteger(pid) && pid > 0 ? { pid, started: started.trim() || null } : null;
   } catch {
     return null;
   }
 }
+export const orderProcess = (team: string): number | null => orderOwner(team)?.pid ?? null;
 // Whether that process is still there.
 export function orderRunning(team: string): boolean {
-  const pid = orderProcess(team);
-  if (pid === null) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+  const owner = orderOwner(team);
+  return owner !== null && sameProcess(owner.pid, owner.started);
 }
 export function keepOrderPid(team: string, pid: number): void {
   mkdirSync(ORDERS, { recursive: true });
-  writeFileSync(orderPid(team), `${pid}\n`);
+  writeFileSync(orderPid(team), `${pid}\n${processStart(pid) ?? ""}\n`);
 }
 
 // Starts `a6g projects start <team>` in a process of its own, which outlives this one; everything it prints goes to
@@ -303,9 +321,15 @@ export async function asksFor(client: MongoClientLike, database: string, machine
   return asks;
 }
 
+// Whether the team an ask made runs here: registered, and its planner started or the team waiting for its operator.
+async function runsHere(team: string, store: Store, control: string): Promise<boolean> {
+  const entry = registeredBy(control, team);
+  return entry !== null && (existsSync(join(entry.run, "planner-thread")) || holdOf(await store.controls.all()) !== null);
+}
+
 // The watchdog's part, at each of its runs: an ask nobody has picked up is refused in words, or picked up and started
 // (one at a time: the rest wait for the next run); one whose process is gone without a last word is said to have
-// stopped. `launch` starts an ask's process, and `tell` lets the operator know through this machine's own channels.
+// stopped; and one that stopped, whose team its operator then set up and started here by hand, to have started. `launch` starts an ask's process, and `tell` lets the operator know through this machine's own channels.
 export async function takeOrders(deps: {
   client: MongoClientLike;
   database?: string;
@@ -320,7 +344,8 @@ export async function takeOrders(deps: {
   const asks = await asksFor(deps.client, deps.database ?? ORDERS_DATABASE, setting.machine.id, deps.now);
   // Under way: picked up, and not yet started, failed or refused.
   const under = (state: StartState): boolean => state.step !== "waiting" && state.step !== "expired" && !startEnded(state.step);
-  let busy = asks.some(({ team, state }) => under(state) && orderRunning(team));
+  // One at a time, whatever it's for: a try whose ask was cleared or made again meanwhile is at it until its next step.
+  let busy = asks.some(({ team }) => orderRunning(team));
   for (const { team, store, state } of asks) {
     const say = (progress: Parameters<typeof startingControl>[2]) => store.controls.create(startingControl(team, here, progress));
     const of = state.control.id;
@@ -350,6 +375,9 @@ export async function takeOrders(deps: {
         command: `a6g projects start ${team}`,
       });
       deps.log(`the start of ${team} stopped at "${state.step}" without a last word: said so to the web app`);
+    } else if (state.step === "failed" && !orderRunning(team) && (await runsHere(team, store, of))) {
+      await say({ of, step: "started", problem: null });
+      deps.log(`${team} was finished and started by hand after its start stopped: said so to the web app`);
     }
   }
 }

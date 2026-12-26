@@ -23,6 +23,7 @@ import {
   UNSHOWN,
 } from "./fleet.ts";
 import { forgetSecret, hasSecret, readSecret, storeSecret } from "./keychain.ts";
+import { machineId } from "./machine.ts";
 import { A6G_HOME, PACKAGE } from "./paths.ts";
 import { platform } from "./platform/index.ts";
 import { isPublicKeyText } from "./tasks/signed.ts";
@@ -99,11 +100,12 @@ export const saveToken = (url: string, token: string): boolean =>
   MACHINE_TOKEN.test(token) &&
   storeSecret(...KEYCHAIN, "Anything Factory: web app", Buffer.from(JSON.stringify({ url, token } satisfies AppLink)).toString("base64url"));
 // Keeps a new link: false when the Keychain wouldn't take its token (then nothing is saved).
-// A link made again keeps where this machine starts projects only when it's to the same app: another one is asked anew.
+// A link made again keeps where this machine starts projects only when it's the same place on the same app: the app gives
+// a machine linked for another person another one, and who may start projects here is asked anew then.
 export function saveLink(url: string, link: LinkToken): boolean {
   if (!saveToken(url, link.access_token)) return false;
   const before = appSettings();
-  const projects = before?.url === url ? before.projects : null;
+  const projects = before?.url === url && before.machine.id === link.machine.id ? before.projects : null;
   writeJson(APP_FILE, { url, machine: link.machine, linkedAt: new Date().toISOString(), ...(projects ? { projects } : {}) } satisfies AppSettings);
   return true;
 }
@@ -191,10 +193,15 @@ async function readAnswer(response: Response): Promise<Record<string, unknown>> 
 }
 
 // Asks the app for a code for this machine, its user code as the person sees it (BCDF-GHJK). With `replacing`, the
-// token of this machine's link so far, the new link replaces that one. The page to approve it on must be the app's own.
+// token of this machine's link so far, the new link replaces that one. This machine's own id goes with it, which tells
+// the app it's the same one when it has no token left to show. The page to approve it on must be the app's own.
 export async function startLink(base: string, name: string, replacing: string | null): Promise<{ link: LinkStart } | { problem: string }> {
   if (!MACHINE_NAME.test(name)) return { problem: `${name} isn't a machine name` };
-  const answer = await call<LinkStart>(base, APP_PATHS.link, { body: { client_id: CLIENT_ID, name }, form: true, token: replacing });
+  const answer = await call<LinkStart>(base, APP_PATHS.link, {
+    body: { client_id: CLIENT_ID, name, machine_id: machineId() },
+    form: true,
+    token: replacing,
+  });
   if (!answer.ok) return { problem: answer.problem };
   const link = answer.body;
   const code = normalUserCode(String(link.user_code));

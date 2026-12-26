@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { type Benchmark, benchmarkProblems, scoreOf } from "../lib/benchmark.ts";
@@ -53,7 +52,6 @@ import { update } from "../lib/tasks/store.ts";
 import { settleTeamWaits } from "../lib/waits.ts";
 import { numbering, sameTop, sawWords, type Walk } from "../lib/walk.ts";
 
-process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(userInfo().homedir, "Library", "Caches", "ms-playwright");
 const noBrowser = browserProblem();
 
 const problemsOf = (change: (r: Record<string, unknown>) => void, signIns?: string[]): string[] => {

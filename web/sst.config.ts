@@ -16,7 +16,8 @@
 // Before the first deploy, per stage (the values stay in SST's encrypted secrets, never in the repository):
 //   npx sst secret set MongodbUri "mongodb+srv://…" --stage production
 //   npx sst secret set BetterAuthSecret "$(openssl rand -base64 32)" --stage production
-// Then: A6G_WEB_SENDER=no-reply@anythingfactory.dev A6G_WEB_DOMAIN=app.anythingfactory.dev npx sst deploy --stage production
+// Then, with the settings below in the environment: npm run deploy -- production (scripts/deploy.ts looks before it
+// deploys, and asks the site after).
 //
 // Settings, from the environment of the deploy:
 //   A6G_WEB_SENDER   the address email comes from (required), at a domain verified in SES: no-reply@anythingfactory.dev.
@@ -27,9 +28,13 @@
 //                    and it's near the database's region).
 //   A6G_WEB_POWER    the container's size: nano, micro (1 GB, the default), small, medium, large, xlarge.
 //   A6G_WEB_SCALE    how many containers (1).
-//   A6G_WEB_ALERTS   who is emailed when the app stops answering (optional; production's deploy sets it): an outside
-//                    check watches the app and its database, and an alarm emails this address when it fails and when
-//                    it's back. Set at deploy time, never in the repository. AWS asks the address to confirm it once.
+//   A6G_WEB_ALERTS   who is emailed when the app stops answering: an outside check watches the app and its database,
+//                    and an alarm emails this address when it fails and when it's back. Set at deploy time, never in
+//                    the repository. AWS asks the address to confirm it once. Production needs it, or "none": a deploy
+//                    without it takes the alarm away.
+//   A6G_WEB_DATABASE, A6G_WEB_AUTH_DATABASE
+//                    the task graphs' database (a6g) and the accounts' (a6g_web), for a stage that shares its cluster
+//                    with another. A Mac starts projects only from the site whose task graphs are in a6g (lib/orders.ts).
 export default $config({
   app(input) {
     return {
@@ -47,12 +52,8 @@ export default $config({
   },
   async run() {
     const path = await import("node:path");
-    const domain = process.env.A6G_WEB_DOMAIN || undefined;
-    const sender = process.env.A6G_WEB_SENDER ?? "";
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(sender)) throw new Error("A6G_WEB_SENDER: the address the app's email comes from, such as a6g@example.com");
-    const power = process.env.A6G_WEB_POWER ?? "micro";
-    const scale = Number(process.env.A6G_WEB_SCALE ?? "1");
-    if (!Number.isInteger(scale) || scale < 1 || scale > 20) throw new Error("A6G_WEB_SCALE: a whole number of containers, 1 to 20");
+    const { deploySettings } = await import("./scripts/deploy-settings.ts");
+    const { domain, sender, power, scale, alerts, database, authDatabase } = deploySettings(process.env, $app.stage);
 
     const mongodbUri = new sst.Secret("MongodbUri");
     const authSecret = new sst.Secret("BetterAuthSecret");
@@ -174,9 +175,7 @@ export default $config({
     // once it has read 0 (or nothing) for two minutes running, and again when it answers. All in the app's own region:
     // the organization's policy refuses SNS in us-east-1, where Route 53's health checks keep their figures. Pennies a
     // month; without the setting nothing watches.
-    const alerts = process.env.A6G_WEB_ALERTS || undefined;
     if (alerts) {
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(alerts)) throw new Error("A6G_WEB_ALERTS: the address told when the app stops answering");
       const name = `a6g-web-${$app.stage}-uptime`;
       const role = new aws.iam.Role("WebUptimeRole", {
         name,
@@ -277,8 +276,8 @@ export default $config({
           environment: {
             NODE_ENV: "production",
             MONGODB_URI: mongodbUri.value,
-            A6G_DATABASE: "a6g",
-            AUTH_DATABASE: "a6g_web",
+            A6G_DATABASE: database,
+            AUTH_DATABASE: authDatabase,
             BETTER_AUTH_SECRET: authSecret.value,
             BETTER_AUTH_URL: url,
             SES_REGION: region,

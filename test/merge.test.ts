@@ -94,6 +94,33 @@ describe("merge queue", { concurrency: true }, () => {
     assert.equal((await merge(home, "feature/x")).code, 2, "not a team branch");
   });
 
+  test("refused for what only the branch can put right, its task goes back to who builds it, a round more", async () => {
+    const roles = { planner: {}, builder: { deny: ["^infra/"] }, reviewer: {}, tester: { write: ["^e2e/"] } };
+    const home = makeRepo(baseTeam({ roles }), {
+      "e2e/pay.spec.ts": 'import { test } from "@playwright/test";\ntest("pays @journey-3", async () => {});\n',
+    });
+    // As git keeps it: this machine's disk may take the two spellings for one file.
+    git(home, "config", "core.ignorecase", "false");
+    const back = async (files: Record<string, unknown>, why: RegExp): Promise<void> => {
+      const { id, name } = await handedIn(home, files);
+      const result = await merge(home, name);
+      assert.equal(result.code, 2, result.out);
+      assert.match(record(home, name).message, why);
+      assert.match(record(home, name).message, new RegExp(`; task ${id} went back with what it says`));
+      const task = await fileStore(`${home}-run`, "fixture").tasks.get(id);
+      assert.deepEqual([task?.status, task?.rounds, task?.branch], ["approved", 1, name]);
+      assert.match(task?.notes.at(-1)?.text ?? "", why);
+    };
+    await back({ "infra/main.tf": "x\n" }, /outside its lane: infra\/main\.tf\. Take .* a6g task release \d+ --blocked/);
+    await back({ "e2e/pay.spec.ts": "" }, /outside its lane|where a journey's tests are/);
+    await back({ ".a6g/flags.json": "{ nope" }, /flags\.json/);
+    // Refused for what the branch can't put right (nobody has reviewed it), it stays where it is.
+    const { id, name } = await handedIn(home, { "src/late.ts": "1\n" });
+    rmSync(join(home, ".a6g/run/state/reviews"), { recursive: true });
+    assert.equal((await merge(home, name)).code, 2);
+    assert.equal(await taskStatus(home, id), "review");
+  });
+
   test("a branch brings no path that's another one on a Mac's disk", async () => {
     const home = makeRepo(baseTeam(), { ".a6g/release.json": {}, "src/app.ts": "1\n", "src/old.ts": "1\n", "src/caf\u00e9.ts": "1\n" });
     // As git keeps them, whatever this machine's disk makes of the two names.
@@ -138,6 +165,19 @@ describe("merge queue", { concurrency: true }, () => {
     assert.equal(result.code, 4, result.out);
     assert.equal(tip(home), before);
     assert.match(record(home, "a6g/b5-thing").message, /the gate fails.*3 FAILED/);
+  });
+
+  test("a gate that runs out of time merges nothing, and isn't said to have failed", async () => {
+    const home = makeRepo(baseTeam({ gate: { full: "echo at the slow part; sleep 600", timeLimit: "0.05m" } }));
+    const before = tip(home);
+    branch(home, "a6g/b1-slow", { "src/slow.ts": "export const s = 1;\n" });
+    assert.equal((await approve(home, "a6g/b1-slow")).code, 0);
+    const result = await merge(home, "a6g/b1-slow");
+    assert.equal(result.code, 4, result.out);
+    assert.equal(tip(home), before);
+    const { message } = record(home, "a6g/b1-slow");
+    assert.match(message, /the gate wasn't done after 0\.05 minutes.*gate\.timeLimit.*It last said: at the slow part/);
+    assert.doesNotMatch(message, /the gate fails/);
   });
 
   test("a pure rebase merges on its earlier approval; a changed one doesn't", async () => {
