@@ -71,7 +71,7 @@ import { platform } from "../platform/index.ts";
 import { operatorOnly } from "../session.ts";
 import { type MachineReport, type MachineSubscription, type MachineTeam, ONLINE_MIN, REPORT_LIMITS } from "../fleet.ts";
 import { plain } from "../untrusted.ts";
-import { machineName } from "../machine.ts";
+import { isThisMachine, machineId, machineName } from "../machine.ts";
 import {
   type Control,
   describeHold,
@@ -85,7 +85,7 @@ import {
   warningControl,
 } from "../tasks/controls.ts";
 import { claimedUnnamed, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, waitsOnlyOnOperator, withEvent } from "../tasks/model.ts";
-import { blendedWeek, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
+import { blendedWeek, byLogin, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
 import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
 import {
   type SignInAlert,
@@ -98,6 +98,7 @@ import {
   observeSubscriptions,
   paidByUse,
   subscriptionLimits,
+  subscriptionsHere,
   subscriptionsReport,
   subscriptionState,
   weekFor,
@@ -1459,7 +1460,9 @@ async function trackUsage(entry: RegistryEntry, problem: (text: string) => void,
     if (!entry.tasks) return null;
     const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
     try {
-      if (days.length) await store.usage.publish(toPublish(days));
+      const subs = subscriptionState();
+      const here = subscriptionsHere(subs);
+      if (days.length) await store.usage.publish(toPublish(days, here));
       // A worker applies none of the operator's controls, but keeps the team's budget for its limits on each
       // subscription (lib/steer.ts); only the lead holds the team to it.
       if (entry.worker) {
@@ -1469,12 +1472,16 @@ async function trackUsage(entry: RegistryEntry, problem: (text: string) => void,
       const now = new Date();
       const limits = readLimits(entry.run);
       const from = limits ? [dayOf(new Date(limits.since)), weekOf(now)].sort()[0] : "0000-00-00";
-      const subs = subscriptionState();
-      const counted = spendOf(await store.usage.since(from ?? "0000-00-00"), now, limits?.since ?? null);
+      const id = machineId();
+      const every = byLogin(await store.usage.since(from ?? "0000-00-00"), here, (day) =>
+        day.id === undefined ? isThisMachine(day.machine, entry.name) : day.id === id
+      );
+      const counted = spendOf(every.days, now, limits?.since ?? null);
       // Each subscription's week in dollars, and the team's: a budget in shares counts each subscription's spend
-      // against that one's week.
+      // against that one's week. One that isn't here has the week of a machine that has it.
+      const weekThere = (name: string): number | null => (Object.hasOwn(every.weeks, name) ? (every.weeks[name] ?? null) : weekFor(subs, name));
       const accountsSpent = Object.fromEntries(
-        Object.entries(counted.accounts ?? {}).map(([name, spent]) => [name, { ...spent, subscriptionWeek: weekFor(subs, name) }])
+        Object.entries(counted.accounts ?? {}).map(([name, spent]) => [name, { ...spent, subscriptionWeek: weekThere(name) }])
       );
       const weeks = Object.fromEntries(Object.entries(accountsSpent).map(([name, spent]) => [name, spent.subscriptionWeek]));
       const spend = {

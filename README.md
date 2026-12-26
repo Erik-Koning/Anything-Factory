@@ -756,6 +756,12 @@ what it used.
 On a team on several machines:
 
 - **Limits are per machine:** each worker runs up to the role's `limit` of its own.
+- **The budget is the team's:** every machine's use counts against it, and a worker starts nobody once it's spent. The
+  pause is the lead's to make.
+- **Subscriptions are each machine's own,** and so is which of them the team runs on there. Two machines may have
+  different accounts under one name, or one account under two: spend is counted by account, each against its own week.
+  A machine that takes the lead keeps what you chose for the team on it; where you chose nothing, it runs the team on the
+  old lead's subscriptions it has too, else on its own login, and says which.
 - **A heartbeat per machine:** run `a6g connect heartbeat` on each with a check of its own, or a worker's pings hide
   the lead stopping.
 - **The pull request** (`push.pullRequest`) moves with every merge, since the lead pushes the integration branch;

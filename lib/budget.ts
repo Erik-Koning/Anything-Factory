@@ -117,7 +117,8 @@ function accountShares(
   if (!limits) return out;
   for (const [name, caps] of Object.entries(limits.accounts ?? {})) {
     const spent: AccountSpend = spend.accounts?.[name] ?? { today: 0, week: 0, total: 0 };
-    const week = spent.subscriptionWeek ?? spend.subscriptionWeek;
+    // One that was looked at and isn't known holds it to nothing: another subscription's week says nothing of this one's.
+    const week = spent.subscriptionWeek === undefined ? spend.subscriptionWeek : spent.subscriptionWeek;
     for (const limit of LIMITS) {
       const cap = caps[limit.name];
       if (!cap) continue;

@@ -33,7 +33,7 @@ import { isEmail, type MachineSubscription, REPORT_LIMITS, USAGE_DAYS, USAGE_FIE
 import { fallbackModel, familyOf, MODEL_ALIASES, modelName, modelTitle, newerThan, newerThanShortNames, onShortName, versionOf } from "./models.ts";
 import { A6G_HOME, PACKAGE, readRegistry, teamsDir } from "./paths.ts";
 import { modelKey } from "./prices.ts";
-import { dayOf, OWN_LOGIN, round } from "./tasks/spend.ts";
+import { dayOf, OWN_LOGIN, round, type SubscriptionThere } from "./tasks/spend.ts";
 import { modelBarred, type Route } from "./routes.ts";
 import { type AccountUsage, allTranscriptDirs, collectHours, emptyTally, type Tally, TALLY_FIELDS } from "./usage.ts";
 import { readJson, writeJson } from "./util.ts";
@@ -379,6 +379,17 @@ export function weekFor(state: SubscriptionState, account: string): number | nul
   const plan = state.readings[account]?.plan;
   const same = plan ? median(state.estimates.filter((e) => e.plan === plan).map((e) => e.dollars)) : null;
   return same ?? state.week;
+}
+
+// Every login a team's spend is read from here (loginDirs), as other machines are told of it (lib/tasks/spend.ts byLogin):
+// which Claude account it is, and its week.
+export function subscriptionsHere(state = subscriptionState(), list = accounts()): Record<string, SubscriptionThere> {
+  return Object.fromEntries(
+    Object.keys(loginDirs(list)).map((name) => {
+      const login = accountLogin(list.find((a) => a.name === name) ?? { name, configDir: null }, state);
+      return [name, { login: login && loginHash(login), week: weekFor(state, name) }];
+    })
+  );
 }
 
 // Names here on the same login, read from their folders: each pair counts the same usage twice.

@@ -1733,8 +1733,9 @@ const migrateTasks: Handler = async ({ team, run, store, who }, _positional, opt
     const copied = await migrate(store, target);
     // What this machine counted the team using (lib/usage.ts), so its budget and charts carry on from the same totals.
     const { countedDays, toPublish } = await import("../usage.ts");
+    const { subscriptionsHere } = await import("../subscriptions.ts");
     const days = countedDays(run, team.name, machineName());
-    await target.usage.publish(toPublish(days));
+    await target.usage.publish(toPublish(days, subscriptionsHere()));
     if (store.kind === "files") markMoved(run, to);
     else rmSync(movedMark(run), { force: true });
     console.info(

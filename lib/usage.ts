@@ -18,7 +18,7 @@ import { formerNames, machineId } from "./machine.ts";
 import { familyOf } from "./models.ts";
 import { type CostParts, costParts, modelKey, type Tokens } from "./prices.ts";
 import { ticketOf } from "./tasks/model.ts";
-import { dayOf, round, type UsageDay, type UsageRow } from "./tasks/spend.ts";
+import { dayOf, OWN_LOGIN, round, type SubscriptionThere, type UsageDay, type UsageRow } from "./tasks/spend.ts";
 import { readJson, writeFileAtomic } from "./util.ts";
 
 export interface Cursor {
@@ -471,12 +471,15 @@ export function countedDays(run: string, team: string, machine: string, now = ne
 }
 
 // This machine's days as it publishes them: with its id and the names it had, so a day it published before it was renamed
-// is replaced and never counted twice (tasks/spend.ts replacesDay).
-export const toPublish = (days: UsageDay[]): UsageDay[] => {
+// is replaced and never counted twice (tasks/spend.ts replacesDay); and with which account each subscription is, so none
+// is taken for another machine's of the same name (byLogin).
+export const toPublish = (days: UsageDay[], subscriptions: Record<string, SubscriptionThere>): UsageDay[] => {
   const id = machineId();
   return days.map((day) => {
     const formerly = formerNames(day.team);
-    return { ...day, id, ...(formerly.length ? { formerly } : {}) };
+    const on = new Set(day.rows.map((row) => row.account ?? OWN_LOGIN));
+    const its = Object.entries(subscriptions).filter(([name]) => on.has(name));
+    return { ...day, id, ...(formerly.length ? { formerly } : {}), ...(its.length ? { subscriptions: Object.fromEntries(its) } : {}) };
   });
 };
 
