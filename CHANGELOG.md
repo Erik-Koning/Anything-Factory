@@ -25,6 +25,12 @@
   where it stopped, also when the team was registered already; its budget, its working agreement, its subscriptions and
   "wait for me" used to be lost on the way. Asking again keeps the repository the first try had. A start whose Mac has
   said nothing for 90 minutes is over, and its name is free again.
+- **A start under way can be stopped, from its card, with a code.** The Mac ends what it runs for it (the setup agent, its
+  checks, what they brought up) and registers nothing. What it made stays, and the card says where. At the Mac it's
+  `a6g projects stop <team>`.
+- **A start can give the planner, and builders and testers, subscriptions of their own,** under the order for everyone.
+- **A start that waits says behind which.** A Mac takes its asks one at a time, in the order they were made; it used to go by
+  their names.
 - **A Mac that couldn't do it is shown that way.** One that can't see an ask, or couldn't carry it out, says so with the
   command that puts it right. Turning a Mac on for projects installs the watchdog that picks them up, and linking one asks
   what to call it before its database is connected.
