@@ -178,6 +178,40 @@ describe("Claude out of reach", () => {
 });
 
 describe("a planner whose turns all fail", () => {
+  // Whether every T3 Code this version supports says when a turn was asked for isn't known, so it's used and not needed.
+  test("is known by its transcript alone where T3 Code doesn't say when a turn was asked for, which a6g doctor doesn't mind", async () => {
+    const w = await fakeWorld();
+    try {
+      writeFileSync(join(w.run, "planner-thread"), "the-planner\n");
+      w.thread({ id: "the-planner", instance: "a6g-fixture-planner" });
+      w.sql("alter table orchestration_v2_projection_runs rename column requested_at to asked_at");
+      assert.doesNotMatch((await w.a6g("doctor")).out, /requested_at/);
+      const ago = (min: number): string => new Date(Date.now() - min * 60_000).toISOString();
+      const lines: object[] = [{ type: "agent-setting", agentSetting: "a6g:planner" }];
+      const says = (min: number, over: object) => {
+        lines.push({ type: "user", timestamp: ago(min), cwd: w.home, message: { content: "tick (2026-11-29 12:00)." } });
+        lines.push({ type: "assistant", timestamp: ago(min - 1), cwd: w.home, ...over });
+        write(join(w.env.HOME ?? "", ".claude/projects", encodePath(w.home)), { "p.jsonl": lines.map((line) => `${JSON.stringify(line)}\n`).join("") });
+      };
+      const heard = async (): Promise<string[]> => {
+        const ran = await w.a6g("watchdog", "run", "fixture");
+        assert.equal(ran.code, 0, ran.out);
+        return w.calls().filter((call) => call.startsWith("osascript") && /planner/.test(call));
+      };
+      for (const min of [9, 6, 3])
+        says(min, {
+          isApiErrorMessage: true,
+          error: "invalid_request",
+          message: { model: "<synthetic>", content: [{ type: "text", text: "API Error: too large" }] },
+        });
+      assert.match((await heard()).join(), /last 3 turns.*failed.*too large/);
+      says(1, { message: { model: "claude-opus-5-5", content: [] } });
+      assert.match((await heard())[1] ?? "", /planner works again/);
+    } finally {
+      await w.close();
+    }
+  });
+
   test("reaches the operator once, with what the error said, and once when a turn goes through", async () => {
     const w = await fakeWorld();
     try {
