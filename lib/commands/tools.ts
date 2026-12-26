@@ -436,7 +436,17 @@ export async function gate(argv: string[]): Promise<number> {
     return 2;
   }
   const cwd = git(process.cwd(), "rev-parse", "--show-toplevel");
-  return withLock(home, "gate", ["sh", "-c", command], { slots: team.gate.concurrency, waitMin: 60, cwd });
+  const { concurrency, timeLimitMin } = team.gate;
+  return withLock(home, "gate", ["sh", "-c", command], {
+    slots: concurrency,
+    waitMin: 60,
+    cwd,
+    limit: { min: timeLimitMin },
+    onLimit: () =>
+      console.error(
+        `gate: it wasn't done after ${timeLimitMin} minutes, the most one may take (team.json gate.timeLimit), so it was ended with all it started. It ran out of time, which isn't a check that failed: find what hangs, or give it longer there.`
+      ),
+  });
 }
 
 // a6g env up|reset|restart|down|status: the team's environment script, run from the team's checkout. All but status

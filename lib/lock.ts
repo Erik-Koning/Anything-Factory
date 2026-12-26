@@ -17,6 +17,8 @@ import { boxed } from "./sandbox/boxed.ts";
 import { teamEnv } from "./util.ts";
 
 export const TIMED_OUT = 75;
+// A command that was ended at its time limit, as timeout(1) says it.
+export const OVERRAN = 124;
 
 interface Owner {
   token: string;
@@ -225,9 +227,14 @@ export async function acquire(
 // moment later, whether it heeded that or not.
 export const MEMBER_HOLD = { mostMin: 120, endMs: 20_000 };
 
+// How often a command with a time limit says that it's still at it, and how long it has to stop when it's asked to.
+const STILL_MIN = 5;
+const END_MS = 10_000;
+
 // Runs a command while holding a slot; resolves to its exit code (TIMED_OUT when no slot came free, after calling
 // onTimeout, so a caller can tell that from a command that exits 75). With stdio pipes, onOutput receives what the
-// command prints.
+// command prints. With a `limit`, it runs in a process group of its own: past `min` minutes the group is asked to stop,
+// then ended, and the slot is given back whether it heeded that or not; that resolves to OVERRAN, after onLimit.
 export async function withLock(
   home: string,
   name: string,
@@ -240,6 +247,8 @@ export async function withLock(
     stdio = "inherit",
     onOutput,
     onTimeout,
+    limit,
+    onLimit,
   }: {
     slots?: number | undefined;
     waitMin?: number | undefined;
@@ -248,6 +257,8 @@ export async function withLock(
     stdio?: StdioOptions;
     onOutput?: (chunk: Buffer) => void;
     onTimeout?: () => void;
+    limit?: { min: number; sayMin?: number } | undefined;
+    onLimit?: () => void;
   } = {}
 ): Promise<number> {
   const release = await acquire(home, name, { slots, waitMin, holder: command.join(" "), onWait: (text) => console.error(`lock: ${text}`) });
@@ -260,32 +271,63 @@ export async function withLock(
     // What runs under a team's lock is the team's own (its gate, its app, its after-merge step), never an agent.
     // For a member in a container it runs there, and the lock is held here.
     const [program = "", ...args] = boxed(command, cwd, env);
-    const child = spawn(program, args, { stdio, env: teamEnv(env), ...(cwd === undefined ? {} : { cwd }) });
+    const child = spawn(program, args, { stdio, env: teamEnv(env), detached: limit !== undefined, ...(cwd === undefined ? {} : { cwd }) });
     if (onOutput) for (const stream of [child.stdout, child.stderr]) stream?.on("data", onOutput);
-    const forward = (signal: NodeJS.Signals) => child.kill(signal);
+    // A group of its own doesn't hear the terminal's Ctrl-C, or a signal sent to this process: it's passed on.
+    const forward = (signal: NodeJS.Signals): void => {
+      try {
+        if (limit && child.pid) process.kill(-child.pid, signal);
+        else child.kill(signal);
+      } catch {
+        // It has ended already.
+      }
+    };
     const { mostMin, endMs } = MEMBER_HOLD;
     const timers = process.env.A6G_BOX
       ? [
           setTimeout(() => {
             console.error(`lock: stopped after ${mostMin} minutes, the longest a member may hold the team's ${name}`);
-            child.kill("SIGTERM");
+            forward("SIGTERM");
           }, mostMin * 60_000),
-          setTimeout(() => child.kill("SIGKILL"), mostMin * 60_000 + endMs),
+          setTimeout(() => forward("SIGKILL"), mostMin * 60_000 + endMs),
         ]
       : [];
-    const over = (): void => {
+    let overran = false;
+    if (limit) {
+      const { min, sayMin = STILL_MIN } = limit;
+      const from = Date.now();
+      timers.push(
+        setInterval(() => {
+          const been = Number(((Date.now() - from) / 60_000).toFixed(sayMin < 1 ? 3 : 0));
+          if (!overran) console.error(`${name}: still running after ${been} min; it's ended if it isn't done in ${min}`);
+        }, sayMin * 60_000),
+        setTimeout(() => {
+          overran = true;
+          forward("SIGTERM");
+        }, min * 60_000),
+        setTimeout(() => forward("SIGKILL"), min * 60_000 + END_MS),
+        // One that not even that ends doesn't keep the slot.
+        setTimeout(() => ended(OVERRAN), min * 60_000 + END_MS * 1.5)
+      );
+    }
+    let over = false;
+    const ended = (code: number): void => {
+      if (over) return;
+      over = true;
       timers.forEach(clearTimeout);
+      // Past its limit, nothing that it started goes on once it has gone itself.
+      if (overran) {
+        forward("SIGKILL");
+        onLimit?.();
+      }
       release();
+      done(overran ? OVERRAN : code);
     };
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, forward);
-    child.on("exit", (code, signal) => {
-      over();
-      done(code ?? (signal ? 1 : 0));
-    });
+    child.on("exit", (code, signal) => ended(code ?? (signal ? 1 : 0)));
     child.on("error", (error) => {
-      over();
       console.error(`lock: ${error.message}`);
-      done(127);
+      ended(127);
     });
   });
 }

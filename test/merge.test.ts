@@ -167,6 +167,19 @@ describe("merge queue", { concurrency: true }, () => {
     assert.match(record(home, "a6g/b5-thing").message, /the gate fails.*3 FAILED/);
   });
 
+  test("a gate that runs out of time merges nothing, and isn't said to have failed", async () => {
+    const home = makeRepo(baseTeam({ gate: { full: "echo at the slow part; sleep 600", timeLimit: "0.05m" } }));
+    const before = tip(home);
+    branch(home, "a6g/b1-slow", { "src/slow.ts": "export const s = 1;\n" });
+    assert.equal((await approve(home, "a6g/b1-slow")).code, 0);
+    const result = await merge(home, "a6g/b1-slow");
+    assert.equal(result.code, 4, result.out);
+    assert.equal(tip(home), before);
+    const { message } = record(home, "a6g/b1-slow");
+    assert.match(message, /the gate wasn't done after 0\.05 minutes.*gate\.timeLimit.*It last said: at the slow part/);
+    assert.doesNotMatch(message, /the gate fails/);
+  });
+
   test("a pure rebase merges on its earlier approval; a changed one doesn't", async () => {
     const home = makeRepo();
     const approved = branch(home, "a6g/b6-rebase", { "src/six.ts": "6\n" });

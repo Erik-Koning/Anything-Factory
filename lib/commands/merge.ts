@@ -1146,6 +1146,7 @@ async function mergeLocked({
       const gateLog = join(state, "merges", `${safe}.gate.log`);
       const fd = openSync(gateLog, "w");
       let busy = false;
+      let overran = false;
       box?.follow();
       const status = await withLock(home, "gate", box ? box.command(["sh", "-c", team.gate.full]) : ["sh", "-c", team.gate.full], {
         slots: team.gate.concurrency,
@@ -1153,6 +1154,8 @@ async function mergeLocked({
         cwd: scratch,
         stdio: ["ignore", fd, fd],
         onTimeout: () => (busy = true),
+        limit: { min: team.gate.timeLimitMin },
+        onLimit: () => (overran = true),
       });
       closeSync(fd);
       if (busy)
@@ -1166,6 +1169,15 @@ async function mergeLocked({
         };
       const log = readFileSync(gateLog, "utf8");
       process.stdout.write(log);
+      const fullLog = `(full output: .a6g/run/state/merges/${safe}.gate.log)`;
+      if (overran) {
+        const last = log.trim().split("\n").at(-1)?.trim().slice(0, 300);
+        return fail(
+          4,
+          "gate-failed",
+          `the gate wasn't done after ${team.gate.timeLimitMin} minutes, the most one may take (team.json gate.timeLimit), so it was ended; nothing was merged. That says nothing of ${branch}'s checks: find what hangs and queue it again, or give the gate longer there. ${last ? `It last said: ${last} ` : "It said nothing. "}${fullLog}`
+        );
+      }
       if (status !== 0) {
         const said = log
           .split("\n")
@@ -1176,7 +1188,7 @@ async function mergeLocked({
         return fail(
           4,
           "gate-failed",
-          `the gate fails on ${branch} merged into ${integration}; nothing was merged. ${said ? `It says: ${said} ` : ""}(full output: .a6g/run/state/merges/${safe}.gate.log)`
+          `the gate fails on ${branch} merged into ${integration}; nothing was merged. ${said ? `It says: ${said} ` : ""}${fullLog}`
         );
       }
     }
