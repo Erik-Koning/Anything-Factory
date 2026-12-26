@@ -38,6 +38,7 @@ import {
   startFrom,
   type StartStep,
   STEP_WORDS,
+  subscriptionsIn,
 } from "./tasks/start.ts";
 import type { Store } from "./tasks/store.ts";
 import { readJson, writeJson } from "./util.ts";
@@ -244,7 +245,7 @@ export function refusalOf(
   if (existsSync(checkout) && mine?.checkout !== checkout)
     return `${underHome(checkout)} is there already on ${here}: a team's checkout is made beside its repository, under that name.`;
   const known = accounts().map((a) => a.name);
-  const unknown = ask.use.filter((sub) => !known.includes(sub));
+  const unknown = subscriptionsIn(ask).filter((sub) => !known.includes(sub));
   if (unknown.length) return `${here} has no subscription named ${unknown.join(", ")} (it has ${known.join(", ")}).`;
   // GitHub, as this machine's own account: one to clone or fork, or a new one to make there.
   const fromGithub = "github" in ask.repo ? githubRepoOf(ask.repo.github) : null;

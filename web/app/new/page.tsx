@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { online } from "../../../lib/fleet.ts";
+import { readsOf } from "../../../lib/tasks/start.ts";
 import { percentWords } from "../../components/budget-words.ts";
 import { Refresh } from "../../components/refresh.tsx";
 import { keepsTasksHere, macStanding, OFF_WORDS, type OtherMac, whyOff } from "../../components/mac-standing.ts";
@@ -46,6 +47,8 @@ const EMPTY: StartFormState = {
   total: "",
   autoResume: false,
   use: [],
+  planner: [],
+  builders: [],
 };
 
 // An admin asks one of their own Macs to start a team (docs/plans/run-from-the-site.md). The form shows once one of them
@@ -79,6 +82,7 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       // Whether it reads an ask's newer choices (its report says which GitHub account it uses, or none), and which.
       newer: machine.projects?.github !== undefined,
       github: machine.projects?.github ?? null,
+      byRole: readsOf(machine.projects, "roles"),
     }))
     // The first is the one chosen until they say otherwise: one that reports, and that a start wouldn't stop on.
     .sort((a, b) => Number(b.up) - Number(a.up) || Number(a.trouble.length > 0) - Number(b.trouble.length > 0) || a.name.localeCompare(b.name));
@@ -144,6 +148,8 @@ export default async function StartPage({ searchParams }: { searchParams: Search
           total: String(before.ask.limits?.total ?? ""),
           autoResume: before.ask.limits?.autoResume ?? false,
           use: before.ask.use,
+          planner: before.ask.roles?.["planner"] ?? [],
+          builders: before.ask.roles?.["builder"] ?? [],
         }
       : { ...EMPTY, machine: from?.id ?? "" };
   const wanted =

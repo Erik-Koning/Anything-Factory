@@ -25,6 +25,8 @@ const text = (form: FormData, key: string): string => {
   return typeof value === "string" ? value : "";
 };
 
+const texts = (form: FormData, key: string): string[] => form.getAll(key).filter((value): value is string => typeof value === "string");
+
 // Why the Mac chosen can't be asked: it could when the form was opened, and has reported since.
 function notNow(machine: Machine | undefined): string {
   const standing = machine ? macStanding(machine, online(machine)) : "ready";
@@ -64,6 +66,9 @@ export interface StartFormState {
   total: string;
   autoResume: boolean;
   use: string[];
+  // The planner's own order, and the builders' and testers'; none: they follow the one for everyone.
+  planner: string[];
+  builders: string[];
 }
 
 // An ask from the form. What was typed comes back with a refusal, so a wrong code doesn't lose the goal.
@@ -94,7 +99,9 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
     weekly: text(form, "weekly").trim(),
     total: text(form, "total").trim(),
     autoResume: text(form, "autoResume") === "yes",
-    use: form.getAll("use").filter((value): value is string => typeof value === "string"),
+    use: texts(form, "use"),
+    planner: texts(form, "usePlanner"),
+    builders: texts(form, "useBuilders"),
   };
   const again = (error: string): StartFormState => ({ error, ...fields });
   let viewer = null;
@@ -157,7 +164,15 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
     if (canBase && fields.base && !BRANCH_NAME.test(fields.base))
       return again("The base is a branch's name, like main or develop, or blank for the default.");
     const known = machine.projects.subscriptions.map((sub) => sub.name);
-    if (fields.use.some((sub) => !known.includes(sub))) return again(`Choose the subscriptions from ${machine.name}'s own.`);
+    if ([...fields.use, ...fields.planner, ...fields.builders].some((sub) => !known.includes(sub)))
+      return again(`Choose the subscriptions from ${machine.name}'s own.`);
+    const roles = {
+      ...(fields.planner.length ? { planner: fields.planner } : {}),
+      ...(fields.builders.length ? { builder: fields.builders, tester: fields.builders } : {}),
+    };
+    // One on an older factory would pass the roles' orders over without a word.
+    if (Object.keys(roles).length && !readsOf(machine.projects, "roles"))
+      return again(`${machine.name} runs an older factory, which takes one order for every role: update it first.`);
     // The budget, as the team's own form takes it: dollars, or percent of a subscription's week; blank for none.
     const amount = (key: "daily" | "weekly" | "total"): number | null => {
       const value = fields[key].replace(/^\$/, "").replace(/%$/, "");
@@ -184,6 +199,7 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
       technical: fields.technical,
       limits,
       use: fields.use,
+      roles,
       // The rules chosen on the form, for a Mac that reads them; one that doesn't gets none, as before.
       ...(newer
         ? {
@@ -221,7 +237,7 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
           : fields.repo === "existing"
             ? `in ${repoName}`
             : `a new repository ${repoName}${fields.repo === "new-github" ? ` on GitHub (${fields.publish})` : ""}`
-      }${limits ? ", with a budget" : ""}${ask.use.length ? `, on ${ask.use.join(", then ")}` : ""}${ask.hold ? ", to wait once set up" : ""}`,
+      }${limits ? ", with a budget" : ""}${ask.use.length ? `, on ${ask.use.join(", then ")}` : ""}${fields.planner.length ? `, its planner on ${fields.planner.join(", then ")}` : ""}${fields.builders.length ? `, its builders and testers on ${fields.builders.join(", then ")}` : ""}${ask.hold ? ", to wait once set up" : ""}`,
     });
   } catch (error) {
     const reason = reasonOf(error);

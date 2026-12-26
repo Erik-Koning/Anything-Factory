@@ -328,3 +328,5 @@ Each off until a team's `team.json` says `"journeys": { "whole": true }` ([whole
 - **Command:** `clean` (a team's finished worktrees: which can go, what the rest hold, and `--remove`): the operator's.
 - **Calling off a start** from the web app: the control `stop-start` (`of` says which ask), given with a code, on the start's
   card; `a6g projects` gains `stop`. A Mac that reads it says so in its report (`projects.reads`), and the app asks no other.
+- **Subscriptions by role** on the form that starts a project: `start.roles` on the ask (`planner`, `builder`, `tester`), sent
+  only to a Mac whose report says it reads them (`projects.reads`).

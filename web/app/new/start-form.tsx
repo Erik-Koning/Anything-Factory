@@ -29,6 +29,8 @@ export interface StartMachine {
   // it clones, forks and makes repositories as (null: it isn't signed in).
   newer: boolean;
   github: string | null;
+  // Whether it takes an order of subscriptions for some roles alone.
+  byRole: boolean;
 }
 
 const PERIODS = [
@@ -228,7 +230,7 @@ export function StartForm({
 }) {
   const [state, action, pending] = useActionState(startProjectAction, initial);
   // What was chosen of a Mac's own (a repository in its folder, its subscriptions), for that Mac alone.
-  const ownOf = (id: string | undefined) => (id === state.machine ? { existing: state.existing, use: state.use } : { existing: "", use: [] });
+  const ownOf = (id: string | undefined) => (id === state.machine ? state : { existing: "", use: [], planner: [], builders: [] });
   // The Mac shown stays the one shown, whatever a refresh of the page brings: another is only ever chosen.
   const [shown, setShown] = useState(() => {
     const first = machines.find((m) => m.id === state.machine) ?? machines[0];
@@ -261,6 +263,8 @@ export function StartForm({
   const [unit, setUnit] = useState(state.unit);
   const [amounts, setAmounts] = useState({ daily: state.daily, weekly: state.weekly, total: state.total });
   const [use, setUse] = useState<string[]>(() => ownOf(shown.id).use);
+  const [planner, setPlanner] = useState<string[]>(() => ownOf(shown.id).planner);
+  const [builders, setBuilders] = useState<string[]>(() => ownOf(shown.id).builders);
   const alert = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (state.error) alert.current?.focus();
@@ -273,6 +277,8 @@ export function StartForm({
     setAway(from);
     setExisting(ownOf(id).existing);
     setUse(ownOf(id).use);
+    setPlanner(ownOf(id).planner);
+    setBuilders(ownOf(id).builders);
     setTrusted(false);
   };
   if (!machine) {
@@ -349,8 +355,10 @@ export function StartForm({
   if (baseWrong) missing.push(["a branch's name for the base", "start-base"]);
   const ready = missing.length === 0;
   const known = machine.subscriptions.map((sub) => sub.name);
-  const chosen = use.filter((sub) => known.includes(sub));
-  const gone = ownOf(machine.id).use.filter((sub) => !known.includes(sub));
+  const there = (order: string[]) => order.filter((sub) => known.includes(sub));
+  const chosen = there(use);
+  const own = ownOf(machine.id);
+  const gone = [...new Set([...own.use, ...own.planner, ...own.builders])].filter((sub) => !known.includes(sub));
   const limits = PERIODS.flatMap(([key, , words]) => {
     const value = amounts[key].trim().replace(/^\$/, "").replace(/%$/, "");
     return value && Number(value) > 0 ? [`${sign === "$" ? "$" : ""}${value}${sign === "%" ? "%" : ""} ${words}`] : [];
@@ -920,7 +928,7 @@ export function StartForm({
           <SubscriptionOrder
             key={machine.id}
             options={machine.subscriptions}
-            initial={ownOf(machine.id).use}
+            initial={own.use}
             empty={`it runs on ${machine.name}'s own login`}
             onChange={setUse}
           />
@@ -930,6 +938,42 @@ export function StartForm({
               list.
             </p>
           ) : null}
+          {machine.byRole ? (
+            // Open when an ask before this one chose some: what's sent is never out of sight.
+            <details key={`roles-${machine.id}`} className="by-role" open={there([...own.planner, ...own.builders]).length > 0}>
+              <summary>Another for some roles</summary>
+              <div className="stack">
+                <p className="hint">
+                  The planner decides what's next; builders and testers do most of the work, and use most. A role with an order of its own runs on that
+                  alone, and waits when it's used up.
+                </p>
+                <fieldset className="choices">
+                  <legend>The planner's</legend>
+                  <SubscriptionOrder
+                    options={machine.subscriptions}
+                    initial={own.planner}
+                    name="usePlanner"
+                    list="the planner's list"
+                    empty="it follows the order above"
+                    onChange={setPlanner}
+                  />
+                </fieldset>
+                <fieldset className="choices">
+                  <legend>Builders' and testers'</legend>
+                  <SubscriptionOrder
+                    options={machine.subscriptions}
+                    initial={own.builders}
+                    name="useBuilders"
+                    list="the builders' and testers' list"
+                    empty="they follow the order above"
+                    onChange={setBuilders}
+                  />
+                </fieldset>
+              </div>
+            </details>
+          ) : (
+            <p className="hint">{machine.name} runs an older factory, which takes one order for every role.</p>
+          )}
         </fieldset>
       </section>
 
@@ -1031,7 +1075,11 @@ export function StartForm({
           <dt>Budget</dt>
           <dd>{limits.length ? limits.join(", ") : <b>none: it spends without a limit</b>}</dd>
           <dt>Subscriptions</dt>
-          <dd>{chosen.length ? chosen.join(", then ") : `${machine.name}'s own login`}</dd>
+          <dd>
+            {chosen.length ? chosen.join(", then ") : `${machine.name}'s own login`}
+            {there(planner).length ? `; the planner on ${there(planner).join(", then ")}` : ""}
+            {there(builders).length ? `; builders and testers on ${there(builders).join(", then ")}` : ""}
+          </dd>
         </dl>
         <p className="small">
           {machine.name} picks this up within a minute and {waitsForMe ? "sets it up, then waits for you" : "runs it from then on"}.

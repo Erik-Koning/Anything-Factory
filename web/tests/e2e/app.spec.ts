@@ -3356,7 +3356,14 @@ test("the admin starts a project from someone else's GitHub repository, with the
   await page.goto("/machines");
   await expect(card(page, "attic")).toContainText("Not signed in to GitHub: on it, gh auth login");
 
-  await machines.updateOne({ _id: attic?._id ?? "" }, { $set: { projects: { ...offers, github: "octocat" } } });
+  // It takes no order for some roles alone until its version says it reads one.
+  await page.goto("/new");
+  await expect(page.getByText("attic runs an older factory, which takes one order for every role.")).toBeVisible();
+  const two = [...offers.subscriptions, { name: "spare", percent: 5 }];
+  await machines.updateOne(
+    { _id: attic?._id ?? "" },
+    { $set: { projects: { ...offers, subscriptions: two, github: "octocat", reads: ["stop", "roles"] } } }
+  );
   await page.goto("/machines");
   await expect(card(page, "attic")).toContainText("On GitHub as octocat");
   await page.goto("/new");
@@ -3383,6 +3390,12 @@ test("the admin starts a project from someone else's GitHub repository, with the
   await page.getByRole("radio", { name: /^In cycles/ }).check();
   await expect(field("What it should work toward")).toHaveValue("Say hello in French too.");
   await page.getByRole("radio", { name: /^The team's approver/ }).check();
+  // One order for everyone; the planner's own is folded under it.
+  await page.getByRole("button", { name: "Add default to the list" }).click();
+  await expect(page.getByRole("group", { name: "The planner's" })).toBeHidden();
+  await page.getByText("Another for some roles").click();
+  await page.getByRole("button", { name: "Add spare to the planner's list" }).click();
+  await expect(page.locator("dl.recap")).toContainText("default; the planner on spare");
   await page.getByText("Hands-off", { exact: true }).click();
   await page.getByRole("radio", { name: /^Set it up, then wait for me/ }).check();
   const recap = page.locator("dl.recap");
@@ -3404,12 +3417,14 @@ test("the admin starts a project from someone else's GitHub repository, with the
       push: "pull-request",
       level: "hands-off",
       hold: true,
+      use: ["default"],
+      roles: { planner: ["spare"] },
     },
   });
   await expect
     .poll(() => accounts.collection("audit").findOne({ team: "hello", action: "project.asked", outcome: "ok" }))
     .toMatchObject({
-      detail: "on attic, from GitHub someone/hello, to wait once set up",
+      detail: "on attic, from GitHub someone/hello, on default, its planner on spare, to wait once set up",
     });
 
   // What the Mac did, as it says it: forked, then set up and waiting.

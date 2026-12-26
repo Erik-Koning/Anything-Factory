@@ -46,6 +46,10 @@ describe("an ask to start a team", () => {
     assert.deepEqual(budget.limits, { daily: 20, weekly: null, total: 100, unit: "usd", since: "2026-11-01T00:00:00.000Z", autoResume: true });
     // A form's line endings become plain new lines.
     assert.equal((startFrom(ask({ goal: "One.\r\n\r\nTwo.\r\n" })) as StartAsk).goal, "One.\n\nTwo.");
+    // A role's own order beside everyone's, for those a new team may have; an order with nothing in it is none.
+    const roles = { planner: ["two", "two", "default"], builder: [], tester: ["two"] };
+    assert.deepEqual(startFrom(ask({ use: ["default"], roles })), ask({ use: ["default"], roles: { planner: ["two", "default"], tester: ["two"] } }));
+    assert.deepEqual(startFrom(ask({ roles: { builder: [] } })), ask());
     // A budget of nothing is no budget.
     assert.equal((startFrom({ ...ask(), limits: { daily: null, weekly: null, total: null } }) as StartAsk).limits, null);
     const problem = (fields: Record<string, unknown>): string => {
@@ -63,6 +67,9 @@ describe("an ask to start a team", () => {
     assert.match(problem({ goal: "hidden‮text" }), /plain text/);
     assert.match(problem({ technical: "yes" }), /design/);
     assert.match(problem({ use: ["Not A Name"] }), /subscriptions/);
+    assert.match(problem({ roles: { planner: ["Not A Name"] } }), /subscriptions/);
+    assert.match(problem({ roles: { reviewer: ["two"] } }), /planner, or for builders and testers/);
+    assert.match(problem({ roles: ["two"] }), /planner, or for builders and testers/);
     assert.match(problem({ limits: { daily: -1 } }), /budget/);
     assert.match(String((startFrom("no") as { problem: string }).problem), /isn't an ask/);
   });
@@ -209,7 +216,7 @@ describe("what a machine offers to start", () => {
     assert.deepEqual(projectsSetting(), { dir, machine: { id: MACHINE, name: "studio" } });
     assert.deepEqual(
       machineProjects(new Date(), () => null),
-      { dir, repos: ["shop"], subscriptions: [{ name: "default", percent: null }], github: null, reads: ["stop"] }
+      { dir, repos: ["shop"], subscriptions: [{ name: "default", percent: null }], github: null, reads: ["stop", "roles"] }
     );
     assert.equal(machineProjects(new Date(), () => "octocat")?.github, "octocat", "the GitHub account it clones and forks as");
     assert.equal(setProjects(null), true);
@@ -323,6 +330,7 @@ describe("a machine takes an ask", () => {
     mkdirSync(join(s.dir, "shop-a6g"));
     assert.match(refusalOf(ask({ repo: { existing: "shop" } }), "shop-two", s) ?? "", /a team's checkout is made beside/);
     assert.match(refusalOf(ask({ use: ["default", "two"] }), "shop-two", s) ?? "", /no subscription named two \(it has default\)/);
+    assert.match(refusalOf(ask({ roles: { planner: ["two"] } }), "shop-two", s) ?? "", /no subscription named two \(it has default\)/);
     write(join(A6G_HOME, "teams"), { "taken.json": { name: "taken", title: "Taken", home: "/nowhere", run: "/nowhere/run" } });
     assert.match(refusalOf(ask(), "taken", s) ?? "", /already runs a team named taken/);
   });

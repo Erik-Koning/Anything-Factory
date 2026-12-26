@@ -11,12 +11,15 @@ export function SubscriptionOrder({
   options,
   initial,
   name = "use",
+  list = "the list",
   empty,
   onChange,
 }: {
   options: SubscriptionOption[];
   initial: string[];
   name?: string;
+  // What its keys call the list, on a page with more than one.
+  list?: string;
   // What an empty list means here ("this Mac's own login", "the team's list").
   empty: string;
   onChange?: (chosen: string[]) => void;
@@ -59,7 +62,13 @@ export function SubscriptionOrder({
                   </span>
                 </span>
                 <span className="order-keys">
-                  <button type="button" className="quiet s" onClick={() => move(index, -1)} disabled={index === 0} aria-label={`Move ${sub} up`}>
+                  <button
+                    type="button"
+                    className="quiet s"
+                    onClick={() => move(index, -1)}
+                    disabled={index === 0}
+                    aria-label={`Move ${sub} up${list === "the list" ? "" : ` in ${list}`}`}
+                  >
                     ↑
                   </button>
                   <button
@@ -67,7 +76,7 @@ export function SubscriptionOrder({
                     className="quiet s"
                     onClick={() => move(index, 1)}
                     disabled={index === chosen.length - 1}
-                    aria-label={`Move ${sub} down`}
+                    aria-label={`Move ${sub} down${list === "the list" ? "" : ` in ${list}`}`}
                   >
                     ↓
                   </button>
@@ -75,7 +84,7 @@ export function SubscriptionOrder({
                     type="button"
                     className="quiet s"
                     onClick={() => setChosen(chosen.filter((n) => n !== sub))}
-                    aria-label={`Take ${sub} off the list`}
+                    aria-label={`Take ${sub} off ${list}`}
                   >
                     Remove
                   </button>
@@ -98,7 +107,7 @@ export function SubscriptionOrder({
                 </span>
                 <span className="muted">{whyClosed(option) ?? usedWords(option)}</span>
               </span>
-              <button type="button" className="quiet s" onClick={() => setChosen([...chosen, option.name])} aria-label={`Add ${option.name} to the list`}>
+              <button type="button" className="quiet s" onClick={() => setChosen([...chosen, option.name])} aria-label={`Add ${option.name} to ${list}`}>
                 Add
               </button>
             </li>

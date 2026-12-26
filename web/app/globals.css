@@ -7070,6 +7070,11 @@ ol.setup > li > * {
   font-size: var(--t-title);
 }
 /* What to do if the first command isn't known: shut until it's wanted. */
+/* On the form that starts a project: an order of subscriptions for some roles alone, folded under everyone's. */
+.by-role > .stack {
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
 .how-update > summary {
   font-size: var(--t-small);
 }
