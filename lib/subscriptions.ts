@@ -204,6 +204,13 @@ export function loginOf(account: Account): { login: string; plan: string | null;
   }
 }
 
+// Which Claude account a subscription is: its own, or the one last read there, or the one its folder is signed in to. Null
+// when none of them says.
+export const accountLogin = (account: Account, state = subscriptionState(), folder = loginOf(account)): string | null =>
+  account.login ?? state.readings[account.name]?.login ?? folder?.login ?? null;
+// The same, as it leaves this machine: a hash, by which one subscription on two machines is known to be one.
+export const loginHash = (login: string): string => createHash("sha256").update(`a6g-login:${login}`).digest("hex").slice(0, 16);
+
 // Whether a subscription's folder is signed in to its own account, from the login there now: yes for one that has none
 // kept yet.
 export const onOwn = (account: Account, login: { login: string } | null): boolean => !account.login || login?.login === account.login;
@@ -847,11 +854,11 @@ export function subscriptionsReport(on: Record<string, MachineSubscription["team
     room -= days.length + hours.length;
     const shut = gate(name, state, limits, names, now);
     const folder = loginOf(account);
-    const login = account.login ?? reading?.login ?? folder?.login ?? null;
+    const login = accountLogin(account, state, folder);
     const week = weekFor(state, name);
     return {
       name,
-      login: login ? createHash("sha256").update(`a6g-login:${login}`).digest("hex").slice(0, 16) : null,
+      login: login ? loginHash(login) : null,
       // Its own account's address; else the folder's while it's still signed in to the login last read: another
       // account's isn't sent as its.
       email: account.login ? (isEmail(account.email) ? account.email : null) : login && folder?.login === login ? folder.email : null,

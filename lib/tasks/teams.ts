@@ -101,8 +101,9 @@ export interface LeadsOwn {
 // The Claude subscriptions on a team's lead, as the web app shows them (the folders behind them stay on the machine).
 export interface TeamSubscriptions {
   // Each subscription there, by its name: how much of its week is used as last read (null before a reading), when
-  // that resets, and why it's closed to the team now, when it is.
-  available: { name: string; percent: number | null; resetsAt: string | null; closed: string | null }[];
+  // that resets, and why it's closed to the team now, when it is. `login`: which Claude account it is, as the hash the
+  // machine's report has (lib/fleet.ts), so a machine that takes the lead finds the same one there under any name.
+  available: { name: string; login?: string | null; percent: number | null; resetsAt: string | null; closed: string | null }[];
   // What the operator listed, in order: "*" for every role, or a role's own list. Empty: the lead's own login.
   use: Record<string, string[]>;
   // What each role runs on now (null: the lead's own login), where a role is moving once it's free, and the roles no

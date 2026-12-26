@@ -10,7 +10,7 @@ import { type FakeHost, fakeGitlab } from "./fake-hosts.ts";
 import { holdsTip, lease, type Machine, pair, type Pair, raw, status, there, until } from "./pair.ts";
 import type { RawTeam } from "../lib/config.ts";
 import { PACKAGE } from "../lib/paths.ts";
-import { actedControl, actionControl, budgetControl, type Control, pauseControl } from "../lib/tasks/controls.ts";
+import { actedControl, actionControl, budgetControl, type Control, pauseControl, subscriptionsControl } from "../lib/tasks/controls.ts";
 import { newTask, type Task } from "../lib/tasks/model.ts";
 import type { Lease } from "../lib/tasks/lead.ts";
 import { keepSecret } from "../lib/release/run.ts";
@@ -953,6 +953,70 @@ describe("a lease that went, and a hand-over cut short", { timeout: 180_000 }, (
       letGo();
       await run.done;
       assert.deepEqual(await lease(p), released, "it stays as the operator left it");
+    })
+  );
+});
+
+describe("the subscriptions a team runs on, when the lead changes", { timeout: 180_000 }, () => {
+  const list = (m: Machine, ...accounts: [name: string, login: string][]): void =>
+    write(m.a6gHome, {
+      "subscriptions.json": accounts.map(([name, login]) => ({ name, login, email: null, configDir: join(m.root, "logins", name) })),
+    });
+  const uses = (m: Machine): unknown => {
+    const file = join(m.a6gHome, "subscriptions", "use.json");
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8"))["fixture"] : undefined;
+  };
+  const ask = (use: string[]) => subscriptionsControl("fixture", "cli", { role: null, use });
+
+  test(
+    "one with no list takes the old lead's, by login; what was asked before isn't asked again, and what's asked later is",
+    withPair(async (p) => {
+      list(p.studio, ["work", "account-1"], ["spare", "account-2"], ["third", "account-3"]);
+      // The same account under another name, and another account under the same one.
+      list(p.mini, ["office", "account-1"], ["spare", "account-9"]);
+      await p.store.controls.create(ask(["spare"]));
+      await watch(p.studio);
+      assert.deepEqual(uses(p.studio), { "*": ["spare"] });
+      // The newest choice was made at the old lead's own terminal.
+      assert.equal((await p.studio.a6g("subscriptions", "use", "fixture", "work,spare")).code, 0);
+      await watch(p.studio);
+      assert.match(
+        (await p.mini.a6g("status", "fixture")).out,
+        /would be without what studio has: the subscription spare \(a6g subscriptions add spare\)/
+      );
+      const taken = await p.mini.a6g("start", "fixture", "--take-over");
+      assert.equal(taken.code, 0, taken.out);
+      assert.match(taken.out, /Its members run on office here, as on studio\. It ran on spare too, which .* doesn't have/);
+      assert.deepEqual(uses(p.mini), { "*": ["office"] });
+      await watch(p.mini);
+      assert.deepEqual(uses(p.mini), { "*": ["office"] }, p.mini.log());
+      await p.store.controls.create(ask(["spare", "office"]));
+      await watch(p.mini, p.studio);
+      assert.deepEqual(uses(p.mini), { "*": ["spare", "office"] });
+
+      // Back again: studio has a list of its own.
+      const back = await p.studio.a6g("start", "fixture", "--take-over");
+      assert.match(
+        back.out,
+        /Its members run on the subscriptions chosen on .* \(work, then spare\), not on mini's \(spare, then office\): a6g subscriptions use fixture/
+      );
+      await watch(p.studio);
+      assert.deepEqual(uses(p.studio), { "*": ["work", "spare"] });
+    })
+  );
+
+  test(
+    "one with none of them runs the team on its own login, and says so; an ask nobody had heard yet is still done",
+    withPair(async (p) => {
+      list(p.studio, ["work", "account-1"]);
+      list(p.mini, ["home", "account-7"]);
+      assert.equal((await p.studio.a6g("subscriptions", "use", "fixture", "work")).code, 0);
+      await watch(p.studio);
+      await p.store.controls.create(ask(["home"]));
+      const taken = await p.mini.a6g("start", "fixture", "--take-over");
+      assert.match(taken.out, /studio ran it on work, which .* doesn't have, so its members run on .*'s own login: a6g subscriptions use fixture <name>/);
+      await watch(p.mini);
+      assert.deepEqual(uses(p.mini), { "*": ["home"] });
     })
   );
 });

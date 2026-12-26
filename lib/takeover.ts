@@ -40,10 +40,10 @@ import {
   neverLeased,
   notLeading,
 } from "./lead.ts";
-import { isThisMachine, machineName, sameMachine } from "./machine.ts";
+import { isThisMachine, machineId, machineName, sameMachine } from "./machine.ts";
 import { readRegistry, type RegistryEntry, registryFile, stateDir } from "./paths.ts";
 import { runner } from "./runner.ts";
-import { retirePlanner } from "./steer.ts";
+import { adoptSubscriptions, retirePlanner, subscriptionsMissing } from "./steer.ts";
 import { elsewhereWords, keepElsewhere } from "./release-elsewhere.ts";
 import { secretNames } from "./release/run.ts";
 import { takeRules } from "./control-trust.ts";
@@ -51,6 +51,7 @@ import { trustAsNew, trustTaken } from "./signed-asks.ts";
 import { agreementOf, type Control, holdOf, type HoldState, limitsOf } from "./tasks/controls.ts";
 import type { Lease, Turn } from "./tasks/lead.ts";
 import { branchRef, fetchRemote, gitSaid, refreshCheckout, remoteOf, type Rules, strangeRules } from "./tasks/machines.ts";
+import { whoLeads } from "./tasks/on-team.ts";
 import { closeMerged } from "./tasks/ops.ts";
 import { signatureMark } from "./tasks/signed.ts";
 import { OPERATOR } from "./tasks/model.ts";
@@ -214,19 +215,47 @@ function stayPaused(run: string, controls: Control[], status: TeamState | null):
   return true;
 }
 
+// Its choices of subscription were made for the machine that led: what stands of them here is adoptSubscriptions' to say.
+// One made since that machine was last heard from (`heard`) nobody has done yet.
+const chosenThere = (controls: Control[], heard: string | null): Control[] =>
+  controls.filter((c) => c.kind === "subscriptions" && heard !== null && c.at <= heard);
+
+// The same for a machine that a6g register makes the lead where another was (`from`, or whichever is on record), on a team
+// with no machine to stand by. Resolves to what the operator should know of it, or null.
+export async function subscriptionsAtRegister(team: Pick<Team, "name" | "tasks">, run: string, from: string | null): Promise<string | null> {
+  if (team.tasks.store !== "mongo") return null;
+  const store = await openStore(team, run);
+  try {
+    const status = (await store.team())?.status;
+    if (!status) return null;
+    const others = ((await store.machines?.all()) ?? []).filter((m) => m.machine !== machineId());
+    const done = applied(run);
+    markApplied(
+      run,
+      chosenThere(await store.controls.all(), status.at).flatMap(({ id }) => (done(id) ? [] : [id]))
+    );
+    return adoptSubscriptions(team.name, from ?? whoLeads({ lead: null }, others)?.name ?? null, status.subscriptions);
+  } finally {
+    await store.close();
+  }
+}
+
 // The operator's controls as they stand, in this machine's run folder. The old lead said what there was to say of each,
 // and did what they asked: only one it never answered is still to be done.
 export function adoptControls(
   entry: Pick<RegistryEntry, "run" | "operator" | "models">,
   controls: Control[],
-  state: string | null,
+  { state, at: heard }: { state: string | null; at: string | null },
   now = Date.now()
 ): void {
   const { run } = entry;
   const done = applied(run);
   applyControls(run, controls, { technical: entry.operator?.technical !== false, council: Boolean(entry.models?.["councillor"]) });
   const answered = new Set(controls.flatMap((c) => (c.kind === "acted" && c.acted ? [c.acted.of] : [])));
-  const over = controls.filter((c) => (c.kind === "action" || c.kind === "secret") && (answered.has(c.id) || now - Date.parse(c.at) > OLD_MS));
+  const over = [
+    ...controls.filter((c) => (c.kind === "action" || c.kind === "secret") && (answered.has(c.id) || now - Date.parse(c.at) > OLD_MS)),
+    ...chosenThere(controls, heard),
+  ];
   markApplied(
     run,
     over.map((c) => c.id).filter((id) => !done(id))
@@ -289,6 +318,8 @@ export interface TakenOver {
   kept: string | null;
   unproven: string[];
   staysPaused: boolean;
+  // Which subscriptions its members run on now, where that needs saying.
+  subscriptions: string | null;
   // Which release is live, where another machine put it.
   release: string | null;
 }
@@ -355,7 +386,8 @@ async function takenOver(entry: RegistryEntry, open: Store, lease: Lease): Promi
   await moveVersions(store);
   const status = (await store.team())?.status ?? null;
   const { controls, unproven } = await askedOf(store, entry.run);
-  adoptControls(entry, controls, status?.state ?? null);
+  adoptControls(entry, controls, { state: status?.state ?? null, at: status?.at ?? null });
+  const subscriptions = adoptSubscriptions(entry.name, lease.from, status?.subscriptions);
   const staysPaused = stayPaused(entry.run, controls, status);
   const there = keepElsewhere(entry, status?.release);
   const { closed, skipped } = await closeWhatMerged(entry.home, team, store);
@@ -363,11 +395,11 @@ async function takenOver(entry: RegistryEntry, open: Store, lease: Lease): Promi
   trustTaken(entry.run, controls);
   setWorker(entry, false);
   keepCopy(entry.run, lease, true);
-  return { lease, closed, skipped, kept: null, unproven, staysPaused, release: there?.id ? `${elsewhereWords(there)}.` : null };
+  return { lease, closed, skipped, kept: null, unproven, staysPaused, subscriptions, release: there?.id ? `${elsewhereWords(there)}.` : null };
 }
 
 // What the operator should know of a takeover, besides that it happened.
-const takenWords = (entry: RegistryEntry, { closed, skipped, kept, unproven, staysPaused, release }: TakenOver): string[] =>
+const takenWords = (entry: RegistryEntry, { closed, skipped, kept, unproven, staysPaused, subscriptions, release }: TakenOver): string[] =>
   [
     closed.length ? `Merged there and closed here: ${closed.map((id) => `#${id}`).join(", ")}.` : "",
     skipped.length ? `Merged there and still open: ${skipped.join("; ")}.` : "",
@@ -376,6 +408,7 @@ const takenWords = (entry: RegistryEntry, { closed, skipped, kept, unproven, sta
     unproven.length
       ? `Nothing signed proves ${unproven.join(", or ")} that's in the store, so ${unproven.length === 1 ? "it wasn't" : "they weren't"} taken: if you asked for ${unproven.length === 1 ? "it" : "them"}, do so again, on the web app or here.`
       : "",
+    subscriptions ?? "",
     release ?? "",
   ].filter(Boolean);
 
@@ -724,12 +757,13 @@ export interface LeadLook {
 }
 // What this machine keeps of its own for a team (lib/tasks/teams.ts LeadsOwn).
 export const ownOf = (team: string, run: string): LeadsOwn => ({ connections: Object.keys(connectionsOf(team)).sort(), secrets: secretNames(run) });
-function lacksOf(team: string, theirs: LeadsOwn | undefined, here: LeadsOwn): string | null {
+function lacksOf(team: string, theirs: LeadsOwn | undefined, here: LeadsOwn, subscriptions: string[]): string | null {
   const connections = (theirs?.connections ?? []).filter((kind) => isKind(kind) && !here.connections.includes(kind));
   const secrets = (theirs?.secrets ?? []).filter((name) => !here.secrets.includes(name));
   const said = [
     ...connections.map((kind) => `the connection to ${KINDS[kind as KindId].title} (a6g connect ${kind} --team ${team})`),
     ...secrets.map((name) => `the releases' secret ${name} (a6g release secret ${name})`),
+    ...subscriptions.map((name) => `the subscription ${name} (a6g subscriptions add ${name})`),
   ];
   return said.length ? said.join(", ") : null;
 }
@@ -743,13 +777,14 @@ export async function lookAtLead(entry: Pick<RegistryEntry, "name" | "tasks" | "
   const same = copy?.lease.number === lease.number && copy.seen.beat === lease.beat;
   const next = !mine && mayLead(entry.tasks).some((m) => isThisMachine(m, entry.name));
   const unable = next ? await unfitToTake(entry, store) : null;
+  const theirs = next ? (await store.team())?.status : null;
   return {
     lease,
     silentMin: !mine && same ? (Date.now() - Date.parse(copy.seen.since)) / 60_000 : 0,
     waits: mine ? (isReady(lease, copy) ? null : (lease.waits ?? "it hasn't finished taking over yet")) : (lease.waits ?? null),
     unable,
     unproven: next && !unable ? (await askedOf(store, entry.run)).unproven : [],
-    lacks: next ? lacksOf(entry.name, (await store.team())?.status?.own, ownOf(entry.name, entry.run)) : null,
+    lacks: next ? lacksOf(entry.name, theirs?.own, ownOf(entry.name, entry.run), subscriptionsMissing(entry.name, theirs?.subscriptions)) : null,
   };
 }
 

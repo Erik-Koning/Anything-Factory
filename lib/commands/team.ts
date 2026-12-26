@@ -64,7 +64,7 @@ import { inTheWay, inTheWayWords, keepRecord, takeOffRecord } from "../on-team.t
 import { holdLead, mayLead } from "../lead.ts";
 import { bringForward, dataUnfitFor, noteUpgrade, settingsLostIn, upgradeDone, upgradeRecord, wentBack } from "../upgrade.ts";
 import { describeBackup } from "./backup.ts";
-import { describeLead, leaseInTheWay, letLeaseGo, releaseLead, takeOver } from "../takeover.ts";
+import { describeLead, leaseInTheWay, letLeaseGo, releaseLead, subscriptionsAtRegister, takeOver } from "../takeover.ts";
 import { isLead, leadName, multiMachine, remoteOf } from "../tasks/machines.ts";
 import { noteTrail } from "../trail.ts";
 import { underHome } from "../orders.ts";
@@ -153,11 +153,13 @@ export async function register(argv: string[]): Promise<number> {
   const { positional, options } = parseArgs(argv, { booleans: ["force", "worker"] });
   const home = homeFrom(positional[0]);
   const team = loadTeam(home);
-  const run = readRegistry(team.name)?.run ?? defaultRunDir(team.name);
+  const before = readRegistry(team.name);
+  const run = before?.run ?? defaultRunDir(team.name);
   const held = await leaseInTheWay(team, run);
   if (held) die(`${team.name} isn't registered here with .a6g/team.json as it is now, which names nobody to stand by: ${held}`);
-  await clearTheWay(team, run, { worker: Boolean(options["worker"]), force: Boolean(options["force"]) });
+  const gone = await clearTheWay(team, run, { worker: Boolean(options["worker"]), force: Boolean(options["force"]) });
   await bringForward(team, run, (text) => console.info(`  ${text}`));
+  if (!options["worker"] && isLead(team) && (!before || before.worker)) await bringSubscriptions(team, run, gone);
   const code = registerTeam(home, { force: Boolean(options["force"]), worker: Boolean(options["worker"]), engine: engineOption(options["docker"]) });
   if (code === 0 && !readRegistry(loadTeam(home).name)?.worker) await fileAtRegister(home);
   if (code === 0) {
@@ -168,16 +170,29 @@ export async function register(argv: string[]): Promise<number> {
   return code;
 }
 // Another machine of the team that has this one's name, or leads it already (lib/on-team.ts): said with what to do about
-// it, before anything changes here. With --force the operator says that machine is gone, and its record goes.
-async function clearTheWay(team: Team, run: string, { worker, force }: { worker: boolean; force: boolean }): Promise<void> {
+// it, before anything changes here. With --force the operator says that machine is gone, and its record goes. Resolves to
+// that machine's name, or null.
+async function clearTheWay(team: Team, run: string, { worker, force }: { worker: boolean; force: boolean }): Promise<string | null> {
   // One that asks to be a worker of a team that names no lead yet: the steps are the same.
   const found = await inTheWay(team, run, worker && team.tasks.lead !== null ? "worker" : "lead");
-  if (!found) return;
+  if (!found) return null;
   if (!force) die(`${team.name} isn't registered here: ${inTheWayWords(found)}`);
   await takeOffRecord(team, run, found.machine);
   console.warn(
     `  note: ${found.why}. As you said --force, ${found.machine.name} is taken off ${team.name}'s list of machines. If it still runs, it puts itself back within five minutes: a6g unregister ${team.name} there`
   );
+  return found.machine.name;
+}
+// Which subscriptions the team runs on here, where another machine led it (lib/takeover.ts).
+async function bringSubscriptions(team: Team, run: string, from: string | null): Promise<void> {
+  try {
+    const said = await subscriptionsAtRegister(team, run, from);
+    if (said) console.info(`  ${said}`);
+  } catch (error) {
+    console.warn(
+      `  note: couldn't read which subscriptions the team ran on before (${(error as Error).message.split("\n")[0]}): a6g subscriptions says which it runs on here`
+    );
+  }
 }
 async function goOnRecord(team: Team, run: string): Promise<void> {
   if (team.board.type !== "tasks") return;
