@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { ALONE } from "../../playwright.config.ts";
 import { deploySettings, type Found, lookBefore } from "../../scripts/deploy-settings.ts";
 
 const env = { A6G_WEB_SENDER: "no-reply@example.com", A6G_WEB_ALERTS: "ops@example.com" };
@@ -82,4 +83,13 @@ test("sst.config.ts reads its settings here, and none on its own", () => {
   // (TARGET and STAGE are the uptime probe's own, in the function it uploads.)
   const own = [...config.replace(/^\s*\/\/.*$/gm, "").matchAll(/process\.env\.(\w+)/g)].map((m) => m[1]);
   assert.deepEqual([...new Set(own)].sort(), ["A6G_WEB_REGION", "BUILDX_BUILDER", "STAGE", "TARGET"]);
+});
+
+test("each group of browser tests CI names has a command, and every file is in one", () => {
+  const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
+  const named = /group: \[([^\]]+)\]/.exec(read("../../../.github/workflows/checks.yml"))?.[1]?.split(", ") ?? [];
+  const scripts = JSON.parse(read("../../package.json")).scripts as Record<string, string>;
+  const groups = Object.keys(scripts).flatMap((name) => /^test:e2e:(?!atlas$)(\w+)$/.exec(name)?.[1] ?? []);
+  assert.deepEqual(named, groups);
+  assert.deepEqual(groups, ["story", ...ALONE]);
 });

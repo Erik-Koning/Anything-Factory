@@ -39,8 +39,9 @@ what it may spend. Everything below hangs on that.
    spent today and this week.
 2. **Put another Mac on it.** The operator picks a linked Mac that's turned on. That Mac gets the ask, checks its
    signature and that its GitHub account can read the repository, clones the team's branch into its projects folder,
-   registers as a worker and says each step, as a start does. The team must have somewhere to push and a named lead;
-   where it hasn't, the page says what to do.
+   registers as a worker and says each step, as a start does. The team must have somewhere to push; where it hasn't, the
+   page says what to do. The first time, the lead names itself in `team.json`, and the page says what that changes: from
+   then on each finished task's branch is pushed, and each merge.
 3. **Take one off it.** It lets its members finish, or stops them, and unregisters. Its checkout stays.
 4. **Move the lead** to a Mac the team lets stand by (`tasks.standby`), through the take-over that's there
    (`lib/takeover.ts`): the numbered lease, the old lead fenced off first.
@@ -77,14 +78,14 @@ The faults (E1 to E11) take away what stops a team. This adds what a person did 
    questions the procedure lists.
 3. **Database names by stage** (`A6G_WEB_DATABASE`, `A6G_WEB_AUTH_DATABASE`), the ones in use as the default. A stage
    other than production that uses production's names says so at each deploy.
-4. **Backups:** `docs/backups.md`, for the team's own (`a6g backup`), the shared database, and a restore that's been
+4. **Backups**, in the same procedure: the team's own (`a6g backup`), the site's accounts, and a restore that's been
    tried.
 
 ## F. The site's design
 
 1. **A written guide**, `docs/design.md`: what the look is, the tokens, the parts and when each is used, the words. Today
    it's a comment at the top of a stylesheet of 8,000 lines.
-2. **One scale of type and one of widths.** 21 sizes, many half a pixel apart, become seven named ones, and 14
+2. **One scale of type and one of widths.** 27 sizes, many half a pixel apart, become seven named ones, and 20
    breakpoints four. A test keeps new ones out.
 3. **`/new` and the Macs panel** are judged from screenshots, as every page before 0.9.0 was, until each is worth
    shipping.
