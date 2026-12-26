@@ -47,7 +47,7 @@ Weight before size: 650 makes a title out of text without a new step. Lines of t
 ## Width
 
 Four places where a layout may change: **560** (a phone), **720** (a large phone, or half a window), **960** (a tablet) and
-**1200** (a desk). The same test holds the stylesheet to them. Between them things flow: grids use `auto-fit` with a
+**1200** (a desk). The same test holds the stylesheet to them. (The header's own row also changes at 380, 1080 and 1240, where its words were seen to run out of room.) Between them things flow: grids use `auto-fit` with a
 minimum, rows wrap, and a wide drawing or table scrolls sideways inside its own box. Nothing scrolls the page sideways at 360.
 
 A touch target is 44 by 44 on a coarse pointer, whatever it looks like.
