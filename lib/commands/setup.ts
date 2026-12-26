@@ -12,13 +12,13 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { appSettings } from "../app.ts";
 import { inTheWay, type MachineNeed, NEEDS, type NeedId } from "../fleet.ts";
-import { MACHINE_NAME, machineName, saveMachineName, savedMachineName } from "../machine.ts";
+import { MACHINE_NAME, machineName, savedMachineName } from "../machine.ts";
 import { guardedFolder } from "../orders.ts";
 import { platform } from "../platform/index.ts";
 import { operatorOnly } from "../session.ts";
 import { hasUri } from "../tasks/mongoUri.ts";
 import { die, parseArgs, text } from "../util.ts";
-import { ask, connect } from "./connect.ts";
+import { ask, connect, nameMachine } from "./connect.ts";
 import { machineNeeds, watchdog, watchdogLoaded } from "./watchdog.ts";
 
 const needsHere = async (lastRun?: string | null): Promise<MachineNeed[]> =>
@@ -76,7 +76,7 @@ export async function setup(argv: string[]): Promise<number> {
       machine ??
       (terminal ? (await ask(`What should this machine be called? (team members see it) [${machineName()}]: `)) || machineName() : machineName());
     if (!MACHINE_NAME.test(given)) die("a machine's name: lowercase letters, digits and dashes, such as studio");
-    saveMachineName(given);
+    nameMachine(given);
   }
   if (!hasUri()) {
     if (terminal) {
