@@ -217,11 +217,13 @@ const timesTo = (t: Task, status: string): number => t.history.filter((e) => e.t
 const lastProgress = (t: Task): string => t.history.findLast((e) => e.to === "review" || e.by === "planner" || e.by === "operator")?.at ?? "";
 // What a task that's ready for a member is, to the map: new work, a branch to rebase, or one to change.
 const readyFor = (t: Task): string => (!sentBack(t) ? "task.ready" : t.sha === null ? "merge.conflict" : "review.changes");
+// Whether a member had a go at its work: one that ended because Claude couldn't be reached (lib/outages.ts) didn't.
+const tried = (m: MemberNow): boolean => !m.atWork && !m.outage;
 // The members started for a task that ended with nothing, since anything last came of it. A builder that gives the task
 // back, or loses it, puts it in line again under a new key; however often, it's one piece of work nobody has got through.
 const triesAt = (t: Task, members: MemberNow[]): number => {
   const from = lastProgress(t);
-  return members.filter((m) => m.task === t.id && m.key.startsWith("start:") && !m.atWork && m.at > from).length;
+  return members.filter((m) => m.task === t.id && m.key.startsWith("start:") && tried(m) && m.at > from).length;
 };
 // Whether a start has had all its tries: code starts no one for it, and the planner has been asked to look.
 const usedUp = (due: Pick<Due, "tried" | "wakeAfterTries">): boolean => due.tried !== undefined && due.tried >= (due.wakeAfterTries ?? TRIES);
@@ -317,7 +319,7 @@ export function owed(input: DispatchInput): Due[] {
         add(route, action, main ? rest : { ...rest, key: `${rest.key}:${route.id}:${action.replaceAll(" ", "-")}` });
       }
   };
-  const ended = (key: string, from: string): number => members.filter((m) => m.key === key && !m.atWork && m.at > from).length;
+  const ended = (key: string, from: string): number => members.filter((m) => m.key === key && tried(m) && m.at > from).length;
   // What only the hand-offs a team added follow: the rest of these is done without the map (lib/handoffs.ts).
   const added = (event: string, facts: Facts, rest: Rest): void => {
     for (const route of routeOf(map, event, facts).filter((r) => map.own.includes(r.id)))
@@ -464,7 +466,7 @@ export function owed(input: DispatchInput): Due[] {
     const most = due.find((d) => d.key === m.key)?.wakeAfterTries ?? TRIES;
     const t = all.find((x) => x.id === m.task) ?? null;
     const from = t && m.key.startsWith("start:") ? lastProgress(t) : "";
-    if (m.atWork || m.settled || ended(m.key, from) < most || members.some((x) => x.key === m.key && x.atWork)) continue;
+    if (!tried(m) || m.settled || ended(m.key, from) < most || members.some((x) => x.key === m.key && x.atWork)) continue;
     if (!t || !unfinished(m, t, branches, input.words)) continue;
     if (!due.some((d) => d.key === `stopped:${m.key}`))
       on("member.stopped", factsOf(t), { key: `stopped:${m.key}`, task: t, branch: t.branch, sha: m.sha, since: m.ended ?? m.at });
@@ -835,12 +837,12 @@ export function next(input: DispatchInput, dues: Due[]): Next[] {
       if (queued >= most) return tell(`it was queued ${times(queued)}, and ${queued === 1 ? "the" : "each"} merge ended without saying how`);
     } else {
       if (mine.some((m) => m.atWork) || (was?.has("done") && !(retries(due) && mine.length) && !cutOff(due, mine))) return [];
-      const tried = due.tried ?? mine.length;
-      if (tried >= most) {
+      const n = due.tried ?? mine.filter(tried).length;
+      if (n >= most) {
         const last = mine.findLast((m) => m.said)?.said;
-        if (stepOf(due.action)) return tell(`the step ${stepOf(due.action)} was run ${times(tried)} and gave no verdict${last ? ` (${last})` : ""}`);
-        if (JOBS.includes(due.action)) return tell(`it failed ${tried} times, or was cut off`);
-        const why = spentWords(tried);
+        if (stepOf(due.action)) return tell(`the step ${stepOf(due.action)} was run ${times(n)} and gave no verdict${last ? ` (${last})` : ""}`);
+        if (JOBS.includes(due.action)) return tell(`it failed ${n} times, or was cut off`);
+        const why = spentWords(n);
         if (due.from === undefined) return tell(why);
         // Told once for each time its tries are used up: that it was late, or used up before somebody touched it, is
         // other news.

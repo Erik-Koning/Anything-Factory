@@ -633,7 +633,10 @@ branch until two checks of the team's own pass, and starts a role of its own onc
   security review, the gate, the limits and your pause are the merge queue's and the guard's.
 - **What goes wrong is said.** A merge whose process died is queued again, then raised to the planner. A member that ends
   twice without doing its work, one that shows nothing for `watchdog.stuckAfterMin`, a task given back twice, and a
-  start T3 Code keeps failing (three times in an hour) are the planner's too. A team at rest (`idle`, or finished)
+  start T3 Code keeps failing (three times in an hour) are the planner's too. A task whose tries are used up gives its
+  place to the one behind it, and is code's again once somebody notes it, changes it or approves it again. A member that
+  ended because Claude couldn't be reached had no try, and a start that waits on this Mac's load, a subscription or the
+  budget isn't handed to the planner for being late. A team at rest (`idle`, or finished)
   starts nobody until work arrives.
 - **A risk nobody gave counts as high.** A review that approves without one goes to the planner where high risk does.
 

@@ -53,6 +53,7 @@ import {
   taskIn,
   waitingNow,
 } from "./members.ts";
+import { endedOn, noteOutages, type Talk, talksSince } from "./outages.ts";
 import { entryOf, FACTORY_ROOT, readRegistry, type RegistryEntry, stateDir } from "./paths.ts";
 import { runner } from "./runner.ts";
 import { UNBOXED } from "./sandbox/boxed.ts";
@@ -222,17 +223,26 @@ export interface World {
   team: LoadedTeam;
   map: Handoffs;
 }
+// How far back the team's sessions are read for whether Claude answers.
+const LATELY_MIN = 15;
 // Everything a run reads, at one moment.
 export async function gather(
   { entry, home, run, team, map }: World,
   store: Store,
   now = Date.now()
-): Promise<{ input: DispatchInput; requests: number; overturned: number }> {
+): Promise<{ input: DispatchInput; requests: number; overturned: number; talks: Talk[] }> {
   const all = await store.tasks.all();
   const controls = await store.controls.all();
   const roles = Object.keys(team.roles);
   const own = membersNow(run, now);
-  const members = own && [...own, ...stepsNow(run)];
+  // One that has just ended may have ended for want of Claude (lib/outages.ts), which its transcript says.
+  const ended = own?.filter((m) => !m.atWork && !m.ended) ?? [];
+  const talks = talksSince({ home }, Math.min(now - LATELY_MIN * 60_000, ...ended.map((m) => Date.parse(m.at))));
+  const outageOf = (m: MemberNow): Pick<MemberNow, "outage"> => {
+    const outage = ended.includes(m) ? endedOn(m, talks) : null;
+    return outage ? { outage } : {};
+  };
+  const members = own && [...own.map((m) => ({ ...m, ...outageOf(m) })), ...stepsNow(run)];
   const counts = runningByInstance(
     run,
     roles.flatMap((role) => instancesOf(team, role))
@@ -316,6 +326,7 @@ export async function gather(
     input,
     requests: (await store.requests.all()).filter((r) => r.status === "new").length,
     overturned: overturnedOpen(await store.decisions.all()).length,
+    talks,
   };
 }
 // What's the planner's of the team's whole journeys: records to finish, members to start on reading one or sitting on its
@@ -574,7 +585,12 @@ function settle(run: string, members: MemberNow[], input: DispatchInput): void {
     if (m.atWork || m.settled || m.role === "step") continue;
     const t = input.all.find((x) => x.id === m.task);
     const done = !t || !unfinished(m, t, input.branches, input.words);
-    if (!m.ended || done) changeMember(run, m.thread, { ended: m.ended ?? new Date().toISOString(), ...(done ? { settled: true } : {}) });
+    if (!m.ended || done)
+      changeMember(run, m.thread, {
+        ended: m.ended ?? new Date().toISOString(),
+        ...(done ? { settled: true } : {}),
+        ...(m.outage ? { outage: m.outage } : {}),
+      });
   }
 }
 
@@ -597,8 +613,9 @@ export async function dispatchOnce(
   const said: string[] = [];
   const store = await openTeamStore(team, run, home);
   try {
-    const { input, requests, overturned } = await gather(world, store);
+    const { input, requests, overturned, talks } = await gather(world, store);
     if (!dry && !only) settle(run, input.members, input);
+    if (!dry) noteOutages(world.entry, talks);
     const found = owed(input).filter((due) => !only || only.includes(due.action));
     const { dues, held } = heldForYou(world, found);
     const steps = next(input, dues);

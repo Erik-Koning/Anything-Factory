@@ -187,6 +187,13 @@ export const startedLately = (sinceMin: number, but: readonly string[]): number 
     `select count(*) as n from orchestration_v2_projection_threads where provider_instance_id like 'a6g-%' and created_at >= ${ago(sinceMin)}${but.map((role) => ` and provider_instance_id not like '%-${q(role)}'`).join("")}`
   )?.[0]?.n ?? null;
 
+// How many threads were started on these instances since a moment, whoever started them. null when the database can't be
+// read.
+export const startedSince = (ids: string[], since: string): number | null =>
+  query<{ n: number }>(
+    `select count(*) as n from orchestration_v2_projection_threads where created_at >= '${q(since)}' and provider_instance_id in (${ids.map((id) => `'${q(id)}'`).join(",")})`
+  )?.[0]?.n ?? null;
+
 // The latest member on these instances that has finished: when it started and when it ended (ISO). null when there's
 // none, or the database can't be read.
 export function lastFinished(ids: string[]): { started: string; ended: string } | null {

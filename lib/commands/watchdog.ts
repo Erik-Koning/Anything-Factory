@@ -86,6 +86,7 @@ import {
 } from "../tasks/controls.ts";
 import { claimedUnnamed, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, waitsOnlyOnOperator, withEvent } from "../tasks/model.ts";
 import { blendedWeek, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
+import { noteOutages, outageNews } from "../outages.ts";
 import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
 import {
   type SignInAlert,
@@ -832,6 +833,15 @@ async function watchTeam(registered: RegistryEntry, reach: Channel[], replies: R
   // Its audit trail, where it keeps one (lib/trail.ts).
   await tendTeamTrail(entry, { log, say: async (kind, text) => void (oncePer(kind, 60) && (await alert(kind, text))) });
   if (existsSync(join(run, "paused"))) return sweep();
+
+  // Claude out of reach on a subscription (lib/outages.ts): what holds starts on it, and the operator's word when it
+  // lasts and when it's over. The dispatcher looks too, just before it starts anyone.
+  noteOutages(entry);
+  for (const { key, text } of outageNews(run)) {
+    if (!oncePer(key, 7 * 1440)) continue;
+    log(text);
+    await alert(key, text);
+  }
 
   // Claims whose lease ran out go back to approved, for another member (lib/tasks/ops.ts); and what's waiting, which
   // wakes an idle cycles team or a finished one.

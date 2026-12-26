@@ -45,6 +45,7 @@ import {
   subscriptionWeek,
   teamUses,
 } from "../subscriptions.ts";
+import { outageWords } from "../outages.ts";
 import { heldFallbacks, plannerBusy, readSteering, retirePlanner, steer } from "../steer.ts";
 import { describeSpend, type Spend } from "../tasks/spend.ts";
 import { blindSettings, compile, promptFile, writePrompt } from "../prompts.ts";
@@ -970,6 +971,7 @@ export async function status(argv: string[]): Promise<number> {
     const steering = readSteering(entry.run);
     if (steering && (Object.values(steering.roles).some((on) => on !== null) || Object.keys(steering.waiting).length))
       console.info(`   subscriptions: ${describeSteering(steering)}`);
+    for (const line of outageWords(entry.run)) console.info(`   ${line}`);
     const health = entry.health ?? [];
     if (health.length) {
       const up = await Promise.all(health.map((target) => answers(target)));

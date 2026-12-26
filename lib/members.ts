@@ -22,6 +22,8 @@ export interface Member {
   // planner told).
   ended?: string;
   settled?: boolean;
+  // Claude's own error it ended on (lib/outages.ts), in Claude's words: that was no try at its work.
+  outage?: string;
 }
 interface Kept {
   // Ever started on each instance: a count that only grows, as T3 Code's own does (startedByInstance).

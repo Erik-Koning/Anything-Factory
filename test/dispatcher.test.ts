@@ -13,6 +13,7 @@ import { fileStore } from "../lib/tasks/files.ts";
 import { newTask } from "../lib/tasks/model.ts";
 import { publicKeyText, signed, signingKeyFrom } from "../lib/tasks/signed.ts";
 import { type CheckAsk, yourChecks } from "../lib/tasks/your-checks.ts";
+import { encodePath } from "../lib/usage.ts";
 
 const SCORED =
   "--pain 2 --reach 2 --revenue 1 --wow 1 --distribution 1 --leverage 1 --urgency 1 --risk 0 --confidence data --size S --why w --asked operator --simplify nothing --simplest one-line".split(
@@ -443,6 +444,56 @@ describe("the dispatcher", { concurrency: 4 }, () => {
       twoHoursOn();
       await look();
       assert.deepEqual([w.starts().length, told().length], [1, 1]);
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("members that end because Claude can't be reached use up no try; two of them hold the starts, and one at a time tries again", async () => {
+    const w = await world({ extends: "flow", mode: "on" });
+    const look = async () => {
+      const ran = await w.a6g("dispatch", "run", "fixture");
+      assert.equal(ran.code, 0, ran.out);
+    };
+    // How the last one started ends: on Claude Code's own error, or with an answer.
+    const said = (name: string, over: object) => {
+      const at = new Date().toISOString();
+      const line = (type: string, more: object) => JSON.stringify({ type, timestamp: at, cwd: w.home, ...more });
+      const lines = [
+        JSON.stringify({ type: "agent-setting", agentSetting: "a6g:builder" }),
+        line("user", { message: { content: w.starts().at(-1)?.prompt } }),
+        line("assistant", over),
+      ];
+      write(join(w.env.HOME ?? "", ".claude/projects", encodePath(w.home)), { [`${name}.jsonl`]: `${lines.join("\n")}\n` });
+      ends(w, w.starts().at(-1)?.id ?? "");
+    };
+    const words = "API Error: Can't reach the API server (ENOTFOUND)";
+    const unreached = { isApiErrorMessage: true, error: "server_error", message: { model: "<synthetic>", content: [{ type: "text", text: words }] } };
+    const waitOver = () => {
+      const kept = JSON.parse(readFileSync(join(w.run, "outages.json"), "utf8")) as { on: Record<string, object> };
+      const on = Object.fromEntries(Object.entries(kept.on).map(([name, outage]) => [name, { ...outage, until: new Date().toISOString() }]));
+      write(w.run, { "outages.json": { ...kept, on } });
+    };
+    const why = () => (JSON.parse(readFileSync(join(w.run, "dispatch.json"), "utf8")) as { waiting: { why: string }[] }).waiting.map((x) => x.why).join();
+    try {
+      const env = { ...w.env, A6G_NO_DISPATCH: "1" };
+      assert.equal((await a6g(["task", "add", "Say hello", "--kind", "chore", "--approved"], { cwd: w.home, env })).code, 0);
+      await look();
+      said("one", unreached);
+      await look();
+      assert.equal(w.starts().length, 2, "one alone holds nothing");
+      said("two", unreached);
+      await look();
+      assert.equal(w.starts().length, 2);
+      assert.match(why(), /no builder can start now: Claude can't be reached on default since .*ENOTFOUND/);
+      assert.ok(!w.calls().some((call) => call.startsWith("t3 thread send the-planner")), "it's not the planner's");
+      waitOver();
+      await look();
+      assert.equal(w.starts().length, 3, "one tries it");
+      // It answered, and gave up on the task by itself: that's a first try, so another one starts.
+      said("three", { message: { model: "claude-opus-5-5", content: [] } });
+      await look();
+      assert.equal(w.starts().length, 4);
     } finally {
       await w.close();
     }
