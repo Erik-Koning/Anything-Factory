@@ -5,10 +5,12 @@ import { homedir } from "node:os";
 import type { Team } from "./config.ts";
 import { sameProcess, startOf } from "./lock.ts";
 import { platform } from "./platform/index.ts";
+import { runner } from "./runner.ts";
 import { answers, git, localTime } from "./util.ts";
 
-// A program that answers on one of the app's ports: `own`, whether it runs from the team's checkout; null when its
-// folder doesn't say whose it is (a container's engine, a proxy, a database).
+// A program that answers on one of the app's ports: `own`, whether it runs from the team's checkout, or from another
+// worktree of its repository that isn't a member's (a team may serve its app from one of its own); null when its folder
+// doesn't say whose it is (a container's engine, a proxy, a database).
 export interface Holder {
   port: number;
   pid: number;
@@ -23,17 +25,21 @@ const HERE = ["localhost", "127.0.0.1", "[::1]"];
 const folderIs = (folder: string, home: string): boolean | null => {
   // A worktree that was removed under it.
   if (!existsSync(folder)) return folder.startsWith("/") ? false : null;
-  const top = (...args: string[]): string | null => {
+  const top = (from: string, ...args: string[]): string | null => {
     try {
-      const said = git(folder, "rev-parse", ...args);
+      const said = git(from, "rev-parse", "--path-format=absolute", ...args);
       return said ? realpathSync(said) : null;
     } catch {
       return null;
     }
   };
-  const checkout = top("--show-toplevel");
+  const checkout = top(folder, "--show-toplevel");
   if (checkout === null || checkout === realpathSync(homedir())) return null;
-  return [checkout, top("--show-superproject-working-tree")].includes(realpathSync(home));
+  if ([checkout, top(folder, "--show-superproject-working-tree")].includes(realpathSync(home))) return true;
+  const members = runner.worktrees(home);
+  if (existsSync(members) && checkout.startsWith(`${realpathSync(members)}/`)) return false;
+  const repository = top(home, "--git-common-dir");
+  return repository !== null && top(folder, "--git-common-dir") === repository;
 };
 
 export async function appHolders(team: Pick<Team, "environment">, home: string): Promise<Holder[]> {
