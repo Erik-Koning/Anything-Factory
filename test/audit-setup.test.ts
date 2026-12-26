@@ -6,6 +6,7 @@
 import { baseTeam, commit, a6g, git, gitRepo, machine, makeRepo, ROOT, sourceCopy, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
@@ -721,20 +722,80 @@ describe("team.json: what normalize checks", { concurrency: true }, () => {
 });
 
 describe("the public repository (#19)", () => {
-  // The traces, in base64, so that this file, which the test reads too, doesn't name them.
-  const traces = new RegExp(
-    Buffer.from("XGIoOTEwMXw5MjAxfDU1MzIxKVxifENIRUNLT1VUX1BVUkNIQVNFU3xkYjptaWdyYXRl", "base64").toString(),
-    "i"
-  );
-  test("no traces of the projects the factory was first used on, tests included", () => {
-    assert.match("app-" + "db:mig" + "rate", traces, "the pattern still finds them");
+  // No real project is named in this repository, which anyone can read. These are the ones to look for (projects the factory
+  // was used on, and what gives one away), each as its length and the start of its SHA-256, since a list of names would be the
+  // very thing it's there to stop. To add one, in small letters and nothing else:
+  //   n=<name>; echo "${#n}:$(printf %s "$n" | shasum -a 256 | cut -c1-16)"
+  const REAL = [
+    "4:74ac6b844cae1e21",
+    "4:86f30052c7416d27",
+    "5:c31407d4918c3f3c",
+    "6:e1440280224b8840",
+    "7:04147c9927dd1a22",
+    "7:7c8f0e1b29883e3c",
+    "7:94ed42afb117b895",
+    "7:f66a0b92febd4743",
+    "8:856204d2bc090c3b",
+    "8:b5eb0a37848ad3a7",
+    "9:350709976fb502b5",
+    "9:a73906d04e1386e3",
+    "10:fcb06142b9e9e812",
+    "11:2741d63129cc3104",
+    "11:34dee6d1b5e22c98",
+    "11:90b160499c38717c",
+    "15:ed5d96a17b2cb667",
+    "16:132c11f5b33ed0b4",
+    "16:4949f119569a81b8",
+    "17:6e3cba65e9fe0759",
+  ];
+  const digest = (word: string): string => `${word.length}:${createHash("sha256").update(word).digest("hex").slice(0, 16)}`;
+  // Finds them in a text however they're written: inside a longer word (App-Name2, names), or with a dash, an underscore or a
+  // colon in the middle. A number counts only as a whole one.
+  const lookFor = (names: readonly string[]): ((text: string) => string[]) => {
+    const wanted = new Set(names);
+    const lengths = [...new Set(names.map((name) => Number(name.split(":")[0])))];
+    const known = new Map<string, boolean>();
+    const isOne = (word: string): boolean => {
+      if (!lengths.includes(word.length)) return false;
+      const before = known.get(word);
+      if (before !== undefined) return before;
+      const is = wanted.has(digest(word));
+      known.set(word, is);
+      return is;
+    };
+    const clean = new Set<string>();
+    return (text) => {
+      const found = new Set<string>();
+      const small = text.toLowerCase();
+      for (const word of new Set([...(small.match(/[a-z]+|\b\d+\b/g) ?? []), ...(small.match(/[a-z]+(?:[-_:][a-z]+)+/g) ?? [])])) {
+        if (clean.has(word)) continue;
+        const parts = word.split(/[-_:]/);
+        const whole = parts.length > 1 ? parts.slice(1).map((part, index) => `${parts[index]}${part}`) : [word];
+        const within =
+          parts.length > 1 || /\d/.test(word)
+            ? []
+            : lengths.flatMap((length) => Array.from({ length: Math.max(0, word.length - length) + 1 }, (_, at) => word.slice(at, at + length)));
+        const here = [...whole, ...within].filter(isOne);
+        if (here.length) found.add(word);
+        else clean.add(word);
+      }
+      return [...found];
+    };
+  };
+  test("the search for a real project's name finds it however it's written", () => {
+    const search = lookFor([digest("northwind"), digest("8123")]);
+    for (const text of ["northwind", "Northwinds' limit", "app-NorthWind2", "north-wind", "my_north_wind_app", "NORTH:WIND", "localhost:8123/x"])
+      assert.equal(search(text).length, 1, text);
+    for (const text of ["north of the wind", "18123", "northern", ""]) assert.deepEqual(search(text), [], text);
+  });
+  test("no real project is named: in a file, a file's name, or what a commit says from here on", () => {
+    const search = lookFor(REAL);
     // Every file in the repository: a fixture in the web app's tests once carried one where a list of folders didn't look.
     const files = git(ROOT, "ls-files").split("\n").filter(Boolean);
     for (const file of ["test/audit-setup.test.ts", "web/tests/unit/notifications.test.ts", "CHANGELOG.md", "lib/detect.ts"])
       assert.ok(files.includes(file), file);
-    for (const file of files) {
-      const text = readFileSync(join(ROOT, file), "utf8");
-      assert.doesNotMatch(text, traces, file);
-    }
+    assert.deepEqual(search(files.join("\n")), [], "a file's name");
+    for (const file of files) if (existsSync(join(ROOT, file))) assert.deepEqual(search(readFileSync(join(ROOT, file), "utf8")), [], file);
+    assert.deepEqual(search(git(ROOT, "log", "--since=2026-12-26T00:00:00Z", "--format=%B")), [], "a commit's message");
   });
 });

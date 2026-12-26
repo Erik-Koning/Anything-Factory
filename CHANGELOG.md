@@ -38,6 +38,8 @@
 - **Budgets on the site say what they do.** The form shows the limits on single subscriptions, and no longer drops them
   without a word when the unit changes or the budget is cleared. Start a project says that a percent budget holds nothing until
   the subscription's week has been measured.
+- **What went wrong on a Mac is labelled as that Mac's error,** on a start's card, on a team's line for a Mac and in the email:
+  the reason, what to do and the command, with what was printed there under Details.
 - **Teams lists every step that brings a team's tasks to the site.** Two were missing.
 - **A secret that couldn't be saved can be sent again at once,** and the site names the database permission it lacks.
 - **A team goes on where it used to stand still.**
