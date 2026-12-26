@@ -77,7 +77,7 @@ export async function setup(argv: string[]): Promise<number> {
       machine ??
       (terminal ? (await ask(`What should this machine be called? (team members see it) [${machineName()}]: `)) || machineName() : machineName());
     if (!MACHINE_NAME.test(given)) die("a machine's name: lowercase letters, digits and dashes, such as studio");
-    nameMachine(given);
+    if (!(await nameMachine(given))) return 1;
   }
   // The name goes with a first link, which asks for one otherwise; one that's linked already keeps its link as it is.
   const named = (): string[] => (appSettings() ? [] : ["--machine", machineName()]);

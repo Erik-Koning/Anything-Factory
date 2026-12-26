@@ -473,8 +473,11 @@ export function countedDays(run: string, team: string, machine: string, now = ne
 // This machine's days as it publishes them: with its id and the names it had, so a day it published before it was renamed
 // is replaced and never counted twice (tasks/spend.ts replacesDay).
 export const toPublish = (days: UsageDay[]): UsageDay[] => {
-  const [id, formerly] = [machineId(), formerNames()];
-  return days.map((day) => ({ ...day, id, ...(formerly.length ? { formerly } : {}) }));
+  const id = machineId();
+  return days.map((day) => {
+    const formerly = formerNames(day.team);
+    return { ...day, id, ...(formerly.length ? { formerly } : {}) };
+  });
 };
 
 // How much of a transcript is read at once, and the longest line read at all: a transcript can be hundreds of

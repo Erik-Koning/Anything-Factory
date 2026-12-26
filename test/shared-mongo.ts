@@ -18,7 +18,7 @@ export interface SharedMongo {
   // What a machine's processes need to reach it.
   env(machine: string): NodeJS.ProcessEnv;
   seen: Request[];
-  // Waited for before a request is answered.
+  // Waited for before a request is answered; one that throws is the database's own refusal.
   gate: (request: Request) => Promise<void> | void;
   // Whether it answers at all, by machine.
   reaches: (machine: string) => boolean;
@@ -36,9 +36,9 @@ export async function sharedMongo(): Promise<SharedMongo> {
     if (!shared.reaches(machine)) return response.destroy();
     const request: Request = { machine, ...(JSON.parse(body) as Omit<Request, "machine">) };
     seen.push(request);
-    await shared.gate(request);
     const collection = client.db(request.db).collection(request.collection) as unknown as Record<string, (...args: unknown[]) => unknown>;
     try {
+      await shared.gate(request);
       const said = collection[request.op]?.(...request.args);
       const result = request.op === "find" ? await (said as { toArray(): Promise<unknown> }).toArray() : await said;
       response.end(JSON.stringify({ result: result ?? null }));

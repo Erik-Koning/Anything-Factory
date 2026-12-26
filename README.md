@@ -746,11 +746,17 @@ running as you can read your Keychain, so give the factory a database user that 
 database. The lead, an always-on machine, runs the planner, the approver, the reviews and the merge queue, and pushes
 the integration branch after each merge; `a6g merge` refuses anywhere else, and refuses while the remote's integration
 branch has commits the lead's doesn't (only the lead pushes it). A merge whose push fails leaves its tasks open until
-one pushes. Name exactly one lead, and change `tasks.lead` before you move it: two leads would both merge. Other
-machines run `a6g register --worker`: builders only (testers test on the lead, where the environment runs), started
-by their watchdog while
-approved work is free. A worker's claim makes its branch from the remote, and its submit pushes it for the lead to
-review and merge.
+one pushes. Name exactly one lead, and change `tasks.lead` before you move it: two leads would both merge. A team that
+names none is led by the first machine that registers it. Other machines run `a6g register --worker`: builders only
+(testers test on the lead, where the environment runs), started by their watchdog while approved work is free. A
+worker's claim makes its branch from the remote, and its submit pushes it for the lead to review and merge.
+
+Each machine keeps a record of itself in the team's database: its name, its part, and when it was last heard from. By
+that, `a6g register` and `a6g start` refuse a second lead for a team that names none, and a second machine with a name
+that's another's there, and say what to do; so does giving a machine a new name. `a6g register --force` takes the
+record of a machine that's gone for good off, and goes on. Where two lead one team already, both go on and the second
+one's operator hears of it. A machine that's renamed keeps what it had under its earlier name: its claims, its lead and
+what it used.
 
 On a team on several machines:
 

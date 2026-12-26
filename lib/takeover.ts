@@ -300,7 +300,7 @@ const keptWords = (home: string, kept: string): string =>
 // since stops it.
 export async function takeLead(entry: RegistryEntry, store: Store, was: Lease, by: Lease["by"]): Promise<Taken> {
   const me = machineName();
-  if (!store.lead || !mayLead(entry.tasks).some(isThisMachine))
+  if (!store.lead || !mayLead(entry.tasks).some((m) => isThisMachine(m, entry.name)))
     return { why: `${me} isn't one of the machines that may lead ${entry.name} (team.json tasks.lead and tasks.standby; a6g register after a change)` };
   const unfit = await unfitToTake(entry, store);
   if (unfit) return { why: unfit };
@@ -344,7 +344,7 @@ const finishTakeover = (entry: RegistryEntry, open: Store, lease: Lease): Promis
     return taken;
   });
 async function takenOver(entry: RegistryEntry, open: Store, lease: Lease): Promise<Taken> {
-  const store = fence(open, lease.number);
+  const store = fence(open, lease.number, entry.name);
   // As it is in the checkout now that it's the remote's.
   const team = loadTeam(entry.home, { strict: false });
   let why: string | null;
@@ -357,7 +357,7 @@ async function takenOver(entry: RegistryEntry, open: Store, lease: Lease): Promi
   const { controls, unproven } = await askedOf(store, entry.run);
   adoptControls(entry, controls, status?.state ?? null);
   const staysPaused = stayPaused(entry.run, controls, status);
-  const there = keepElsewhere(entry.run, status?.release);
+  const there = keepElsewhere(entry, status?.release);
   const { closed, skipped } = await closeWhatMerged(entry.home, team, store);
   // What was taken is what's known from here on: the watchdog's first look as the lead takes nothing else as it stands.
   trustTaken(entry.run, controls);
@@ -417,7 +417,7 @@ function standDown(entry: RegistryEntry, lease: Lease, number: number, log: (tex
 
 // The dispatcher, before each thing it does (lib/dispatcher.ts): why this machine no longer leads as it did when the look
 // began, or null.
-export async function leadGone(entry: Pick<RegistryEntry, "run">, team: Pick<Team, "tasks">, store: Store): Promise<string | null> {
+export async function leadGone(entry: Pick<RegistryEntry, "name" | "run">, team: Pick<Team, "tasks">, store: Store): Promise<string | null> {
   if (!store.lead || !asksWhoLeads(team.tasks, entry.run)) return null;
   const never = neverLeased(team.tasks, entry.run);
   let lease: Lease | null;
@@ -428,7 +428,7 @@ export async function leadGone(entry: Pick<RegistryEntry, "run">, team: Pick<Tea
     throw error;
   }
   const number = leaseCopy(entry.run)?.lease.number ?? 0;
-  return number || inForce(lease) || !leased(team.tasks) ? notLeading(lease, number) : "no machine leads the team yet";
+  return number || inForce(lease) || !leased(team.tasks) ? notLeading(lease, number, entry.name) : "no machine leads the team yet";
 }
 
 // --- Schedules' turns ------------------------------------------------------------------------------------------------
@@ -441,11 +441,11 @@ const withoutTurn = (key: string): string => [...key.split(":").slice(0, 2), key
 // The last few of each, since two machines near a turn's end may not agree which one it is.
 export const keepTurns = (turns: Turn[]): Turn[] =>
   turns.filter((turn, i) => turns.slice(i + 1).filter((later) => withoutTurn(later.key) === withoutTurn(turn.key)).length < TURNS_KEPT);
-type Lead = Pick<RegistryEntry, "run">;
+type Lead = Pick<RegistryEntry, "name" | "run">;
 // Those another machine took.
 export async function turnsElsewhere(entry: Lead, team: Pick<Team, "tasks">, store: Store): Promise<Turn[]> {
   if (!store.lead || !leaseCopy(entry.run) || !asksWhoLeads(team.tasks, entry.run)) return [];
-  return ((await store.lead.read())?.turns ?? []).filter((turn) => !isThisMachine(turn.machine));
+  return ((await store.lead.read())?.turns ?? []).filter((turn) => !isThisMachine(turn.machine, entry.name));
 }
 // Whether a turn is this machine's to take, noted as such.
 export async function takeTurn(entry: Lead, team: Pick<Team, "tasks">, store: Store, key: string): Promise<boolean> {
@@ -454,9 +454,9 @@ export async function takeTurn(entry: Lead, team: Pick<Team, "tasks">, store: St
   for (let attempt = 0; attempt < 5; attempt++) {
     const lease = inForce(await store.lead.read());
     if (!lease) return true;
-    if (!isThisMachine(lease.machine)) return false;
+    if (!isThisMachine(lease.machine, entry.name)) return false;
     const taken = lease.turns?.find((turn) => turn.key === key);
-    if (taken) return isThisMachine(taken.machine);
+    if (taken) return isThisMachine(taken.machine, entry.name);
     const at = new Date().toISOString();
     const turns = keepTurns([...(lease.turns ?? []), { key, at, machine: machineName() }]);
     if (await store.lead.swap({ ...lease, beat: lease.beat + 1, at, turns }, lease)) return true;
@@ -481,7 +481,7 @@ export async function keepLead(entry: RegistryEntry, { log, alert, once }: Says)
   const tasks = entry.tasks as NonNullable<RegistryEntry["tasks"]>;
   const never = neverLeased(tasks, entry.run);
   const me = machineName();
-  const may = mayLead(tasks).some(isThisMachine);
+  const may = mayLead(tasks).some((m) => isThisMachine(m, entry.name));
   const again = (): RegistryEntry => readRegistry(entry.name) ?? entry;
   // With no lease to go by, a store that can't be read stops nothing that it didn't before.
   const unread = async (error: unknown): Promise<void> => {
@@ -528,7 +528,7 @@ export async function keepLead(entry: RegistryEntry, { log, alert, once }: Says)
       return entry.worker ? entry : null;
     }
     const was = leaseCopy(entry.run);
-    if (isThisMachine(lease.machine)) {
+    if (isThisMachine(lease.machine, entry.name)) {
       // Taken off this machine while this ran (releaseLead): it isn't to be led again by a run that began before.
       if (!readRegistry(entry.name)) return null;
       const { released: _was, ...held } = lease;
@@ -557,7 +557,7 @@ export async function keepLead(entry: RegistryEntry, { log, alert, once }: Says)
     }
     const copy = keepCopy(entry.run, lease, false);
     // One that led, by a lease or before there was one, and hasn't stood down, or not to the end.
-    const led = was !== null && isThisMachine(was.lease.machine);
+    const led = was !== null && isThisMachine(was.lease.machine, entry.name);
     if (led || !entry.worker) {
       log(`${lease.machine} leads the team now (lease ${lease.number}): this machine stands down`);
       const left = standDown(entry, lease, led ? was.lease.number : lease.number - 1, log);
@@ -616,13 +616,13 @@ export async function takeOver(entry: RegistryEntry): Promise<{ ok: boolean; sai
         `there's no lease to take yet, and the first is ${named}'s: a6g register there, with tasks.standby in its team.json too, so that it knows it can lose the lead. If ${named} is gone for good, name ${me} in tasks.lead and register here`
       );
     }
-    if (isThisMachine(was.machine) && isReady(was, leaseCopy(entry.run))) {
+    if (isThisMachine(was.machine, entry.name) && isReady(was, leaseCopy(entry.run))) {
       keepCopy(entry.run, was, true);
       return { ok: true, said: `${me} leads ${entry.name} already (lease ${was.number})` };
     }
     const done = await takeLead(entry, store, was, "command");
     if ("why" in done) return no(done.why);
-    const before = isThisMachine(was.machine)
+    const before = isThisMachine(was.machine, entry.name)
       ? ""
       : `; ${was.machine} did, last heard from ${was.at.slice(0, 16).replace("T", " ")} UTC, and stands down within a minute if it's running`;
     return { ok: true, said: [`${me} leads ${entry.name} now (lease ${done.lease.number}${before}).`, ...takenWords(entry, done)].join(" ") };
@@ -633,7 +633,7 @@ export async function takeOver(entry: RegistryEntry): Promise<{ ok: boolean; sai
 
 async function tellTaken(entry: RegistryEntry, done: TakenOver, alert: (kind: string, text: string) => Promise<void>, silent?: number): Promise<void> {
   const { lease } = done;
-  const from = sameMachine(lease.from, lease.machine) ? null : lease.from;
+  const from = sameMachine(lease.from, lease.machine, entry.name) ? null : lease.from;
   await alert(
     `lead-taken-${lease.number}`,
     [
@@ -652,7 +652,7 @@ export async function releaseLead(entry: RegistryEntry, store: Store): Promise<v
   // The dispatcher may be noting a schedule's turn in the same moment (takeTurn), which leaves neither of them out.
   for (let attempt = 0; attempt < 5 && asksWhoLeads(entry.tasks, entry.run); attempt++) {
     const lease = inForce(await store.lead?.read());
-    if (!lease || !isThisMachine(lease.machine)) break;
+    if (!lease || !isThisMachine(lease.machine, entry.name)) break;
     if (await store.lead?.swap({ ...lease, beat: lease.beat + 1, released: true }, lease)) break;
   }
   dropCopy(entry.run);
@@ -681,8 +681,8 @@ export async function leaseInTheWay(team: Settled, run: string): Promise<string 
     return null;
   }
   const { lead } = team.tasks;
-  const has = `${isThisMachine(lease.machine) ? "this machine" : lease.machine} has its lease (${lease.number}), from when team.json named machines to stand by`;
-  if (isThisMachine(lease.machine) && (lead === null || isThisMachine(lead)))
+  const has = `${isThisMachine(lease.machine, team.name) ? "this machine" : lease.machine} has its lease (${lease.number}), from when team.json named machines to stand by`;
+  if (isThisMachine(lease.machine, team.name) && (lead === null || isThisMachine(lead, team.name)))
     return isReady(lease, leaseCopy(run)) ? null : `${has}, and hasn't finished taking over: a6g status ${team.name} says what it waits for`;
   if (lease.machine === lead) return `${has}: a6g register there first, which lets it go, then a6g register --worker here`;
   return `${has}, and tasks.lead is ${lead ?? "nobody"}, so there would be two leads. Name ${lease.machine} in tasks.lead, or put tasks.standby back and run a6g start ${team.name} --take-over on ${lead ?? "the machine that's to lead"}; then a6g register on the one that leads, which lets the lease go, and a6g register --worker on the other`;
@@ -695,7 +695,7 @@ export async function letLeaseGo(team: Settled, run: string): Promise<string | n
     // The watchdog's beat may come between.
     for (let attempt = 0; attempt < 5; attempt++) {
       const lease = inForce(await store.lead?.read());
-      if (!lease || !isThisMachine(lease.machine)) return null;
+      if (!lease || !isThisMachine(lease.machine, team.name)) return null;
       if (await store.lead?.swap({ ...lease, beat: lease.beat + 1, ended: true }, lease)) {
         dropCopy(run);
         noteTrail(team, run, { does: "lead.let-go", target: `lease ${lease.number}` });
@@ -739,9 +739,9 @@ export async function lookAtLead(entry: Pick<RegistryEntry, "name" | "tasks" | "
   const lease = inForce(await store.lead.read());
   if (!lease) return null;
   const copy = leaseCopy(entry.run);
-  const mine = isThisMachine(lease.machine);
+  const mine = isThisMachine(lease.machine, entry.name);
   const same = copy?.lease.number === lease.number && copy.seen.beat === lease.beat;
-  const next = !mine && mayLead(entry.tasks).some(isThisMachine);
+  const next = !mine && mayLead(entry.tasks).some((m) => isThisMachine(m, entry.name));
   const unable = next ? await unfitToTake(entry, store) : null;
   return {
     lease,
@@ -766,7 +766,7 @@ export async function describeLead(entry: RegistryEntry): Promise<string | null>
       const how = waits
         ? ` holds the lead (lease ${lease.number}) and can't take over yet: ${waits}`
         : ` leads (lease ${lease.number})${lease.released ? ", taken off it by you" : silentMin > 5 ? `, not heard from for ${Math.round(silentMin)} min` : ""}`;
-      const next = others.filter((m) => !sameMachine(m, lease.machine)).join(", ") || "nobody";
+      const next = others.filter((m) => !sameMachine(m, lease.machine, entry.name)).join(", ") || "nobody";
       const when = entry.tasks?.takeOverAfterMin === undefined ? " by your command" : ` after ${entry.tasks.takeOverAfterMin} min`;
       const here = unable
         ? `. This machine can't yet: ${unable}`

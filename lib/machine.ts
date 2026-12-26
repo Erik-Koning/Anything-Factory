@@ -4,7 +4,8 @@
 //
 // What a team keeps is keyed by the name (claims, leases, tasks.lead, usage), and a name can change. So this machine
 // remembers those it had while it ran teams, and whatever asks "is this me?" asks isThisMachine, never the name alone:
-// what was written under an earlier name is still its own.
+// what was written under an earlier name is still its own. Except on a team where another machine has that name now
+// (lib/on-team.ts): there it means the other.
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { hostname } from "node:os";
@@ -21,9 +22,11 @@ interface Saved {
   name: string | null;
   // The names it had before, the newest first, while it ran teams.
   formerly: string[];
+  // By team, those of them that another machine of the team has now.
+  taken: Record<string, string[]>;
 }
 function saved(): Saved {
-  let file: { id?: unknown; name?: unknown; formerly?: unknown } = {};
+  let file: { id?: unknown; name?: unknown; formerly?: unknown; taken?: unknown } = {};
   try {
     file = readJson<typeof file>(MACHINE_FILE, {}) ?? {};
   } catch {}
@@ -32,10 +35,19 @@ function saved(): Saved {
     id: typeof file.id === "string" && MACHINE_UID.test(file.id) ? file.id : null,
     name: named(file.name) ? file.name : null,
     formerly: Array.isArray(file.formerly) ? file.formerly.filter(named) : [],
+    taken:
+      file.taken && typeof file.taken === "object"
+        ? Object.fromEntries(Object.entries(file.taken).map(([team, names]) => [team, Array.isArray(names) ? names.filter(named) : []]))
+        : {},
   };
 }
-const keep = ({ id, name, formerly }: Saved): void =>
-  writeJson(MACHINE_FILE, { ...(id ? { id } : {}), ...(name ? { name } : {}), ...(formerly.length ? { formerly } : {}) });
+const keep = ({ id, name, formerly, taken }: Saved): void =>
+  writeJson(MACHINE_FILE, {
+    ...(id ? { id } : {}),
+    ...(name ? { name } : {}),
+    ...(formerly.length ? { formerly } : {}),
+    ...(Object.keys(taken).length ? { taken } : {}),
+  });
 
 // The name saved for this machine, or null while it goes by its host's.
 export const savedMachineName = (): string | null => saved().name;
@@ -53,16 +65,28 @@ export function machineName(): string {
   );
 }
 
-// The names this machine had before, the newest first.
-export const formerNames = (): string[] => saved().formerly;
+// The names this machine had before, the newest first; on `team`, those that are still its own there.
+export function formerNames(team?: string): string[] {
+  const { formerly, taken } = saved();
+  const theirs = team === undefined ? [] : (taken[team] ?? []);
+  return formerly.filter((name) => !theirs.includes(name));
+}
 // Every name it answers to, the one it has now first: for the pure modules, which can't ask here.
-export const machineNames = (): string[] => [machineName(), ...formerNames()];
+export const machineNames = (team?: string): string[] => [machineName(), ...formerNames(team)];
+// Notes the names other machines of `team` have now: those this one had before mean the others there.
+export function namesTaken(team: string, names: readonly string[]): void {
+  const now = saved();
+  const theirs = now.formerly.filter((name) => names.includes(name));
+  if (theirs.join() === (now.taken[team] ?? []).join()) return;
+  const { [team]: _was, ...rest } = now.taken;
+  keep({ ...now, taken: theirs.length ? { ...rest, [team]: theirs } : rest });
+}
 
-// Whether `name`, as a claim, a lease or team.json has it, is this machine: by its name now, or one it had.
-export const isThisMachine = (name: string | null | undefined): boolean =>
-  Boolean(name) && (name === machineName() || formerNames().includes(name as string));
+// Whether `name`, as a claim, a lease or team.json of `team` has it, is this machine: by its name now, or one it had.
+export const isThisMachine = (name: string | null | undefined, team?: string): boolean =>
+  Boolean(name) && (name === machineName() || formerNames(team).includes(name as string));
 // Whether two names are one machine's, as far as this one can tell: its own names are.
-export const sameMachine = (a: string | null, b: string | null): boolean => a === b || (isThisMachine(a) && isThisMachine(b));
+export const sameMachine = (a: string | null, b: string | null, team?: string): boolean => a === b || (isThisMachine(a, team) && isThisMachine(b, team));
 
 // This machine's id, made the first time it's asked for.
 export function machineId(): string {

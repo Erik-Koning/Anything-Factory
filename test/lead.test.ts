@@ -314,7 +314,7 @@ describe("the parts", () => {
     const task = await store.tasks.create(newTask({ team: "fixture", title: "one", kind: "feature", status: "approved", by: "planner" }));
     const one: Lease = { number: 1, machine: "studio", beat: 1, at: "", since: "2026-12-22T10:00:00.000Z", by: "start", from: null };
     await store.lead?.swap(one, null);
-    const held = fence(store, 1);
+    const held = fence(store, 1, "fixture");
     await update(held.tasks, task.id, (t) => ({ ...t, title: "two" }));
     await store.lead?.swap({ ...one, number: 3 }, one);
     await assert.rejects(

@@ -55,7 +55,7 @@ async function leadWrong(entry: RegistryEntry, store: Store): Promise<{ says: st
   const look = await lookAtLead(entry, store);
   if (!look) return null;
   const { lease, silentMin, waits, unable } = look;
-  const who = isThisMachine(lease.machine) ? "this machine" : lease.machine;
+  const who = isThisMachine(lease.machine, entry.name) ? "this machine" : lease.machine;
   if (waits) return { says: `nobody leads it: ${who} holds the lead (lease ${lease.number}) and can't take over yet: ${waits}`, since: lease.since };
   if (silentMin > ONLINE_MIN)
     return {

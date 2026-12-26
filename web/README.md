@@ -777,7 +777,7 @@ Things to know:
      `trail` if it's kept for a number of days only. Without them the site's part of the trail is missing, and the app's
      log says so each time. To delete an organisation from the site, `remove` on `organisations`, `trail` and
      `trail_heads`; to delete its teams' records with it, `remove` on each collection a team has here (`teams`, `tasks`,
-     `requests`, `stakeholders`, `counters`, `cycles`, `controls`, `decisions`, `usage`, `sealed`, `leads`, `data`). Whatever it may not
+     `requests`, `stakeholders`, `counters`, `cycles`, `controls`, `decisions`, `usage`, `machines`, `sealed`, `leads`, `data`). Whatever it may not
      remove, the page says is still there. Give those for the day you need them.
 
    On the accounts database (`a6g_web`): `find`, `insert`, `update` and `remove` on each of Better Auth's collections

@@ -43,6 +43,7 @@ import {
 import { IDLE_DAYS } from "../fleet.ts";
 import { guardedFolder } from "../orders.ts";
 import { MACHINE_NAME, machineName, saveMachineName, savedMachineName, teamsHere } from "../machine.ts";
+import { type InTheWay, nameInTheWay } from "../on-team.ts";
 import { driver, MONGO_URI, shownUri } from "../tasks/mongo.ts";
 import { forgetUri, hasUri, readUri, storeUri } from "../tasks/mongoUri.ts";
 import { hostname } from "node:os";
@@ -400,8 +401,31 @@ function mongoStatus(): void {
   );
 }
 
-// Gives this machine `name`, and where it ran teams under another says what becomes of what they have under that one.
-export function nameMachine(name: string): void {
+// Whether this machine may take `name`: not while another machine of a team it runs has it (lib/on-team.ts), which is said.
+async function mayBeCalled(name: string): Promise<boolean> {
+  for (const team of teamsHere()) {
+    const { tasks, run } = readRegistry(team) ?? {};
+    if (!tasks || !run) continue;
+    let found: InTheWay | null = null;
+    try {
+      found = await nameInTheWay({ name: team, tasks }, run, name);
+    } catch (error) {
+      console.warn(`a6g: couldn't check that no other machine of ${team} is called ${name} (${(error as Error).message.split("\n")[0]})`);
+    }
+    if (!found) continue;
+    console.error(`a6g: this machine is still ${machineName()}: ${found.why}. Choose another name for it.`);
+    return false;
+  }
+  return true;
+}
+// Gives this machine `name`, if it may have it, and where it ran teams under another says what becomes of what they have
+// under that one. False when it keeps the name it has.
+export async function nameMachine(name: string): Promise<boolean> {
+  if (!(await mayBeCalled(name))) return false;
+  takeName(name);
+  return true;
+}
+function takeName(name: string): void {
   const before = machineName();
   const teams = teamsHere();
   saveMachineName(name);
@@ -419,7 +443,7 @@ async function connectMongo(argv: string[]): Promise<number> {
   if (machine !== undefined && !MACHINE_NAME.test(machine)) die("--machine: lowercase letters, digits and dashes, such as studio");
   // Already connected, and nothing piped in: --machine only renames this machine.
   if (machine && hasUri() && process.stdin.isTTY) {
-    nameMachine(machine);
+    if (!(await nameMachine(machine))) return 1;
     console.info(`a6g: this machine is ${machine} in the task graph`);
     return 0;
   }
@@ -438,11 +462,11 @@ async function connectMongo(argv: string[]): Promise<number> {
   }
   if (!storeUri(uri)) die(`couldn't keep the connection string in the ${platform.vault}`);
   // The name is kept either way, so a network that changes the host's name doesn't change which machine this is.
-  nameMachine(machine ?? machineName());
+  const named = await nameMachine(machine ?? machineName());
   console.info(
     `a6g: connected to ${shownUri(uri)} as the machine ${machineName()}. A team whose team.json says "tasks": {"store": "mongo"} keeps its task graph there.`
   );
-  return 0;
+  return named ? 0 : 1;
 }
 
 function appStatus(): void {
@@ -574,6 +598,8 @@ async function connectApp(argv: string[]): Promise<number> {
     name = (await ask(`What should the web app call this machine? (team members see it) [${machineName()}]: `)) || machineName();
   name ??= machineName();
   if (!MACHINE_NAME.test(name)) die("--machine: lowercase letters, digits and dashes, such as studio");
+  // Before the link, which is made under it.
+  if (!(await mayBeCalled(name))) return 1;
 
   const started = await startLink(base, name, previous?.url === base ? previous.token : null);
   if ("problem" in started) {
@@ -616,7 +642,7 @@ Approve it only if you started this, here, just now. The code works for ${minute
   if (!saveLink(base, outcome.token))
     die(`the app linked this machine, but its token couldn't be kept in the ${platform.vault}; unlink it from the web app's Machines page`, 1);
   // Kept either way, like a6g connect mongo's, so a network that changes the host's name doesn't change which machine this is.
-  nameMachine(name);
+  takeName(name);
   const watched = watchdogInstalled() || projects ? "" : " once it's installed (a6g start does it, or a6g watchdog install)";
   console.info(`a6g: ${name} is linked to ${outcome.token.account || "your account"} on ${base}.
   The watchdog reports it and its teams there every five minutes${watched}; a machine that reports nothing
