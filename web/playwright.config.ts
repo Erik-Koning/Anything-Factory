@@ -1,6 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = Number(process.env.E2E_PORT ?? 3100);
+// How many times longer to wait for anything (E2E_PATIENCE=3), on a computer that's busy with other work: what fails then
+// is the page, not the wait.
+const patience = Math.max(1, Number(process.env.E2E_PATIENCE) || 1);
 // As CloudFront sends them in production: the viewer's IP address, and the secret only the CDN knows (the app refuses
 // requests without it). Contexts the tests make themselves set the same (helpers.ts).
 export const ORIGIN_SECRET = process.env.E2E_ORIGIN_SECRET ?? "e2e-origin-secret-only-for-the-tests-0123456789";
@@ -21,14 +24,14 @@ export default defineConfig({
   // One story, in order: the admin invites the contributor who then signs in, and so on.
   workers: 1,
   fullyParallel: false,
-  timeout: 90_000,
-  expect: { timeout: 10_000 },
+  timeout: 90_000 * patience,
+  expect: { timeout: 10_000 * patience },
   reporter: [["list"]],
   use: {
     baseURL: `http://localhost:${PORT}`,
     extraHTTPHeaders: { "x-a6g-viewer-ip": DEFAULT_IP, "x-a6g-origin": ORIGIN_SECRET },
-    actionTimeout: 10_000,
-    navigationTimeout: 20_000,
+    actionTimeout: 10_000 * patience,
+    navigationTimeout: 20_000 * patience,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
