@@ -13,6 +13,9 @@
 // finishes. It lifts by itself when a subscription opens. What each role runs on, what moves once it can, and what
 // waits: <run>/subscription.json, written by the factory alone.
 //
+// A role whose model's own limit is used up on a subscription, with no other model to run on there, moves to its next
+// subscription or waits, as if that one were closed (lib/subscriptions.ts barredOn).
+//
 // A role whose model's own weekly limit (Fable's, on some plans) is used up on the subscription it runs on runs on Opus
 // there until that limit resets (lib/subscriptions.ts fallbackFor): its members and the watchdog's threads start on
 // Opus, and the guard holds the planner to it. A planner thread keeps the model it started on, so one on Fable then is
@@ -49,6 +52,7 @@ import {
   fallbackFor,
   gate,
   listFor,
+  limitNow,
   loginHash,
   nextReset,
   owns,
@@ -59,7 +63,7 @@ import {
   teamUses,
   untilWords,
 } from "./subscriptions.ts";
-import { outageRefusal, outageWaits, outageWords } from "./outages.ts";
+import { accountOf, outageRefusal, outageWaits, outageWords } from "./outages.ts";
 import { runner } from "./runner.ts";
 import { runningByInstance } from "./members.ts";
 import * as t3 from "./t3.ts";
@@ -114,9 +118,10 @@ export function fallbackOf(run: string | null, role: string, own: string, now = 
 // The model a role's members and the watchdog's threads of it start on now: its own, or its fallback.
 export const modelNow = (run: string | null, role: string, own: string, now = new Date()): string => fallbackOf(run, role, own, now)?.model ?? own;
 
-// Why no member of `role` can start now (the guard, a worker's watchdog), or null: none of its subscriptions is open,
-// or it's moving to another once those at work have finished.
-export function waitRefusal(run: string | null, role: string): string | null {
+// Why no member of `role` can start now (the guard, the dispatcher, a worker's watchdog), or null: none of its
+// subscriptions is open, Claude turns away or doesn't answer what starts on the one it has, or it's moving to another
+// once those at work have finished. `own`: the role's own model.
+export function waitRefusal(run: string | null, role: string, own: string | null = null): string | null {
   // The operator asked to restart the planner: nothing new starts, so those at work finish and it can be.
   const restart = run && role !== "planner" ? restartAsked(run) : null;
   if (restart)
@@ -125,6 +130,9 @@ export function waitRefusal(run: string | null, role: string): string | null {
   const wait = steering?.waiting[role];
   if (wait)
     return `no ${role} can start now: no subscription it runs on is open (${describeWait(wait)}). Carry on with what needs no ${role}; the watchdog says when they can start again.`;
+  // One Claude turned away since the watchdog last chose the roles' subscriptions, or on a login it doesn't choose for.
+  const limit = run && role !== "planner" ? limitNow(accountOf(role, steering?.roles), own && modelNow(run, role, own)) : null;
+  if (limit) return `no ${role} can start now: ${describeWait(limit)}. Carry on with what needs no ${role}.`;
   const outage = run && role !== "planner" ? outageRefusal(run, role, steering?.roles) : null;
   if (outage) return `no ${role} can start now: ${outage}. Carry on with what needs no ${role}.`;
   if (steering && role !== "planner" && Object.hasOwn(steering.moving, role))
@@ -214,7 +222,14 @@ export function steer(entry: SteerEntry, now = new Date(), here?: ClaudeCode): S
   const use = teamUses()[entry.name];
   const state = subscriptionState();
   const ownModel = (role: string): string | null => entry.models?.[role] ?? entry.model ?? null;
-  const barred = barredOn(entry.name, Object.fromEntries(roles.map((role) => [role, ownModel(role)])), list);
+  // The models the team's organisation allows, where it says: a role on another runs on the first of them, and no
+  // fallback goes past them.
+  const organisation = keptOrganisation(entry.name, entry.run);
+  const lock = organisation ? inForce([organisationLayer(organisation)])["models"]?.lock : null;
+  const allowed = lock ? (lock.value as string[]) : null;
+  const lockedOut = (role: string): boolean => Boolean(allowed && ownModel(role) && !modelAllowed(allowed, ownModel(role) as string));
+  const runsOn = Object.fromEntries(roles.map((role) => [role, lockedOut(role) ? modelId(allowed?.[0] as string) : ownModel(role)]));
+  const barred = barredOn(entry.name, runsOn, list, { state, allowed, now });
   const choice = chooseFor(roles, current, {
     use,
     accounts: list,
@@ -244,7 +259,7 @@ export function steer(entry: SteerEntry, now = new Date(), here?: ClaudeCode): S
         : shut && !shut.open
           ? shut.why
           : barred(role, from)
-            ? barred(role, from)
+            ? barred(role, from)?.why
             : `${to} comes before ${from} in its list, and has room`;
     // Something of it at work: it moves once that's done.
     let busy: string | null;
@@ -304,17 +319,12 @@ export function steer(entry: SteerEntry, now = new Date(), here?: ClaudeCode): S
   );
   // Each role's model for now: its own, or its fallback while the subscription its instance runs on has used up its own
   // model's limit. A role that waits starts nothing, so it needs none.
-  // The models the team's organisation allows, where it says: a role on another runs on the first of them, and no
-  // fallback goes past them.
-  const organisation = keptOrganisation(entry.name, entry.run);
-  const lock = organisation ? inForce([organisationLayer(organisation)])["models"]?.lock : null;
-  const allowed = lock ? (lock.value as string[]) : null;
   const models: Record<string, Fallback> = {};
   let claude: ClaudeCode | null = here ?? null;
   for (const role of roles) {
     const own = ownModel(role);
     if (!own || choice.waiting[role]) continue;
-    if (lock && allowed && !modelAllowed(allowed, own)) {
+    if (lock && allowed && lockedOut(role)) {
       const why = `${lock.by.label} allows only ${allowed.map((m) => modelName(modelId(m))).join(", ")} (${lock.why})`;
       models[role] = { from: own, model: modelId(allowed[0] as string), subscription: on[role] ?? "", until: null, why, cause: "organisation" };
       continue;

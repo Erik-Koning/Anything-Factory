@@ -22,7 +22,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { FALLBACKS, familyOf, MODEL_ALIASES, MODEL_ID, modelName } from "../models.ts";
+import { familyOf, MODEL_ALIASES, MODEL_ID, modelName } from "../models.ts";
 import { readRegistry, teamsDir } from "../paths.ts";
 import { platform } from "../platform/index.ts";
 import { forgetRouteKey, keepRouteKey, keyProblem, type Route, ROUTE_NAMES, ROUTE_SETTINGS, ROUTES, takesKey } from "../routes.ts";
@@ -34,6 +34,7 @@ import {
   ALL,
   accounts,
   fallbackFor,
+  limitNow,
   gate,
   listFor,
   loginOf,
@@ -160,9 +161,14 @@ function show(): void {
     );
     const teams = on.get(account.name);
     if (teams) console.info(`      runs: ${teams.join(", ")}`);
-    // A model's own limit used up (Fable's): the roles on it run on its fallback here until it resets.
-    for (const family of Object.keys(FALLBACKS)) {
-      const fallback = fallbackFor(MODEL_ALIASES[family] ?? family, account.name, state);
+    // A model's own limit used up: the roles on it run on its fallback here until it resets (Fable's), or start nothing.
+    for (const model of Object.values(MODEL_ALIASES)) {
+      const fallback = fallbackFor(model, account.name, state);
+      const limit = g.open && !fallback ? limitNow(account.name, model, state) : null;
+      if (limit)
+        console.info(
+          `      ${limit.why}: no role that runs on ${modelName(model)} starts anything on it ${limit.until ? `until ${when(limit.until)}` : "for now"}`
+        );
       if (!fallback) continue;
       const now = fallen.get(account.name);
       console.info(

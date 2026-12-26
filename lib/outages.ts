@@ -1,10 +1,11 @@
-// Claude out of reach: its API down or overloaded, or a login it refuses. Claude Code tries for a while by itself, then
-// ends the turn with an error of its own, which its transcript keeps. A member that ends so did nothing wrong, and
-// another one started at once ends the same way: it isn't a try at its task (lib/dispatch.ts), and two of them within
-// ten minutes hold every start on that subscription. Then one start tries it, after five minutes, then ten, then twenty,
-// until one gets an answer. What's held: <run>/outages.json, written by the dispatcher and the watchdog, and read by
-// whatever starts a member (lib/steer.ts waitRefusal). A usage limit is no outage: that subscription closes until the
-// limit resets (lib/subscriptions.ts). And a planner whose turns all fail, whatever the error, which leaves a team that
+// Claude out of reach: its API down or overloaded, a login it refuses, or requests it turns away for a moment. Claude
+// Code tries for a while by itself, then ends the turn with an error of its own, which its transcript keeps. A member
+// that ends so did nothing wrong, and another one started at once ends the same way: two of them within ten minutes hold
+// every start on that subscription. Then one start tries it, after five minutes, then ten, then twenty, until one gets an
+// answer. What's held: <run>/outages.json, written by the dispatcher and the watchdog, and read by whatever starts a
+// member (lib/steer.ts waitRefusal). A usage limit is no outage: what it turns away waits until it resets
+// (lib/subscriptions.ts limitNow). An end that one of these holds isn't a try at the member's task (noTry), and every
+// other one is, or a member would be started again without end. And a planner whose turns all fail, whatever the error, which leaves a team that
 // looks idle and does nothing.
 import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -14,9 +15,9 @@ import { roleOfAgent } from "./config.ts";
 import type { Member } from "./members.ts";
 import type { RegistryEntry } from "./paths.ts";
 import { runner } from "./runner.ts";
-import { accounts, loginDirs } from "./subscriptions.ts";
+import { accounts, limitNow, loginDirs, noteLimitHits } from "./subscriptions.ts";
 import * as t3 from "./t3.ts";
-import { transcriptDirsByAccount } from "./usage.ts";
+import { type LimitHit, limitHitOf, transcriptDirsByAccount } from "./usage.ts";
 import { localTime, readJson, writeJson } from "./util.ts";
 
 const MIN = 60_000;
@@ -29,15 +30,16 @@ const TRY_MIN = 10;
 // How long it lasts before the operator hears.
 const TOLD_MIN = 15;
 
-type Kind = "down" | "login" | "limit" | "other";
-// What Claude Code calls the errors it ends a turn on (`error` on the line it writes itself). Any other is the request's
-// own fault.
-const KINDS: Record<string, Kind> = {
+// "limit" is the subscription's own, or a model's; "other", the request's own fault. The rest are outages.
+type Kind = "down" | "busy" | "login" | "limit" | "other";
+// What Claude Code calls the errors it ends a turn on (`error` on the line it writes itself). It calls a usage limit
+// "rate_limit" too, which its other fields and words tell apart (lib/usage.ts limitHitOf).
+export const ERRORS: Record<string, Kind> = {
   server_error: "down",
   overloaded: "down",
+  rate_limit: "busy",
   authentication_failed: "login",
   oauth_org_not_allowed: "login",
-  rate_limit: "limit",
 };
 
 // A session of the team's, as its transcript has it: whose, what it was opened for, when Claude last answered in it, and
@@ -46,6 +48,7 @@ interface End {
   at: string;
   kind: Kind;
   why: string;
+  limit?: LimitHit;
 }
 export interface Talk {
   account: string;
@@ -58,17 +61,7 @@ export interface Talk {
   spoke: string;
   turns: (End | null)[];
 }
-interface Line {
-  type?: string;
-  timestamp?: string;
-  cwd?: string;
-  isMeta?: boolean;
-  isSidechain?: boolean;
-  agentSetting?: string;
-  isApiErrorMessage?: boolean;
-  error?: string;
-  message?: { model?: string; content?: unknown };
-}
+type Line = Parameters<typeof limitHitOf>[0] & { isSidechain?: boolean; isApiErrorMessage?: boolean };
 // Enough of a transcript's start to hold what opened it, and of its end to hold its last word, whatever tool results come
 // before that. They can be hundreds of megabytes, and these are read every minute.
 const PIECE = 512 * 1024;
@@ -102,8 +95,12 @@ function talkIn(path: string, size: number, account: string, ours: (cwd: string)
   const said = linesAt(path, Math.max(0, size - PIECE)).filter(
     (line) => (line.type === "assistant" || line.type === "user") && !line.isSidechain && !line.isMeta && line.timestamp
   );
-  const endOf = (line: Line): End | null =>
-    line.isApiErrorMessage ? { at: line.timestamp ?? "", kind: KINDS[line.error ?? ""] ?? "other", why: wordsOf(line.message?.content) } : null;
+  const endOf = (line: Line): End | null => {
+    if (!line.isApiErrorMessage) return null;
+    const limit = limitHitOf(line, "");
+    const [at, why] = [line.timestamp ?? "", wordsOf(line.message?.content)];
+    return limit ? { at, kind: "limit", why, limit } : { at, kind: ERRORS[line.error ?? ""] ?? "other", why };
+  };
   // A turn is what Claude says after a message, however many lines that takes: its last one is how it ended.
   const turns: (End | null)[] = [];
   let opens = true;
@@ -153,22 +150,29 @@ export function talksSince({ home }: Pick<RegistryEntry, "home">, since: number)
   );
 }
 
-// The error of Claude's own that a member ended on, in its words, or null: its session is its role's, for its task, that
-// began nearest to when it was started. A usage limit counts here: the member that meets it didn't fail at its task either.
-export function endedOn(member: Pick<Member, "role" | "task" | "at">, talks: Talk[]): string | null {
+// The error of Claude's own that a member ended on, in its words, when that was no try at its task: something holds what
+// would end the same way, an outage or a limit noted on the subscription it ran on (noteOutages). Null for every other
+// end: with nothing to hold the next one, only its tries stop them. Its session is its role's, for its task, that began
+// nearest to when it was started. `model`: what its role runs on now, for a member whose own wasn't kept.
+export function noTry(member: Pick<Member, "role" | "task" | "at" | "model">, talks: Talk[], run: string, model: string | null): string | null {
   const from = Date.parse(member.at);
   const apart = (talk: Talk): number => Math.abs(Date.parse(talk.began) - from);
   const [its] = talks
     // (T3 Code says it has started one a moment after its session began.)
     .filter((talk) => talk.role === member.role && talk.task === member.task && Date.parse(talk.began) > from - MIN)
     .sort((a, b) => apart(a) - apart(b));
-  return its?.failed && its.failed.kind !== "other" ? its.failed.why : null;
+  if (!its?.failed) return null;
+  const { kind, at, why } = its.failed;
+  if (kind === "limit") return limitNow(its.account, member.model ?? model) ? why : null;
+  const { on, over } = read(run);
+  const [now, last] = [on[its.account], over[its.account]];
+  return kind !== "other" && ((now && at >= now.since) || (last && at >= last.since && at <= last.at)) ? why : null;
 }
 
 // --- The hold ---------------------------------------------------------------------------------------------------------
 
 interface Outage {
-  kind: Kind;
+  kind: Exclude<Kind, "limit" | "other">;
   // Claude's words, the latest; the first end that made it, and the latest.
   why: string;
   since: string;
@@ -194,19 +198,23 @@ const read = (run: string): Kept => {
   }
 };
 
-// Reads how the team's sessions went, and holds or frees each subscription by it.
+// Reads how the team's sessions went, and holds or frees each subscription by it. Resolves to the limits it noted, in
+// words for the log.
 export function noteOutages(
   entry: Pick<RegistryEntry, "name" | "home" | "run">,
   talks = talksSince(entry, Date.now() - WITHIN_MIN * MIN),
   now = Date.now()
-): void {
+): string[] {
+  const hits = talks.flatMap(({ account, failed }) => (failed?.limit && account ? [{ ...failed.limit, account }] : []));
   const kept = read(entry.run);
   const next: Kept = { ...structuredClone(kept), team: entry.name };
   const after = (min: number): string => new Date(now + min * MIN).toISOString();
   for (const account of new Set([...talks.map((talk) => talk.account), ...Object.keys(kept.on)])) {
     const mine = talks.filter((talk) => talk.account === account);
     const ends = mine
-      .flatMap(({ failed }) => (failed?.kind === "down" || failed?.kind === "login" ? [failed] : []))
+      .flatMap(({ failed }) =>
+        failed && failed.kind !== "limit" && failed.kind !== "other" ? [{ at: failed.at, kind: failed.kind, why: failed.why }] : []
+      )
       .sort((a, b) => a.at.localeCompare(b.at));
     const was = kept.on[account];
     if (!was) {
@@ -229,15 +237,20 @@ export function noteOutages(
     next.over[account] = { since: was.since, at: new Date(now).toISOString() };
   }
   if (JSON.stringify(next) !== JSON.stringify(kept) && (Object.keys(next.on).length || Object.keys(kept.on).length)) writeJson(file(entry.run), next);
+  return noteLimitHits(hits, new Date(now));
 }
 
 const clock = (at: string): string => localTime(new Date(at)).slice(11, 16);
-const describe = (name: string, { kind, why, since }: Outage): string =>
-  `${kind === "login" ? `Claude refuses the login of ${name}` : `Claude can't be reached on ${name}`} since ${clock(since)} ("${why.replace(/[.\s]+$/, "")}")`;
+const SAYS: Record<Outage["kind"], string> = {
+  down: "Claude can't be reached on",
+  busy: "Claude turns requests away on",
+  login: "Claude refuses the login of",
+};
+const describe = (name: string, { kind, why, since }: Outage): string => `${SAYS[kind]} ${name} since ${clock(since)} ("${why.replace(/[.\s]+$/, "")}")`;
 
 // The subscription a role's members start on, by the name its transcripts are read under: with none chosen for it, this
 // machine's own login.
-const accountOf = (role: string, roles: Record<string, string | null> | undefined): string => {
+export const accountOf = (role: string, roles: Record<string, string | null> | undefined): string => {
   const own = join(homedir(), ".claude");
   return roles?.[role] ?? Object.entries(loginDirs()).find(([, dir]) => dir === own)?.[0] ?? "";
 };
@@ -290,7 +303,7 @@ export function outageNews(run: string, now = Date.now()): { key: string; text: 
       .map(([name, outage]) => {
         const own = accounts().find((a) => a.name === name && !a.route);
         const todo =
-          outage.kind === "down"
+          outage.kind !== "login"
             ? "There's nothing to do in the team: it goes on by itself once Claude answers."
             : own
               ? `Sign it in again: a6g subscriptions signin ${name}.`

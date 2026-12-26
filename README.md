@@ -178,7 +178,8 @@ earlier subscription is five points under its limits. A role none is open to wai
 members, a waiting planner gets no ticks and keeps its messages for when it can work, the roles still open carry on,
 and it picks up by itself when one opens. A subscription that has used up Fable's own weekly limit stays open: its roles
 on Fable run on Opus there until that limit resets (a planner thread on Fable restarts on Opus once it's free, and on
-Fable again after). You're told of every move and wait; `a6g subscriptions` shows each one's usage, limits and
+Fable again after). Another model's own limit (Opus's), or Fable's with Opus used up too, has nothing to run on instead:
+it closes that subscription to the roles on it until it resets. You're told of every move and wait; `a6g subscriptions` shows each one's usage, limits and
 the teams on it, and `a6g status` each team's. On the web app, **Subscriptions** shows every linked Mac's: how much of
 each window is left (the five hours, the week, a model's own week, extra usage), how fast it's going against the
 window, and where the teams stop; and what each used over the last day, week, 30 or 90 days, in API-equivalent dollars
@@ -190,8 +191,9 @@ said, until the limit resets or a later reading shows room. When its usage can't
 and since when; after an hour you're told, and again when it's back. Meanwhile your limits on its week go by an estimate:
 its last reading and what this machine used on it since, or, once its week has reset, what it used since then.
 
-Claude can also be out of reach: its API down or overloaded, or a login it refuses. A member that ends on that isn't
-counted as a try at its task. Two of them within ten minutes hold every start on that subscription, and one start tries it
+Claude can also be out of reach: its API down or overloaded, a login it refuses, or requests it turns away for a moment.
+A member that ends on that, or at a limit, isn't counted as a try at its task while that holds the next one; one alone,
+which holds nothing, is. Two of them within ten minutes hold every start on that subscription, and one start tries it
 again after five minutes, then ten, then every twenty, until Claude answers. The board and `a6g status` say so while it
 lasts, and you're told once it has lasted a quarter of an hour, and when it's over.
 

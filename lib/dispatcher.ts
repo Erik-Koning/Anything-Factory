@@ -54,7 +54,7 @@ import {
   taskIn,
   waitingNow,
 } from "./members.ts";
-import { endedOn, noteOutages, type Talk, talksSince } from "./outages.ts";
+import { noteOutages, noTry, talksSince } from "./outages.ts";
 import { entryOf, FACTORY_ROOT, readRegistry, type RegistryEntry, stateDir } from "./paths.ts";
 import { runner } from "./runner.ts";
 import { UNBOXED } from "./sandbox/boxed.ts";
@@ -224,23 +224,29 @@ export interface World {
   team: LoadedTeam;
   map: Handoffs;
 }
+// What a role's members run on now: its own model, or its fallback.
+const modelOf = (entry: RegistryEntry, team: LoadedTeam, role: string): string => modelNow(entry.run, role, team.roles[role]?.model ?? entry.model);
 // How far back the team's sessions are read for whether Claude answers.
 const LATELY_MIN = 15;
-// Everything a run reads, at one moment.
+// How long after a member ended that may still turn out to have been an outage, which it takes two of to show.
+const SHOWS_MIN = 15;
+// Everything a run reads, at one moment. Unless it's a dry one, what it finds of Claude's own refusals is noted, since how
+// a member went depends on it (`noted`, for the log).
 export async function gather(
   { entry, home, run, team, map }: World,
   store: Store,
-  now = Date.now()
-): Promise<{ input: DispatchInput; requests: number; overturned: number; talks: Talk[] }> {
+  { dry = false, now = Date.now() }: { dry?: boolean; now?: number } = {}
+): Promise<{ input: DispatchInput; requests: number; overturned: number; noted: string[] }> {
   const all = await store.tasks.all();
   const controls = await store.controls.all();
   const roles = Object.keys(team.roles);
   const own = membersNow(run, now);
   // One that has just ended may have ended for want of Claude (lib/outages.ts), which its transcript says.
-  const ended = own?.filter((m) => !m.atWork && !m.ended) ?? [];
+  const ended = own?.filter((m) => !m.atWork && !m.settled && !m.outage && !(m.ended && now - Date.parse(m.ended) > SHOWS_MIN * 60_000)) ?? [];
   const talks = talksSince({ home }, Math.min(now - LATELY_MIN * 60_000, ...ended.map((m) => Date.parse(m.at))));
+  const noted = dry ? [] : noteOutages(entry, talks);
   const outageOf = (m: MemberNow): Pick<MemberNow, "outage"> => {
-    const outage = ended.includes(m) ? endedOn(m, talks) : null;
+    const outage = ended.includes(m) ? noTry(m, talks, run, modelOf(entry, team, m.role)) : null;
     return outage ? { outage } : {};
   };
   const members = own && [...own.map((m) => ({ ...m, ...outageOf(m) })), ...stepsNow(run)];
@@ -335,7 +341,7 @@ export async function gather(
     input,
     requests: (await store.requests.all()).filter((r) => r.status === "new").length,
     overturned: overturnedOpen(await store.decisions.all()).length,
-    talks,
+    noted,
   };
 }
 // What's the planner's of the team's whole journeys: records to finish, members to start on reading one or sitting on its
@@ -401,10 +407,10 @@ type Not = { why: string; failed?: true; held?: true };
 type Did = { done: true; said: string } | ({ done: false } & Not);
 
 // Why no member of a role can start now, or null: the same refusals the guard gives the planner (lib/guard.ts).
-function startRefusal({ run, team, home }: World, role: string): Not | null {
+function startRefusal({ entry, run, team, home }: World, role: string): Not | null {
   const lane = team.roles[role];
   if (!lane) return { why: `this team has no ${role}` };
-  const waits = waitRefusal(run, role);
+  const waits = waitRefusal(run, role, lane.model ?? entry.model);
   if (waits) return { why: waits, held: true };
   const busy = LIGHT_ROLES.includes(role) ? null : machineBusy();
   if (busy) return { why: `this machine is too busy (${busy})`, held: true };
@@ -429,8 +435,9 @@ async function startMember(world: World, role: string, due: Due, all: Task[]): P
     const theirs = due.task ? (runner.atWork(entry.project, instancesOf(team, role)) ?? []).find((x) => taskIn(x.title) === due.task?.id) : undefined;
     const title = titleFor(due, role);
     const instance = instanceId(team, role);
+    const model = modelOf(entry, team, role);
     const keep = (thread: string): void =>
-      recordMember(run, { thread, role, instance, title, key: due.key, task: due.task?.id ?? null, sha: due.sha, at: new Date().toISOString() });
+      recordMember(run, { thread, role, instance, model, title, key: due.key, task: due.task?.id ?? null, sha: due.sha, at: new Date().toISOString() });
     // One that T3 Code started without its answer reaching us (a slow CLI, a crash between the two): it's taken as ours,
     // as the watchdog does with a planner's, and never started a second time.
     const lost = (): string | null => {
@@ -446,7 +453,7 @@ async function startMember(world: World, role: string, due: Due, all: Task[]): P
     const lane = team.roles[role];
     const { id, error } = runner.start(entry.project, briefFor({ ...due, role }, { home, team, all }), {
       instance,
-      model: modelNow(run, role, lane?.model ?? entry.model),
+      model,
       title,
       ...(lane?.worktree ? { worktree: team.branch } : {}),
     });
@@ -590,11 +597,12 @@ export function stillGoesOn(entry: RegistryEntry): string {
 
 // Members whose turn has ended: what they were for is done, or they're left for the next look to start again or raise.
 function settle(run: string, members: MemberNow[], input: DispatchInput): void {
+  const outages = new Set(membersOf(run).flatMap((m) => (m.outage ? [m.thread] : [])));
   for (const m of members) {
     if (m.atWork || m.settled || m.role === "step") continue;
     const t = input.all.find((x) => x.id === m.task);
     const done = !t || !unfinished(m, t, input.branches, input.words);
-    if (!m.ended || done)
+    if (!m.ended || done || (m.outage && !outages.has(m.thread)))
       changeMember(run, m.thread, {
         ended: m.ended ?? new Date().toISOString(),
         ...(done ? { settled: true } : {}),
@@ -622,9 +630,9 @@ export async function dispatchOnce(
   const said: string[] = [];
   const store = await openTeamStore(team, run, home);
   try {
-    const { input, requests, overturned, talks } = await gather(world, store);
+    const { input, requests, overturned, noted } = await gather(world, store, { dry });
+    said.push(...noted);
     if (!dry && !only) settle(run, input.members, input);
-    if (!dry) noteOutages(world.entry, talks);
     const found = owed(input).filter((due) => !only || only.includes(due.action));
     const { dues, held } = heldForYou(world, found);
     const steps = next(input, dues);

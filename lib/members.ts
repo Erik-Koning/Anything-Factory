@@ -18,11 +18,13 @@ export interface Member {
   task: string | null;
   sha: string | null;
   at: string;
+  // What it runs on (missing for one started before this was kept).
+  model?: string;
   // When it was first seen to have ended its turn, and whether what came of that has been settled (finished, or the
   // planner told).
   ended?: string;
   settled?: boolean;
-  // Claude's own error it ended on (lib/outages.ts), in Claude's words: that was no try at its work.
+  // Claude's own error it ended on, in Claude's words, when that was no try at its work (lib/outages.ts noTry).
   outage?: string;
 }
 interface Kept {

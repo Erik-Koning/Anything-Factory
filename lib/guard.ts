@@ -1345,7 +1345,7 @@ export function check(input: HookInput): void {
     if (!childRole) return refuse(`start members only on this team's instances (${known.join(", ")}); ${instance ?? "none"} gives no role.`);
     if (childRole === "planner") refuse("there is one planner.");
     // No subscription open to the role on this machine (lib/steer.ts): its members wait until one opens.
-    const waits = waitRefusal(run, childRole);
+    const waits = waitRefusal(run, childRole, team.roles[childRole]?.model);
     if (waits) refuse(waits);
     // The machine itself, which other teams share: past what it can run, one more member slows them all (lib/load.ts).
     const busy = LIGHT_ROLES.includes(childRole) ? null : machineBusy();

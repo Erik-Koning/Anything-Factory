@@ -481,7 +481,7 @@ describe("the dispatcher", { concurrency: 4 }, () => {
       await look();
       said("one", unreached);
       await look();
-      assert.equal(w.starts().length, 2, "one alone holds nothing");
+      assert.equal(w.starts().length, 2, "one alone holds nothing, and counts as a try until there's another");
       said("two", unreached);
       await look();
       assert.equal(w.starts().length, 2);
@@ -496,6 +496,38 @@ describe("the dispatcher", { concurrency: 4 }, () => {
       assert.equal(w.starts().length, 4);
     } finally {
       await w.close();
+    }
+  });
+
+  test("a member that ends on a rate limit is held, not started again without end: a moment's as an outage, a model's until it resets", async () => {
+    const cases = [
+      { text: 'API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}', starts: 2, why: /Claude turns requests away on default since/ },
+      { text: "You've hit your Opus limit · resets 3pm", starts: 1, why: /default's Opus limit is used up \(until/ },
+      { text: "You've hit your limit · resets 3pm", starts: 1, why: /default has used up its limit \(Claude turned a request away\) \(until/ },
+    ];
+    for (const { text, starts, why } of cases) {
+      const w = await world({ extends: "flow", mode: "on" });
+      try {
+        const env = { ...w.env, A6G_NO_DISPATCH: "1" };
+        assert.equal((await a6g(["task", "add", "Say hello", "--kind", "chore", "--approved"], { cwd: w.home, env })).code, 0);
+        for (let n = 0; n < 4; n++) {
+          assert.equal((await w.a6g("dispatch", "run", "fixture")).code, 0);
+          if (n >= w.starts().length) continue;
+          const at = new Date().toISOString();
+          const line = (type: string, more: object) => JSON.stringify({ type, timestamp: at, cwd: w.home, ...more });
+          const said = { isApiErrorMessage: true, error: "rate_limit", message: { id: `m${n}`, model: "<synthetic>", content: [{ type: "text", text }] } };
+          const agent = JSON.stringify({ type: "agent-setting", agentSetting: "a6g:builder" });
+          const lines = [agent, line("user", { message: { content: w.starts().at(-1)?.prompt } }), line("assistant", said)];
+          write(join(w.env.HOME ?? "", ".claude/projects", encodePath(w.home)), { [`s${n}.jsonl`]: `${lines.join("\n")}\n` });
+          ends(w, w.starts().at(-1)?.id ?? "");
+        }
+        assert.equal(w.starts().length, starts, text);
+        const { waiting } = JSON.parse(readFileSync(join(w.run, "dispatch.json"), "utf8")) as { waiting: { why: string }[] };
+        assert.match(waiting.map((x) => x.why).join(), why);
+        assert.ok(!w.calls().some((call) => call.startsWith("t3 thread send the-planner")), "it's held, so it isn't the planner's");
+      } finally {
+        await w.close();
+      }
     }
   });
 
