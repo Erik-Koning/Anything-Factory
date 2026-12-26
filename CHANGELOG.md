@@ -14,6 +14,10 @@
 - **One command makes a Mac ready: `a6g setup`.** It goes through the thirteen things a Mac needs to start projects, asks
   only for what's missing, and ends by saying how the Mac stands. `a6g setup --check` only says it, and changes nothing.
   The Mac's report to the site carries the same list.
+- **`a6g clean <team>` says which finished worktrees can go.** Each is a whole checkout with its own packages and build
+  output. It lists those that hold nothing, and says what each of the rest does: files nobody committed, commits no branch
+  has, a task or a program still at it. Alone it changes nothing; `--remove` removes the first kind, looking at each again
+  just before.
 - **Opus and Sonnet are 5.6.** A role set to `opus` or `sonnet` runs on the newer model, at the same price. A team that
   named one of them in full already had it counted at nothing in its budget; it's counted now.
 - **The guard refuses less of what's harmless, and one thing more.** `pnpm exec playwright test -g '…'` isn't a global

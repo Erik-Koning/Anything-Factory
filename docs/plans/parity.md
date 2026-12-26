@@ -324,3 +324,4 @@ Each off until a team's `team.json` says `"journeys": { "whole": true }` ([whole
 - **Stored data:** `backup.json` in the run folder of a team that was backed up; the files in `~/.a6g/backups/<team>`.
 - **Command:** `setup` (makes a machine ready to run projects from the web app, and says how it stands: `--check`): the
   operator's. A machine's report says the same list (`health.needs`).
+- **Command:** `clean` (a team's finished worktrees: which can go, what the rest hold, and `--remove`): the operator's.

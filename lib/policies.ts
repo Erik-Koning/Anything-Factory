@@ -934,7 +934,7 @@ export function webRefusal(team: Pick<Team, "policies" | "hosts">, tool: string,
 export const OPTIONS_FIRST = String.raw`(?:--team(?:=|\s+)\S+\s+|--(?!team)[\w-]+(?:=\S+|\s+[^-$\s]\S*)?\s+)*`;
 // The factory's own commands, which only a person (or the setup agent, for check, register and start) runs.
 export const OPERATOR_COMMANDS = new RegExp(
-  `${START}a6g\\s+(?:init|register|sync|upgrade|self-install|watchdog|start|pause|resume|budget|agreement|subscriptions|rotate|stop|unregister|backup|restore|support|connect|disconnect|mcp|ditto|serve|audit|bench|versions\\s+use|dispatch\\s+(?:run|report|step)|release\\s+${OPTIONS_FIRST}(?:promote|rollback|trust|watch|down|secret|preview|rehearse|collect|(?!-)\\S*[$\x60]\\S*))${END}`
+  `${START}a6g\\s+(?:init|register|sync|upgrade|self-install|setup|watchdog|start|pause|resume|budget|agreement|subscriptions|rotate|stop|unregister|clean|projects|backup|restore|support|connect|disconnect|mcp|ditto|serve|audit|bench|versions\\s+use|dispatch\\s+(?:run|report|step)|release\\s+${OPTIONS_FIRST}(?:promote|rollback|trust|watch|down|secret|preview|rehearse|collect|(?!-)\\S*[$\x60]\\S*))${END}`
 );
 
 // An env file named in a command it reads or writes. Not in what only lists names (ls -la .env*), and not in what

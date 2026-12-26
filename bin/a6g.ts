@@ -121,6 +121,8 @@ Set up and run a team (the operator)
   a6g unregister <team> [--force]     remove its T3 instances and registry entry (keeps its files), and take it off
                                       the web app (a6g register puts it back). Refused while something of it is still up
                                       that only this machine takes down (--force: leave it as it is)
+  a6g clean <team> [--remove] [--json]   the worktrees of finished members: which hold nothing that would be lost, and
+                                      what each of the rest holds; --remove removes the first kind
   a6g act <team> <control>            run an action asked for on the web app (restart the planner or the environment,
                                       upgrade, wake, delete): the watchdog starts each as a job of its own
   a6g watchdog install|remove|run     the one launchd job that looks after every team
@@ -226,6 +228,7 @@ function handOver(): void {
       "setup",
       "watchdog",
       "teams",
+      "clean",
       "subscriptions",
       "projects",
       "init",
@@ -327,6 +330,7 @@ const COMMANDS: Record<string, () => Promise<number | void>> = {
   check: () => import("../lib/commands/check.ts").then((m) => m.check(args)),
   register: () => import("../lib/commands/team.ts").then((m) => m.register(args)),
   sync: () => import("../lib/commands/team.ts").then((m) => m.register(args)),
+  clean: () => import("../lib/commands/clean.ts").then((m) => m.clean(args)),
   unregister: () => import("../lib/commands/team.ts").then((m) => m.unregister(args)),
   start: () => import("../lib/commands/team.ts").then((m) => m.start(args)),
   backup: () => import("../lib/commands/backup.ts").then((m) => m.backup(args)),

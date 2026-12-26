@@ -1918,32 +1918,56 @@ export function pruneWorktrees(entry: RegistryEntry): void {
   // Nor does any other process that can't read the checkout; it leaves the turn to one that can.
   if (spawnSync("git", ["-C", entry.home, "rev-parse", "--git-dir"], { stdio: "ignore" }).status !== 0) return;
   if (!oncePer("prune", 60)) return;
-  const pruneAfter = entry.watchdog?.pruneAfterMin ?? 60;
   let freed = 0;
   const kept: string[] = [];
   const merged: string[] = [];
-  for (const path of t3.finishedWorktrees(entry.project, entry.name, {
-    completedAfterMin: pruneAfter,
-    stoppedAfterMin: Math.max(pruneAfter, STOPPED_KEEP_MIN),
-  })) {
-    if (!path.startsWith(`${entry.worktreesDir}/`) || !existsSync(path) || existsSync(join(run, "keep", basename(path)))) continue;
-    const work = workIn(path, entry.branch);
-    if (work === MERGED) merged.push(basename(path));
-    else if (work) kept.push(`${basename(path)}: ${work}`);
-    else if (
-      spawnSync("git", [...QUIET, "-C", entry.home, "-c", "status.showUntrackedFiles=all", "worktree", "remove", path], { stdio: "ignore" }).status === 0
-    )
-      freed++;
-    else kept.push(`${basename(path)}: git worktree remove refused`);
+  const branch = branchOf(entry);
+  for (const { name, path, marked } of finishedHere(entry)) {
+    if (marked) continue;
+    const work = workIn(path, branch);
+    if (work === MERGED) merged.push(name);
+    else if (work) kept.push(`${name}: ${work}`);
+    else if (removeWorktree(entry, path)) freed++;
+    else kept.push(`${name}: git worktree remove refused`);
   }
   if (freed) log(`removed ${freed} finished worktrees`);
   if (kept.length && oncePer("prune-kept", 1440)) log(`kept ${kept.length} finished worktrees that may hold work: ${kept.join("; ")}`);
-  // For a6g status and a6g doctor: nothing deletes these, so the operator has to see them.
-  writeFileAtomic(join(run, "worktrees-kept.json"), `${JSON.stringify({ at: new Date().toISOString(), kept, merged }, null, 2)}\n`);
+  noteKept(run, { kept, merged });
   if (merged.length && oncePer("prune-merged", 1440)) log(mergedWords(entry, merged));
 }
-const mergedWords = ({ home, worktreesDir, branch }: RegistryEntry, merged: string[]): string =>
-  `${merged.length} finished worktrees hold only work that's merged into ${branch}, so nothing is lost by removing them (git -C ${home} worktree remove ${worktreesDir}/<name>): ${merged.join("; ")}`;
+
+// A team's integration branch, for whoever can read its checkout: its registry entry's, or its own settings' where that
+// was written before every entry had it.
+export function branchOf({ branch, home }: Pick<RegistryEntry, "branch" | "home">): string | undefined {
+  try {
+    return branch ?? loadTeam(home, { strict: false }).branch;
+  } catch {
+    return undefined;
+  }
+}
+
+// The worktrees of the team's finished members that are still there, and whether somebody marked one to be kept
+// (<run>/keep/<its name>).
+export interface FinishedWorktree {
+  name: string;
+  path: string;
+  marked: boolean;
+}
+export function finishedHere(entry: RegistryEntry): FinishedWorktree[] {
+  const after = entry.watchdog?.pruneAfterMin ?? 60;
+  return t3
+    .finishedWorktrees(entry.project, entry.name, { completedAfterMin: after, stoppedAfterMin: Math.max(after, STOPPED_KEEP_MIN) })
+    .filter((path) => path.startsWith(`${entry.worktreesDir}/`) && existsSync(path))
+    .map((path) => ({ name: basename(path), path, marked: existsSync(join(entry.run, "keep", basename(path))) }));
+}
+// By git itself, which refuses one with changes or untracked files.
+export const removeWorktree = ({ home }: Pick<RegistryEntry, "home">, path: string): boolean =>
+  spawnSync("git", [...QUIET, "-C", home, "-c", "status.showUntrackedFiles=all", "worktree", "remove", path], { stdio: "ignore" }).status === 0;
+// For a6g status and a6g doctor: nothing deletes these by itself, so the operator has to see them.
+export const noteKept = (run: string, { kept, merged }: { kept: string[]; merged: string[] }): void =>
+  writeFileAtomic(join(run, "worktrees-kept.json"), `${JSON.stringify({ at: new Date().toISOString(), kept, merged }, null, 2)}\n`);
+const mergedWords = (entry: RegistryEntry, merged: string[]): string =>
+  `${merged.length} finished worktrees hold only work that's merged into ${branchOf(entry) ?? "the integration branch"}, so nothing is lost by removing them (a6g clean ${entry.name} --remove does): ${merged.join("; ")}`;
 
 // The worktrees the last prune kept because they may hold work ("t3-1a2b: uncommitted or untracked files").
 export const keptWorktrees = (run: string): string[] => lastPrune(run, "kept");
@@ -1983,8 +2007,8 @@ export function mergedByContent(dir: string, commit: string, branch: string): bo
 
 // What a finished member's worktree still holds that removing it would lose, or null when there's nothing. MERGED: its
 // commits are on no branch, and the integration branch has all they hold.
-const MERGED = "merged";
-function workIn(path: string, branch: string | undefined): string | null {
+export const MERGED = "merged";
+export function workIn(path: string, branch: string | undefined): string | null {
   // A member's files: git starts nothing that's among them.
   // Untracked files count whatever the repository's or the user's git settings say (status.showUntrackedFiles=no).
   const status = spawnSync("git", [...QUIET, "-C", path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], {

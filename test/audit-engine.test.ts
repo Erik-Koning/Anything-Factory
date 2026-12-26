@@ -91,8 +91,6 @@ describe("the engine audit's findings stay fixed", { concurrency: 8 }, () => {
     const w = await fakeWorld();
     try {
       writeFileSync(join(w.run, "planner-thread"), "mcp:planner\n");
-      const file = join(w.a6gHome, "teams", "fixture.json");
-      writeFileSync(file, JSON.stringify({ ...JSON.parse(read(file)), branch: "a6g/next" }));
       const start = git(w.home, "rev-parse", "a6g/next");
       const member = (name: string): string => {
         const path = join(w.worktreesDir, name);
@@ -123,7 +121,7 @@ describe("the engine audit's findings stay fixed", { concurrency: 8 }, () => {
       for (const path of [rebased, changed, squashed, half]) assert.ok(existsSync(path), `${path} is kept`);
       const log = read(join(w.run, "watchdog.log"));
       assert.match(log, /kept 1 finished worktrees that may hold work: t3-half: commits on a detached HEAD that no branch has$/m);
-      assert.match(log, /3 finished worktrees hold only work that's merged into a6g\/next.*git -C \S+ worktree remove/);
+      assert.match(log, /3 finished worktrees hold only work that's merged into a6g\/next.*a6g clean fixture --remove/);
       const status = await w.a6g("status", "fixture");
       assert.match(status.out, /3 finished worktrees hold only work that's merged into a6g\/next.*t3-/);
       assert.match(status.out, /kept 1 finished worktrees that may hold work/);

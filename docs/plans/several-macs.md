@@ -109,7 +109,8 @@ licence stay the operator's.
 - [ ] B1 the panel; B2 put on; B3 take off; B4 move the lead; B5 each Mac's subscriptions; B6 a cap on one Mac
 - [ ] C1 stop; C2 by role; C3 the queue
 - [x] D2 the rebase (it was there)
-- [ ] D1 `a6g clean`; D3 why nothing starts
+- [x] D1 `a6g clean`
+- [ ] D3 why nothing starts
 - [x] E1 releasing; E2 the deploy; E3 names by stage; E4 backups
 - [x] F1 the guide; F2 the scales (and `npm run looks`, a picture of each page)
 - [ ] F3 the pages

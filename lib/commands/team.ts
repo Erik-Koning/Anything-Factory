@@ -404,9 +404,8 @@ function registerTeam(
     mode: team.mode,
     ...(worker ? { worker: true } : {}),
     ...(meanwhile ? { standsBy: meanwhile } : {}),
-    ...(worker || meanwhile
-      ? { branch: team.branch, limits: Object.fromEntries((meanwhile ? ["builder"] : roles).map((role) => [role, team.roles[role]?.limit ?? 0])) }
-      : {}),
+    ...(worker || meanwhile ? { limits: Object.fromEntries((meanwhile ? ["builder"] : roles).map((role) => [role, team.roles[role]?.limit ?? 0])) } : {}),
+    branch: team.branch,
     startPrompt:
       team.startPrompt ??
       'Start the team, or pick it up where your log leaves off: read the documents your rules list, then work through "Each time you wake".',
@@ -1009,7 +1008,7 @@ export async function status(argv: string[]): Promise<number> {
     const kept = keptWorktrees(entry.run);
     if (kept.length)
       console.info(
-        `   kept ${kept.length} finished worktrees that may hold work (nothing deletes them; look, then git worktree remove): ${kept.join("; ")}`
+        `   kept ${kept.length} finished worktrees that may hold work (nothing deletes them; a6g clean ${entry.name} says what each holds): ${kept.join("; ")}`
       );
     const merged = mergedWorktrees(entry);
     if (merged) console.info(`   ${merged}`);

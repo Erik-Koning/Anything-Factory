@@ -480,3 +480,19 @@ describe("secrets through a manager", () => {
     assert.equal(refused(t, "openssl rand -hex 32 | sst secret set AuthSecret --stage dev"), null);
   });
 });
+
+describe("the factory's own commands that are the operator's", () => {
+  test("a member runs none of them, by whatever way it's spelled, and reads what it always could", () => {
+    const t = team({});
+    for (const command of [
+      "a6g clean fixture --remove",
+      "a6g setup --check",
+      "a6g projects start shop",
+      "a6g projects",
+      "a6g pause fixture",
+      "env -u A6G_TEAM a6g clean fixture",
+    ])
+      assert.ok(refused(t, command), command);
+    for (const command of ["a6g status fixture", "a6g task show 12", "a6g teams"]) assert.equal(refused(t, command), null, command);
+  });
+});
