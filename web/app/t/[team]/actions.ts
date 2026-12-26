@@ -27,6 +27,7 @@ import {
   taskProblem,
   TEAM_PARAM,
 } from "../../../server/access.ts";
+import { notGranted } from "../../../server/db.ts";
 import { contactOfForm, levelRefusal, readsAgreement } from "../../../server/decided.ts";
 import {
   accountsAfter,
@@ -1149,7 +1150,14 @@ export async function forgetMacAction(form: FormData): Promise<ActionResult> {
     if (wrong) throw new Refused(wrong);
     const words = `take ${name}, which is gone, off the team`;
     const yes = await yesTo(person, team, "run", { action: "forgetMacAction", form, says: words, one: true, coded: true });
-    await storeFor(team).machines?.remove(mac.record.machine);
+    try {
+      await storeFor(team).machines?.remove(mac.record.machine);
+    } catch (error) {
+      if (!notGranted(error)) throw error;
+      throw new Refused(
+        `This site's database user may not take a Mac off a team, so ${name} is still on it. Give that user remove on the task database's machines (web/README.md, Atlas), or, at a terminal of another of the team's Macs: a6g unregister ${team} --machine ${name}`
+      );
+    }
     // What it was asked and never did isn't waited for either.
     const asked = mac.machine ? macOf(await controlsOf(team), mac.machine.id) : null;
     if (asked && macWithdraws(asked))

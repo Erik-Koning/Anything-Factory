@@ -211,6 +211,7 @@ test("on a phone the operator takes a Mac off the team, by keyboard, and it's go
 });
 
 test("a Mac that's gone for good is taken off the list, with a code", async () => {
+  test.skip(process.env.E2E_OLDER_GRANTS === "1", "that database user may not remove a Mac's record, which the page says");
   const { page } = admin;
   const long = new Date(Date.now() - 3 * 86_400_000);
   await onTheTeam("annex", "worker", long);

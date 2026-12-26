@@ -777,6 +777,8 @@ Things to know:
      tasks, whoever holds this user's password could write some: the same care. The decision log needs no grant of
      its own: the app reads `decisions` under the database's `find`, and never writes there (the planner records a
      decision, and the watchdog writes a review onto it);
+   - `remove` on `machines` (a Mac that's gone for good, taken off a team's list: a Mac that runs puts its record back
+     itself). Without it that one thing is refused, with the command that does it at a terminal;
    - `insert` on `sealed` (a secret set for a blocked task, as ciphertext for the team's Mac: "Setting a secret" below);
    - `createIndex` on `tasks`, `requests`, `stakeholders`, `cycles`, `controls` and `sealed` (the store asks for its
      index; refused, it carries on);

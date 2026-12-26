@@ -66,7 +66,8 @@
     rules don't let that Mac lead yet, the lead puts it in them and pushes that first.
   - **Take back what you asked,** until the Mac has begun to change anything, and clear what stopped. You're emailed when a Mac
     can't do it or stops halfway. Unlinking a Mac, or deleting the team, withdraws what was still asked.
-  - **Take a Mac that's gone for good off the list,** here or with `a6g unregister <team> --machine <name>`.
+  - **Take a Mac that's gone for good off the list,** here or with `a6g unregister <team> --machine <name>`. Here, the site's
+    database user needs `remove` on `machines` in the task graphs' database (web/README.md, Atlas).
   - **Give each Mac its own subscriptions, and a limit of its own.** At the limit that Mac starts nobody more until the next
     day or week, and the others go on. At a terminal it's `a6g budget <team> --machine <name>`.
   - Each Mac needs this version, and carries out only what's signed and addressed to it, once. One that's asked says each

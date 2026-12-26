@@ -20,6 +20,13 @@ before(async () => {
   member = await someone("ann@acme.example");
   await teamAt("shop");
   await s.authDb().collection("memberships").insertOne({ userId: member.id, team: "shop", role: "member", createdAt: new Date() });
+  const seen = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  for (const [name, part] of [
+    ["studio", "lead"],
+    ["shed", "worker"],
+  ] as const)
+    // prettier-ignore
+    await s.factory.storeFor("shop").machines?.put({ team: "shop", machine: `uid-${name}`, name, formerly: [], part, since: seen, seen, factory: "0.10.0" });
   await narrow();
 });
 after(closeSite);
@@ -55,6 +62,15 @@ test("no page of the site's stops at a grant it lacks, whoever opens it", async 
       });
   assert.deepEqual(stopped, []);
   assert.equal((await viewerOf(member)).userId, member.id);
+});
+
+test("a Mac that's gone isn't taken off its team by a site that may not, and the page says what to do", async () => {
+  const said = await send(admin, s.teamActions.forgetMacAction, { team: "shop", name: "shed", code: admin.code() });
+  assert.match(
+    said.error ?? "",
+    /may not take a Mac off a team, so shed is still on it\. .*remove on the task database's machines.*a6g unregister shop --machine shed$/
+  );
+  assert.equal((await s.factory.storeFor("shop").machines?.all())?.length, 2);
 });
 
 test("a team is run as before, and the notifier looks", async () => {

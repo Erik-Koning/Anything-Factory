@@ -30,7 +30,8 @@ once as the last release had it (`--prompt`, `--model`), once as it is now, and 
 ## 3. The site
 
 What it needs new from its database comes first: `web/README.md`, Atlas, and then `npm run create-indexes` as an
-operator. A page that reads what its user may not read fails for everyone.
+operator. A page that reads what its user may not read fails for everyone. 0.10.0 needs one more: `remove` on `machines` in
+the task graphs' database, to take a Mac that's gone for good off a team's list.
 
 ```sh
 cd web
