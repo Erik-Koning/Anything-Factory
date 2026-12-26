@@ -16,7 +16,7 @@ import { type Limits, Refused, stakeholderOf, startFromWeb, stopStartFromWeb, te
 import { waysOf } from "../../server/machine-health.ts";
 import { linkedMachines, type Machine } from "../../server/machines.ts";
 import { takeRequestAllowance } from "../../server/people.ts";
-import { noStop, OPEN_STARTS, startFor, startingMachines, startOpen, starts, STARTS_A_DAY } from "../../server/starts.ts";
+import { noStop, OPEN_STARTS, queueOn, startFor, startingMachines, startOpen, starts, STARTS_A_DAY } from "../../server/starts.ts";
 import { checkCode } from "../../server/step-up.ts";
 import { allowed, authHeaders, getViewer, NotAllowed, record } from "../../server/viewer.ts";
 
@@ -217,7 +217,8 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
     // A Mac on an older factory would act on part of it and drop the rest: it gets only what it reads.
     if (!newer && newerAsk(ask)) return again(`${machine.name} runs an older factory, which can't take these choices: update it first.`);
     const mine = new Set(startingMachines(await linkedMachines(), viewer.userId).map((m) => m.id));
-    const open = (await starts(new Set())).filter((start) => startOpen(start) && mine.has(start.ask.machine)).length;
+    const asks = await starts(new Set());
+    const open = asks.filter((start) => startOpen(start) && mine.has(start.ask.machine)).length;
     if (open >= OPEN_STARTS) return again(`${OPEN_STARTS} projects are being started on your Macs already: wait for one to finish, or withdraw one.`);
     const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
     if (wrong) return again(wrong);
@@ -225,7 +226,12 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
       return again(`You've asked for ${STARTS_A_DAY} projects today, the most a day.`);
     const from = (await stakeholderOf(fields.name, viewer, "operator")).id;
     const control = await startFromWeb(fields.name, ask, from);
-    said = `Asked ${machine.name} to start ${ask.title}. It looks every minute; each step shows here as it goes.`;
+    const ahead = queueOn(machine.id, asks).map((start) => start.ask.title);
+    said = `Asked ${machine.name} to start ${ask.title}. ${
+      ahead.length
+        ? `It waits behind ${ahead.join(", then ")}, and starts by itself once ${ahead.length === 1 ? "that's" : "those are"} done.`
+        : "It looks every minute; each step shows here as it goes."
+    }`;
     await record(viewer, {
       action: "project.asked",
       outcome: "ok",

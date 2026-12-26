@@ -216,8 +216,11 @@ export function StartForm({
   taken,
   earlier,
   initial,
+  queues,
 }: {
   machines: StartMachine[];
+  // The projects each Mac is starting or has to start already, by its id: it does one at a time.
+  queues: Record<string, string[]>;
   // Their other linked Macs, which can't be asked yet.
   others: OtherMac[];
   // The Mac the form was opened for: an ask made again, or a Mac's own card.
@@ -359,6 +362,7 @@ export function StartForm({
   const chosen = there(use);
   const own = ownOf(machine.id);
   const gone = [...new Set([...own.use, ...own.planner, ...own.builders])].filter((sub) => !known.includes(sub));
+  const ahead = queues[machine.id] ?? [];
   const limits = PERIODS.flatMap(([key, , words]) => {
     const value = amounts[key].trim().replace(/^\$/, "").replace(/%$/, "");
     return value && Number(value) > 0 ? [`${sign === "$" ? "$" : ""}${value}${sign === "%" ? "%" : ""} ${words}`] : [];
@@ -1082,7 +1086,10 @@ export function StartForm({
           </dd>
         </dl>
         <p className="small">
-          {machine.name} picks this up within a minute and {waitsForMe ? "sets it up, then waits for you" : "runs it from then on"}.
+          {ahead.length
+            ? `${machine.name} sets up one project at a time: it picks this up by itself after ${ahead.join(", then ")}`
+            : `${machine.name} picks this up within a minute`}{" "}
+          and {waitsForMe ? "sets it up, then waits for you" : "runs it from then on"}.
         </p>
         <div>
           <h3 className="small">It won&apos;t</h3>

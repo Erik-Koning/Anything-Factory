@@ -15,7 +15,7 @@ import { config } from "../../server/config.ts";
 import { allTeams } from "../../server/factory.ts";
 import { linkedMachines, machineSubscriptions } from "../../server/machines.ts";
 import { waysOf } from "../../server/machine-health.ts";
-import { startFor, startingMachines, startOpen, starts } from "../../server/starts.ts";
+import { queueOn, startFor, startingMachines, startOpen, starts } from "../../server/starts.ts";
 import { requireViewer } from "../../server/viewer.ts";
 import type { StartFormState } from "./actions.ts";
 import { StartForm, type StartMachine } from "./start-form.tsx";
@@ -112,6 +112,8 @@ export default async function StartPage({ searchParams }: { searchParams: Search
   // Names taken: those teams', and the asks open.
   const [started, before] = await Promise.all([starts(new Set(teams.map((team) => team.name))), again ? startFor(again) : Promise.resolve(null)]);
   const open = started.filter(startOpen);
+  // What each Mac has to do before it picks another up, by title.
+  const queues = Object.fromEntries(machines.map(({ id }) => [id, queueOn(id, open).map((start) => start.ask.title)]));
   const taken = [...teams.map((team) => team.name), ...open.map((start) => start.team)];
   // Those of theirs that are over, whose names and repositories one asked again may take up. A Mac linked again as another
   // is the same one by its name.
@@ -169,7 +171,16 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       <Notice searchParams={searchParams} />
       {machines.length ? (
         <div className="start-layout">
-          <StartForm machines={machines} others={others} wanted={wanted} baseURL={config().baseURL} taken={taken} earlier={earlier} initial={initial} />
+          <StartForm
+            machines={machines}
+            queues={queues}
+            others={others}
+            wanted={wanted}
+            baseURL={config().baseURL}
+            taken={taken}
+            earlier={earlier}
+            initial={initial}
+          />
           <aside className="panel next-steps" aria-labelledby="what-happens">
             <h2 id="what-happens">What happens next</h2>
             {/* The same six steps, in the same words, as the marks on a project being started (components/start-marks.ts). */}

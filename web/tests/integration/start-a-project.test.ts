@@ -102,7 +102,7 @@ test("a budget in percent says that it stops nothing before a week's been measur
     return wordsOf(await new Response(stream).text());
   });
   assert.match(shown, /Percent of a subscription's week: 60 is three fifths.*stops nothing until/);
-  assert.match(shown, /picks this up within a minute/);
+  assert.match(shown, /it picks this up by itself after Shop two, then Blog, then Wiki and runs it from then on/);
 });
 
 test("a start under way is stopped from its card, with a code, by a Mac that reads the ask", async () => {
@@ -173,6 +173,61 @@ test("a start under way is stopped from its card, with a code, by a Mac that rea
   await step({ step: "register" });
   assert.match(wordsOf(await card()), /being registered, so it's too late to stop the start/);
   assert.match((await stop()).error ?? "", /being registered.*stop the team/);
+});
+
+test("a start that waits its turn says behind which, and that it starts by itself", async () => {
+  for (const team of ["shop-two", "blog", "wiki", "tides"]) await s.factory.storeFor(team).controls.create(startControl(team, "web:s1", null));
+  const ask = (title: string): StartAsk => ({
+    machine: LOFT,
+    machineName: "loft",
+    title,
+    repo: { create: title.toLowerCase() },
+    goal: "g",
+    technical: true,
+    limits: null,
+    use: [],
+  });
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const put = async (title: string, minutes: number, machine = LOFT) => {
+    const team = title.toLowerCase();
+    const { id } = await s.factory.storeFor(team).controls.create(startControl(team, "web:s1", { ...ask(title), machine }, at(minutes)));
+    return (step: "setup" | "started") => s.factory.storeFor(team).controls.create(startingControl(team, "loft", { of: id, step, problem: null }));
+  };
+  // Zinnia was asked last of the three and is the one it's at; the others wait as they were asked, not by name. Another
+  // Mac's is nobody's to wait for.
+  await put("Aster", 3);
+  await put("Birch", 4);
+  const zinnia = await put("Zinnia", 2);
+  await zinnia("setup");
+  await put("Elsewhere", 9, `m${"2".repeat(24)}`);
+  const { default: Teams } = await import("../../app/page.tsx");
+  const card = async (team: string) => {
+    const html = await as(op, async () => {
+      const stream = await renderToReadableStream(await Teams({ searchParams: Promise.resolve({}) } as never));
+      await stream.allReady;
+      return new Response(stream).text();
+    });
+    return wordsOf(`<li ${html.slice(html.indexOf(`id="start-${team}"`)).split('<li class="start-card')[0] ?? ""}`);
+  };
+  assert.match(await card("birch"), /waiting its turn.*It waits behind Zinnia on loft , .*starts by itself once that's done/);
+  assert.match(await card("aster"), /It waits behind Zinnia , then Birch , on loft , .*starts by itself once those are done/);
+  assert.doesNotMatch(await card("zinnia"), /waits behind/);
+
+  // The form says so before the ask, and the page after it.
+  await s.factory.storeFor("aster").controls.create(startControl("aster", "web:s1", null));
+  const { default: StartPage } = await import("../../app/new/page.tsx");
+  const form = await as(op, async () => {
+    const stream = await renderToReadableStream(await StartPage({ searchParams: Promise.resolve({}) }));
+    await stream.allReady;
+    return wordsOf(await new Response(stream).text());
+  });
+  assert.match(form, /loft sets up one project at a time: it picks this up by itself after Zinnia, then Birch/);
+  const said = (await start({ name: "cedar", title: "Cedar", create: "cedar" })).redirected ?? "";
+  assert.match(said.replaceAll("+", " "), /Asked loft to start Cedar\. It waits behind Zinnia, then Birch, and starts by itself once those are done/);
+  // The one it was at is up: the next has nobody before it.
+  await zinnia("started");
+  assert.match(await card("birch"), /waiting for the Mac.*loft looks every minute/);
+  for (const team of ["birch", "zinnia", "elsewhere", "cedar"]) await s.factory.storeFor(team).controls.create(startControl(team, "web:s1", null));
 });
 
 test("the planner, and builders and testers, may have subscriptions of their own, on a Mac that reads them", async () => {

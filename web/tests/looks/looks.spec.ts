@@ -124,7 +124,8 @@ async function look(
 }
 
 // Four more Macs of the admin's: one that has all it needs; one a start would stop on, for two reasons; one that would see
-// no ask; and one that hasn't been told it may start projects. And two starts: one under way, one stopped at the first look.
+// no ask; and one that hasn't been told it may start projects. And three starts: one under way, one waiting behind it, and
+// one stopped at the first look.
 async function moreMacs(): Promise<void> {
   const { graph, accounts } = await databases();
   const machines = accounts.collection<{ _id: string }>("machines");
@@ -182,6 +183,7 @@ async function moreMacs(): Promise<void> {
       { step: "setup", problem: null },
     ]
   );
+  await start("seed-swaps", { title: "Seed swaps", goal: "Who has which seeds to swap, by town.", repo: { create: "seed-swaps" } }, []);
   await start("bird-counts", { title: "Bird counts", goal: "Counts from the garden, by week.", repo: { existing: "notes" } }, [
     { step: "picked-up", problem: null },
     {

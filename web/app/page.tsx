@@ -30,7 +30,7 @@ import {
 } from "../server/factory.ts";
 import { type Inbox, inbox, type Waiting, waitingCount } from "../server/inbox.ts";
 import { linkedMachines, type Machine, ownersOf } from "../server/machines.ts";
-import { type Start, startOpen, starts } from "../server/starts.ts";
+import { aheadOf, type Start, startOpen, starts } from "../server/starts.ts";
 import { activityOf, WORK_REFRESH_MIN, WORK_REFRESH_S } from "../server/activity.ts";
 import { requireViewer } from "../server/viewer.ts";
 import { dollars, merges, offSite, progress, proposals, quietSince } from "../server/views.ts";
@@ -131,6 +131,7 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
                 start={start}
                 up={upOf(start.ask.machine)}
                 published={published.has(start.team)}
+                ahead={aheadOf(start, asked)}
                 stops={readsOf(linked.find((machine) => machine.id === start.ask.machine)?.projects, "stop")}
               />
             ))}

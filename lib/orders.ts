@@ -387,8 +387,9 @@ export async function asksFor(client: MongoClientLike, database: string, machine
       const start = row["start"] as { machine?: unknown } | null | undefined;
       return start?.machine === machine && now - Date.parse(String(row["at"] ?? "")) < ASKS_KEPT_DAYS * 86_400_000;
     })
-    .map(([team]) => team)
-    .sort();
+    // As they were asked, the oldest first: so they're taken, and so the web app says whose turn it is.
+    .sort(([a, one], [b, other]) => String(one["at"]).localeCompare(String(other["at"])) || a.localeCompare(b))
+    .map(([team]) => team);
   const asks: Ask[] = [];
   for (const team of teams) {
     const store = storeOver(client, { name: team, tasks: { store: "mongo", database, lead: null } });

@@ -95,6 +95,21 @@ export function noStop(start: Pick<Start, "step" | "ask">, { reads, published }:
   return null;
 }
 
+// The open asks of one machine in the order it takes them, one at a time (lib/orders.ts takeOrders): the one it's at, then
+// those that wait, as they were asked.
+export function queueOn(machine: string, all: readonly Start[]): Start[] {
+  const waits = (start: Start): number => (start.step === "waiting" ? 1 : 0);
+  return all
+    .filter((start) => start.ask.machine === machine && startOpen(start))
+    .sort((a, b) => waits(a) - waits(b) || a.asked.localeCompare(b.asked) || a.team.localeCompare(b.team));
+}
+// Those a start that waits is behind, the next to be done first.
+export function aheadOf(start: Start, all: readonly Start[]): Start[] {
+  const queue = queueOn(start.ask.machine, all);
+  const place = queue.findIndex((each) => each.team === start.team);
+  return start.step === "waiting" && place > 0 ? queue.slice(0, place) : [];
+}
+
 // The machines of `userId`'s that start projects: linked to their own account, and offering to (their operator said so
 // at the machine's terminal, and its last report still says it), with nothing in the way of their seeing an ask.
 export const startingMachines = (machines: readonly Machine[], userId: string): Machine[] =>

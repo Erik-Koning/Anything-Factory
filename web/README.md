@@ -130,7 +130,7 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   that one. The figure of what waits on you is a link to it. A team whose lead hasn't reported for 15 minutes is marked
   "no Mac runs it" (here and on its pages). For an admin, above the rows: the projects their Macs are starting, each
   with how far it has got (one under way can be stopped, with a code: its Mac ends what it runs for it and registers
-  nothing), and **Start a project**; below them, the teams the linked Macs run that this page doesn't
+  nothing; one that waits says behind which, since a Mac sets up one at a time), and **Start a project**; below them, the teams the linked Macs run that this page doesn't
   show and why (tasks in files on that Mac, with each step that brings them here, or not published yet), and the teams
   taken off the site.
 - `/new` Start a project (admins): which of your Macs runs it, what to build, and where the code comes from (a new

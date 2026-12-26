@@ -417,6 +417,23 @@ describe("a machine takes an ask", () => {
     assert.deepEqual(await steps(fresh), []);
   });
 
+  test("those that wait are taken in the order they were asked, whatever they're called", async () => {
+    setting();
+    const client = fakeMongo();
+    const launched: string[] = [];
+    const run = () => takeOrders({ client, log: () => {}, tell: () => {}, launch: (team) => (launched.push(team), keepOrderPid(team, 2 ** 22 - 3)) });
+    for (const [team, minutes] of [
+      ["a-later", 1],
+      ["z-first", 3],
+      ["m-second", 2],
+    ] as const) {
+      const at = new Date(Date.now() - minutes * 60_000).toISOString();
+      await storeOver(client, mongoTeam(team)).controls.create(startControl(team, "web:s1", ask({ title: team, repo: { create: team } }), at));
+    }
+    for (let turn = 0; turn < 3; turn++) await run();
+    assert.deepEqual(launched, ["z-first", "m-second", "a-later"]);
+  });
+
   test("carrying one out: the repository, the draft, the setup, its check, then registered with its budget and subscriptions, and started", async () => {
     const s = setting();
     for (const [key, value] of Object.entries({
