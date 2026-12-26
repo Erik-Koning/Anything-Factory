@@ -99,14 +99,14 @@ export async function signInByLink(page: Page, email: string): Promise<void> {
   await page.goto(await nextLink(email, seen));
 }
 
-// Forgets the tries at an authenticator's code: each file signs the admin in afresh, often within a minute of the last,
-// and the app counts five of those from one address (server/auth.ts), whoever makes them.
+// Forgets the tries at a password and at an authenticator's code: each file signs the admin in afresh, often within a
+// minute of the last, and the app counts five of each from one address (server/auth.ts), whoever makes them.
 async function forgetTries(): Promise<void> {
   const own = await new MongoClient(state().mongoUri).connect();
   await own
     .db(state().authDatabase)
     .collection("rateLimit")
-    .deleteMany({ key: /two-factor/ });
+    .deleteMany({ key: /two-factor|sign-in\/email/ });
   await own.close();
 }
 
