@@ -123,8 +123,8 @@ function commitOver(home: string, head: string, text: string, message: string): 
       out = did.status === 0 ? did.stdout.trim() : gitSaid(did);
       return did.status === 0;
     };
-    if (!step(["ls-tree", "--format=%(objectmode)", head, "--", RULES])) return { said: out };
-    const mode = out || "100644";
+    if (!step(["ls-tree", head, "--", RULES])) return { said: out };
+    const mode = out.split(" ")[0] || "100644";
     if (!step(["read-tree", head]) || !step(["hash-object", "-w", "--stdin", "--path", RULES], text)) return { said: out };
     if (!step(["update-index", "--cacheinfo", `${mode},${out},${RULES}`]) || !step(["write-tree"])) return { said: out };
     const tree = out;
