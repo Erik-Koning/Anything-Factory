@@ -18,7 +18,7 @@
     "test:e2e:atlas": "next build && node --env-file=../.env node_modules/@playwright/test/cli.js test",
     "create-admin": "node scripts/create-admin.ts",
     "check:infra": "sst install && tsc -p tsconfig.infra.json",
-    "deploy": "sst deploy",
+    "deploy": "node scripts/deploy.ts",
     "create-indexes": "node scripts/create-indexes.ts"
   },
   "dependencies": {

@@ -12,7 +12,7 @@ import { collectUsage, encodePath, limitHitOf } from "../lib/usage.ts";
 import { A6G_HOME } from "../lib/paths.ts";
 
 const FABLE = "claude-fable-5-2";
-const OPUS = "claude-opus-5-5";
+const OPUS = "claude-opus-5-6";
 // 2026-11-29 16:00 UTC, as Claude Code writes a limit's reset: epoch seconds.
 const RESET = 1795968000;
 // The line Claude Code 2.1 writes when a request is turned away at a limit, trimmed to what's read.
@@ -242,7 +242,7 @@ describe("the watchdog, when the planner's turn was turned away at Fable's limit
       assert.match(log, /default's Fable limit turned a request away at .*: its roles on it run on Opus until /);
       assert.match(log, /retired planner mcp:planner, on claude-fable-5-2: the next one starts on Opus/);
       assert.equal(starts().length, 1, starts().join("\n"));
-      assert.match(starts()[0] ?? "", /--provider a6g-fixture-planner --model claude-opus-5-5 /);
+      assert.match(starts()[0] ?? "", /--provider a6g-fixture-planner --model claude-opus-5-6 /);
       assert.ok(existsSync(join(w.a6gHome, "subscriptions", "state.json")));
       assert.equal(JSON.parse(readFileSync(join(w.a6gHome, "subscriptions", "state.json"), "utf8")).hits?.default?.[0]?.family, "fable");
     } finally {

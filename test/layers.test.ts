@@ -99,7 +99,7 @@ describe("which layer decides", () => {
   });
 
   test("a role's model is held to the models allowed; a family's name allows all of it", () => {
-    assert.ok(modelAllowed(["opus"], "claude-opus-5-1") && modelAllowed(["claude-opus-5-5"], "opus") && !modelAllowed(["claude-opus-5-1"], "opus"));
+    assert.ok(modelAllowed(["opus"], "claude-opus-5-1") && modelAllowed(["claude-opus-5-6"], "opus") && !modelAllowed(["claude-opus-5-1"], "opus"));
     const out = inForce([factory, acme({ models: ["sonnet", "opus"] }), team({ model: "opus", "roles.planner.model": "fable" })]);
     assert.equal(out["model"]?.value, "opus");
     assert.match(String(out["roles.planner.model"]?.value), /^claude-sonnet-/);

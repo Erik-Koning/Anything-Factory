@@ -870,6 +870,7 @@ you connect it: see [docs/connections.md](docs/connections.md). None of it has b
 
 ### Installing a release, and keeping it
 
+- [docs/releasing.md](docs/releasing.md): making a release, and going back from one
 - [docs/administrators.md](docs/administrators.md): installing, upgrading and going back, backups, restoring, and a second
   machine that takes over. A test runs its main commands in an empty home.
 - [docs/security.md](docs/security.md): what agents can and can't reach, where data and keys go, and what's missing for SOC 2.
@@ -985,14 +986,8 @@ node bin/a6g.ts check <dir>     # any team's setup, with this checkout's code (w
 node bin/a6g.ts self-install --link
 ```
 
-To make a release:
-
-1. Bump `version` in `package.json` and `plugin/.claude-plugin/plugin.json` (a test keeps them equal).
-2. Note it in `CHANGELOG.md`.
-3. If a role's instructions or default model changed, run the bench ([docs/bench.md](docs/bench.md)) on a team that has cases:
-   once as the last release had it (`--prompt`, `--model`), once as it is now, and compare the two. It spends money.
-4. Run `a6g self-install`.
-5. Run `a6g upgrade <team>` for each team that should move.
+To make a release, from the checks to the site, the Macs and each team, and the way back from each:
+[docs/releasing.md](docs/releasing.md).
 
 ## Known limits
 
@@ -1032,11 +1027,12 @@ To make a release:
   so when it can't. A worker machine's builders are interrupted by that Mac's watchdog at its next full run, not at
   once. The planner interrupts a member stuck waiting on a question or a command's approval (`t3_thread_interrupt`),
   when the watchdog tells it to.
-- **The asks only the operator may make are signed; the others aren't yet.** The web app signs an ask to allow a
-  commit or store a secret (Ed25519, its key derived from its auth secret), and the lead acts on one only with that
-  signature, checked with the key the web app's answer to its first report gave it (kept until `a6g connect app` links
-  it again). A pause, a budget, a restart or taking a team off its Mac aren't signed yet: whoever can write the task
-  graph's database (a member's worker Mac holds its credentials, and teams share a database by default) could still
+- **The asks only the operator may make are signed; the others are once you say so.** The web app signs every ask it
+  makes (Ed25519, its key derived from its auth secret). The lead never allows a commit, stores a secret or changes the
+  hand-off map without that signature, checked with the key the web app's answer to its first report gave it (kept until
+  `a6g connect app` links it again). A pause, a budget, a restart or taking a team off its Mac it takes unsigned until
+  `a6g connect app --signed` on that Mac: until then, whoever can write the task graph's database (a member's worker Mac
+  holds its credentials, and teams share a database by default) could
   ask those. A sealed secret is opened with a key in the lead's Keychain, which a program running as you there, the
   team's own code included, could reach: the site and its database can't open it, but that Mac is trusted as much as
   what runs on it. The lead stores it with its own install of the store, never one from the team's checkout, but the

@@ -38,7 +38,7 @@ const start = (cwd: string, argv: string[]) => {
 test("on another route, a model the team may not run there starts no container, and Claude Code is told the ones it may", () => {
   const wt = worktree("models");
   for (const [argv, why] of [
-    [["--model", "claude-opus-5-5"], `${name} runs only sonnet on acme, not claude-opus-5-5`],
+    [["--model", "claude-opus-5-6"], `${name} runs only sonnet on acme, not claude-opus-5-6`],
     [[], `${name} runs only sonnet on acme, and this start names no model`],
   ] as const) {
     const { code, err, said } = start(wt, [...TALK, ...argv]);

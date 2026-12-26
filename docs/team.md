@@ -302,7 +302,7 @@ it and check it on Opus, the scaffolder's foundation among them:
 | Role                                                                                                                       | Default            |
 | -------------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | planner, innovator, business-lead, architect                                                                               | `claude-fable-5-2` |
-| builder, scaffolder, tester, reviewer, security-reviewer, ux-specialist, approver, councillor, walker, releaser, responder | `claude-opus-5-5`  |
+| builder, scaffolder, tester, reviewer, security-reviewer, ux-specialist, approver, councillor, walker, releaser, responder | `claude-opus-5-6`  |
 
 A wrong plan costs every task built on it, so the dearer model goes where a mistake travels furthest; most of a
 team's tokens go to building and checking, which stay on Opus. While a subscription has used up Fable's own limit, its
@@ -314,7 +314,7 @@ in the transcripts on its next run, without waiting for a usage report. To chang
   "model": "opus",
   "roles": {
     "planner": { "model": "fable" },
-    "builder": { "limit": 2, "model": "claude-sonnet-5-5" }
+    "builder": { "limit": 2, "model": "claude-sonnet-5-6" }
   }
 }
 ```

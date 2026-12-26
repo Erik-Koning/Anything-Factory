@@ -1,0 +1,116 @@
+// npm run deploy -- <stage> [--look]
+//
+// Deploys the web app (sst.config.ts) after a look at what has gone wrong before: files nobody committed, the wrong AWS
+// account or an old aws, Docker asleep, a production without its alarm. Anything that would stop it is said at once, all
+// of it, and nothing starts. Then it asks the site itself: a page can fail for want of a database grant while Lightsail's
+// own check, which reads no database, is content. --look only looks.
+//
+// The settings are the environment's, as sst.config.ts lists them. docs/releasing.md has the order of a whole release.
+import { spawnSync } from "node:child_process";
+import { arch, platform } from "node:os";
+import { deploySettings, type DeploySettings, type Found, lookBefore, PRODUCTION } from "./deploy-settings.ts";
+
+const args = process.argv.slice(2);
+const look = args.includes("--look");
+const words = args.filter((arg) => arg !== "--look");
+const stage = words[0] === "--stage" ? words[1] : words[0]?.replace(/^--stage=/, "");
+if (!stage || !/^[a-z][a-zA-Z0-9-]*$/.test(stage) || words.length > (words[0] === "--stage" ? 2 : 1)) {
+  console.error("usage: npm run deploy -- <stage> [--look]");
+  process.exit(2);
+}
+
+const said = (command: string, ...rest: string[]): string | null => {
+  const ran = spawnSync(command, rest, { encoding: "utf8", timeout: 30_000 });
+  return ran.status === 0 ? ran.stdout.trim() : null;
+};
+let settings: DeploySettings;
+try {
+  settings = deploySettings(process.env, stage);
+} catch (error) {
+  console.error(`deploy: ${(error as Error).message}`);
+  process.exit(1);
+}
+const found: Found = {
+  changed: (said("git", "status", "--porcelain") ?? "")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.replace(/^\s*\S+\s+/, "")),
+  pushed: Boolean(said("git", "branch", "--remotes", "--contains", "HEAD")),
+  aws: said("aws", "--version"),
+  account: said("aws", "sts", "get-caller-identity", "--query", "Account", "--output", "text"),
+  docker: said("docker", "info", "--format", "{{.ServerVersion}}") !== null,
+  lightsailctl: said("sh", "-c", "command -v lightsailctl") !== null,
+  arm: platform() === "darwin" && arch() === "arm64",
+  builder: process.env.BUILDX_BUILDER || null,
+  builders: (said("docker", "buildx", "ls", "--format", "{{.Name}}") ?? "").split("\n"),
+};
+const { stops, notes } = lookBefore(found, settings, process.env, stage);
+const commit = said("git", "log", "-1", "--format=%h %s") ?? "an unknown commit";
+console.info(`deploy: ${commit}, to ${stage} in AWS account ${found.account ?? "(unknown)"}${settings.domain ? `, at ${settings.domain}` : ""}`);
+for (const note of notes) console.info(`  note: ${note}`);
+for (const stop of stops) console.error(`  stop: ${stop}`);
+if (stops.length) {
+  console.error("deploy: nothing was deployed");
+  process.exit(1);
+}
+if (look) {
+  console.info("deploy: ready; nothing was deployed (--look)");
+  process.exit(0);
+}
+
+const deployed = spawnSync("npx", ["sst", "deploy", "--stage", stage], { stdio: "inherit" });
+if (deployed.status !== 0) {
+  console.error(`deploy: sst stopped (${deployed.signal ?? deployed.status}); the version before still serves unless it says otherwise above`);
+  process.exit(deployed.status ?? 1);
+}
+
+// What the site answers now, for as long as Lightsail may take to move over.
+const site = settings.domain ? `https://${settings.domain}` : null;
+let bad = 0;
+if (!site) console.info("deploy: look at the address above: /sign-in, and /api/health/deep, which says ok when the database answers too");
+else
+  for (const [path, want] of [
+    ["/api/health/deep", "ok"],
+    ["/sign-in", null],
+  ] as const) {
+    let last = "";
+    for (let attempt = 0; attempt < 18; attempt++) {
+      try {
+        const answer = await fetch(`${site}${path}`, { signal: AbortSignal.timeout(10_000) });
+        const text = (await answer.text()).trim();
+        last = `${answer.status}${want && text !== want ? `, and says ${JSON.stringify(text.slice(0, 80))}` : ""}`;
+        if (answer.status === 200 && (!want || text === want)) {
+          last = "";
+          break;
+        }
+      } catch (error) {
+        last = (error as Error).message;
+      }
+      await new Promise((done) => setTimeout(done, 10_000));
+    }
+    console.info(`  ${last ? "bad " : "ok  "}  ${site}${path}${last ? `: ${last}` : ""}`);
+    if (last) bad++;
+  }
+if (stage === PRODUCTION && settings.alerts) {
+  const region = process.env.A6G_WEB_REGION ?? "us-east-2";
+  const alarm = said(
+    "aws",
+    "cloudwatch",
+    "describe-alarms",
+    "--region",
+    region,
+    "--alarm-names",
+    `a6g-web-${stage}-down`,
+    "--query",
+    "MetricAlarms[0].StateValue",
+    "--output",
+    "text"
+  );
+  const there = Boolean(alarm) && alarm !== "None";
+  console.info(
+    `  ${there ? "ok  " : "bad "}  the alarm${there ? ` is there (${alarm}); the first time, AWS asks its address to confirm` : " isn't there"}`
+  );
+  if (!there) bad++;
+}
+console.info(bad ? "deploy: it's out, and something isn't right: docs/releasing.md says how to go back" : "deploy: it's out, and answers");
+process.exit(bad ? 1 : 0);

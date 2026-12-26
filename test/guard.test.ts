@@ -605,7 +605,7 @@ describe("guard", () => {
   test("outside tools: email, other connectors, starting members", async () => {
     const send = "mcp__claude_ai_Gmail__send_message";
     const delegate = "mcp__t3-code__delegate_task";
-    const opus = "claude-opus-5-5";
+    const opus = "claude-opus-5-6";
     await holds([
       tool(home, "planner", send, { to: ["op@example.com"], subject: "[A6G-Planner] [Fixture team] x" }, "allow"),
       tool(home, "planner", send, { to: ["op@example.com"], subject: "[Fixture team] x" }, "refuse"),

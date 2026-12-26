@@ -2155,7 +2155,7 @@ describe("what the planner and a councillor read of the council", () => {
   test("an optional read-only role, five at most, with its own instructions", () => {
     assert.deepEqual(withCouncil.problems, []);
     const lane = withCouncil.roles["councillor"];
-    assert.deepEqual([lane?.readOnly, lane?.write, lane?.limit, lane?.model], [true, [], 5, "claude-opus-5-5"]);
+    assert.deepEqual([lane?.readOnly, lane?.write, lane?.limit, lane?.model], [true, [], 5, "claude-opus-5-6"]);
     const agent = readFileSync(join(ROOT, "plugin", "agents", "councillor.md"), "utf8");
     assert.match(agent, /^name: councillor$/m);
     assert.match(agent, /^disallowedTools: Edit, Write, NotebookEdit$/m);
@@ -2168,7 +2168,7 @@ describe("what the planner and a councillor read of the council", () => {
     assert.match(planner, /the question is \*\*asked\*\* \(`a6g council open <id>`, with the three: on this team it goes to the council first\)/);
     assert.match(planner, /`a6g council open <id> --topic … --stakes … --confidence … --headline "…" --options/);
     assert.match(planner, /## The council\n\nThis team has a council \(team\.json `roles\.councillor`\)/);
-    assert.match(planner, /\| councillor \| `a6g-fixture-councillor` \| `"claude-opus-5-5"` \| `"shared"` \| 5 \| sits on the council from one seat/);
+    assert.match(planner, /\| councillor \| `a6g-fixture-councillor` \| `"claude-opus-5-6"` \| `"shared"` \| 5 \| sits on the council from one seat/);
     const councillor = compile(withCouncil, "councillor");
     for (const text of [planner, councillor]) {
       assert.match(text, /- `risk`, risk: what could go wrong and how badly/);

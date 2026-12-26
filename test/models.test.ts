@@ -27,7 +27,7 @@ import { newTask } from "../lib/tasks/model.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 
 const FABLE = "claude-fable-5-2";
-const OPUS = "claude-opus-5-5";
+const OPUS = "claude-opus-5-6";
 const every = {
   planner: {},
   builder: {},
@@ -69,16 +69,16 @@ describe("a role's model", () => {
     assert.deepEqual([...new Set(Object.values(modelsOf(norm({ roles: every, model: OPUS }).team)))], [OPUS]);
     const { team, problems } = norm({ model: "sonnet", roles: { planner: { model: "Fable" }, builder: {}, reviewer: { model: "claude-opus-5" } } });
     assert.deepEqual(problems, []);
-    assert.deepEqual(modelsOf(team), { planner: FABLE, builder: "claude-sonnet-5-5", reviewer: "claude-opus-5" });
+    assert.deepEqual(modelsOf(team), { planner: FABLE, builder: "claude-sonnet-5-6", reviewer: "claude-opus-5" });
     assert.equal(modelId("OPUS"), OPUS);
-    assert.equal(modelId("claude-opus-5-5[1m]"), "claude-opus-5-5[1m]");
+    assert.equal(modelId("claude-opus-5-6[1m]"), "claude-opus-5-6[1m]");
     assert.equal(modelId("constructor"), "constructor", "own names only");
   });
 
   test("a value that isn't a model is a problem, and the role keeps one it can start on", () => {
     for (const bad of ["", "two words", "`x`\n| row |", 5, null, "-leading", "x".repeat(101)]) {
       const role = norm({ roles: { planner: {}, builder: { model: bad } } });
-      assert.match(role.problems.join("\n"), /^roles\.builder\.model: a model: fable, opus, sonnet, haiku, or a model id such as claude-opus-5-5$/m);
+      assert.match(role.problems.join("\n"), /^roles\.builder\.model: a model: fable, opus, sonnet, haiku, or a model id such as claude-opus-5-6$/m);
       assert.equal(role.team.roles["builder"]?.model, OPUS);
       const whole = norm({ model: bad });
       assert.match(whole.problems.join("\n"), /^model: a model: /m, String(bad));
@@ -103,9 +103,9 @@ describe("a role's model", () => {
     const planner = compile(loadTeam(home), "planner");
     assert.match(planner, /from this table `target\.providerInstanceId`, `target\.model` and the top-level `isolation`/);
     assert.match(planner, /\| Role \| providerInstanceId \| model \| isolation \| At most \| Does \|/);
-    assert.match(planner, /\| builder \| `a6g-fixture-builder` \| `"claude-opus-5-5"` \| `"worktree"` \| 2 \|/);
-    assert.match(planner, /\| scaffolder \| `a6g-fixture-scaffolder` \| `"claude-opus-5-5"` \| `"worktree"` \| 1 \|/);
-    assert.match(planner, /\| reviewer \| `a6g-fixture-reviewer` \| `"claude-sonnet-5-5"` \| `"shared"` \| 1 \|/);
+    assert.match(planner, /\| builder \| `a6g-fixture-builder` \| `"claude-opus-5-6"` \| `"worktree"` \| 2 \|/);
+    assert.match(planner, /\| scaffolder \| `a6g-fixture-scaffolder` \| `"claude-opus-5-6"` \| `"worktree"` \| 1 \|/);
+    assert.match(planner, /\| reviewer \| `a6g-fixture-reviewer` \| `"claude-sonnet-5-6"` \| `"shared"` \| 1 \|/);
     assert.doesNotMatch(compile(loadTeam(home), "builder"), /target\.model/);
   });
 
@@ -125,13 +125,13 @@ describe("a role's model", () => {
       tool(home, "planner", delegate, builder({}, { model: OPUS }), "refuse"),
       tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-scaffolder", model: OPUS }, isolation: "worktree" }, "allow"),
       tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-scaffolder", model: FABLE }, isolation: "worktree" }, "refuse"),
-      tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-reviewer", model: "claude-sonnet-5-5" } }, "allow"),
+      tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-reviewer", model: "claude-sonnet-5-6" } }, "allow"),
       tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-reviewer", model: OPUS } }, "refuse"),
     ]);
   });
 
   test("a model's family, and the model a role on it runs on while its family's own limit is used up", () => {
-    assert.deepEqual([FABLE, "Fable", "claude-fable-5-2[1m]", OPUS, "claude-sonnet-5-5", "fabled", "m"].map(familyOf), [
+    assert.deepEqual([FABLE, "Fable", "claude-fable-5-2[1m]", OPUS, "claude-sonnet-5-6", "fabled", "m"].map(familyOf), [
       "fable",
       "fable",
       "fable",
@@ -143,7 +143,7 @@ describe("a role's model", () => {
     assert.equal(fallbackModel(FABLE), OPUS);
     assert.equal(fallbackModel("claude-fable-5-2[1m]"), OPUS);
     // Only Fable falls back: a role that names another model keeps it.
-    assert.deepEqual([OPUS, "claude-sonnet-5-5", "m"].map(fallbackModel), [null, null, null]);
+    assert.deepEqual([OPUS, "claude-sonnet-5-6", "m"].map(fallbackModel), [null, null, null]);
     assert.deepEqual([OPUS, FABLE, "claude-opus-5"].map(modelName), ["Opus", "Fable", "claude-opus-5"]);
   });
 
@@ -167,11 +167,11 @@ describe("a role's model", () => {
       tool(home, "planner", delegate, scaffolder(OPUS), "allow", { run }),
       tool(home, "planner", delegate, scaffolder(FABLE), "refuse", { run }),
       tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-builder", model: OPUS }, isolation: "worktree" }, "allow", { run }),
-      tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-reviewer", model: "claude-sonnet-5-5" } }, "allow", { run }),
+      tool(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-reviewer", model: "claude-sonnet-5-6" } }, "allow", { run }),
     ]);
     assert.match(
       guard(home, "planner", delegate, scaffolder(FABLE), { run }).said,
-      /start a scaffolder with target\.model: "claude-opus-5-5" \(beside target\.providerInstanceId\), the model it runs on until \d{4}-\d\d-\d\d \d\d:\d\d UTC instead of its own claude-fable-5-2, since default's Fable limit is used up; claude-fable-5-2 isn't it/
+      /start a scaffolder with target\.model: "claude-opus-5-6" \(beside target\.providerInstanceId\), the model it runs on until \d{4}-\d\d-\d\d \d\d:\d\d UTC instead of its own claude-fable-5-2, since default's Fable limit is used up; claude-fable-5-2 isn't it/
     );
     // Once the limit's reset has passed, it's Fable again, before the watchdog next says so.
     steering(new Date(Date.now() - 60_000).toISOString());
@@ -187,7 +187,7 @@ describe("a role's model", () => {
         moved,
         "planner",
         delegate,
-        { target: { providerInstanceId: "a6g-fixture-scaffolder", model: "claude-sonnet-5-5" }, isolation: "worktree" },
+        { target: { providerInstanceId: "a6g-fixture-scaffolder", model: "claude-sonnet-5-6" }, isolation: "worktree" },
         "allow",
         {
           run,
@@ -201,9 +201,9 @@ describe("a role's model", () => {
     const home = makeRepo();
     const wrong = guard(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-builder", model: FABLE }, isolation: "worktree" });
     assert.equal(wrong.outcome, "refuse");
-    assert.match(wrong.said, /start a builder with target\.model: "claude-opus-5-5" \(beside target\.providerInstanceId\).*claude-fable-5-2 isn't it/);
+    assert.match(wrong.said, /start a builder with target\.model: "claude-opus-5-6" \(beside target\.providerInstanceId\).*claude-fable-5-2 isn't it/);
     const none = guard(home, "planner", delegate, { target: { providerInstanceId: "a6g-fixture-builder" }, isolation: "worktree" });
-    assert.match(none.said, /target\.model: "claude-opus-5-5".*without it, it would run on whichever model T3 Code lists first/);
+    assert.match(none.said, /target\.model: "claude-opus-5-6".*without it, it would run on whichever model T3 Code lists first/);
   });
 });
 
@@ -219,7 +219,7 @@ describe("the newest model of each family", () => {
     assert.ok(!newerThan("claude-fable-5-1", FABLE));
     assert.ok(!newerThan(FABLE, FABLE));
     assert.ok(!newerThan("claude-fable-9", OPUS), "only within a family");
-    assert.deepEqual([FABLE, "claude-opus-5", "claude-sonnet-5-5[1m]", "m"].map(modelTitle), ["Fable 5.2", "Opus 5", "Sonnet 5.5", "m"]);
+    assert.deepEqual([FABLE, "claude-opus-5", "claude-sonnet-5-6[1m]", "m"].map(modelTitle), ["Fable 5.2", "Opus 5", "Sonnet 5.6", "m"]);
   });
 
   test("each short name is the newest model of its family this version can price", () => {
@@ -335,7 +335,7 @@ describe("register and the watchdog", () => {
       mkdirSync(join(w.a6gHome, "versions", PACKAGE.version, "plugin"), { recursive: true });
       const result = await w.a6g("register", w.home);
       assert.equal(result.code, 0, result.out);
-      assert.match(result.out, /^ {2}models: claude-fable-5-2 for the planner; claude-opus-5-5 for the builder, scaffolder, reviewer$/m);
+      assert.match(result.out, /^ {2}models: claude-fable-5-2 for the planner; claude-opus-5-6 for the builder, scaffolder, reviewer$/m);
       const entry = JSON.parse(readFileSync(join(w.a6gHome, "teams", "fixture.json"), "utf8")) as { model: string; models: Record<string, string> };
       assert.equal(entry.model, FABLE, "the planner's, for a watchdog that knows one model");
       assert.deepEqual(entry.models, { planner: FABLE, builder: OPUS, scaffolder: OPUS, reviewer: OPUS });
@@ -371,7 +371,7 @@ describe("register and the watchdog", () => {
           worker: true,
           limits: { builder: 1 },
           branch: "a6g/next",
-          models: { builder: "claude-sonnet-5-5" },
+          models: { builder: "claude-sonnet-5-6" },
         },
       });
       const store = fileStore(w.run, "fixture");
@@ -379,7 +379,7 @@ describe("register and the watchdog", () => {
       assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
       const starts = w.calls().filter((call) => call.startsWith("t3 thread start"));
       assert.equal(starts.length, 1, starts.join("\n"));
-      assert.match(starts[0] ?? "", /--provider a6g-fixture-builder --model claude-sonnet-5-5 /);
+      assert.match(starts[0] ?? "", /--provider a6g-fixture-builder --model claude-sonnet-5-6 /);
     } finally {
       await w.close();
     }

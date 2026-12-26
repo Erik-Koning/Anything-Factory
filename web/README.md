@@ -697,8 +697,15 @@ The operator deploys the app; teams never do (Article 7). `sst.config.ts` (SST 4
 
 ```sh
 cd web
-A6G_WEB_SENDER=no-reply@anythingfactory.dev A6G_WEB_DOMAIN=app.anythingfactory.dev npx sst deploy --stage production
+export A6G_WEB_SENDER=no-reply@anythingfactory.dev A6G_WEB_DOMAIN=app.anythingfactory.dev
+export A6G_WEB_ALERTS=<who hears when it stops answering>
+npm run deploy -- production            # --look only says what would stop it
 ```
+
+`scripts/deploy.ts` looks before it deploys (what's committed and pushed, the AWS account, Docker, the alarm's address) and
+asks the site after. **Production without `A6G_WEB_ALERTS` is refused:** SST takes away what a deploy no longer asks for,
+so one that left it out would remove the alarm. A stage that shares a cluster with another names databases of its own
+(`A6G_WEB_DATABASE`, `A6G_WEB_AUTH_DATABASE`). [docs/releasing.md](../docs/releasing.md) has the whole release.
 
 It prints the app's `url` and Lightsail's `origin`. Then make the first admin (above) against the production database
 and sign in. A later deploy builds the image again and moves Lightsail to the new digest; the origin secret, the
@@ -753,7 +760,7 @@ Things to know:
      `trail` if it's kept for a number of days only. Without them the site's part of the trail is missing, and the app's
      log says so each time. To delete an organisation from the site, `remove` on `organisations`, `trail` and
      `trail_heads`; to delete its teams' records with it, `remove` on each collection a team has here (`teams`, `tasks`,
-     `requests`, `stakeholders`, `counters`, `cycles`, `controls`, `decisions`, `usage`, `sealed`). Whatever it may not
+     `requests`, `stakeholders`, `counters`, `cycles`, `controls`, `decisions`, `usage`, `sealed`, `leads`, `data`). Whatever it may not
      remove, the page says is still there. Give those for the day you need them.
 
    On the accounts database (`a6g_web`): `find`, `insert`, `update` and `remove` on each of Better Auth's collections

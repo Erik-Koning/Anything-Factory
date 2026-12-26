@@ -151,7 +151,7 @@ describe("installing and pinning releases, on a machine of its own", () => {
     mkdirSync(join(m.a6gHome, "teams"), { recursive: true });
     const registeredAt = new Date();
     utimesSync(join(home, ".a6g", "team.json"), new Date(registeredAt.getTime() - 60_000), new Date(registeredAt.getTime() - 60_000));
-    const models = Object.fromEntries(Object.keys(roles).map((role) => [role, "claude-opus-5-5"]));
+    const models = Object.fromEntries(Object.keys(roles).map((role) => [role, "claude-opus-5-6"]));
     writeFileSync(
       join(m.a6gHome, "teams", "fixture.json"),
       JSON.stringify({ name: "fixture", title: "Fixture team", home, run: runDir, version: "0.2.99", models, registeredAt: registeredAt.toISOString() })

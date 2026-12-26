@@ -23,7 +23,7 @@ const list = (entries: Account[]): void => write(A6G_HOME, { "subscriptions.json
 
 const vault = fakeKeychain();
 const KEY = "sk-ant-api03-MADE-UP-made-up-made-up";
-const ROLES = { planner: "claude-opus-5-5", builder: "claude-opus-5-5", reviewer: "claude-sonnet-5" };
+const ROLES = { planner: "claude-opus-5-6", builder: "claude-opus-5-6", reviewer: "claude-sonnet-5" };
 async function world() {
   const w = await fakeWorld();
   const teams = join(w.a6gHome, "teams");
@@ -76,10 +76,10 @@ describe("another route in the subscriptions list", () => {
           encoding: "utf8",
           env: { ...process.env, ...env, A6G_TEAM: "fixture", ANTHROPIC_AUTH_TOKEN: "another way", ...(home ? { CLAUDE_CONFIG_DIR: home } : {}) },
         });
-      const member = start(folder, "--model", "claude-opus-5-5", "--settings", '{"a":1}');
+      const member = start(folder, "--model", "claude-opus-5-6", "--settings", '{"a":1}');
       assert.match(member.stdout, new RegExp(`^ANTHROPIC_API_KEY=${KEY}$`, "m"));
       assert.doesNotMatch(member.stdout, /another way/);
-      assert.match(member.stdout, /args: --model claude-opus-5-5 --settings \{"a":1\}\n/);
+      assert.match(member.stdout, /args: --model claude-opus-5-6 --settings \{"a":1\}\n/);
       // On a subscription since: Claude Code as it is.
       const other = start(null, "x");
       assert.doesNotMatch(other.stdout, /ANTHROPIC_API_KEY/);
@@ -91,10 +91,10 @@ describe("another route in the subscriptions list", () => {
       // The models the team may run on it: the builders' isn't one, so they wait, and move when there's another.
       const models = await run(["subscriptions", "models", "acme", "fixture", "sonnet"]);
       assert.equal(models.code, 0, models.out);
-      assert.match(models.out, /the builders wait for a subscription: fixture runs only sonnet on acme, not claude-opus-5-5/);
-      const refused = start(folder, "--model", "claude-opus-5-5");
+      assert.match(models.out, /the builders wait for a subscription: fixture runs only sonnet on acme, not claude-opus-5-6/);
+      const refused = start(folder, "--model", "claude-opus-5-6");
       assert.equal(refused.status, 1);
-      assert.match(refused.stderr, /fixture runs only sonnet on acme, not claude-opus-5-5/);
+      assert.match(refused.stderr, /fixture runs only sonnet on acme, not claude-opus-5-6/);
       assert.match(start(folder, "--model=claude-sonnet-5").stdout, /--settings \{"availableModels":\["sonnet"\]\}/);
       const moved = await run(["subscriptions", "use", "fixture", "acme,default"]);
       assert.match(moved.out, /moved the builders from acme to default \(fixture runs only sonnet on acme/);
@@ -185,7 +185,7 @@ describe("what each route is, in Claude Code's own variables", () => {
 
   test("models: a family, a version and what extends it", () => {
     const route: Route = { kind: "api", models: { app: ["sonnet", "claude-opus-5"] } };
-    for (const model of ["claude-sonnet-5", "claude-opus-5", "claude-opus-5-5", "claude-opus-5[1m]"])
+    for (const model of ["claude-sonnet-5", "claude-opus-5", "claude-opus-5-6", "claude-opus-5[1m]"])
       assert.equal(modelBarred("r", route, "app", model), null, model);
     for (const model of ["claude-haiku-4-5", "claude-opus-50", "claude-fable-5-2"]) assert.ok(modelBarred("r", route, "app", model), model);
     assert.equal(modelBarred("r", route, "another", "claude-haiku-4-5"), null);
@@ -242,7 +242,7 @@ describe("what each route is, in Claude Code's own variables", () => {
     } finally {
       process.env.PATH = path;
     }
-    const barred = barredOn("app", { builder: "claude-opus-5-5", reviewer: "claude-sonnet-5" }, its);
+    const barred = barredOn("app", { builder: "claude-opus-5-6", reviewer: "claude-sonnet-5" }, its);
     const state = { readings: {}, estimates: [], week: null };
     const choice = chooseFor(["builder", "reviewer"], {}, { use: { "*": ["r"] }, accounts: its, state, limits: {}, barred });
     assert.deepEqual([choice.roles, Object.keys(choice.waiting)], [{ builder: null, reviewer: "r" }, ["builder"]]);
