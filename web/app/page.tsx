@@ -13,6 +13,7 @@ import { TeamFolds } from "../components/team-folds.tsx";
 import { TeamRepo } from "../components/team-repo.tsx";
 import { Ago, Chip, Notice, QuietMark, type SearchParams } from "../components/ui.tsx";
 import { machinesRunning, type MachineTeam, online } from "../../lib/fleet.ts";
+import { readsOf } from "../../lib/tasks/start.ts";
 import { can, decides, deletes, holds, LIMITS, roleIn, runs, runsTeam } from "../server/access.ts";
 import {
   allTeams,
@@ -125,7 +126,13 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
           </h2>
           <ul className="plain starts">
             {asked.map((start) => (
-              <StartCard key={start.team} start={start} up={upOf(start.ask.machine)} published={published.has(start.team)} />
+              <StartCard
+                key={start.team}
+                start={start}
+                up={upOf(start.ask.machine)}
+                published={published.has(start.team)}
+                stops={readsOf(linked.find((machine) => machine.id === start.ask.machine)?.projects, "stop")}
+              />
             ))}
           </ul>
           {asked.some(startOpen) ? <Refresh every={10} /> : null}

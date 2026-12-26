@@ -4,4 +4,4 @@ description: The web app of Anything Factory and, where you want one in the clus
 type: application
 version: 0.1.0
 # The release the images were made of.
-appVersion: "0.9.0"
+appVersion: "0.10.0"

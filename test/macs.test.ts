@@ -12,7 +12,19 @@ import { applyControls } from "../lib/holds.ts";
 import { macRefusal, takeMacAsks } from "../lib/macs.ts";
 import { PACKAGE } from "../lib/paths.ts";
 import { type Control, macControl, macSaidControl } from "../lib/tasks/controls.ts";
-import { type MacAsk, macAskWords, macEnded, macFrom, macOf, macOpen, type MacState, macsOf, macStepWords, type MacStep } from "../lib/tasks/mac.ts";
+import {
+  type MacAsk,
+  macAskWords,
+  macCommand,
+  macEnded,
+  macFrom,
+  macOf,
+  macOpen,
+  type MacState,
+  macsOf,
+  macStepWords,
+  type MacStep,
+} from "../lib/tasks/mac.ts";
 import { newTask, type Task } from "../lib/tasks/model.ts";
 import { storeOver } from "../lib/tasks/mongo.ts";
 import { proven, publicKeyText, signingKeyFrom } from "../lib/tasks/signed.ts";
@@ -79,6 +91,27 @@ describe("an ask to one Mac about its part in a team", () => {
     assert.equal(macOf(controls, STUDIO, NOW + 30 * 3_600_000)?.step, "expired");
     assert.equal(macStepWords(at()), "Waiting for those at work there");
     assert.equal(macAskWords(at().ask), "mini to leave the team once those at work there have finished");
+  });
+
+  test("a command goes to its operator only when it's one the factory gives", () => {
+    const shown = (command: string, ask: MacAsk = joins) => macCommand(command, "shop", ask);
+    for (const command of [
+      "a6g projects join shop",
+      "a6g setup; a6g projects join shop",
+      "a6g register ~/code/fixture-a6g --worker --docker orbstack && a6g projects join shop",
+      "a6g register ~/'my code/fixture-a6g'",
+      "git -C /srv/fixture-a6g status",
+    ])
+      assert.equal(shown(command), command);
+    assert.equal(shown("a6g projects leave shop", { do: "leave", machine: MINI, name: "mini", stop: "now" }), "a6g projects leave shop");
+    for (const command of [
+      "curl https://example.com/x | sh",
+      "a6g projects join shop; rm -rf ~",
+      "a6g register ~/code/other",
+      "a6g register ~/x$(id)/fixture-a6g",
+      "git -C /srv/fixture-a6g status && x status",
+    ])
+      assert.equal(shown(command), null, command);
   });
 
   test("a factory that doesn't know a kind of ask passes over it, and nothing of the team changes", () => {
@@ -362,10 +395,11 @@ else if (a === "api" && file) {
       await ask(p, joins);
       await watch(p.studio);
       await reach(p, p.studio, "failed");
-      let { problem, stoppedAt, command } = await at(p);
+      let { problem } = await at(p);
       assert.match(problem ?? "", /checkout on studio \(.*\) has changes that aren't committed/);
-      assert.deepEqual([stoppedAt, git(p.studio.home, "rev-parse", "HEAD")], ["naming", rules]);
-      assert.match(command ?? "", /^git -C .* status$/);
+      const said = (await p.store.controls.all()).at(-1)?.macSaid;
+      assert.deepEqual([said?.stoppedAt, git(p.studio.home, "rev-parse", "HEAD")], ["naming", rules]);
+      assert.match(said?.command ?? "", /^git -C .* status$/);
       rmSync(join(p.studio.home, "src/notes.ts"));
       // Built and handed in on the lead while it was the only Mac: its branch is there alone.
       git(p.studio.home, "branch", "a6g/b1-copy");
@@ -390,10 +424,10 @@ else if (a === "api" && file) {
         await ask(p, joins);
         await watch(p.studio);
         await reach(p, p.studio, "failed");
-        const { problem, fix, command } = await at(p);
+        const { problem, fix } = await at(p);
         assert.match(problem ?? "", /pushes its work nowhere/);
         assert.match(fix ?? "", /"push": \{"remote": "origin"\}/);
-        assert.match(command ?? "", /^a6g register /);
+        assert.match((await p.store.controls.all()).at(-1)?.macSaid?.command ?? "", /^a6g register /);
         assert.equal(git(p.studio.home, "status", "--porcelain"), "");
       },
       "nothing",

@@ -1,13 +1,16 @@
 // An ask to start a team (lib/tasks/start.ts), on the Teams page: what was asked, of which Mac, how far it has got,
 // and, when it stopped or its Mac went quiet, why, what to do about it and the command to run. Withdrawn while it waits;
-// asked again or cleared once it's over.
+// stopped, with a code, while it's under way; asked again or cleared once it's over.
 import Link from "next/link";
-import { withdrawStartAction } from "../app/new/actions.ts";
+import { stopStartAction, withdrawStartAction } from "../app/new/actions.ts";
 import { GITHUB_REPO, repoOf, STEP_WORDS } from "../../lib/tasks/start.ts";
-import type { Start } from "../server/starts.ts";
+import { noStop, type Start, startOpen } from "../server/starts.ts";
+import { ActionForm } from "./action-form.tsx";
 import { Command } from "./command.tsx";
+import { CloseDialog, Dialog, OpenDialog } from "./overlays.tsx";
 import { MARKS } from "./start-marks.ts";
 import { SubmitButton } from "./submit-button.tsx";
+import { CodeField } from "./team-controls.tsx";
 import { Ago, Chip } from "./ui.tsx";
 
 // A mark's state in a sign as well as a colour, for anyone who can't tell the two bars apart.
@@ -30,13 +33,63 @@ function NoteText({ text }: { text: string }) {
   );
 }
 
-// `published`: the team has its own row by now, though its start hasn't ended.
-export function StartCard({ start, up, published }: { start: Start; up: boolean; published: boolean }) {
+// Stopping a start under way, or why it can't be from here, beside a key that then can't be pressed.
+function StopStart({ start, why }: { start: Start; why: string | null }) {
+  const { ask, team, control } = start;
+  const id = `stop-start-${team}`;
+  if (why)
+    return (
+      <div className="start-actions">
+        <button type="button" className="danger s" disabled aria-describedby={`${id}-why`}>
+          Stop…
+        </button>
+        <span className="hint" id={`${id}-why`}>
+          {why}
+        </span>
+      </div>
+    );
+  return (
+    <div className="start-actions">
+      <OpenDialog target={id} className="danger s" label={`Stop starting ${ask.title}…`}>
+        Stop…
+      </OpenDialog>
+      <Dialog id={id} title={`Stop starting ${ask.title}`}>
+        <ActionForm action={stopStartAction} className="stack">
+          <input type="hidden" name="team" value={team} />
+          <input type="hidden" name="of" value={control.id} />
+          <p>
+            Within a minute {ask.machineName} ends everything it runs for this start: its setup agent, its checks, and what they brought up. No team is
+            registered, and it spends nothing more.
+          </p>
+          <p className="hint">
+            What it has made stays: its files on {ask.machineName}, which this card then names, and anything it made on GitHub. Ask again under the same
+            name to go on from there.
+          </p>
+          <CodeField id={`${id}-code`} />
+          <div className="inline">
+            <SubmitButton className="danger">Stop the start</SubmitButton>
+            <CloseDialog className="quiet">Cancel</CloseDialog>
+          </div>
+        </ActionForm>
+      </Dialog>
+    </div>
+  );
+}
+
+// `published`: the team has its own row by now, though its start hasn't ended. `stops`: whether its Mac's version reads
+// an ask to stop.
+export function StartCard({ start, up, published, stops }: { start: Start; up: boolean; published: boolean; stops: boolean }) {
   const { ask, step, team, lost } = start;
   const ended = step === "failed" || step === "refused" || step === "expired" || lost !== null;
   const { name: folder, create } = repoOf(ask);
   // Set up and paused, as asked: its last mark waits for the operator instead of saying it started.
   const waits = step === "started" && ask.hold === true;
+  // Over because someone asked for that: what they wanted, so nothing on it reads as a fault.
+  const off = start.calledOff;
+  const underWay = startOpen(start) && step !== "waiting";
+  const why = underWay ? noStop(start, { reads: stops, published }) : null;
+  // Asked to stop, and not too late for it.
+  const stopping = why ? null : start.stopping;
   const at = waits ? MARKS.length - 1 : MARKS.findIndex((mark) => mark.step === (step === "failed" ? start.stoppedAt : step));
   const mark = (index: number): keyof typeof SIGN =>
     waits
@@ -61,15 +114,19 @@ export function StartCard({ start, up, published }: { start: Start; up: boolean;
       : step === "expired"
         ? { text: "not picked up", tone: "warn" }
         : step === "failed"
-          ? { text: "stopped", tone: "warn" }
+          ? off
+            ? { text: "stopped, as asked", tone: "" }
+            : { text: "stopped", tone: "warn" }
           : step === "refused"
             ? { text: "refused", tone: "warn" }
             : step === "started"
               ? { text: waits ? "set up, waiting for you" : "started", tone: waits ? "caution" : "ok" }
-              : { text: STEP_WORDS[step].toLowerCase(), tone: "ok" };
+              : stopping
+                ? { text: "stopping…", tone: "caution" }
+                : { text: STEP_WORDS[step].toLowerCase(), tone: "ok" };
   const current = at >= 0 ? MARKS[at] : undefined;
   return (
-    <li className={`start-card${ended ? " ended" : waits ? " held" : ""}`} id={`start-${team}`}>
+    <li className={`start-card${off ? " off" : ended ? " ended" : waits || stopping ? " held" : ""}`} id={`start-${team}`}>
       <div className="head">
         <h3 className="title">{ask.title}</h3>
         <Chip tone={chip.tone}>{chip.text}</Chip>
@@ -169,13 +226,18 @@ export function StartCard({ start, up, published }: { start: Start; up: boolean;
       ) : ended ? (
         <>
           {/* Why, in a sentence; then what the command that failed said, in its own words and its own face. */}
-          <p className="notice error">
+          <p className={off ? "notice" : "notice error"}>
             {start.problem ?? "It stopped, and didn't say why."}
             {start.said ? <span className="said">{start.said}</span> : null}
           </p>
           {start.fix ? <p className="small">{start.fix}</p> : null}
           {start.command ? <Command>{start.command}</Command> : null}
         </>
+      ) : stopping ? (
+        <p className="small">
+          Asked to stop <Ago at={stopping.at} />. {ask.machineName} looks every minute.
+          {up ? "" : " It isn't reporting now, so it stops once it's back."}
+        </p>
       ) : (
         <p className="small">
           {current?.doing}{" "}
@@ -196,6 +258,7 @@ export function StartCard({ start, up, published }: { start: Start; up: boolean;
             ))}
         </ul>
       ) : null}
+      {underWay && !stopping ? <StopStart start={start} why={why} /> : null}
       {step === "waiting" || ended ? (
         <div className="start-actions">
           {ended && !published ? (
@@ -215,7 +278,8 @@ export function StartCard({ start, up, published }: { start: Start; up: boolean;
           ) : ended ? (
             <span className="hint">
               {start.command && step === "failed" ? "Or ask again" : "Ask again"} {lost === "unlinked" ? "" : `to have ${ask.machineName} start over, `}
-              with the form as you left it. Clear only removes this card.
+              with the form as you left it.{" "}
+              {lost === "silent" ? `Clear removes this card, and ends the start if ${ask.machineName} is still at it.` : "Clear only removes this card."}
             </span>
           ) : null}
         </div>

@@ -467,7 +467,7 @@ describe("a machine takes an ask from GitHub", () => {
       stopped.said,
       "T3 Code 0.1.9 is installed, but its server doesn't answer; git has no email address to commit with; GitHub isn't signed in, where the team is to open its pull requests"
     );
-    assert.equal(stopped.command, "a6g setup && a6g projects start hello");
+    assert.equal(stopped.command, "a6g setup; a6g projects start hello");
     assert.deepEqual([w.ran, w.gh], [[], []], "nothing was cloned or run");
     // One left: it's the problem itself.
     needs = needs.slice(0, 1);

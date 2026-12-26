@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { loadTeam, type RawTeam, type Team } from "../config.ts";
 import { Stop, tail } from "../carrying-out.ts";
 import { machineName } from "../machine.ts";
-import { underHome } from "../orders.ts";
+import { pathWord, underHome } from "../orders.ts";
 import { type RegistryEntry, teamFile } from "../paths.ts";
 import { unproven } from "../signed-asks.ts";
 import { type Control, macSaidControl } from "../tasks/controls.ts";
@@ -68,7 +68,7 @@ async function putIn(entry: RegistryEntry, team: Team, store: Store): Promise<vo
       "The team pushes its work nowhere, so another Mac couldn't get it.",
       null,
       `On ${here}, give it a remote in ${underHome(file)} ("push": {"remote": "origin"}) and commit that on ${team.branch}. ${again} To take it in:`,
-      `a6g register ${home}`
+      `a6g register ${pathWord(team.home)}`
     );
   const at = git(team.home, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.trim();
   if (at !== team.branch)
@@ -82,7 +82,7 @@ async function putIn(entry: RegistryEntry, team: Team, store: Store): Promise<vo
       `The team's checkout on ${here} (${home}) has changes that aren't committed.`,
       null,
       `Commit them or put them away. ${again} To see them, on ${here}:`,
-      `git -C ${home} status`
+      `git -C ${pathWord(team.home)} status`
     );
   const may = git(team.home, "push", "--quiet", "--dry-run", remoteOf(team), `refs/heads/${team.branch}:refs/heads/${team.branch}`);
   if (may.status !== 0) throw new Stop(`${here} can't push ${team.branch} to ${remoteOf(team)}.`, tail(gitSaid(may)), again);
@@ -117,7 +117,7 @@ async function putIn(entry: RegistryEntry, team: Team, store: Store): Promise<vo
       `The team's rules name ${here} as its lead now, but it isn't registered with them.`,
       tail(registered.out),
       `On ${here}:`,
-      `a6g register ${home}`
+      `a6g register ${pathWord(team.home)}`
     );
 }
 

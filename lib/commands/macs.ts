@@ -31,6 +31,7 @@ import {
   orderProcess,
   orderRunning,
   ORDERS_DATABASE,
+  pathWord,
   type ProjectsSetting,
   projectsSetting,
   underHome,
@@ -129,7 +130,7 @@ async function joinTeam({ team, ask, deps, here, carryOn, sh, a6g, begin, wait }
         faults.length === 1 ? `${faults[0]}.` : `${faults.length} things are in the way on ${here}.`,
         faults.length === 1 ? null : faults.join("; "),
         `a6g setup says what puts each right, and does what it can; joining then carries on. On ${here}:`,
-        `a6g setup && ${carryOn[1]}`
+        `a6g setup; ${carryOn[1]}`
       );
     // As this machine's GitHub account: its members push their work there, for the lead to review and merge.
     const who = github() ?? `${platform.here}'s GitHub account`;
@@ -173,7 +174,7 @@ async function joinTeam({ team, ask, deps, here, carryOn, sh, a6g, begin, wait }
     throw new Stop(
       "a6g register didn't take it.",
       tail(taken.out),
-      ...(engineByHand(taken.out, `a6g register ${underHome(home)} --worker`, carryOn[1], here) ?? carryOn)
+      ...(engineByHand(taken.out, `a6g register ${pathWord(home)} --worker`, carryOn[1], here) ?? carryOn)
     );
   const started = a6g(["start", team], home);
   if (started.code !== 0) throw new Stop(`${here} is registered with the team, but its watchdog didn't run for it.`, tail(started.out), ...carryOn);

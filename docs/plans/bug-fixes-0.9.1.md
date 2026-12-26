@@ -2,7 +2,7 @@
 
 Status: in progress (2026-12-25). Five separate looks at 0.9.0 (the code, a live team's records, the site, CI and the
 deployment) were merged into one list, and every item on it was checked again here before it got a place. The features
-the same looks asked for are in [several-macs.md](several-macs.md), built after this.
+the same looks asked for are in [several-macs.md](several-macs.md), built after this. Both go out together, as 0.10.0.
 
 **How each is fixed:** a test that fails first, for the reason given; then the fix; then the whole suite. An item that
 can't be made to fail is dropped, and says so in Review.
@@ -144,4 +144,24 @@ entry; linked to another, the old entry goes and the permission is asked for aga
 
 ## Review
 
-(Filled in as it's done.)
+Two people who hadn't written any of it read the whole change (2026-12-25), one the Macs' half and one the site's, and ran
+what they doubted. Nobody found a hole in who may do what on the site. What they found, and what became of it:
+
+| #   | Found                                                                                                                                 | What became of it                                                                                                                          |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| R1  | A member that ends on a rate limit was started again without end (E5 took it for no try, and nothing held it)                         | fixed: every end that isn't a try holds the next start, and a test goes over every kind there is                                           |
+| R2  | G3 let a port in a variable carry another host                                                                                        | open                                                                                                                                       |
+| R3  | A worker's spend from before the upgrade stayed on the lead's subscription                                                            | fixed                                                                                                                                      |
+| R4  | `a6g env` refused an app served from another worktree of the team's own                                                               | open                                                                                                                                       |
+| R5  | A worker Mac doesn't look at its own load before it starts members                                                                    | open                                                                                                                                       |
+| R6  | A lead renamed under 0.9.0 leaves a team with none, and nothing says so                                                               | open                                                                                                                                       |
+| R7  | The gate's new limit wasn't in the changelog                                                                                          | said                                                                                                                                       |
+| R8  | A production deploy without its address wasn't refused, the papers gave `dev` production's, and nothing noticed the wrong account     | fixed: the script asks AWS which address each stage has, and refuses to take one away                                                      |
+| R9  | `npm run deploy production --look`, with no `--`, deployed                                                                            | fixed: it looks                                                                                                                            |
+| R10 | A Mac whose git name comes from an included file couldn't start a project                                                             | fixed: asked as a new repository would. One set for some folders only can't be known beforehand, so it's said and stops nothing            |
+| R11 | Asked again with another answer on the stack, or another title, the first one stood                                                   | fixed                                                                                                                                      |
+| R12 | An older Mac that says its watchdog or T3 Code is missing was offered as ready                                                        | fixed                                                                                                                                      |
+| R13 | A start cleared while its process lived let a second one begin                                                                        | fixed                                                                                                                                      |
+| R14 | One moment off the network made a Mac "can't see an ask" for five minutes                                                             | fixed: asked twice, and the form says why. If a person's only Mac does go away, the form still gives way to the steps, with what was typed |
+| R15 | A command shown to be copied came from the task database as it was written there                                                      | fixed: shown only when the whole of it is one the factory gives, for that team and its folder                                              |
+| R16 | On a Mac where version 2 of `aws` sits beside an older Node, putting its folder first broke the deploy itself (found while fixing R8) | fixed: the script finds the right `aws` by itself                                                                                          |

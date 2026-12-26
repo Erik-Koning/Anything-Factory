@@ -129,7 +129,8 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   its pages. What's open is kept in the browser; **One at a time** shuts the rest when one opens; `/#<team>` opens
   that one. The figure of what waits on you is a link to it. A team whose lead hasn't reported for 15 minutes is marked
   "no Mac runs it" (here and on its pages). For an admin, above the rows: the projects their Macs are starting, each
-  with how far it has got, and **Start a project**; below them, the teams the linked Macs run that this page doesn't
+  with how far it has got (one under way can be stopped, with a code: its Mac ends what it runs for it and registers
+  nothing), and **Start a project**; below them, the teams the linked Macs run that this page doesn't
   show and why (tasks in files on that Mac, with each step that brings them here, or not published yet), and the teams
   taken off the site.
 - `/new` Start a project (admins): which of your Macs runs it, what to build, and where the code comes from (a new
@@ -594,6 +595,7 @@ without the last nobody could sign in.
 npm test               # tsc, then node --test: the unit tests (access rules, the UV check, TOTP, views, the origin check, import boundaries,
                        #   the Better Auth pin) and the integration tests (the real server/auth.ts over a throwaway local MongoDB)
 npm run test:e2e       # next build, then Playwright against a local MongoDB
+                       # (E2E_PATIENCE=3 waits three times as long for everything, on a computer busy with other work)
 npm run test:e2e:story # one of the three groups CI runs side by side: story, map, organisations (playwright.config.ts)
 npm run looks          # a picture of each page, phone and desk, day and night (tests/looks), into test-results/looks
 npm run test:e2e:atlas # the same against a real cluster, from the repository's .env (below)

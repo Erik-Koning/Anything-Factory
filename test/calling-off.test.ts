@@ -127,9 +127,9 @@ test("a start says that it's asked to stop until its machine answers, and one ca
   assert.equal(startOf(controls, now)?.step, "setup");
   add({ ...step("shop-two", "failed", { stoppedAt: "setup", problem: "Stopped, as asked.", calledOff: true }), at: at(3) });
   const over = startOf(controls, now);
-  assert.deepEqual([over?.stopping, over?.calledOff, over?.stoppedAt], [null, true, "setup"]);
+  assert.deepEqual([over?.stopping, over?.calledOff, over?.stoppedAt], [null, "web:s1", "setup"]);
   add({ ...step("shop-two", "setup"), at: at(4) });
-  assert.deepEqual([startOf(controls, now)?.stopping, startOf(controls, now)?.calledOff], [null, false], "carried on");
+  assert.deepEqual([startOf(controls, now)?.stopping, startOf(controls, now)?.calledOff], [null, null], "carried on");
   add(stopStartControl("shop-two", "web:s1", "k1", at(5)));
   assert.equal(startOf(controls, now)?.stopping?.id, "k7");
 });
@@ -269,7 +269,7 @@ test("called off: its environment down, what it made named and left where it is,
   assert.equal(existsSync(copy), false, "the check's own copy of the branch goes");
   assert.ok(existsSync(join(repo, "README.md")) && existsSync(join(checkout, ".a6g", "team.json")));
   const over = await stateIn(store);
-  assert.deepEqual([over.step, over.stoppedAt, over.calledOff, over.said], ["failed", "check", true, null]);
+  assert.deepEqual([over.step, over.stoppedAt, over.calledOff, over.said], ["failed", "check", "operator", null]);
   assert.equal(
     over.problem,
     `Stopped, as asked, and nothing is registered. What it had made is still on studio: the repository, ${repo}, and the team's checkout, ${checkout}.`
@@ -351,7 +351,7 @@ test("a6g projects stop, from the watchdog and at the terminal, in a process of 
     await store.controls.create(stopStartControl("shop-two", "web:s1", "k1"));
     await takeOrders({ client: db.client, log: () => {} });
     const first = await over();
-    assert.deepEqual([first.step, first.stoppedAt, first.calledOff], ["failed", "draft", true]);
+    assert.deepEqual([first.step, first.stoppedAt, first.calledOff], ["failed", "draft", "web:s1"]);
     assert.deepEqual(asked.pids.map(alive), [false, false, false]);
     assert.match((await a6g(["projects"])).out, /shop-two {2}Shop two, .*: called off while drafting the team's rules: Stopped, as asked/);
     assert.match((await a6g(["projects", "stop", "shop-two"])).out, /isn't under way: it was called off/);

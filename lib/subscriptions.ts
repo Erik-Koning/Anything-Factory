@@ -28,6 +28,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { loadTeam } from "./config.ts";
 import { isEmail, type MachineSubscription, REPORT_LIMITS, USAGE_DAYS, USAGE_FIELDS, USAGE_HOURS, type UsageBucket } from "./fleet.ts";
 import { fallbackModel, familyOf, MODEL_ALIASES, modelName, modelTitle, newerThan, newerThanShortNames, onShortName, versionOf } from "./models.ts";
@@ -36,6 +37,7 @@ import { modelKey } from "./prices.ts";
 import { dayOf, OWN_LOGIN, round, type SubscriptionThere } from "./tasks/spend.ts";
 import { modelBarred, type Route } from "./routes.ts";
 import { keysOut } from "./secrets.ts";
+import { modelAllowed } from "./layers.ts";
 import { type AccountUsage, allTranscriptDirs, collectHours, emptyTally, type Tally, TALLY_FIELDS } from "./usage.ts";
 import { inShort, readJson, writeJson } from "./util.ts";
 
@@ -132,6 +134,8 @@ const overtaken = (hit: LimitHitNote, reading: Reading | undefined): boolean =>
 // week's limit or the five hours', so a reading must show room in both.
 const stillUsedUp = (hit: UsedUpNote | undefined, reading: Reading | undefined, now: Date): hit is UsedUpNote =>
   !!hit && Date.parse(hit.resetsAt) > now.getTime() && !(wellAfter(hit, reading) && Math.max(reading.percent, reading.session?.percent ?? 0) < 100 - NEAR);
+
+const usedUpWhy = (name: string): string => `${name} has used up its limit (Claude turned a request away)`;
 
 // A subscription's limits, each in percent of its window: the share of it the factory's teams may take.
 export interface SubscriptionLimit {
@@ -645,7 +649,7 @@ export function gate(name: string, state: SubscriptionState, limits: Record<stri
   if (week && week.percent >= 100) return closed(`${name} has used its week`, week.resetsAt, "used");
   if (session && session.percent >= 100) return closed(`${name} has used its five hours`, session.resetsAt, "used");
   const hit = state.usedUp?.[name];
-  if (stillUsedUp(hit, reading, now)) return closed(`${name} has used up its limit (Claude turned a request away)`, hit.resetsAt, "used");
+  if (stillUsedUp(hit, reading, now)) return closed(usedUpWhy(name), hit.resetsAt, "used");
   if (week && week.percent >= weeklyCap) return closed(`${name} is at ${week.percent}% of its week, its limit is ${weeklyCap}%`, week.resetsAt, "limit");
   if (session && session.percent >= sessionCap)
     return closed(`${name} is at ${session.percent}% of its five hours, its limit is ${sessionCap}%`, session.resetsAt, "limit");
@@ -711,8 +715,8 @@ export function chooseFor(
     state: SubscriptionState;
     limits: Record<string, SubscriptionLimit>;
     closedFor?: Record<string, string>;
-    // Why one role can't run on a subscription, whatever that allows the others (barredOn).
-    barred?: (role: string, name: string) => string | null;
+    // Why one role can't run on a subscription, whatever that allows the others, and until when (barredOn).
+    barred?: (role: string, name: string) => Barred | null;
     now?: Date;
   }
 ): Choice {
@@ -738,7 +742,7 @@ export function chooseFor(
     const gateFor = (name: string): Gate => {
       const g = gateOf(name);
       const barred = g.open ? ctx.barred?.(role, name) : null;
-      return barred ? { ...OPEN, open: false, room: false, why: barred, kind: "model" } : g;
+      return barred ? { ...OPEN, open: false, room: false, ...barred, kind: "model" } : g;
     };
     if (!list.length) {
       choice.roles[role] = null;
@@ -759,11 +763,33 @@ export function chooseFor(
   return choice;
 }
 
-// Which of a team's roles can't run on a subscription for the model they run on (lib/routes.ts modelBarred).
+// Which of a team's roles can't run on a subscription for the model they run on: one its route doesn't allow
+// (lib/routes.ts modelBarred), or one whose own limit is used up there with nothing to run on instead: no fallback, one
+// that's used up as well, or one the team's organisation doesn't allow (`allowed`, when it says).
+export interface Barred {
+  why: string;
+  until: string | null;
+}
 export const barredOn =
-  (team: string, models: Record<string, string | null | undefined>, list = accounts()) =>
-  (role: string, name: string): string | null =>
-    modelBarred(name, list.find((a) => a.name === name)?.route, team, models[role]);
+  (
+    team: string,
+    models: Record<string, string | null | undefined>,
+    list = accounts(),
+    { state = subscriptionState(), allowed = null, now = new Date() }: { state?: SubscriptionState; allowed?: string[] | null; now?: Date } = {}
+  ) =>
+  (role: string, name: string): Barred | null => {
+    const model = models[role];
+    const why = modelBarred(name, list.find((a) => a.name === name)?.route, team, model);
+    if (why) return { why, until: null };
+    const own = model ? modelLimit(model, name, state, now) : null;
+    if (!model || !own) return null;
+    const to = fallbackModel(model);
+    if (!to || (allowed && !modelAllowed(allowed, to))) return { why: usedUpWords(name, own), until: own.until };
+    const other = modelLimit(to, name, state, now);
+    // The first of the two to reset lets it run again.
+    const until = [own.until, other?.until ?? null].filter((x) => x !== null).sort()[0] ?? null;
+    return other && { why: `${usedUpWords(name, own)}, and so is its ${other.name} limit`, until };
+  };
 export const routeFolders = (list = accounts()): string[] => list.flatMap((a) => (a.route && a.configDir ? [a.configDir] : []));
 
 // A role on another model than its own for now: the subscription it runs on has used up its own model's weekly limit
@@ -786,30 +812,39 @@ export interface Fallback {
 // "default's", "sales'".
 export const owns = (name: string): string => `${name}'${name.endsWith("s") ? "" : "s"}`;
 
-// The fallback for a role on `model` that runs on `subscription`, from its latest reading; null when it runs on its own.
-// A used-up limit is 100%, as a used-up week is (gate); one whose reset has passed says nothing, as a window's doesn't.
+// A model's own limit that's used up on a subscription, by its name and when it resets (null: the report didn't say), or
+// null while there's room, or for a model that has none. A used-up limit is 100%, as a used-up week is (gate); one whose reset has passed says nothing, as a window's doesn't.
 // A limit Claude turned a request away at (state.hits) counts as soon as the watchdog reads it in a transcript, without
 // waiting for a /usage report to say so, and until its reset or a reading that overtakes it (overtaken).
-export function fallbackFor(model: string, subscription: string | null, state: SubscriptionState, now = new Date()): Fallback | null {
-  const to = fallbackModel(model);
-  if (!to || !subscription) return null;
+function modelLimit(model: string, subscription: string, state: SubscriptionState, now: Date): { name: string; until: string | null } | null {
   const family = familyOf(model);
+  if (!family) return null;
   const reading = state.readings[subscription];
   const used = reading?.scoped.find(
     (limit) => familyOf(limit.model) === family && limit.percent >= 100 && Date.parse(limit.resetsAt ?? reading.resetsAt) > now.getTime()
   );
-  if (used) return { from: model, model: to, subscription, until: used.resetsAt ?? null, why: `${owns(subscription)} ${used.model} limit is used up` };
+  if (used) return { name: used.model, until: used.resetsAt ?? null };
   const hit = (state.hits?.[subscription] ?? [])
     .filter((h) => h.family === family && Date.parse(h.resetsAt) > now.getTime() && !overtaken(h, reading))
     .sort((a, b) => b.resetsAt.localeCompare(a.resetsAt))[0];
-  if (!hit) return null;
-  return {
-    from: model,
-    model: to,
-    subscription,
-    until: hit.resetsAt,
-    why: `${owns(subscription)} ${modelName(MODEL_ALIASES[family ?? ""] ?? model)} limit is used up`,
-  };
+  return hit ? { name: modelName(MODEL_ALIASES[family] ?? model), until: hit.resetsAt } : null;
+}
+const usedUpWords = (subscription: string, { name }: { name: string }): string => `${owns(subscription)} ${name} limit is used up`;
+
+// The fallback for a role on `model` that runs on `subscription`, from its latest reading; null when it runs on its own.
+export function fallbackFor(model: string, subscription: string | null, state: SubscriptionState, now = new Date()): Fallback | null {
+  const to = fallbackModel(model);
+  const limit = to && subscription ? modelLimit(model, subscription, state, now) : null;
+  return to && subscription && limit ? { from: model, model: to, subscription, until: limit.until, why: usedUpWords(subscription, limit) } : null;
+}
+
+// The limit Claude turns away what runs on `model` at on a subscription now, or null while it takes it: the one across all
+// models, or that model's own. For whoever starts a member before the watchdog has next steered the roles by it.
+export function limitNow(subscription: string, model: string | null, state = subscriptionState(), now = new Date()): Barred | null {
+  const hit = state.usedUp?.[subscription];
+  if (stillUsedUp(hit, state.readings[subscription], now)) return { why: usedUpWhy(subscription), until: hit.resetsAt };
+  const own = model ? modelLimit(model, subscription, state, now) : null;
+  return own && { why: usedUpWords(subscription, own), until: own.until };
 }
 
 // Requests Claude turned away at a limit (lib/usage.ts LimitHit), into the subscriptions' state at once, so the roles move
@@ -821,6 +856,7 @@ export function fallbackFor(model: string, subscription: string | null, state: S
 export function noteLimitHits(hits: { account: string; family: string | null; resetsAt: Date | null; at: Date }[], now = new Date()): string[] {
   if (!hits.length) return [];
   const state = subscriptionState();
+  const before = structuredClone(state);
   const usedUp = Object.fromEntries(Object.entries(state.usedUp ?? {}).filter(([account, hit]) => stillUsedUp(hit, state.readings[account], now)));
   const notes: Record<string, LimitHitNote[]> = {};
   for (const [account, list] of Object.entries(state.hits ?? {})) {
@@ -852,17 +888,18 @@ export function noteLimitHits(hits: { account: string; family: string | null; re
       continue;
     }
     notes[hit.account] = [...list.filter((h) => h.family !== hit.family), { family: hit.family, resetsAt, at: hit.at.toISOString() }];
+    const [own, to] = [MODEL_ALIASES[hit.family] ?? hit.family, fallbackModel(MODEL_ALIASES[hit.family] ?? hit.family)];
     said.push(
-      `${owns(hit.account)} ${modelName(MODEL_ALIASES[hit.family] ?? hit.family)} limit turned a request away at ${hit.at.toISOString()}: its roles on it run on ${modelName(fallbackModel(MODEL_ALIASES[hit.family] ?? hit.family) ?? "")} until ${resetsAt}`
+      `${owns(hit.account)} ${modelName(own)} limit turned a request away at ${hit.at.toISOString()}: ${to ? `its roles on it run on ${modelName(to)}` : `nothing that runs on ${modelName(own)} starts on it`} until ${resetsAt}`
     );
   }
   const { hits: _hits, usedUp: _usedUp, ...rest } = state;
-  mkdirSync(SUBS, { recursive: true });
-  writeJson(stateFile, {
-    ...rest,
-    ...(Object.keys(notes).length ? { hits: notes } : {}),
-    ...(Object.keys(usedUp).length ? { usedUp } : {}),
-  });
+  const next = { ...rest, ...(Object.keys(notes).length ? { hits: notes } : {}), ...(Object.keys(usedUp).length ? { usedUp } : {}) };
+  // The same refusals are read at each look (lib/outages.ts): with nothing new in them, the file is left as it is.
+  if (!isDeepStrictEqual(next, before)) {
+    mkdirSync(SUBS, { recursive: true });
+    writeJson(stateFile, next);
+  }
   return said;
 }
 

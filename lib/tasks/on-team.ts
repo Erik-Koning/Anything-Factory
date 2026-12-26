@@ -18,7 +18,7 @@ export interface TeamMachine {
   since: string;
   seen: string;
   factory: string;
-  // What the machine itself is called, which a copy of its ~/.a6g doesn't change; missing in records from before 0.9.1.
+  // What the machine itself is called, which a copy of its ~/.a6g doesn't change; missing in records from before 0.10.0.
   host?: string;
 }
 

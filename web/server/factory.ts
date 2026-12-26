@@ -34,6 +34,7 @@ import {
   retiredOf,
   sameAction,
   startControl,
+  stopStartControl,
   subscriptionsControl,
   type TeamAction,
 } from "../../lib/tasks/controls.ts";
@@ -562,3 +563,7 @@ export async function restoreFromWeb(team: string, { from, yes }: { from: string
 // before it. A control under the new team's name, where the machine it names reads it.
 export const startFromWeb = (team: string, ask: StartAsk | null, from: string): Promise<Control> =>
   storeFor(team).controls.create(startControl(team, `web:${from}`, ask));
+
+// An ask to stop the start under way that the ask `of` made, by an admin's stakeholder id on the team it was to make.
+export const stopStartFromWeb = (team: string, of: string, from: string): Promise<Control> =>
+  storeFor(team).controls.create(stopStartControl(team, `web:${from}`, of));

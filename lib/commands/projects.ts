@@ -59,6 +59,7 @@ import {
   startMark,
   stopProcess,
   stopRunning,
+  pathWord,
   underHome,
 } from "../orders.ts";
 import { defaultRunDir, FACTORY_ROOT, readRegistry } from "../paths.ts";
@@ -254,7 +255,7 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
   const carryOn = [`Once that's put right, on ${here}:`, `a6g projects start ${team}`] as const;
   const byHand = [
     `To finish the setup with its agent, which asks you what it needs, and then carry on, on ${here}:`,
-    `a6g init ${underHome(repo)} --name ${team} && ${carryOn[1]}`,
+    `a6g init ${pathWord(repo)} --name ${team} && ${carryOn[1]}`,
   ] as const;
   const before = orderMade(team);
   // This ask's own draft, from an earlier try: it's kept as it is, with whatever its operator has changed since.
@@ -296,7 +297,8 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
       faults.length === 1 ? `${faults[0]}.` : `${faults.length} things are in the way on ${here}.`,
       faults.length === 1 ? null : faults.join("; "),
       `a6g setup says what puts each right, and does what it can; the start then carries on. On ${here}:`,
-      `a6g setup && ${carryOn[1]}`
+      // Whatever setup still finds: the start looks for itself, and may not need what's left.
+      `a6g setup; ${carryOn[1]}`
     );
   };
   try {
@@ -536,7 +538,7 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
       throw new Stop(
         "a6g register didn't take it.",
         tail(taken.out),
-        ...(engineByHand(taken.out, `a6g register ${underHome(checkout)}`, carryOn[1], here) ?? carryOn)
+        ...(engineByHand(taken.out, `a6g register ${pathWord(checkout)}`, carryOn[1], here) ?? carryOn)
       );
     const started = a6g(["start", team], checkout);
     if (started.code !== 0) throw new Stop("The team is registered, but didn't start.", tail(started.out), ...carryOn);

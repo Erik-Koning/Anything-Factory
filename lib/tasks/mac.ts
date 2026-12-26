@@ -10,11 +10,13 @@ import {
   BRANCH_NAME,
   githubRepoOf,
   MACHINE_ID,
+  namesFolder,
   REPO_NAME,
   SILENT_MINUTES,
   START_EXPIRES_HOURS,
   START_LIMITS,
   START_SUBSCRIPTION,
+  START_TEAM,
   type StartProgress,
 } from "./start.ts";
 
@@ -59,6 +61,7 @@ export interface MacState {
   problem: string | null;
   said: string | null;
   fix: string | null;
+  // The command to run there, when it's one the factory gives (macCommand).
   command: string | null;
   notes: string[];
   asked: string;
@@ -71,6 +74,27 @@ export const macOpen = (state: Pick<MacState, "step" | "lost">): boolean => !mac
 // for those who finish their work there as long as that takes.
 const silent = (step: MacStep, asked: number, at: number, now: number): boolean =>
   step !== "leaving" && now - (step === "waits" || step === "named" ? asked + START_EXPIRES_HOURS * 3_600_000 : at) > SILENT_MINUTES * 60_000;
+
+// The command a machine gave to put right what stopped the ask, or null when it isn't one the factory gives
+// (lib/commands/macs.ts, lib/commands/name-lead.ts, lib/macs.ts): as with a start's (start.ts startCommand), it's shown to
+// be pasted at a terminal, and the task database it comes from takes writes from every machine of the team. A checkout is
+// known by its name, as a start and a join make it.
+export function macCommand(command: string | null | undefined, team: string, ask: MacAsk): string | null {
+  if (!command || !START_TEAM.test(team) || "problem" in macFrom(ask)) return null;
+  const on = `a6g projects ${ask.do} ${team}`;
+  if (command === on || command === `a6g setup; ${on}`) return command;
+  const checkout = `${githubRepoOf(ask.repo ?? "")?.name}-a6g`;
+  const engine = / --docker [A-Za-z0-9][\w.+-]* && /.exec(command)?.[0] ?? " && ";
+  const given = [
+    ["a6g register ", ` --worker${engine}${on}`],
+    ["a6g register ", ""],
+    ["git -C ", " status"],
+  ].some(
+    ([begins = "", ends = ""]) =>
+      command.startsWith(begins) && command.endsWith(ends) && namesFolder(command.slice(begins.length, command.length - ends.length), checkout)
+  );
+  return ask.do === "join" && given ? command : null;
+}
 
 // Each Mac's newest ask with where it stands, the newest first. Controls come oldest first, as the store lists them.
 export function macsOf(controls: readonly Control[], now = Date.now()): MacState[] {
@@ -94,7 +118,7 @@ export function macsOf(controls: readonly Control[], now = Date.now()): MacState
         problem: last?.problem ?? null,
         said: last?.said ?? null,
         fix: last?.fix ?? null,
-        command: last?.command ?? null,
+        command: macCommand(last?.command, control.team, control.mac),
         notes: words.flatMap(({ note }) => (note ? [note] : [])),
         asked: control.at,
         at: last?.at ?? control.at,
