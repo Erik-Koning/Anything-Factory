@@ -91,8 +91,19 @@ import {
 } from "../tasks/controls.ts";
 import { claimedUnnamed, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, waitsOnlyOnOperator, withEvent } from "../tasks/model.ts";
 import { blendedWeek, byLogin, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
-import { noteOutages, outageNews, outageOf, outageRefusal, plannerTurns, talksSince } from "../outages.ts";
-import { applySubscriptionControls, limitsHere, modelNow, readSteering, resetFor, spentHere, steer, steeringNote, subscriptionsView } from "../steer.ts";
+import { noteOutages, outageNews, outageOf, plannerTurns, talksSince } from "../outages.ts";
+import {
+  applySubscriptionControls,
+  limitsHere,
+  modelNow,
+  readSteering,
+  resetFor,
+  spentHere,
+  steer,
+  steeringNote,
+  subscriptionsView,
+  waitRefusal,
+} from "../steer.ts";
 import {
   type SubscriptionAlert,
   accounts,
@@ -1953,11 +1964,20 @@ async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void
       return undefined;
     }
   })();
-  const { waiting = {}, roles } = readSteering(entry.run) ?? {};
+  // What holds the dispatcher's starts on the lead holds them here: no subscription open to the role on this machine, or
+  // Claude out of reach on it (lib/steer.ts), and this machine past what it can run (lib/load.ts). Asked before each one,
+  // since the one before it counts.
+  const own = (role: string): string => entry.models?.[role] ?? entry.model;
+  const busy = join(entry.run, ".worker-busy");
+  const isHeld = (role: string): boolean => {
+    if (waitRefusal(entry.run, role, own(role))) return true;
+    const why = machineBusy();
+    if (why && !existsSync(busy)) log(`starts nobody here: ${platform.here} is too busy (${why}); builders start again by themselves once there's room`);
+    if (why) writeFileSync(busy, "");
+    else rmSync(busy, { force: true });
+    return why !== null;
+  };
   for (const role of Object.keys(entry.limits)) {
-    // No subscription open to it on this machine (lib/steer.ts), or Claude out of reach on it (lib/outages.ts): none
-    // start until that's over.
-    if (waiting[role] || outageRefusal(entry.run, role, roles)) continue;
     const recent = (started[role] ?? []).filter(({ at }) => Date.now() - Date.parse(at) < WORKER_WINDOW_MIN * 60_000);
     const running = (started[role] ?? []).filter(({ id }) => workerBusy(id));
     const limit = entry.limits[role] ?? 0;
@@ -1965,11 +1985,10 @@ async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void
     const n = Math.min(limit - running.length, limit - recent.length, claimable);
     const kept = [...new Map([...running, ...recent].map((thread) => [thread.id, thread])).values()];
     for (let i = 0; i < n; i++) {
-      // After an outage, one tries whether Claude answers before the next.
-      if (i > 0 && outageRefusal(entry.run, role, roles)) break;
+      if (isHeld(role)) break;
       const { id, error } = t3.threadStart(entry.project, WORKER_PROMPT, {
         instance: `a6g-${entry.name}-${role}`,
-        model: modelNow(entry.run, role, entry.models?.[role] ?? entry.model),
+        model: modelNow(entry.run, role, own(role)),
         title: `${entry.title} · ${role} (${machineName()})`,
         worktree: entry.branch ?? "HEAD",
       });

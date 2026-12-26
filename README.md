@@ -852,7 +852,7 @@ database, like a pause, so the Mac also needs `a6g connect mongo`. The watchdog,
 installed with this if it wasn't (`--projects` says so), picks it up and tells you through your own channels, then makes the repository when it's new, drafts the team (`a6g init
 --no-interview`), records the budget, subscriptions, agreement and pause you chose, runs the setup agent with nobody
 there (a fixed list of tools; it writes what it assumed into the brief), proves it with `a6g check --run`, registers it
-and starts it. One at a time. `a6g projects` shows each ask and where it stands, and its log is
+and starts it. One at a time, in the order they were asked: one that waits says behind which on its card, and starts by itself. `a6g projects` shows each ask and where it stands, and its log is
 `~/.a6g/orders/<team>.log`. One that stopped says why on the app, and `a6g projects start <team>` carries it on from
 where it stopped: a draft you've changed is kept, a setup that passes its check isn't done again, and a team that's
 registered already is only started. One under way can be stopped, from its card on the app (with a code) or with
@@ -872,7 +872,8 @@ form also chooses what the setup agent would otherwise settle alone: the base br
 you or the team's approver (up to a medium task) approves new work, how readily it asks you, and what it may do on
 GitHub: nothing, push its branch, or push it with a pull request into the base, for you to merge, to the repository
 it pushes to (a fork's, never the original). And whether it starts once set up, or waits, paused, for you to resume
-it. The Mac drafts with `a6g init --base --mode --approval --push`, and the setup agent keeps what it says. A Mac on an
+it. Under the order of subscriptions for everyone, the planner, and builders and testers, may each have an order of their
+own, as `a6g subscriptions use` gives one later. The Mac drafts with `a6g init --base --mode --approval --push`, and the setup agent keeps what it says. A Mac on an
 older factory is offered none of these.
 
 **Which teams the web app shows.** **Teams** shows a team whose tasks are in MongoDB once its lead publishes it

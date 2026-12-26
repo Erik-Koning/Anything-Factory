@@ -102,7 +102,10 @@ test("a budget in percent says that it stops nothing before a week's been measur
     return wordsOf(await new Response(stream).text());
   });
   assert.match(shown, /Percent of a subscription's week: 60 is three fifths.*stops nothing until/);
-  assert.match(shown, /picks this up within a minute/);
+  assert.match(
+    shown,
+    /loft sets up one project at a time, and has Shop two, then Blog, then Wiki to do first\. It picks this up by itself after that, and runs it/
+  );
 });
 
 test("a start under way is stopped from its card, with a code, by a Mac that reads the ask", async () => {
@@ -173,4 +176,107 @@ test("a start under way is stopped from its card, with a code, by a Mac that rea
   await step({ step: "register" });
   assert.match(wordsOf(await card()), /being registered, so it's too late to stop the start/);
   assert.match((await stop()).error ?? "", /being registered.*stop the team/);
+});
+
+test("a start that waits its turn says behind which, and that it starts by itself", async () => {
+  for (const team of ["shop-two", "blog", "wiki", "tides"]) await s.factory.storeFor(team).controls.create(startControl(team, "web:s1", null));
+  const ask = (title: string): StartAsk => ({
+    machine: LOFT,
+    machineName: "loft",
+    title,
+    repo: { create: title.toLowerCase() },
+    goal: "g",
+    technical: true,
+    limits: null,
+    use: [],
+  });
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const put = async (title: string, minutes: number, machine = LOFT) => {
+    const team = title.toLowerCase();
+    const { id } = await s.factory.storeFor(team).controls.create(startControl(team, "web:s1", { ...ask(title), machine }, at(minutes)));
+    return (step: "setup" | "started") => s.factory.storeFor(team).controls.create(startingControl(team, "loft", { of: id, step, problem: null }));
+  };
+  // Zinnia was asked last of the three and is the one it's at; the others wait as they were asked, not by name. Another
+  // Mac's is nobody's to wait for.
+  await put("Aster", 3);
+  await put("Birch", 4);
+  const zinnia = await put("Zinnia", 2);
+  await zinnia("setup");
+  await put("Elsewhere", 9, `m${"2".repeat(24)}`);
+  const { default: Teams } = await import("../../app/page.tsx");
+  const card = async (team: string) => {
+    const html = await as(op, async () => {
+      const stream = await renderToReadableStream(await Teams({ searchParams: Promise.resolve({}) } as never));
+      await stream.allReady;
+      return new Response(stream).text();
+    });
+    return wordsOf(`<li ${html.slice(html.indexOf(`id="start-${team}"`)).split('<li class="start-card')[0] ?? ""}`);
+  };
+  assert.match(await card("birch"), /waiting its turn.*It waits behind Zinnia on loft , .*starts by itself once that's done/);
+  assert.match(await card("aster"), /It waits behind Zinnia , then Birch , on loft , .*starts by itself once those are done/);
+  assert.doesNotMatch(await card("zinnia"), /waits behind/);
+
+  // The form says so before the ask, and the page after it.
+  await s.factory.storeFor("aster").controls.create(startControl("aster", "web:s1", null));
+  const { default: StartPage } = await import("../../app/new/page.tsx");
+  const form = await as(op, async () => {
+    const stream = await renderToReadableStream(await StartPage({ searchParams: Promise.resolve({}) }));
+    await stream.allReady;
+    return wordsOf(await new Response(stream).text());
+  });
+  assert.match(form, /loft sets up one project at a time, and has Zinnia, then Birch to do first/);
+  const said = (await start({ name: "cedar", title: "Cedar", create: "cedar" })).redirected ?? "";
+  assert.match(said.replaceAll("+", " "), /Asked loft to start Cedar\. It waits behind Zinnia, then Birch, and starts by itself once those are done/);
+  // The one it was at is up: the next has nobody before it.
+  await zinnia("started");
+  assert.match(await card("birch"), /waiting for the Mac.*loft looks every minute/);
+  for (const team of ["birch", "zinnia", "elsewhere", "cedar"]) await s.factory.storeFor(team).controls.create(startControl(team, "web:s1", null));
+});
+
+test("the planner, and builders and testers, may have subscriptions of their own, on a Mac that reads them", async () => {
+  // The places the asks before this one hold.
+  for (const team of ["shop-two", "blog", "wiki", "tides"]) await s.factory.storeFor(team).controls.create(startControl(team, "web:s1", null));
+  const offers = (reads: string[]) =>
+    s
+      .authDb()
+      .collection<{ _id: string }>("machines")
+      .updateOne({ _id: LOFT }, { $set: { projects: { ...projects, subscriptions: ["work", "spare"].map((name) => ({ name, percent: 20 })), reads } } });
+  const form = async (search: Record<string, string> = {}) => {
+    const { default: StartPage } = await import("../../app/new/page.tsx");
+    return as(op, async () => {
+      const stream = await renderToReadableStream(await StartPage({ searchParams: Promise.resolve(search) }));
+      await stream.allReady;
+      return new Response(stream).text();
+    });
+  };
+  const asked = { name: "roles", title: "Roles", create: "roles", use: ["work", "spare"], usePlanner: ["spare"], useBuilders: ["work"] };
+
+  // An older factory would run every role on the one order without a word.
+  await offers(["stop"]);
+  const older = await form();
+  assert.match(wordsOf(older), /loft runs an older factory, which takes one order for every role/);
+  assert.doesNotMatch(older, /Another for some roles/);
+  assert.match((await start(asked)).error ?? "", /older factory, which takes one order for every role/);
+
+  await offers(["stop", "roles"]);
+  const shut = await form();
+  assert.match(shut, /<details class="by-role"><summary>Another for some roles/);
+  assert.match((await start({ ...asked, usePlanner: ["nowhere"] })).error ?? "", /from loft's own/);
+  assert.match((await start(asked)).redirected ?? "", /Asked\+loft\+to\+start\+Roles/);
+  const control = (await s.factory.storeFor("roles").controls.all()).at(-1);
+  assert.deepEqual([control?.start?.use, control?.start?.roles], [["work", "spare"], { planner: ["spare"], builder: ["work"], tester: ["work"] }]);
+  const audit = await s.authDb().collection("audit").findOne({ team: "roles", action: "project.asked" });
+  assert.match(String(audit?.["detail"]), /on work, then spare, its planner on spare, its builders and testers on work/);
+
+  // Asked again after it stopped, the form opens as it was left, with those in sight.
+  await s.factory
+    .storeFor("roles")
+    .controls.create(startingControl("roles", "loft", { of: control?.id ?? "", step: "failed", stoppedAt: "setup", problem: "It stopped." }));
+  const again = await form({ again: "roles" });
+  assert.match(again, /<details class="by-role" open="">/);
+  assert.match(again, /name="usePlanner" value="spare"/);
+  assert.match(wordsOf(again), /work, then spare ; the planner on spare ; builders and testers on work/);
+  // The rest of the team follows the order for everyone when that's all that was chosen.
+  assert.equal((await start({ name: "plain", title: "Plain", create: "plain", use: ["work"] })).error, undefined);
+  assert.equal((await s.factory.storeFor("plain").controls.all()).at(-1)?.start?.roles, undefined);
 });

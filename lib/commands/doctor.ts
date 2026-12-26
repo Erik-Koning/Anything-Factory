@@ -18,6 +18,7 @@ import { emailSettings, readKey } from "../email.ts";
 import { heartbeatSettings, hostOf, lastPing } from "../heartbeat.ts";
 import { fallbackModel, modelName } from "../models.ts";
 import { A6G_HOME, entryOf, type FactoryPackage, PACKAGE, readRegistry, versionDir } from "../paths.ts";
+import { leadTrouble } from "../on-team.ts";
 import { platform } from "../platform/index.ts";
 import { promptFile, promptStale } from "../prompts.ts";
 import { tightRoom } from "../room.ts";
@@ -229,6 +230,8 @@ export async function findings({ checkouts = true }: { checkouts?: boolean } = {
     try {
       const entry = readRegistry(name);
       if (!entry) continue;
+      const unanswered = leadTrouble(entry.run);
+      if (unanswered) warn(`${name}: ${unanswered}`);
       for (const [role, wait] of Object.entries(readSteering(entry.run)?.waiting ?? {}))
         warn(`${name}: the ${role === "planner" ? "planner waits" : `${role}s wait`} for a subscription: ${describeWait(wait)}`);
       // A member on a model this Claude Code is too old for runs on its fallback (lib/steer.ts) until it's updated.

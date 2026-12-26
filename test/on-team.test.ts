@@ -12,7 +12,7 @@ import { PACKAGE } from "../lib/paths.ts";
 import { subscriptionsControl } from "../lib/tasks/controls.ts";
 import type { Lease } from "../lib/tasks/lead.ts";
 import { type MongoClientLike, storeOver } from "../lib/tasks/mongo.ts";
-import { heardWords, nameHolder, type TeamMachine, twinOf, whoLeads } from "../lib/tasks/on-team.ts";
+import { heardWords, leadUnanswered, nameHolder, type TeamMachine, twinOf, whoLeads } from "../lib/tasks/on-team.ts";
 
 const NOW = Date.parse("2026-12-20T12:00:00.000Z");
 const ago = (hours: number): string => new Date(NOW - hours * 3_600_000).toISOString();
@@ -47,6 +47,24 @@ describe("what the records say", () => {
     assert.deepEqual(said(null, [both[0] as TeamMachine, on(2, "mini", { since: ago(60), seen: ago(30) })]), ["attic", ID(1), "record"]);
     assert.deepEqual(said(null, [on(3, "loft", { part: "worker" })]), null);
     assert.equal(said(null, []), null);
+  });
+
+  test("a lead that no machine on record answers to is said, with what to do; one that had the name answers to it", () => {
+    const lease = { number: 2, machine: "studio", beat: 1, at: "", since: "", by: "command", from: null } as Lease;
+    const said = (lead: string | null, machines: TeamMachine[], held: Lease | null = null) => leadUnanswered("shop", { lead }, machines, held);
+    const words = said("studio", [on(2, "mini", { part: "worker" }), on(1, "attic")]) ?? "";
+    assert.match(
+      words,
+      /team\.json names studio as shop's lead \(tasks\.lead\), and no machine on record answers to that name \(attic and mini are on it\)/
+    );
+    assert.match(words, /If studio is called something else now, .* a6g register on each machine\. .* a6g upgrade shop there\.$/);
+    assert.equal(said("studio", [on(1, "attic", { formerly: ["studio"] })]), null, "by the name it had");
+    assert.equal(said("mini", [on(2, "mini", { seen: ago(72) })]), null, "a quiet one is there all the same");
+    assert.equal(said(null, [on(1, "attic")]), null, "a team that names none");
+    assert.equal(said("studio", []), null, "a store without records says nothing");
+    // A machine that took over leads by its lease, whatever the file says; one that was let go is no word of that.
+    assert.equal(said("studio", [on(2, "mini")], lease), null);
+    assert.notEqual(said("studio", [on(2, "mini")], { ...lease, ended: true }), null);
   });
 
   test("another Mac with this one's id is told by its host, and by a record this one didn't write", () => {
@@ -288,4 +306,34 @@ describe("a team that names no lead", { timeout: 600_000 }, () => {
       assert.match(p.studio.log(), /planner started|starting|started/);
     })
   );
+});
+
+test("a lead renamed by a factory that kept no former names is said by a6g status and a6g doctor on every machine, until it's settled", async () => {
+  const p = await pair(raw({ tasks: { store: "mongo", lead: "studio" } }));
+  try {
+    const named = (lead: string): void => {
+      for (const m of [p.studio, p.mini]) {
+        const { standsBy: _standsBy, ...entry } = m.entry();
+        write(m.a6gHome, { "teams/fixture.json": { ...entry, tasks: { store: "mongo", database: "a6g", lead } } });
+      }
+    };
+    const said = async (): Promise<boolean[]> => {
+      const out: boolean[] = [];
+      for (const m of [p.studio, p.mini]) assert.equal((await m.a6g("watchdog")).code, 0);
+      for (const m of [p.studio, p.mini])
+        for (const command of ["status", "doctor"])
+          out.push(/names studio as fixture's lead .*no machine on record answers/.test((await m.a6g(command)).out));
+      return out;
+    };
+    named("studio");
+    assert.deepEqual(await said(), [false, false, false, false]);
+    write(p.studio.a6gHome, { "machine.json": { name: "attic" } });
+    const all = (await p.store.machines?.all()) ?? [];
+    for (const m of all) await p.store.machines?.remove(m.machine);
+    assert.deepEqual(await said(), [true, true, true, true]);
+    named("attic");
+    assert.deepEqual(await said(), [false, false, false, false]);
+  } finally {
+    await p.close();
+  }
 });

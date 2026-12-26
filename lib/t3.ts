@@ -116,7 +116,7 @@ const COLUMNS: Record<string, string[]> = {
     "deleted_at",
   ],
   orchestration_v2_projection_provider_turns: ["thread_id", "started_at", "completed_at", "payload_json"],
-  orchestration_v2_projection_runs: ["thread_id", "ordinal", "status", "requested_at"],
+  orchestration_v2_projection_runs: ["thread_id", "ordinal", "status"],
 };
 const RUNNING = "('running','starting','pending','queued','waiting')";
 const STOPPED = "('interrupted','failed','cancelled')";
@@ -298,7 +298,9 @@ export function threadRuns(threads: string[]): ThreadRun[] | null {
     )?.map((row) => ({ ...row, gone: Boolean(row.gone) })) ?? null
   );
 }
-// How a thread's latest turns went, the oldest first: when each was asked for, and T3 Code's word for it.
+// How a thread's latest turns went, the oldest first: when each was asked for, and T3 Code's word for it. contract()
+// doesn't ask for requested_at: without it this is empty, and the planner's transcript alone says how its turns end
+// (lib/outages.ts plannerTurns).
 export const runsOf = (thread: string, most = 20): { at: string; status: string }[] =>
   query<{ at: string; status: string }>(
     `select requested_at as at, status from orchestration_v2_projection_runs where thread_id = '${q(thread)}' order by ordinal desc limit ${most}`

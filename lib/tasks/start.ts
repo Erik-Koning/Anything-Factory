@@ -56,8 +56,10 @@ export interface StartAsk {
   // feature (team.json operator.designCheckIn), or chooses for them and never asks (operator.technical false).
   technical: boolean;
   limits: Limits | null;
-  // The subscriptions the team runs on, in order; none: the machine's own login.
+  // The subscriptions the team runs on, in order; none: the machine's own login. And those of a role that has an order of
+  // its own (START_ROLES), in place of the team's.
   use: string[];
+  roles?: Record<string, string[]>;
 }
 
 // The steps a machine reports, in order; the last three end it.
@@ -95,10 +97,16 @@ export const NEWER_ASK = ["trusted", "base", "mode", "approval", "push", "level"
 export const newerAsk = (ask: StartAsk): boolean =>
   "github" in ask.repo || ("create" in ask.repo && ask.repo.publish !== undefined) || NEWER_ASK.some((key) => ask[key] !== undefined);
 
+// The roles that may have subscriptions of their own from the start: whatever the setup makes of the team, it has a
+// planner and builders, and a tester's work is the builders' kind.
+export const START_ROLES = ["planner", "builder", "tester"] as const;
+// The subscriptions an ask names, everyone's and each role's.
+export const subscriptionsIn = (ask: Pick<StartAsk, "use" | "roles">): string[] => [...new Set([...ask.use, ...Object.values(ask.roles ?? {}).flat()])];
+
 // What a machine of this version acts on besides, each named in its report (lib/fleet.ts MachineProjects `reads`): "stop",
-// an ask to call a start off (controls.ts stopStartControl), and "mac", one about its part in a team (mac.ts). The app
-// sends what a machine doesn't name to no machine.
-export const READS = ["stop", "mac"] as const;
+// an ask to call a start off (controls.ts stopStartControl); "roles", an ask's subscriptions by role; "mac", one about its
+// part in a team (mac.ts). The app sends what a machine doesn't name to no machine.
+export const READS = ["stop", "roles", "mac"] as const;
 export type Reads = (typeof READS)[number];
 export const readsOf = (projects: { reads?: readonly string[] } | null | undefined, name: Reads): boolean => projects?.reads?.includes(name) === true;
 
@@ -136,7 +144,7 @@ export function slugOf(title: string): string {
 // call it: the web app before it records one, and the machine before it acts on one.
 export function startFrom(input: unknown): StartAsk | { problem: string } {
   if (!isObject(input)) return { problem: "That isn't an ask to start a team." };
-  const { machine, machineName, title, repo, goal, technical, limits, use, trusted, base, mode, approval, push, level, hold } = input;
+  const { machine, machineName, title, repo, goal, technical, limits, use, roles, trusted, base, mode, approval, push, level, hold } = input;
   if (typeof machine !== "string" || !MACHINE_ID.test(machine)) return { problem: "Choose the Mac that runs it." };
   if (typeof machineName !== "string" || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(machineName)) return { problem: "Choose the Mac that runs it." };
   if (typeof title !== "string" || !title.trim()) return { problem: "Give the project a title." };
@@ -160,8 +168,14 @@ export function startFrom(input: unknown): StartAsk | { problem: string } {
   if (typeof goal !== "string" || !goal.trim()) return { problem: "Say what should exist when the team is done." };
   if (goal.length > START_LIMITS.goal || !shown(goal)) return { problem: `Keep what should exist to ${START_LIMITS.goal} characters of plain text.` };
   if (typeof technical !== "boolean") return { problem: "Say whether the team agrees its design with you first." };
-  if (!Array.isArray(use) || use.length > START_LIMITS.use || use.some((sub) => typeof sub !== "string" || !START_SUBSCRIPTION.test(sub)))
-    return { problem: "Choose the subscriptions from the Mac's own." };
+  const orders = roles === undefined ? {} : roles;
+  if (!isObject(orders) || Array.isArray(orders) || Object.keys(orders).some((role) => !(START_ROLES as readonly string[]).includes(role)))
+    return { problem: "An order of its own is for the planner, or for builders and testers." };
+  const isOrder = (order: unknown): order is string[] =>
+    Array.isArray(order) && order.length <= START_LIMITS.use && order.every((sub) => typeof sub === "string" && START_SUBSCRIPTION.test(sub));
+  if (![use, ...Object.values(orders)].every(isOrder)) return { problem: "Choose the subscriptions from the Mac's own." };
+  // An order with nothing in it is none of its own.
+  const own = Object.entries(orders as Record<string, string[]>).flatMap(([role, order]) => (order.length ? [[role, [...new Set(order)]]] : []));
   const kept = limitsFrom(limits);
   if (kept === undefined) return { problem: "The budget is a number for each limit, or none." };
   if (trusted !== undefined && typeof trusted !== "boolean") return { problem: "Say whether you trust the repository's code." };
@@ -188,6 +202,7 @@ export function startFrom(input: unknown): StartAsk | { problem: string } {
     technical,
     limits: kept,
     use: [...new Set(use as string[])],
+    ...(own.length ? { roles: Object.fromEntries(own) as Record<string, string[]> } : {}),
     ...(trusted === undefined ? {} : { trusted }),
     ...(base === undefined ? {} : { base: base === null || base === "" ? null : base }),
     ...(mode === undefined ? {} : { mode }),
