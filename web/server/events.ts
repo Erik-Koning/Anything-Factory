@@ -311,8 +311,8 @@ export function startEvent(team: string, start: StartState, since: string): Team
         : quiet
           ? `Its last word, ${SILENT_MINUTES} minutes before this, was "${STEP_WORDS[step]}", and no step takes that long. Check that it's on and awake: if it's still at it, it goes on by itself. Otherwise, on it: a6g projects start ${team}. Or ask again from its card on the Teams page.`
           : [
-              sentence(start.problem ?? "It stopped, and didn't say why."),
-              start.said ? `It said: ${clip(start.said, 400)}` : "",
+              `${start.calledOff ? "" : `Error from ${mac}: `}${sentence(start.problem ?? "It stopped, and didn't say why.")}`,
+              start.said ? `Details from ${mac}: ${clip(start.said, 400)}` : "",
               fix,
               "Ask again from its card on the Teams page: the form opens as you left it.",
             ]
@@ -355,8 +355,8 @@ export function macEvents(team: string, title: string, controls: readonly Contro
             : state.lost
               ? `Its last word was "${macStepWords(state)}", and no step takes that long. ${there}`
               : [
-                  sentence(state.problem ?? "It stopped, and didn't say why."),
-                  state.said ? `It said: ${clip(state.said, 400)}` : "",
+                  `Error from ${name}: ${sentence(state.problem ?? "It stopped, and didn't say why.")}`,
+                  state.said ? `Details from ${name}: ${clip(state.said, 400)}` : "",
                   // A fix that ends in a colon goes on to its command, or to the list there when that one isn't the factory's.
                   state.fix ? `${state.fix.trim()} ${state.command ?? (state.fix.trim().endsWith(":") ? "a6g projects" : "")}`.trim() : "",
                 ]

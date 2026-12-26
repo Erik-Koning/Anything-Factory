@@ -274,6 +274,7 @@ async function moreMacs(): Promise<void> {
         step: "failed",
         stoppedAt: "repository",
         problem: "octocat can read octocat/shop but not push to it, and what's built on loft reaches the team's lead through it.",
+        said: "ERROR: Permission to octocat/shop.git denied to octocat. · fatal: Could not read from remote repository.",
       },
       fix: "Ask its owner to let octocat write to it. Then, on loft:",
       command: "a6g projects join shop",

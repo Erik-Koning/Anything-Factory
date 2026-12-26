@@ -120,11 +120,21 @@ test("the operator puts another Mac on a team, told what that changes, and watch
     step: "failed",
     stoppedAt: "repository",
     problem: "GitHub refused it.",
+    said: "ERROR: Permission to octocat/shop.git denied to octocat. · fatal: Could not read from remote repository.",
     fix: "Ask its owner for access. Then, on annex:",
     command: "a6g projects join shop",
   });
-  await expect(line("annex")).toContainText("GitHub refused it.");
-  await expect(line("annex").locator(".command code")).toHaveText("a6g projects join shop");
+  // Labelled as that Mac's error, with what to do in sight; what was printed there is a press away, by keyboard too.
+  const wrong = line("annex").locator(".mac-error");
+  await expect(wrong.locator(".whose")).toHaveText("Error from annex");
+  await expect(wrong.locator(".reason")).toHaveText("GitHub refused it.");
+  await expect(wrong.locator(".command code")).toHaveText("a6g projects join shop");
+  await expect(wrong.locator(".said")).toBeHidden();
+  await wrong.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(wrong.locator(".said")).toHaveText(/denied to octocat\.\s+fatal: Could not read from remote repository\.$/);
+  await expect(wrong.locator(".said")).toBeVisible();
+  await expect(wrong).toContainText("It isn't advice");
   await expect(line("annex").getByRole("link", { name: "Ask it again" })).toHaveAttribute("href", `/t/shop/macs?machine=${ID(2)}`);
   // It went on at its own terminal: on the team, as its record says.
   await says({ step: "done" });

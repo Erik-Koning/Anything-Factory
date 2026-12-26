@@ -69,6 +69,7 @@ A touch target is 44 by 44 on a coarse pointer, whatever it looks like.
 | A choice that can't be made now          | Shown, disabled, with why beside it. Never left out                                     |
 | Nothing to show                          | One sentence: what will be here, and what brings it                                     |
 | Something wrong                          | What happened, then what to do, then the command. No error codes on their own           |
+| Something wrong at a Mac, in its words   | `MacError`: whose error it is, the reason, what to do; what was printed under Details   |
 | A time                                   | `Ago`: how long since, with the exact time in its title                                 |
 
 A form that takes more than one screen is in numbered steps down one page, with what will happen, in words, beside it. A

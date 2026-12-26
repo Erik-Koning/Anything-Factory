@@ -6818,13 +6818,34 @@ a.button.s {
   flex: none;
   align-self: flex-start;
 }
-/* What a command that failed said, under the sentence that says what went wrong: its own words, in its own face. */
-.notice .said {
-  display: block;
-  margin-top: 4px;
+/* What a Mac says went wrong: a label that says it's an error and whose, which carries the colour; the reason, to be read;
+   what to do and its command; and what was printed there under Details, in its own face, no taller than a glance. */
+.notice.mac-error {
   color: var(--ink);
-  font: 400 var(--t-fine)/1.5 var(--font-code);
+}
+.mac-error > .whose {
+  margin-bottom: 4px;
+  color: var(--ink-3);
+  font: 600 var(--t-label)/1.45 var(--font-code);
+  letter-spacing: 0.07em;
+  overflow-wrap: anywhere;
+  text-transform: uppercase;
+}
+.mac-error.error > .whose {
+  color: var(--signal);
+}
+.mac-error > .reason {
+  overflow-wrap: anywhere;
+}
+.mac-error .said {
+  max-height: 14rem;
+  margin: 0 0 8px;
+  overflow-y: auto;
+  color: var(--ink);
+  font: 400 var(--t-fine)/1.55 var(--font-code);
   font-stretch: 87.5%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .start-actions > .hint {
   flex: 1 1 260px;

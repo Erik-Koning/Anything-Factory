@@ -16,6 +16,7 @@ import { listed } from "./mac-standing.ts";
 import { ActionForm } from "./action-form.tsx";
 import { percentWords } from "./budget-words.ts";
 import { Command } from "./command.tsx";
+import { MacError } from "./mac-error.tsx";
 import { JOIN_MARKS, joinMarks } from "./mac-marks.ts";
 import { Marks } from "./marks.tsx";
 import { NoteText } from "./note-text.tsx";
@@ -533,30 +534,24 @@ function Asked({ team, state, mayRun, quiet = false, ahead = [] }: { team: strin
         <p className="small">
           {macStepWords(state)}, <Ago at={state.at} />.
         </p>
-      ) : over ? (
+      ) : lost || step === "expired" ? (
         <>
           <p className="notice error">
             {lost
               ? `${name} was asked to ${wanted}, and hasn't said anything of it for longer than that takes.`
-              : step === "expired"
-                ? `${name} was asked to ${wanted}, and didn't pick it up within a day, so that was dropped.`
-                : (state.problem ?? `${name} was asked to ${wanted}, and stopped without saying why.`)}
-            {state.said ? <span className="said">{state.said}</span> : null}
+              : `${name} was asked to ${wanted}, and didn't pick it up within a day, so that was dropped.`}
           </p>
-          {lost || step === "expired" ? (
-            <p className="small">Check that it&apos;s on. To see what it has to do, and how far it got, on {name}:</p>
-          ) : state.fix ? (
-            <p className="small">{state.fix}</p>
-          ) : null}
-          {lost || step === "expired" ? (
-            <Command>a6g projects</Command>
-          ) : state.command ? (
-            <Command>{state.command}</Command>
-          ) : state.fix?.endsWith(":") ? (
-            // It gave one this site doesn't know as the factory's own, so it isn't shown to be pasted; there, it's listed.
-            <Command>a6g projects</Command>
-          ) : null}
+          <p className="small">Check that it&apos;s on. To see what it has to do, and how far it got, on {name}:</p>
+          <Command>a6g projects</Command>
         </>
+      ) : over ? (
+        <MacError
+          mac={name}
+          problem={state.problem ?? `${name} was asked to ${wanted}, and stopped without saying why.`}
+          said={state.said}
+          fix={state.fix}
+          command={state.command}
+        />
       ) : step === "waiting" ? (
         <p className="small">
           Asked to {wanted} <Ago at={state.asked} />.{" "}

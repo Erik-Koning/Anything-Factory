@@ -142,9 +142,13 @@ found, and what became of it:
 | T14 | A member's link to the site counted as the team's Mac                                                                                                                 | fixed                                                                                                                                                                                                 |
 | T15 | The site's database user may not remove a Mac's record, so taking one off the list would have failed on the live site only (found while going over the release steps) | fixed: the grant is in `web/README.md` and `docs/releasing.md`, and without it the page says so, with the command for a terminal                                                                      |
 
-Left as it is, for the operator to decide: what a Mac says of itself is shown on the site as it was written, so somebody who
-can write to the team's store could put a command in it (one to be copied is shown only when the factory gives it); and an ask
-to start a project has no record on the Mac of having been carried out, as these have.
+Decided by the operator (2026-12-26):
+
+- What a Mac says of itself could hold a command, put there by somebody who can write to the team's store. It's still shown, as
+  that Mac's error: the reason and what to do, with what it printed under Details and a line that it isn't advice. A
+  command to be copied is shown only when the factory gives it.
+- [ ] Right after this release: an ask to start a project leaves a record on the Mac of having been carried out, as these do
+      (`lib/asks-taken.ts`), so a copied one isn't carried out twice. That was so in 0.9.0 too.
 
 Not tried on real Macs: joining, leaving and leading have run over two stand-ins with a real store, git and signatures. CI needs
 a push.

@@ -8,6 +8,7 @@ import { repoOf, STEP_WORDS } from "../../lib/tasks/start.ts";
 import { noStop, type Start, startOpen } from "../server/starts.ts";
 import { ActionForm } from "./action-form.tsx";
 import { Command } from "./command.tsx";
+import { MacError } from "./mac-error.tsx";
 import { Marks, type MarkState } from "./marks.tsx";
 import { NoteText } from "./note-text.tsx";
 import { CloseDialog, Dialog, OpenDialog } from "./overlays.tsx";
@@ -211,15 +212,14 @@ export function StartCard({
           <p className="small">The team is started. Its row shows below once it has published its settings, at its next run.</p>
         )
       ) : ended ? (
-        <>
-          {/* Why, in a sentence; then what the command that failed said, in its own words and its own face. */}
-          <p className={off ? "notice" : "notice error"}>
-            {start.problem ?? "It stopped, and didn't say why."}
-            {start.said ? <span className="said">{start.said}</span> : null}
-          </p>
-          {start.fix ? <p className="small">{start.fix}</p> : null}
-          {start.command ? <Command>{start.command}</Command> : null}
-        </>
+        <MacError
+          mac={ask.machineName}
+          problem={start.problem ?? "It stopped, and didn't say why."}
+          said={start.said ?? null}
+          fix={start.fix ?? null}
+          command={start.command ?? null}
+          asked={off !== null}
+        />
       ) : stopping ? (
         <p className="small">
           Asked to stop <Ago at={stopping.at} />. {ask.machineName} looks every minute.

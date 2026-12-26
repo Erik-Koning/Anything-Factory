@@ -3241,6 +3241,7 @@ test("the admin asks a Mac of theirs to start a project: each step as the Mac sa
   await expect(starting).toContainText("stopped, as asked");
   await expect(starting).toContainText("still on attic: the repository, ~/code/shop-two");
   await expect(starting.locator(".notice.error")).toHaveCount(0);
+  await expect(starting.locator(".mac-error .whose")).toHaveText("From attic");
   await expect(starting.locator(".command code")).toHaveText("a6g projects start shop-two");
   // Carried on at the Mac.
   await mac.controls.create(startingControl("shop-two", "attic", { of: "k1", step: "check", problem: null }));
@@ -3260,8 +3261,12 @@ test("the admin asks a Mac of theirs to start a project: each step as the Mac sa
   await page.reload();
   await expect(starting).toContainText("stopped");
   await expect(starting.locator("ol.marks li.stopped")).toContainText("Check");
-  await expect(starting.locator(".notice.error")).toContainText("The setup didn't pass its check.");
-  await expect(starting.locator(".notice.error .said")).toHaveText("gate.sh: typecheck failed");
+  await expect(starting.locator(".mac-error .whose")).toHaveText("Error from attic");
+  await expect(starting.locator(".mac-error .reason")).toHaveText("The setup didn't pass its check.");
+  await expect(starting.locator(".mac-error .said")).toBeHidden();
+  await starting.locator(".mac-error summary").click();
+  await expect(starting.locator(".mac-error .said")).toHaveText("gate.sh: typecheck failed");
+  await expect(starting.locator(".mac-error .said")).toBeVisible();
   await expect(starting).toContainText("To finish the setup yourself, on attic:");
   await expect(starting.locator(".command code")).toHaveText("a6g init ~/code/shop-two --name shop-two");
   // Asked again, the form opens with what that one said.
