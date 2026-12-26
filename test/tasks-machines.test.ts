@@ -808,6 +808,33 @@ describe("the watchdog and the task graph", () => {
     }
   });
 
+  test("a worker machine starts nobody while it's too busy, and says so once; with room for one, it starts one", async () => {
+    const { w, store } = await world({ worker: true, limits: { builder: 3 }, branch: "a6g/next" });
+    try {
+      for (const id of ["1", "2", "3"])
+        await store.tasks.createAs(
+          id,
+          newTask({ team: "fixture", title: `t${id}`, kind: "feature", status: "approved", by: "planner", files: [`src/${id}/`] })
+        );
+      const starts = () => w.calls().filter((c) => c.startsWith("t3 thread start")).length;
+      const said = () => (readFileSync(join(w.run, "watchdog.log"), "utf8").match(/starts nobody here: this Mac is too busy \(its load is/g) ?? []).length;
+      const look = async (load: string) => {
+        const ran = await a6g(["watchdog", "run", "fixture"], { cwd: w.root, env: { ...w.env, A6G_MACHINE_LOAD: load } });
+        assert.equal(ran.code, 0, ran.out);
+      };
+      await look("100000");
+      await look("100000");
+      assert.deepEqual([starts(), said()], [0, 1], readFileSync(join(w.run, "watchdog.log"), "utf8"));
+      // Room for what one member brings and no more: the first one started counts before the load shows it.
+      const load = `import os from "node:os"; import { syncBuiltinESMExports } from "node:module"; os.loadavg = () => [2 * os.cpus().length - 1, 0, 0]; syncBuiltinESMExports();`;
+      const env = { ...w.env, FAKE_T3_DB: w.db, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(load)}` };
+      assert.equal((await a6g(["watchdog", "run", "fixture"], { cwd: w.root, env: { ...env, A6G_MACHINE_LOAD: undefined } })).code, 0);
+      assert.equal(starts(), 1);
+    } finally {
+      await w.close();
+    }
+  });
+
   test("a worker starts nobody once the team's budget is spent, says so once, and leaves the pause to the lead", async () => {
     const { w, store } = await world({ worker: true, limits: { builder: 2 }, branch: "a6g/next" });
     try {
