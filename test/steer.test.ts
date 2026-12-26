@@ -10,6 +10,7 @@ import {
   choose,
   chooseFor,
   describeFallback,
+  barredOn,
   fallbackFor,
   gate,
   listFor,
@@ -197,6 +198,28 @@ describe("choosing a role's subscription", () => {
     // A name that isn't a subscription here is closed.
     const unknown = chooseFor(["planner"], {}, { ...ctx, use: { "*": ["three"] } });
     assert.match(unknown.waiting["planner"]?.why ?? "", /three isn't a subscription on this Mac/);
+  });
+
+  test("a model's own limit with nothing to run on instead closes that subscription to its roles, until it resets", () => {
+    const limited = (name: string, ...models: string[]) =>
+      reading(name, 20, { scoped: models.map((model, i) => ({ model, percent: 100, resetsAt: later(30 - i) })) });
+    const [FABLE, OPUS, SONNET] = ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"];
+    const models = { planner: FABLE, builder: OPUS, reviewer: SONNET };
+    const roles = Object.keys(models);
+    const chosen = (its: SubscriptionState, use: string[], allowed: string[] | null = null) =>
+      chooseFor(roles, Object.fromEntries(roles.map((role) => [role, "one"])), {
+        ...{ use: { "*": use }, accounts: two, state: its, limits: {}, now: NOW },
+        barred: barredOn("app", models, two, { state: its, allowed, now: NOW }),
+      });
+    const opus = state(limited("one", "Opus"), reading("two", 20));
+    assert.deepEqual(chosen(opus, ["one", "two"]).roles, { planner: "one", builder: "two", reviewer: "one" });
+    const { waiting } = chosen(opus, ["one"]);
+    assert.deepEqual(waiting, { builder: { why: "one's Opus limit is used up", until: later(30), key: "one:model" } });
+    // Fable's goes to Opus, unless that's used up too, or the team's organisation doesn't allow it.
+    assert.deepEqual(chosen(state(limited("one", "Fable")), ["one"]).waiting, {});
+    const both = chosen(state(limited("one", "Fable", "Opus")), ["one"]).waiting;
+    assert.deepEqual(both["planner"], { why: "one's Fable limit is used up, and so is its Opus limit", until: later(29), key: "one:model" });
+    assert.equal(chosen(state(limited("one", "Fable")), ["one"], [FABLE, SONNET]).waiting["planner"]?.why, "one's Fable limit is used up");
   });
 
   test("one signed in to another account than its own is closed, whatever its readings say: its roles move on or wait", () => {

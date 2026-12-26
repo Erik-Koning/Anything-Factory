@@ -27,7 +27,7 @@ before(async () => {
       linkedAt: now,
       lastSeenAt: now,
       at: now,
-      factory: "0.9.1",
+      factory: "0.10.0",
       teams: [],
       projects,
       projectsKnown: true,

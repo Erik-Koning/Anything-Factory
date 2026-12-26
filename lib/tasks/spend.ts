@@ -35,10 +35,10 @@ export interface UsageDay {
   day: string;
   machine: string;
   // The machine's id, which a rename doesn't change, and the names it had before (lib/machine.ts); missing in days
-  // published before 0.9.1.
+  // published before 0.10.0.
   id?: string;
   formerly?: string[];
-  // Which Claude account each subscription in its rows is, and that one's week; missing in days published before 0.9.1.
+  // Which Claude account each subscription in its rows is, and that one's week; missing in days published before 0.10.0.
   subscriptions?: Record<string, SubscriptionThere>;
   rows: UsageRow[];
   updatedAt: string;

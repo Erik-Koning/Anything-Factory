@@ -866,7 +866,7 @@ async function watchTeam(registered: RegistryEntry, reach: Channel[], replies: R
   // Claude out of reach on a subscription (lib/outages.ts): what holds starts on it, and the operator's word when it
   // lasts and when it's over. The dispatcher looks too, just before it starts anyone.
   const talks = talksSince(entry, Date.now() - TALKS_MIN * 60_000);
-  noteOutages(entry, talks);
+  for (const line of noteOutages(entry, talks)) log(line);
   for (const { key, text } of outageNews(run)) {
     if (!oncePer(key, 7 * 1440)) continue;
     log(text);
