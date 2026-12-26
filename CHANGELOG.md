@@ -38,9 +38,9 @@
   They used to be lost, and the day's spend was counted twice.
 - **A team knows which Macs run it.** A second lead, or a second Mac with the same name, is refused with what to do instead;
   `a6g register --force` goes on when the other Mac is gone for good. A team that named no lead used to be led by every Mac it
-  was registered on.
+  was registered on. When no Mac answers to the name in `tasks.lead`, `a6g status` and `a6g doctor` say so, with what to do.
 - **Budgets hold on every Mac.** One that only builds starts nobody once the team's budget is spent, also while the lead is
-  off. Two Claude accounts with the same name on two Macs aren't counted as one any more.
+  off. It looks at its own load before each start, too. Two Claude accounts with the same name on two Macs aren't counted as one any more.
 - **A Mac that takes the lead keeps the subscriptions you chose on it,** or finds the old lead's by account, and says which.
 - **When Claude turns a request away at a subscription's limit, the team moves on or waits at once,** instead of
   failing on it until the next reading. When a subscription's usage can't be read, you're told why after an hour and again
@@ -52,9 +52,11 @@
   just before.
 - **Opus and Sonnet are 5.6.** A role set to `opus` or `sonnet` runs on the newer model, at the same price. A team that
   named one of them in full already had it counted at nothing in its budget; it's counted now.
-- **The guard refuses less of what's harmless, and one thing more.** `pnpm exec playwright test -g '…'` isn't a global
-  install, `wrangler d1 … --local` isn't a deploy, `curl http://localhost:$PORT/…` doesn't leave this machine, and a member
-  may close the preview it opened. Cloudflare's own `cf`, which deploys and sets secrets, is held to the deploy rule.
+- **The guard refuses less of what's harmless, and more of what isn't.** `pnpm exec playwright test -g '…'` isn't a global
+  install, `wrangler d1 … --local` isn't a deploy, a member may close the preview it opened, and `curl
+http://localhost:$PORT/…` stays here when the command gives `PORT` its digits, or `team.json` does. Cloudflare's own
+  `cf`, which deploys and sets secrets, is held to the deploy rule; and a variable that could carry an address
+  somewhere else is refused, with how to write it.
 - **The site's type and layouts are on one scale.** Seven sizes of type where there were 27, and four widths at which a page
   changes where there were 20. `docs/design.md` says what the look is for, and a test keeps to it.
 - **For whoever runs the site: `npm run deploy -- <stage>` looks first.** It says everything that would stop the deploy
