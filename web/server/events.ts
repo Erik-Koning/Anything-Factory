@@ -280,6 +280,8 @@ export function budgetEvents(team: string, title: string, controls: Control[], s
 export function startEvent(team: string, start: StartState, since: string): TeamEvent | null {
   const { ask, step } = start;
   const quiet = start.lost === "silent";
+  // Stopped by the one who asked for it, or at the Mac's own terminal: no news to them.
+  if (start.calledOff === start.control.by || start.calledOff === "operator") return null;
   if (step !== "failed" && step !== "refused" && step !== "expired" && !quiet) return null;
   const after = (from: string, minutes: number): string => new Date(Date.parse(from) + minutes * 60_000).toISOString();
   const at = step === "expired" ? after(start.asked, START_EXPIRES_HOURS * 60) : quiet ? after(start.at, SILENT_MINUTES) : start.at;
@@ -299,7 +301,9 @@ export function startEvent(team: string, start: StartState, since: string): Team
           ? `${mac} went quiet while starting ${ask.title}`
           : step === "refused"
             ? `${mac} refused to start ${ask.title}`
-            : `Couldn't start ${ask.title}`,
+            : start.calledOff
+              ? `Another admin stopped the start of ${ask.title}`
+              : `Couldn't start ${ask.title}`,
     detail:
       step === "expired"
         ? `${mac} didn't pick it up within a day, so it was dropped. Check that it's on and still starts projects: on it, a6g projects.`

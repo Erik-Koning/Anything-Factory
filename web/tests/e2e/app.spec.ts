@@ -3202,8 +3202,47 @@ test("the admin asks a Mac of theirs to start a project: each step as the Mac sa
   await expect(starting).toContainText("A setup agent is finishing the team's rules.");
   await expect(starting.locator("ol.marks li.done")).toHaveCount(3);
   await expect(starting.locator("ol.marks li.now")).toContainText("Setup");
-  // Under way, it can't be withdrawn.
+  // Under way, it can't be withdrawn; a Mac on an older factory can't be asked to stop it, and that's said.
   await expect(starting.getByRole("button", { name: /Withdraw/ })).toHaveCount(0);
+  await expect(starting.getByRole("button", { name: "Stop…" })).toBeDisabled();
+  await expect(starting).toContainText("attic runs an older factory, which can't stop a start.");
+
+  // One that reads it is asked, with a code, once it's said what goes and what stays.
+  await accounts
+    .collection<{ _id: string }>("machines")
+    .updateOne({ _id: attic?._id ?? "" }, { $set: { "projects.reads": ["stop"], at: new Date(), lastSeenAt: new Date() } });
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.reload();
+  await starting.getByRole("button", { name: "Stop starting Shop two…" }).click();
+  const stopping = page.getByRole("dialog", { name: "Stop starting Shop two" });
+  await expect(stopping).toContainText("No team is registered");
+  await expect(stopping).toContainText("What it has made stays");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await stopping.getByRole("textbox", { name: /Code from your authenticator/ }).fill(await freshCode(page, state().admin.totpURI));
+  await stopping.getByRole("button", { name: "Stop the start" }).click();
+  await expect(page.locator(".toast")).toContainText("Asked attic to stop starting Shop two.");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(starting).toContainText("stopping…");
+  await expect(starting.getByRole("button", { name: /Stop/ })).toHaveCount(0);
+  expect(await graph.collection("controls").findOne({ team: "shop-two", kind: "stop-start" })).toMatchObject({ of: "k1" });
+  await mac.controls.create(
+    startingControl("shop-two", "attic", {
+      of: "k1",
+      step: "failed",
+      stoppedAt: "setup",
+      calledOff: true,
+      problem: "Stopped, as asked, and nothing is registered. What it had made is still on attic: the repository, ~/code/shop-two.",
+      fix: "To carry on from where it stopped, on attic:",
+      command: "a6g projects start shop-two",
+    })
+  );
+  await page.reload();
+  await expect(starting).toContainText("stopped, as asked");
+  await expect(starting).toContainText("still on attic: the repository, ~/code/shop-two");
+  await expect(starting.locator(".notice.error")).toHaveCount(0);
+  await expect(starting.locator(".command code")).toHaveText("a6g projects start shop-two");
+  // Carried on at the Mac.
+  await mac.controls.create(startingControl("shop-two", "attic", { of: "k1", step: "check", problem: null }));
 
   // It stops: why, what the failing command said, what to do, and the command to run, each on its own.
   await mac.controls.create(
