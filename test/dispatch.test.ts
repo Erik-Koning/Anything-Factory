@@ -9,6 +9,7 @@ import {
   type Judged,
   type LedgerEntry,
   next,
+  outOfTries,
   owed,
   turnOf,
   WAKE_MIN,
@@ -416,6 +417,19 @@ describe("what's done about it", () => {
     assert.deepEqual(what(reviewOf(late, {}, { ledger: [entry(key, "told")] })), ["do"]);
   });
 
+  test("late counts from when nothing but code kept it waiting", () => {
+    const late = inReview({ id: "1" }, 90);
+    const held = (min: number) => ({ before: { [key]: { heldTill: ago(min) } } });
+    assert.deepEqual(what(reviewOf(late, {}, held(1))), ["do"], "a busy Mac or a used-up subscription held it until a minute ago");
+    assert.deepEqual(what(reviewOf(late, {}, held(61))), ["do", "tell"], "and an hour ago");
+    // A start is due when the pace has room for it, however long ago its task was approved.
+    const x = task({ id: "1", history: [{ at: ago(300), by: "approver", what: "", from: "proposed", to: "approved" }] });
+    const at = (before: DispatchInput["before"]) => what(input({ all: [x], starts: [{ id: "1", role: "builder", size: "M", cost: 1 }], before }));
+    assert.deepEqual(at({}), ["do"], "the first look at which it may start");
+    assert.deepEqual(at({ "start:1:1": { heldTill: ago(30) } }), ["do"]);
+    assert.deepEqual(at({ "start:1:1": { heldTill: ago(61) } }), ["do", "tell"]);
+  });
+
   test("a merge that ended without a word is queued once more, and then the planner hears", () => {
     const merged = `merge:1:${SHA.slice(0, 12)}`;
     const at = (facts: Partial<BranchFacts>, ...ledger: LedgerEntry[]) => what(reviewOf(t, { review: approved(), ...facts }, { ledger }));
@@ -490,6 +504,48 @@ describe("what's done about it", () => {
     const noted = back(2);
     noted.history.push({ at: ago(5), by: "planner", what: "added a note" });
     assert.deepEqual(at(noted, [gone(0), gone(1)]), ["do"], "the planner has looked at it");
+  });
+
+  test("a task whose tries are used up is the planner's, takes no place in line, and is code's again once it's touched", () => {
+    const x = task({ id: "1", history: [{ at: ago(55), by: "approver", what: "", from: "proposed", to: "approved" }] });
+    const gone = (min: number) => member("start:1:1", { role: "builder", atWork: false, ended: ago(min - 1), at: ago(min), thread: `gone-${min}` });
+    const [members, own] = [[gone(50), gone(40)], map()];
+    assert.equal(outOfTries(own, x, members.slice(1)), false, "one try is left");
+    assert.equal(outOfTries(own, x, members), true);
+    assert.equal(outOfTries(map({ mode: "off" }), x, members), false, "the planner's to start: code has no tries at it");
+    // Out of the pace's line, it's still said, once, and listed for the planner until it's touched.
+    const at = (t: Task, some: MemberNow[], ledger: LedgerEntry[] = []) => {
+      const it = input({ all: [t], members: some, ledger });
+      const dues = owed(it).filter((d) => d.key.startsWith("start:"));
+      return { steps: next(it, dues), planner: forPlanner(it, dues) };
+    };
+    const { steps, planner } = at(x, members);
+    assert.deepEqual(
+      steps.map((s) => s.what),
+      ["tell"]
+    );
+    assert.match(steps[0]?.why ?? "", /2 members started for it ended without doing it/);
+    assert.match(planner.join("\n"), /start:1:1/);
+    const told = { ...entry(steps[0]?.due.key ?? "", "told"), at: ago(30) };
+    assert.deepEqual(at(x, members, [told]).steps, [], "told once");
+    assert.match(at(x, members, [told]).planner.join("\n"), /start:1:1/, "and still theirs");
+    const late = at(x, members, [{ ...entry("start:1:1", "told"), at: ago(45) }]).steps;
+    assert.equal(late[0]?.what, "tell", "hearing that it was late isn't hearing that its tries are used up");
+    // A note from the planner or the operator, or giving it back to code, is a fresh go at it; and the end of that one is
+    // told again.
+    const noted = { ...x, history: [...x.history, { at: ago(20), by: "operator", what: "gave it back to code" }] };
+    assert.equal(outOfTries(own, noted, members), false);
+    assert.deepEqual(
+      next(input({ ledger: [told] }), owed(input({ all: [noted], starts: [{ id: "1", role: "builder", size: "M", cost: 1 }], members }))).map(
+        (s) => s.what
+      ),
+      ["do"]
+    );
+    const again = at(noted, [...members, gone(15), gone(10)], [told]);
+    assert.deepEqual(
+      again.steps.map((s) => s.what),
+      ["tell"]
+    );
   });
 
   test("a member that has shown nothing for long is the planner's, with where to look", () => {

@@ -2,7 +2,8 @@
 //
 //   a6g dispatch [<team>]                 what code is doing, what it's waiting to do and why, and what's the planner's
 //   a6g dispatch run <team> [--dry]       a look now, as the watchdog and every hand-in ask for one; --dry only says
-//   a6g dispatch report [<team>] [--days N] [--json]   in shadow mode, what code would have done beside what was done
+//   a6g dispatch report [<team>] [--days N] [--json]   what code did; in shadow mode, what it would have done beside
+//                                         what was done
 //   a6g dispatch step <team> <job>        the factory's own: runs one of the team's steps and records what it gave
 import { recordCheck } from "../checks.ts";
 import { loadTeam } from "../config.ts";
@@ -19,7 +20,7 @@ import { withoutSecrets } from "../secrets.ts";
 import { nowIso, type Task, withEvent } from "../tasks/model.ts";
 import { openTeamStore } from "../tasks/ops.ts";
 import { type Store, update } from "../tasks/store.ts";
-import { median, reportOf, wentOf, wentWords } from "../shadow.ts";
+import { didOf, median, reportOf, wentOf, wentWords } from "../shadow.ts";
 import { parseArgs, text } from "../util.ts";
 
 const USAGE = "usage: a6g dispatch [<team>] | run <team> [--dry] | report [<team>] [--days N] [--json]";
@@ -65,6 +66,7 @@ export async function dispatch(argv: string[]): Promise<number> {
       const [ledger, all] = [readLedger(entry.run), await store.tasks.all()];
       const from = Date.now() - days * 86_400_000;
       const report = reportOf(ledger, all, { since: from });
+      const did = didOf(ledger, { since: from });
       // The two halves count from when code took the odd ones.
       const half = ledger.find((e) => e.mode === "half" && Date.parse(e.at) >= from);
       const since = half ? Date.parse(half.at) : from;
@@ -82,7 +84,7 @@ export async function dispatch(argv: string[]): Promise<number> {
       const rows = (await store.usage.since(new Date(from).toISOString().slice(0, 10))).flatMap((day) => day.rows);
       const spent = rows.reduce((sum, row) => sum + row.cost, 0);
       const planner = rows.filter((row) => row.role === "planner").reduce((sum, row) => sum + row.cost, 0);
-      if (options["json"]) console.info(JSON.stringify({ hands: report, went, halves, spent, planner }, null, 2));
+      if (options["json"]) console.info(JSON.stringify({ did, hands: report, went, halves, spent, planner }, null, 2));
       else {
         console.info(`${entry.title}, the last ${days} days`);
         if (spent > 0) console.info(`The planner's share of what the team spent: ${Math.round((100 * planner) / spent)}%`);
@@ -94,8 +96,21 @@ export async function dispatch(argv: string[]): Promise<number> {
         }
       }
       if (options["json"]) return 0;
-      if (!report.length) console.info(`In shadow, nothing recorded: a6g handoffs mode ${name} shadow has code write down what it would do.`);
-      else {
+      if (did.length) {
+        console.info(`What code did (last ${days} days)`);
+        for (const row of did)
+          console.info(
+            `  ${row.handoff.padEnd(14)} ${String(row.done).padStart(4)} time${row.done === 1 ? "" : "s"}${row.done ? `, after a median wait of ${Math.round(median(row.waits))} min` : ""}${row.told ? `; ${row.told} given to the planner` : ""}`
+          );
+      }
+      if (!report.length) {
+        const { mode } = loadHandoffs(entry.home, team);
+        if (mode === "shadow") console.info("In shadow, nothing recorded yet: code writes down what it would do as it comes due.");
+        else if (did.length) return 0;
+        else if (mode === "off")
+          console.info(`The planner does every hand-off, so nothing is recorded: a6g handoffs mode ${name} shadow has code write down what it would do.`);
+        else console.info(`Code has done nothing in the last ${days} days: a6g dispatch ${name} says what it waits on.`);
+      } else {
         console.info(`What code would have done, and whether it was done anyway (last ${days} days)`);
         for (const row of report)
           console.info(

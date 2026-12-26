@@ -45,6 +45,7 @@ import {
   subscriptionWeek,
   teamUses,
 } from "../subscriptions.ts";
+import { outageWords } from "../outages.ts";
 import { heldFallbacks, plannerBusy, readSteering, retirePlanner, steer } from "../steer.ts";
 import { describeSpend, type Spend } from "../tasks/spend.ts";
 import { blindSettings, compile, promptFile, writePrompt } from "../prompts.ts";
@@ -58,7 +59,7 @@ import { releaseTroubles, stillUp } from "../release/standing.ts";
 import * as t3 from "../t3.ts";
 import { die, git, localTime, type Options, parseArgs, readJson, writeJson } from "../util.ts";
 import { acquireSlot } from "../lock.ts";
-import { answers, applyTeamControls, ensureWatchdog, keptWorktrees, reportTeamState, watchOnce } from "./watchdog.ts";
+import { answers, applyTeamControls, ensureWatchdog, keptWorktrees, mergedWorktrees, reportTeamState, watchOnce } from "./watchdog.ts";
 import { machineName } from "../machine.ts";
 import { holdLead, mayLead } from "../lead.ts";
 import { bringForward, dataUnfitFor, noteUpgrade, settingsLostIn, upgradeDone, upgradeRecord, wentBack } from "../upgrade.ts";
@@ -970,6 +971,7 @@ export async function status(argv: string[]): Promise<number> {
     const steering = readSteering(entry.run);
     if (steering && (Object.values(steering.roles).some((on) => on !== null) || Object.keys(steering.waiting).length))
       console.info(`   subscriptions: ${describeSteering(steering)}`);
+    for (const line of outageWords(entry.run)) console.info(`   ${line}`);
     const health = entry.health ?? [];
     if (health.length) {
       const up = await Promise.all(health.map((target) => answers(target)));
@@ -1009,6 +1011,8 @@ export async function status(argv: string[]): Promise<number> {
       console.info(
         `   kept ${kept.length} finished worktrees that may hold work (nothing deletes them; look, then git worktree remove): ${kept.join("; ")}`
       );
+    const merged = mergedWorktrees(entry);
+    if (merged) console.info(`   ${merged}`);
     const log = join(entry.run, "watchdog.log");
     if (existsSync(log)) for (const line of readFileSync(log, "utf8").trim().split("\n").slice(-3)) console.info(`   ${line}`);
   }

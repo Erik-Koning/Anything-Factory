@@ -629,6 +629,10 @@ async function mergeLocked({
       return ` (task ${id} couldn't be sent back: ${(error as Error).message})`;
     }
   };
+  // Refused for something only the branch can put right: its task goes back to whoever builds it with what's wrong, or it
+  // would wait in review with nobody to change it. A round of changes like a review's, so one that can't be put right is
+  // the planner's after as many as the team allows.
+  const putRight = async (message: string): Promise<{ code: number }> => fail(2, "refused", `${message}${await changesAsked(message)}`);
   const scratch = join(workDir(home), "merge");
   const cleanup = () => {
     if (g("worktree", "remove", "--force", scratch).status !== 0) rmSync(scratch, { recursive: true, force: true });
@@ -830,14 +834,17 @@ async function mergeLocked({
       .filter(Boolean);
   const changed = paths(`${integration}...${tip}`);
   const outside = outsideLane(team, role, changed);
-  if (outside.length) return fail(2, "refused", `${branch} (${role}) changes files outside its lane: ${outside.join(" ")}`);
+  if (outside.length)
+    return putRight(
+      `${branch} (${role}) changes files outside its lane: ${outside.join(" ")}. Take those changes out of the branch; if the work can't be done without them, let the task go and say so: a6g task release ${ticketOf(branch, team.branchPrefix) ?? "<id>"} --blocked "…"`
+    );
   const tracked = (ref: string): string[] => raw("ls-tree", "-r", "--name-only", "-z", ref).split("\0").filter(Boolean);
   const [brings, there] = [new Set(tracked(tip)), new Set(tracked(integration))];
   const clash = sameOnDisk(
     changed.filter((path) => brings.has(path) && !there.has(path)),
     [...there].filter((path) => brings.has(path) || !changed.includes(path))
   );
-  if (clash) return fail(2, "refused", `${branch} (${role}) adds ${clash.path} beside ${clash.other}: on a Mac's disk they're one name`);
+  if (clash) return putRight(`${branch} (${role}) adds ${clash.path} beside ${clash.other}: on a Mac's disk they're one name`);
   // Each file's new mode: 120000 is a symlink, which the paths alone don't show.
   const entries = raw("diff", "--raw", "--no-renames", "-z", "--no-abbrev", `${integration}...${tip}`).split("\0");
   for (let i = 0; i + 1 < entries.length; i += 2) {
@@ -845,14 +852,14 @@ async function mergeLocked({
     const path = entries[i + 1] ?? "";
     if (mode !== "120000" || !blob) continue;
     const problem = symlinkProblem(team, role, path, out("cat-file", "blob", blob));
-    if (problem) return fail(2, "refused", `${branch} (${role}): ${problem}`);
+    if (problem) return putRight(`${branch} (${role}): ${problem}`);
   }
 
   // The harness (lib/harness.ts, ./harness.ts). A branch's manifest must load.
   const touchesHarness = changed.includes(HARNESS_FILE);
   if (touchesHarness) {
     const problems = readHarness(home, tip).problems;
-    if (problems.length) return fail(2, "refused", `${branch}'s ${HARNESS_FILE} doesn't load: ${problems.slice(0, 3).join("; ")}`);
+    if (problems.length) return putRight(`${branch}'s ${HARNESS_FILE} doesn't load: ${problems.slice(0, 3).join("; ")}`);
   }
   const diff = raw("diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", `${integration}...${tip}`);
   // Where the branch started: what it changed is judged against that, not against what merged since.
@@ -879,7 +886,7 @@ async function mergeLocked({
     const text = show(tip, FLAGS_FILE);
     const { problems } = readFlags(text ?? '{"flags":{}}', { before: readFlags(show(base, FLAGS_FILE) ?? '{"flags":{}}').flags });
     if (text === null) problems.push("the list is the operator's to take away: leave it empty");
-    if (problems.length) return fail(2, "refused", `${branch}'s ${FLAGS_FILE}: ${problems.slice(0, 3).join("; ")}`);
+    if (problems.length) return putRight(`${branch}'s ${FLAGS_FILE}: ${problems.slice(0, 3).join("; ")}`);
   }
 
   // A scaffolder's test and test-infra work stays in test and harness files. Which kind of work a branch is comes from
@@ -896,9 +903,7 @@ async function mergeLocked({
             (path) => ({ before: show(base, path), after: show(tip, path) })
           );
     if (outside.length)
-      return fail(
-        2,
-        "refused",
+      return putRight(
         `${branch} is ${task.kind} work, which changes test and harness files only, and it changes ${outside.slice(0, 5).join(" ")}: a product change is a builder's task`
       );
   }
@@ -927,7 +932,7 @@ async function mergeLocked({
     `${branch} (a ${role}'s) changes ${held.slice(0, 5).join(" ")}, where a journey's tests are: a journey's proof comes from a tester or the scaffolder, not from who built it. Take those changes out of the branch, and ask the planner for a test task for them`;
   if (proofIsOthers) {
     const held = suiteFiles.filter((file) => [file.base, file.mid, file.tip].some((text) => holdsJourneyTest(file.path, text)));
-    if (held.length) return fail(2, "refused", ownProof(held.map((file) => file.path)));
+    if (held.length) return putRight(ownProof(held.map((file) => file.path)));
   }
 
   // Checking less is the operator's call (Article 5): only once the team has a suite to narrow. Here, what the text of
@@ -956,22 +961,26 @@ async function mergeLocked({
       ];
   const narrows = [...(touchesHarness ? manifestNarrowing(home, base, tip) : []), ...narrowingAdded(suiteTexts)];
   if (narrows.length && !allowance) return fail(2, "refused", checksLess(narrows));
-  // What the suite's listings say of a branch: the tests that run before it (`was`) and with it merged (`now`).
-  const measured = (was: Listing, now: Listing | string): string | null => {
+  // Refused, or null: what the suite's listings say of a branch, the tests that run before it (`was`) and with it merged
+  // (`now`).
+  const measured = (was: Listing, now: Listing | string): { code: number } | Promise<{ code: number }> | null => {
+    const refused = (message: string): { code: number } => fail(2, "refused", message);
     if (typeof now === "string")
       return allowance
         ? null
-        : `${branch} breaks the suite's listing (${now.slice(0, 300)}), so its tests can't be counted: fix that. If the suite is meant to go, that's the operator's call: ${raise}`;
+        : refused(
+            `${branch} breaks the suite's listing (${now.slice(0, 300)}), so its tests can't be counted: fix that. If the suite is meant to go, that's the operator's call: ${raise}`
+          );
     // A tag can come from a helper or a variable; the listing names the files whichever way.
     const held = proofIsOthers ? changed.filter((path) => was.journeyFiles.includes(path) || now.journeyFiles.includes(path)) : [];
-    if (held.length) return ownProof(held);
+    if (held.length) return putRight(ownProof(held));
     if (allowance) return null;
     const fewer = fewerTests(was, now);
-    if (fewer.length) return checksLess(fewer);
+    if (fewer.length) return refused(checksLess(fewer));
     // The suite's files that the text above didn't find (a spec that takes `test` from the suite's own fixtures).
     const more = changed.filter((path) => (was.files.includes(path) || now.files.includes(path)) && !suiteTexts.some((file) => file.path === path));
     const added = more.length ? narrowingAdded([...suiteTexts, ...more.map((path) => ({ path, before: show(base, path), after: show(tip, path) }))]) : [];
-    return added.length ? checksLess(added) : null;
+    return added.length ? refused(checksLess(added)) : null;
   };
 
   // Every scaffolder branch, and any that changes the manifest, is reviewed, whatever review.required says; so is one
@@ -1130,8 +1139,8 @@ async function mergeLocked({
     let now = suiteBefore && was && typeof was !== "string" ? await listMerged(suiteBefore.config) : null;
     const counted = Boolean(was && now && typeof was !== "string" && typeof now !== "string");
     if (was && now && typeof was !== "string" && typeof now !== "string") {
-      const refusal = measured(was, now);
-      if (refusal) return fail(2, "refused", refusal);
+      const refusal = await measured(was, now);
+      if (refusal) return refusal;
     }
     if (team.gate.full) {
       const gateLog = join(state, "merges", `${safe}.gate.log`);
@@ -1185,8 +1194,8 @@ async function mergeLocked({
           `merge: the suite couldn't be listed at ${integration} (${(was ?? "").slice(0, 200)}), so ${branch}'s tests weren't counted against it`
         );
       else {
-        const refusal = measured(was, now ?? "it wasn't listed");
-        if (refusal) return fail(2, "refused", refusal);
+        const refusal = await measured(was, now ?? "it wasn't listed");
+        if (refusal) return refusal;
       }
     }
 

@@ -538,7 +538,7 @@ shadow|half|on|off` moves it, and says what to look at before the next step. Com
 | `on`     | Code takes its hand-offs on every task                                            |
 
 `a6g dispatch report <team>` is the evidence: in shadow, whether the team did what code would have, and how much later; in
-half, how each half went; and always the planner's share of what the team spent. `a6g dispatch <team>` shows what code has
+half, how each half went; where code does its work, what it did and how long that had waited; and always the planner's share of what the team spent. `a6g dispatch <team>` shows what code has
 done and what it's waiting on. Two things hold in every mode: code starts nobody past a role's limit, the pace, a pause or a
 drain, and nothing merges without every approval it needs on that exact commit.
 
@@ -633,7 +633,10 @@ branch until two checks of the team's own pass, and starts a role of its own onc
   security review, the gate, the limits and your pause are the merge queue's and the guard's.
 - **What goes wrong is said.** A merge whose process died is queued again, then raised to the planner. A member that ends
   twice without doing its work, one that shows nothing for `watchdog.stuckAfterMin`, a task given back twice, and a
-  start T3 Code keeps failing (three times in an hour) are the planner's too. A team at rest (`idle`, or finished)
+  start T3 Code keeps failing (three times in an hour) are the planner's too. A task whose tries are used up gives its
+  place to the one behind it, and is code's again once somebody notes it, changes it or approves it again. A member that
+  ended because Claude couldn't be reached had no try, and a start that waits on this Mac's load, a subscription or the
+  budget isn't handed to the planner for being late. A team at rest (`idle`, or finished)
   starts nobody until work arrives.
 - **A risk nobody gave counts as high.** A review that approves without one goes to the planner where high risk does.
 

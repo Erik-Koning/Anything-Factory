@@ -10,8 +10,10 @@ import { pendingNotes } from "../lib/holds.ts";
 import { defaultModel } from "../lib/models.ts";
 import { actionsOf, checkControl } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
+import { newTask } from "../lib/tasks/model.ts";
 import { publicKeyText, signed, signingKeyFrom } from "../lib/tasks/signed.ts";
 import { type CheckAsk, yourChecks } from "../lib/tasks/your-checks.ts";
+import { encodePath } from "../lib/usage.ts";
 
 const SCORED =
   "--pain 2 --reach 2 --revenue 1 --wow 1 --distribution 1 --leverage 1 --urgency 1 --risk 0 --confidence data --size S --why w --asked operator --simplify nothing --simplest one-line".split(
@@ -367,6 +369,136 @@ describe("the dispatcher", { concurrency: 4 }, () => {
     }
   });
 
+  test("a task whose tries are used up gives up its place to the one behind it, and has it back once it's noted", async () => {
+    const w = await world({ extends: "flow", mode: "on" }, { roles: { planner: {}, builder: { limit: 1 }, reviewer: { limit: 1 } } });
+    const env = { ...w.env, A6G_NO_DISPATCH: "1" };
+    try {
+      for (const area of ["a", "b"])
+        assert.equal(
+          (await a6g(["task", "add", `Task ${area}`, "--kind", "chore", "--files", `src/${area}/`, "--approved"], { cwd: w.home, env })).code,
+          0
+        );
+      const titles = () => w.starts().map((s) => s.title.slice(0, 2));
+      for (const n of [1, 2]) {
+        await w.a6g("dispatch", "run", "fixture");
+        assert.equal(w.starts().length, n);
+        ends(w, w.starts().at(-1)?.id ?? "");
+      }
+      assert.deepEqual(titles(), ["b1", "b1"], "twice, each ending with nothing");
+      await w.a6g("dispatch", "run", "fixture");
+      assert.deepEqual(titles(), ["b1", "b1", "b2"]);
+      assert.match(w.calls().join("\n"), /#1 Task a.*2 members started for it ended without doing it/);
+      assert.match((await w.a6g("dispatch", "fixture")).out, /Waiting to: .* #1, since .*2 members started for it ended without doing it/);
+      ends(w, w.starts().at(-1)?.id ?? "");
+      assert.equal((await a6g(["task", "note", "1", "Begin with the header"], { cwd: w.home, env })).code, 0);
+      await w.a6g("dispatch", "run", "fixture");
+      assert.deepEqual(titles(), ["b1", "b1", "b2", "b1"]);
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("a start that waits on this Mac or a subscription isn't handed to the planner; one that code can't get done is", async () => {
+    const w = await world({ extends: "flow", mode: "on" });
+    const told = () => w.calls().filter((call) => call.startsWith("t3 thread send the-planner"));
+    type Waits = { key: string; why: string; heldTill?: string };
+    const state = () => JSON.parse(readFileSync(join(w.run, "dispatch.json"), "utf8")) as { waiting: Waits[] };
+    const why = () => state().waiting.find((x) => x.key.startsWith("start:1:"))?.why ?? "";
+    // The wait as it is after two hours of looks like the last one.
+    const twoHoursOn = () => {
+      const now = state();
+      const waiting = now.waiting.map((x) => ({ ...x, heldTill: new Date(Date.now() - 120 * 60_000).toISOString() }));
+      write(w.run, { "dispatch.json": { ...now, waiting } });
+    };
+    const look = async (over: NodeJS.ProcessEnv = {}) => {
+      const ran = await a6g(["dispatch", "run", "fixture"], { cwd: w.root, env: { ...w.env, ...over } });
+      assert.equal(ran.code, 0, ran.out);
+    };
+    try {
+      const task = newTask({ team: "fixture", title: "Say hello", kind: "chore", status: "approved", by: "operator" });
+      const at = new Date(Date.now() - 180 * 60_000).toISOString();
+      await fileStore(w.run, "fixture").tasks.createAs("1", { ...task, history: [{ at, by: "operator", what: "", to: "approved" }] });
+      await look({ A6G_MACHINE_LOAD: "100000" });
+      assert.match(why(), /this machine is too busy/);
+      twoHoursOn();
+      await look({ A6G_MACHINE_LOAD: "100000" });
+      assert.deepEqual([w.starts().length, told()], [0, []], "however long the Mac stays busy");
+      const wait = { why: "work is used up", until: null, key: "work" };
+      write(w.run, { "subscription.json": { roles: { builder: "work" }, moving: {}, waiting: { builder: wait }, at: "" } });
+      twoHoursOn();
+      await look();
+      assert.match(why(), /no subscription it runs on is open/);
+      assert.deepEqual([w.starts().length, told()], [0, []]);
+      // Held by neither, and still not started: that's the planner's to hear, with the reason.
+      rmSync(join(w.run, "subscription.json"));
+      write(w.home, { ".a6g/run/state/drain": "builder\n" });
+      await look();
+      assert.deepEqual(told(), [], "nothing but code has kept it waiting for a minute");
+      twoHoursOn();
+      await look();
+      assert.equal(told().length, 1);
+      assert.match(w.calls().join("\n"), /#1 Say hello.*it has waited 1[12]\d min \(the environment is draining for a reset\)/s);
+      // One that starts after all isn't handed over as well.
+      rmSync(join(w.home, ".a6g/run/state/drain"));
+      rmSync(join(w.run, "dispatch.jsonl"));
+      twoHoursOn();
+      await look();
+      assert.deepEqual([w.starts().length, told().length], [1, 1]);
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("members that end because Claude can't be reached use up no try; two of them hold the starts, and one at a time tries again", async () => {
+    const w = await world({ extends: "flow", mode: "on" });
+    const look = async () => {
+      const ran = await w.a6g("dispatch", "run", "fixture");
+      assert.equal(ran.code, 0, ran.out);
+    };
+    // How the last one started ends: on Claude Code's own error, or with an answer.
+    const said = (name: string, over: object) => {
+      const at = new Date().toISOString();
+      const line = (type: string, more: object) => JSON.stringify({ type, timestamp: at, cwd: w.home, ...more });
+      const lines = [
+        JSON.stringify({ type: "agent-setting", agentSetting: "a6g:builder" }),
+        line("user", { message: { content: w.starts().at(-1)?.prompt } }),
+        line("assistant", over),
+      ];
+      write(join(w.env.HOME ?? "", ".claude/projects", encodePath(w.home)), { [`${name}.jsonl`]: `${lines.join("\n")}\n` });
+      ends(w, w.starts().at(-1)?.id ?? "");
+    };
+    const words = "API Error: Can't reach the API server (ENOTFOUND)";
+    const unreached = { isApiErrorMessage: true, error: "server_error", message: { model: "<synthetic>", content: [{ type: "text", text: words }] } };
+    const waitOver = () => {
+      const kept = JSON.parse(readFileSync(join(w.run, "outages.json"), "utf8")) as { on: Record<string, object> };
+      const on = Object.fromEntries(Object.entries(kept.on).map(([name, outage]) => [name, { ...outage, until: new Date().toISOString() }]));
+      write(w.run, { "outages.json": { ...kept, on } });
+    };
+    const why = () => (JSON.parse(readFileSync(join(w.run, "dispatch.json"), "utf8")) as { waiting: { why: string }[] }).waiting.map((x) => x.why).join();
+    try {
+      const env = { ...w.env, A6G_NO_DISPATCH: "1" };
+      assert.equal((await a6g(["task", "add", "Say hello", "--kind", "chore", "--approved"], { cwd: w.home, env })).code, 0);
+      await look();
+      said("one", unreached);
+      await look();
+      assert.equal(w.starts().length, 2, "one alone holds nothing");
+      said("two", unreached);
+      await look();
+      assert.equal(w.starts().length, 2);
+      assert.match(why(), /no builder can start now: Claude can't be reached on default since .*ENOTFOUND/);
+      assert.ok(!w.calls().some((call) => call.startsWith("t3 thread send the-planner")), "it's not the planner's");
+      waitOver();
+      await look();
+      assert.equal(w.starts().length, 3, "one tries it");
+      // It answered, and gave up on the task by itself: that's a first try, so another one starts.
+      said("three", { message: { model: "claude-opus-5-5", content: [] } });
+      await look();
+      assert.equal(w.starts().length, 4);
+    } finally {
+      await w.close();
+    }
+  });
+
   test("a check that's the operator's waits on them, and the web app's signed word on it is the terminal's", async () => {
     const checks = {
       look: { title: "A look by you", before: "merging", do: ["ask operator"], brief: "Open the front page and read the greeting." },
@@ -567,6 +699,26 @@ describe("the dispatcher", { concurrency: 4 }, () => {
       assert.equal(brief().outcome, "allow", brief().said);
       commit(w.home, { ".a6g/handoffs.json": { extends: "flow", mode: "shadow" } }, "shadow");
       assert.equal(brief().outcome, "refuse", "its lane is what it was where code starts nobody");
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("the report says what code did where the hand-offs are on, and speaks of shadow only in shadow", async () => {
+    const w = await world({ extends: "flow", mode: "on" });
+    const report = async (): Promise<string> => (await w.a6g("dispatch", "report", "fixture")).out;
+    try {
+      assert.match(await report(), /Code has done nothing in the last 14 days: a6g dispatch fixture says what it waits on/);
+      await a6g(["task", "add", "Say hello", "--kind", "chore", "--approved"], { cwd: w.home, env: { ...w.env, A6G_NO_DISPATCH: "1" } });
+      await w.a6g("dispatch", "run", "fixture");
+      const on = await report();
+      assert.match(on, /What code did \(last 14 days\)\n {2}start +1 time, after a median wait of \d+ min/);
+      assert.doesNotMatch(on, /[Ss]hadow|would have/);
+      rmSync(join(w.run, "dispatch.jsonl"));
+      commit(w.home, { ".a6g/handoffs.json": { extends: "flow", mode: "shadow" } }, "shadow");
+      assert.match(await report(), /In shadow, nothing recorded yet/);
+      commit(w.home, { ".a6g/handoffs.json": { extends: "flow", mode: "off" } }, "off");
+      assert.match(await report(), /The planner does every hand-off.*a6g handoffs mode fixture shadow/);
     } finally {
       await w.close();
     }

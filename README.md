@@ -185,6 +185,11 @@ window, and where the teams stop; and what each used over the last day, week, 30
 and tokens, by subscription and by model, every session on the Mac counted. A team's spend is counted on the subscription each request ran on, and
 a budget in percent counts each against that subscription's own week.
 
+Claude can also be out of reach: its API down or overloaded, or a login it refuses. A member that ends on that isn't
+counted as a try at its task. Two of them within ten minutes hold every start on that subscription, and one start tries it
+again after five minutes, then ten, then every twenty, until Claude answers. The board and `a6g status` say so while it
+lasts, and you're told once it has lasted a quarter of an hour, and when it's over.
+
 Each subscription keeps the Claude account it was added with (one added before this version, the account its first
 reading finds). `default` is the one a sign-in anywhere on this Mac moves (`/login` in any Claude Code session), and a
 folder of yours is moved by signing in there; a folder of a6g's (`a6g subscriptions add` without `--config-dir`) only by
@@ -416,7 +421,7 @@ a6g connect whatsapp       # or as well: from your WhatsApp Business number, thr
 ```
 
 With email connected, planners write to you through the watchdog, under `[A6G-Planner] [<team title>]` like
-everything else they send. It also emails you when a planner is waiting for your answer, looks stuck or can't start,
+everything else they send. It also emails you when a planner is waiting for your answer, looks stuck, can't start or fails every turn,
 a member has waited half an hour for an answer in T3 Code (the planner is told after five minutes, and restarts it),
 or T3 Code is down (each at most every 6 hours). With a full-access key and your Resend receiving address, a reply
 goes to that team's planner; the watchdog passes on only mail from your address that its domain signed or that
