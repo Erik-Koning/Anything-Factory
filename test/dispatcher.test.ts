@@ -704,6 +704,26 @@ describe("the dispatcher", { concurrency: 4 }, () => {
     }
   });
 
+  test("the report says what code did where the hand-offs are on, and speaks of shadow only in shadow", async () => {
+    const w = await world({ extends: "flow", mode: "on" });
+    const report = async (): Promise<string> => (await w.a6g("dispatch", "report", "fixture")).out;
+    try {
+      assert.match(await report(), /Code has done nothing in the last 14 days: a6g dispatch fixture says what it waits on/);
+      await a6g(["task", "add", "Say hello", "--kind", "chore", "--approved"], { cwd: w.home, env: { ...w.env, A6G_NO_DISPATCH: "1" } });
+      await w.a6g("dispatch", "run", "fixture");
+      const on = await report();
+      assert.match(on, /What code did \(last 14 days\)\n {2}start +1 time, after a median wait of \d+ min/);
+      assert.doesNotMatch(on, /[Ss]hadow|would have/);
+      rmSync(join(w.run, "dispatch.jsonl"));
+      commit(w.home, { ".a6g/handoffs.json": { extends: "flow", mode: "shadow" } }, "shadow");
+      assert.match(await report(), /In shadow, nothing recorded yet/);
+      commit(w.home, { ".a6g/handoffs.json": { extends: "flow", mode: "off" } }, "off");
+      assert.match(await report(), /The planner does every hand-off.*a6g handoffs mode fixture shadow/);
+    } finally {
+      await w.close();
+    }
+  });
+
   test("in shadow writes down what it would do and does nothing; with no map it isn't there at all", async () => {
     const w = await world({ extends: "flow" });
     try {

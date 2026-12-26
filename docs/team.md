@@ -538,7 +538,7 @@ shadow|half|on|off` moves it, and says what to look at before the next step. Com
 | `on`     | Code takes its hand-offs on every task                                            |
 
 `a6g dispatch report <team>` is the evidence: in shadow, whether the team did what code would have, and how much later; in
-half, how each half went; and always the planner's share of what the team spent. `a6g dispatch <team>` shows what code has
+half, how each half went; where code does its work, what it did and how long that had waited; and always the planner's share of what the team spent. `a6g dispatch <team>` shows what code has
 done and what it's waiting on. Two things hold in every mode: code starts nobody past a role's limit, the pace, a pause or a
 drain, and nothing merges without every approval it needs on that exact commit.
 
