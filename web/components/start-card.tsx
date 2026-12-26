@@ -30,7 +30,8 @@ function NoteText({ text }: { text: string }) {
   );
 }
 
-export function StartCard({ start, up }: { start: Start; up: boolean | null }) {
+// `published`: the team has its own row by now, though its start hasn't ended.
+export function StartCard({ start, up, published }: { start: Start; up: boolean | null; published: boolean }) {
   const { ask, step, team } = start;
   const ended = step === "failed" || step === "refused" || step === "expired";
   const { name: folder, create } = repoOf(ask);
@@ -181,7 +182,7 @@ export function StartCard({ start, up }: { start: Start; up: boolean | null }) {
       ) : null}
       {step === "waiting" || ended ? (
         <div className="start-actions">
-          {ended ? (
+          {ended && !published ? (
             <Link className="button s" href={`/new?again=${team}`}>
               Ask again
             </Link>
@@ -193,7 +194,9 @@ export function StartCard({ start, up }: { start: Start; up: boolean | null }) {
             </SubmitButton>
           </form>
           {/* The ways out, and how they differ. */}
-          {ended ? (
+          {ended && published ? (
+            <span className="hint">The team is registered, and its row is below. Clear only removes this card.</span>
+          ) : ended ? (
             <span className="hint">
               {start.command && step === "failed" ? "Or ask again" : "Ask again"} to have {ask.machineName} start over, with the form as you left it. Clear
               only removes this card.

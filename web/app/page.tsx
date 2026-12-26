@@ -128,7 +128,7 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
           </h2>
           <ul className="plain starts">
             {asked.map((start) => (
-              <StartCard key={start.team} start={start} up={upOf(start.ask.machine)} />
+              <StartCard key={start.team} start={start} up={upOf(start.ask.machine)} published={published.has(start.team)} />
             ))}
           </ul>
           {asked.some(startOpen) ? <Refresh every={10} /> : null}

@@ -16,10 +16,10 @@ import { join } from "node:path";
 import { appSettings } from "./app.ts";
 import { type MachineProjects, REPORT_LIMITS } from "./fleet.ts";
 import { machineName } from "./machine.ts";
-import { A6G_HOME, FACTORY_ROOT, readRegistry } from "./paths.ts";
+import { A6G_HOME, FACTORY_ROOT, readRegistry, type RegistryEntry } from "./paths.ts";
 import { unprovenStart } from "./signed-asks.ts";
 import { accounts, subscriptionState } from "./subscriptions.ts";
-import { startingControl, startOf, type StartState } from "./tasks/controls.ts";
+import { holdOf, startingControl, startOf, type StartState } from "./tasks/controls.ts";
 import { type MongoClientLike, storeOver } from "./tasks/mongo.ts";
 import {
   GITHUB_LOGIN,
@@ -156,11 +156,14 @@ export function machineProjects(now = new Date(), github: () => string | null = 
   };
 }
 
-// What a try at an ask made, so the next try knows its own: the repository it created, and the checkout.
+// What a try at an ask made, so the next try knows its own: the repository it created, the checkout, and whether the
+// team's draft is in it with everything the ask chose recorded (its budget, subscriptions, agreement and wait), which is
+// the operator's to change from then on.
 export interface OrderMade {
   control: string;
   repo?: string;
   checkout?: string;
+  drafted?: boolean;
 }
 export const orderMade = (team: string): OrderMade | null => {
   try {
@@ -180,13 +183,28 @@ export const orderPaths = (ask: Pick<StartAsk, "repo">, dir: string): { repo: st
   return { repo: join(dir, name), checkout: join(dir, `${name}-a6g`) };
 };
 
+// The team registered here that the ask `control` made, in the checkout it made for it, or null: what's left of its start
+// is that ask's to finish.
+export function registeredBy(control: string, team: string): RegistryEntry | null {
+  const entry = readRegistry(team);
+  const made = orderMade(team);
+  return entry && made?.control === control && made.checkout === entry.home ? entry : null;
+}
+
 // Why this machine won't start `team` as asked, in words for the operator, or null when it will. What an earlier ask
 // under the same name made (its repository, its checkout) is that name's own, not someone else's: an ask made again
-// after one stopped carries on with it.
-export function refusalOf(ask: StartAsk, team: string, setting: ProjectsSetting, github: () => string | null = () => githubAccount()): string | null {
+// after one stopped carries on with it. `control` is the ask's own id, for one carried on once its team is registered.
+export function refusalOf(
+  ask: StartAsk,
+  team: string,
+  setting: ProjectsSetting,
+  github: () => string | null = () => githubAccount(),
+  control: string | null = null
+): string | null {
   const here = machineName();
   if (!START_TEAM.test(team)) return `${team} isn't a team's name: lowercase letters, digits and dashes, starting with a letter.`;
-  if (readRegistry(team)) return `${here} already runs a team named ${team}. Give this one another short name.`;
+  if (readRegistry(team) && !(control && registeredBy(control, team)))
+    return `${here} already runs a team named ${team}. Give this one another short name.`;
   const { name, create } = repoOf(ask);
   if (!REPO_NAME.test(name)) return `${name} isn't a folder's name ${here} takes.`;
   const { repo, checkout } = orderPaths(ask, setting.dir);
@@ -303,9 +321,15 @@ export async function asksFor(client: MongoClientLike, database: string, machine
   return asks;
 }
 
+// Whether the team an ask made runs here: registered, and its planner started or the team waiting for its operator.
+async function runsHere(team: string, store: Store, control: string): Promise<boolean> {
+  const entry = registeredBy(control, team);
+  return entry !== null && (existsSync(join(entry.run, "planner-thread")) || holdOf(await store.controls.all()) !== null);
+}
+
 // The watchdog's part, at each of its runs: an ask nobody has picked up is refused in words, or picked up and started
 // (one at a time: the rest wait for the next run); one whose process is gone without a last word is said to have
-// stopped. `launch` starts an ask's process, and `tell` lets the operator know through this machine's own channels.
+// stopped; and one that stopped, whose team its operator then set up and started here by hand, to have started. `launch` starts an ask's process, and `tell` lets the operator know through this machine's own channels.
 export async function takeOrders(deps: {
   client: MongoClientLike;
   database?: string;
@@ -350,6 +374,9 @@ export async function takeOrders(deps: {
         command: `a6g projects start ${team}`,
       });
       deps.log(`the start of ${team} stopped at "${state.step}" without a last word: said so to the web app`);
+    } else if (state.step === "failed" && !orderRunning(team) && (await runsHere(team, store, of))) {
+      await say({ of, step: "started", problem: null });
+      deps.log(`${team} was finished and started by hand after its start stopped: said so to the web app`);
     }
   }
 }

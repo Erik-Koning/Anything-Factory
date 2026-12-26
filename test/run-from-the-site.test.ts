@@ -361,8 +361,8 @@ describe("a machine takes an ask", () => {
     // Why, what to do about it, and the command to run, each apart: a page shows the command as one.
     assert.equal(stopped?.problem, "The setup agent can't finish without you.");
     assert.equal(stopped?.said, "a Stripe key scoped for the team");
-    assert.equal(stopped?.fix, "To finish the setup yourself, on studio:");
-    assert.match(stopped?.command ?? "", /^a6g init \S*shop-two --name shop-two$/);
+    assert.equal(stopped?.fix, "To finish the setup with its agent, which asks you what it needs, and then carry on, on studio:");
+    assert.match(stopped?.command ?? "", /^a6g init \S*shop-two --name shop-two && a6g projects start shop-two$/);
     const repo = join(s.dir, "shop-two");
     assert.match(readFileSync(join(repo, "README.md"), "utf8"), /^# Shop two\n\nA shop that takes orders\./);
     assert.equal(spawnSync("git", ["log", "--format=%s"], { cwd: repo, encoding: "utf8" }).stdout.trim(), "Start Shop two");
@@ -370,7 +370,7 @@ describe("a machine takes an ask", () => {
       `init ${repo} --name shop-two --title Shop two --store mongo --goal-file ${join(A6G_HOME, "orders", "shop-two.goal.md")} --no-interview --non-technical`,
       `check ${join(s.dir, "shop-two-a6g")} --run`,
     ]);
-    assert.equal(limitsOf(await store.controls.all()), null, "no budget before it's registered");
+    assert.equal(limitsOf(await store.controls.all())?.daily, 20, "the budget is there before the team is, whoever finishes it");
 
     // Carried on: what the first try made is its own, and the rest follows.
     checkFails = false;
@@ -433,7 +433,7 @@ describe("a machine takes an ask", () => {
     assert.deepEqual([failed?.step, failed?.stoppedAt], ["failed", "check"]);
     assert.equal(failed?.problem, "The setup didn't pass its check.");
     assert.equal(failed?.said, "gate.sh: typecheck failed · 2 errors");
-    assert.match(failed?.command ?? "", /^a6g init \S*site --name site$/);
+    assert.match(failed?.command ?? "", /^a6g init \S*site --name site && a6g projects start site$/);
     assert.equal(tail("\n\n"), "it said nothing");
   });
 

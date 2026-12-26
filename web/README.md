@@ -140,9 +140,10 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   Machines says which GitHub account a Mac uses. Every Mac linked to your account is listed: one that can't be asked
   yet (not turned on, an older factory, no report yet) says why and what to run on it, and can be chosen by itself
   once it reports, with what you've typed kept. `?machine=<id>` opens the form with that Mac chosen. It records a
-  control of kind `start` under the new team's name (`lib/tasks/start.ts`), which the Mac picks up at its next full
-  run and answers step by step; the Teams page shows each step, and for one that stopped: why, what the failing
-  command said, what to do, and the command to run. With no Mac that starts projects yet, the page lists your Macs the
+  control of kind `start` under the new team's name (`lib/tasks/start.ts`), which the Mac picks up within a minute and
+  answers step by step; the Teams page shows each step, and for one that stopped: why, what the failing command said,
+  what to do, and the command to run, until the Mac says the team started (also one its operator finished by hand
+  there) or an admin clears it. With no Mac that starts projects yet, the page lists your Macs the
   same way in place of the form. That's turned on at the Mac's terminal (`a6g connect app --projects <dir>`): it can't
   be turned on from here. The plan is `docs/plans/run-from-the-site.md`.
 - `/machines` Machines: your linked machines (an admin's: every one, with its owner), those reporting first, each with

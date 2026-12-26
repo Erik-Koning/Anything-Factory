@@ -9,10 +9,12 @@
 //
 // Carrying one out: the repository (made, when it's new, and on GitHub too when asked; cloned from GitHub, or forked to
 // this machine's GitHub account first when that account can't push to it), a draft with a6g init --no-interview and
-// the rules the ask chose, the setup agent with nobody there, a6g check --run, a6g register, the budget, the
-// subscriptions and the working agreement the ask named, a pause when it asked to wait, and a6g start. Each step
-// is said to the web app as a control of kind `starting` under the team's name; a step that fails says why, and what to
-// run here when only that will do. Everything the steps print goes to ~/.a6g/orders/<team>.log.
+// the rules the ask chose, what else it chose (the budget, the subscriptions, the working agreement, a pause when it asked
+// to wait), the setup agent with nobody there, a6g check --run, a6g register and a6g start. The choices are recorded with
+// the draft, before anything can stop, so a team its operator finishes by hand has them too. Each step is said to the web
+// app as a control of kind `starting` under the team's name; a step that fails says why, and what to run here. That always
+// ends with a6g projects start <team>, which does what's left: a setup that passes its check is taken as it is, whoever
+// finished it, and a team that's registered is only started. Everything the steps print goes to ~/.a6g/orders/<team>.log.
 import { platform } from "../platform/index.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -38,14 +40,26 @@ import {
   type ProjectsSetting,
   projectsSetting,
   refusalOf,
+  registeredBy,
   underHome,
 } from "../orders.ts";
-import { defaultRunDir, FACTORY_ROOT } from "../paths.ts";
+import { defaultRunDir, FACTORY_ROOT, readRegistry } from "../paths.ts";
 import { operatorOnly } from "../session.ts";
 import { trustMade, unprovenStart } from "../signed-asks.ts";
 import { accounts, setTeamUses, teamUses } from "../subscriptions.ts";
 import { DEFAULT_AGREEMENT } from "../tasks/agreement.ts";
-import { agreementControl, budgetControl, holdOf, pauseControl, resumeControl, startingControl, type StartState } from "../tasks/controls.ts";
+import {
+  agreementControl,
+  agreementOf,
+  budgetControl,
+  type Control,
+  holdOf,
+  limitsOf,
+  pauseControl,
+  resumeControl,
+  startingControl,
+  type StartState,
+} from "../tasks/controls.ts";
 import { driver, type MongoClientLike } from "../tasks/mongo.ts";
 import { readUri } from "../tasks/mongoUri.ts";
 import { githubRepoOf, repoOf, type StartAsk, type StartStep, startFrom, STEP_WORDS } from "../tasks/start.ts";
@@ -165,14 +179,43 @@ function engineForStart(team: string, checkout: string): Pin | null {
   return "problem" in chosen ? null : chosen.pin;
 }
 
-// What to run when register couldn't choose between the Docker engines running here: register on the first of them.
-function registerByHand(out: string, checkout: string, team: string, here: string): [string, string] {
+// What to run when register couldn't choose between the Docker engines running here: register on the first of them, then
+// the rest of the start. Null when that isn't what stopped it.
+function engineByHand(out: string, checkout: string, team: string, here: string): [string, string] | null {
   const engines = /Docker engines are running here \(([^)]+)\)/.exec(out)?.[1]?.split(", ") ?? [];
-  if (engines.length < 2) return [`To register it yourself, on ${here}:`, `a6g register ${underHome(checkout)} && a6g start ${team}`];
+  if (engines.length < 2) return null;
   return [
-    `Say which Docker engine is the team's (${engines.join(" or ")}). To register it on ${engines[0]}, on ${here}:`,
-    `a6g register ${underHome(checkout)} --docker ${engines[0]} && a6g start ${team}`,
+    `Say which Docker engine is the team's (${engines.join(" or ")}). To carry on with it on ${engines[0]}, on ${here}:`,
+    `a6g register ${underHome(checkout)} --docker ${engines[0]} && a6g projects start ${team}`,
   ];
+}
+
+// Records what the ask chose for the team, as whoever asked: the budget, the subscriptions, how readily it asks the
+// operator, and whether it waits for them. Before the team is registered, so it has them from its first run, and
+// before the setup, so it has them however that's finished. In place of what an earlier ask for the name recorded, and
+// never of what's been said since this one: that's the operator's newer word.
+async function recordChoices(team: string, { ask, control: { id, by } }: { ask: StartAsk; control: Control }, store: Store): Promise<void> {
+  const { [team]: theirs, ...uses } = teamUses();
+  if (!(theirs && readRegistry(team))) setTeamUses(ask.use.length ? { ...uses, [team]: { "*": ask.use } } : uses);
+  const controls = await store.controls.all();
+  const since = new Set(controls.slice(controls.findIndex((c) => c.id === id) + 1).map((c) => c.kind));
+  // Made here, from the ask as it was checked: a machine that takes only signed asks takes these (lib/signed-asks.ts).
+  const make = async (control: Parameters<typeof store.controls.create>[0]) => trustMade(defaultRunDir(team), await store.controls.create(control));
+  // The pause is there before the team is, so no run of the watchdog starts it first; a6g start then leaves it paused.
+  // An earlier ask's pause to wait goes when this one says to start at once.
+  if (!since.has("pause") && !since.has("resume")) {
+    const held = holdOf(controls);
+    if (ask.hold && !held) await make(pauseControl([], team, { scope: "now", by, note: WAIT_NOTE }));
+    if (!ask.hold && held?.note === WAIT_NOTE) await make(resumeControl(team, by, "Asked again, to start as soon as it's set up"));
+  }
+  if (!since.has("budget")) {
+    if (ask.limits) await make(budgetControl(team, by, { ...ask.limits, since: new Date().toISOString() }));
+    else if (limitsOf(controls)) await make(budgetControl(team, by, null));
+  }
+  if (!since.has("agreement")) {
+    if (ask.level) await make(agreementControl(team, by, { ...DEFAULT_AGREEMENT, level: ask.level }));
+    else if (agreementOf(controls).control) await make(agreementControl(team, by, DEFAULT_AGREEMENT));
+  }
 }
 
 const pause = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -208,7 +251,7 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     );
   const github = deps.github ?? (() => githubAccount());
   const checked = startFrom(state.ask);
-  const refusal = "problem" in checked ? checked.problem : (unprovenStart(state.control) ?? refusalOf(checked, team, deps.setting, github));
+  const refusal = "problem" in checked ? checked.problem : (unprovenStart(state.control) ?? refusalOf(checked, team, deps.setting, github, of));
   if ("problem" in checked || refusal) {
     await say("refused", refusal);
     console.info(`a6g: refused to start ${team}: ${refusal}`);
@@ -219,9 +262,12 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
   const { name, create } = repoOf(ask);
   const a6g = (args: string[], cwd: string, timeoutMin?: number) =>
     sh(process.execPath, [join(FACTORY_ROOT, "bin", "a6g.ts"), ...args], { cwd, ...(timeoutMin === undefined ? {} : { timeoutMin }) });
-  // What finishes a setup by hand: the interview, in the checkout this made.
-  const byHand = [`To finish the setup yourself, on ${here}:`, `a6g init ${underHome(repo)} --name ${team}`] as const;
+  // What a stop is carried on with. A setup that needs a person gets one first: the interview, in the checkout this made.
   const carryOn = [`Once that's put right, on ${here}:`, `a6g projects start ${team}`] as const;
+  const byHand = [
+    `To finish the setup with its agent, which asks you what it needs, and then carry on, on ${here}:`,
+    `a6g init ${underHome(repo)} --name ${team} && ${carryOn[1]}`,
+  ] as const;
   const before = orderMade(team);
   let step: StartStep = "repository";
   // What a step did that the operator should know, said with the next step (the repository cloned or forked).
@@ -382,92 +428,95 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     }
 
     await begin("draft", note);
-    mkdirSync(ORDERS, { recursive: true });
-    const goalFile = join(ORDERS, `${team}.goal.md`);
-    writeFileSync(goalFile, `${ask.goal}\n`);
-    // An ask made again after one stopped: its checkout holds the first one's draft, with the goal as it was then.
-    const again = before !== null && before.control !== of && before.checkout === checkout && existsSync(join(checkout, ".a6g", "brief.md"));
-    keepOrderMade(team, { control: of, ...(create ? { repo } : {}), checkout });
-    const drafted = a6g(
-      [
-        "init",
-        repo,
-        "--name",
-        team,
-        "--title",
-        ask.title,
-        "--store",
-        "mongo",
-        "--goal-file",
-        goalFile,
-        "--no-interview",
-        ...(ask.technical ? [] : ["--non-technical"]),
-        ...(ask.base ? ["--base", ask.base] : []),
-        ...(ask.mode ? ["--mode", ask.mode] : []),
-        ...(ask.approval ? ["--approval", ask.approval] : []),
-        ...(ask.push ? ["--push", ask.push] : []),
-      ],
-      repo
-    );
-    if (drafted.code !== 0) throw new Stop("a6g init couldn't draft the team.", tail(drafted.out), ...carryOn);
-    // a6g init keeps a draft that's there: the goal in it is put as the operator has it now.
-    if (again) {
-      rewriteGoal(join(checkout, ".a6g", "brief.md"), ask.goal);
-      applyRules(checkout, ask);
+    // Registered already, by an earlier try or by hand: what's left is to start it.
+    const registered = registeredBy(of, team) !== null;
+    // This ask's own draft, from an earlier try: it's kept as it is, with whatever its operator has changed since.
+    const drafted = before?.control === of && before.checkout === checkout && before.drafted === true && existsSync(join(checkout, ".a6g", "team.json"));
+    const made = { control: of, ...(create ? { repo } : {}), checkout };
+    if (!drafted && !registered) {
+      mkdirSync(ORDERS, { recursive: true });
+      const goalFile = join(ORDERS, `${team}.goal.md`);
+      writeFileSync(goalFile, `${ask.goal}\n`);
+      // An ask made again after one stopped: its checkout holds the first one's draft, with the goal as it was then.
+      const again = before !== null && before.control !== of && before.checkout === checkout && existsSync(join(checkout, ".a6g", "brief.md"));
+      keepOrderMade(team, made);
+      const written = a6g(
+        [
+          "init",
+          repo,
+          "--name",
+          team,
+          "--title",
+          ask.title,
+          "--store",
+          "mongo",
+          "--goal-file",
+          goalFile,
+          "--no-interview",
+          ...(ask.technical ? [] : ["--non-technical"]),
+          ...(ask.base ? ["--base", ask.base] : []),
+          ...(ask.mode ? ["--mode", ask.mode] : []),
+          ...(ask.approval ? ["--approval", ask.approval] : []),
+          ...(ask.push ? ["--push", ask.push] : []),
+        ],
+        repo
+      );
+      if (written.code !== 0) throw new Stop("a6g init couldn't draft the team.", tail(written.out), ...carryOn);
+      // a6g init keeps a draft that's there: the goal in it is put as the operator has it now.
+      if (again) {
+        rewriteGoal(join(checkout, ".a6g", "brief.md"), ask.goal);
+        applyRules(checkout, ask);
+      }
+    }
+    if (!drafted) {
+      await recordChoices(team, { ask, control: state.control }, deps.store);
+      keepOrderMade(team, { ...made, drafted: true });
     }
 
     // One Docker engine from here on: what the setup agent starts, the check's environment and register's choice all
     // reach the same one, rather than register refusing a machine that runs several.
     useEngine((deps.engine ?? engineForStart)(team, checkout));
 
-    await begin("setup");
-    // On the subscription the ask chose (the first of them this machine has), as the team's roles will be, not this
-    // Mac's own login unless that's the one chosen.
-    const logins = accounts();
-    const login = ask.use.map((name) => logins.find((account) => account.name === name)).find((account) => account !== undefined);
-    const setup = (deps.setup ?? setupUnattended)(repo, checkout, { configDir: login?.configDir ?? null });
-    process.stdout.write(setup.out.endsWith("\n") ? setup.out : `${setup.out}\n`);
-    if (setup.code !== 0) throw new Stop("The setup agent stopped before the team was ready.", tail(setup.out), ...byHand);
-    // Its last word when it says it can't go on without the operator (plugin/agents/setup.md). The check it was to make
-    // pass says whether that's so: one that passes means what it asks for can come later (a key that widens what the
-    // team can test), and it goes to the operator as a note; one that fails stops the start with the agent's words.
-    const needs = /^Needs the operator:\s*(.+)$/m.exec(setup.out)?.[1];
-    const asked = needs ? plain(needs).trim().slice(0, 300) : null;
-
-    await begin("check");
-    const proved = a6g(["check", checkout, "--run"], checkout, 40);
-    if (proved.code !== 0) {
-      if (asked) {
-        step = "setup";
-        throw new Stop("The setup agent can't finish without you.", asked, ...byHand);
+    const check = async () => {
+      await begin("check");
+      return a6g(["check", checkout, "--run"], checkout, 40);
+    };
+    let asked: string | null = null;
+    // Carried on: a setup that passes its check is finished, by an earlier try or by hand, and the setup agent isn't run
+    // over it. A team that's registered has been through it.
+    if (!registered && !(drafted && (await check()).code === 0)) {
+      await begin("setup");
+      // On the subscription the ask chose (the first of them this machine has), as the team's roles will be, not this
+      // Mac's own login unless that's the one chosen.
+      const logins = accounts();
+      const login = ask.use.map((name) => logins.find((account) => account.name === name)).find((account) => account !== undefined);
+      const setup = (deps.setup ?? setupUnattended)(repo, checkout, { configDir: login?.configDir ?? null });
+      process.stdout.write(setup.out.endsWith("\n") ? setup.out : `${setup.out}\n`);
+      if (setup.code !== 0) throw new Stop("The setup agent stopped before the team was ready.", tail(setup.out), ...carryOn);
+      // Its last word when it says it can't go on without the operator (plugin/agents/setup.md). The check it was to make
+      // pass says whether that's so: one that passes means what it asks for can come later (a key that widens what the
+      // team can test), and it goes to the operator as a note; one that fails stops the start with the agent's words.
+      const needs = /^Needs the operator:\s*(.+)$/m.exec(setup.out)?.[1];
+      asked = needs ? plain(needs).trim().slice(0, 300) : null;
+      const proved = await check();
+      if (proved.code !== 0) {
+        if (asked) {
+          step = "setup";
+          throw new Stop("The setup agent can't finish without you.", asked, ...byHand);
+        }
+        throw new Stop("The setup didn't pass its check.", tail(proved.out), ...byHand);
       }
-      throw new Stop("The setup didn't pass its check.", tail(proved.out), ...byHand);
     }
 
     await begin("register", asked ? `The setup agent left you a note: ${asked}` : null);
-    // The subscriptions first, so registering puts each role on one of them; the budget before the first run applies it.
-    if (ask.use.length) setTeamUses({ ...teamUses(), [team]: { "*": ask.use } });
-    // Set up, then wait for the operator: the pause, by whoever asked, is there before the team is, so no run of the
-    // watchdog starts it first; a6g start then leaves it paused.
-    // An earlier try's pause to wait goes when this ask says to start at once.
-    // Made here, from the ask as it was checked: a machine that takes only signed asks takes these (lib/signed-asks.ts).
-    const make = async (control: Parameters<typeof deps.store.controls.create>[0]) =>
-      trustMade(defaultRunDir(team), await deps.store.controls.create(control));
-    const held = holdOf(await deps.store.controls.all());
-    if (ask.hold && !held) await make(pauseControl([], team, { scope: "now", by: state.control.by, note: WAIT_NOTE }));
-    if (!ask.hold && held?.note === WAIT_NOTE) await make(resumeControl(team, state.control.by, "Asked again, to start as soon as it's set up"));
-    const registered = a6g(["register", checkout], checkout);
-    if (registered.code !== 0)
-      throw new Stop("a6g register didn't take it.", tail(registered.out), ...registerByHand(registered.out, checkout, team, here));
-    if (ask.limits) await make(budgetControl(team, state.control.by, { ...ask.limits, since: new Date().toISOString() }));
-    // How readily it asks the operator, as they chose: the working agreement, by them.
-    if (ask.level) await make(agreementControl(team, state.control.by, { ...DEFAULT_AGREEMENT, level: ask.level }));
+    const taken = a6g(["register", checkout], checkout);
+    if (taken.code !== 0) throw new Stop("a6g register didn't take it.", tail(taken.out), ...(engineByHand(taken.out, checkout, team, here) ?? carryOn));
     const started = a6g(["start", team], checkout);
-    if (started.code !== 0)
-      throw new Stop("The team is registered, but didn't start.", tail(started.out), `To start it yourself, on ${here}:`, `a6g start ${team}`);
+    if (started.code !== 0) throw new Stop("The team is registered, but didn't start.", tail(started.out), ...carryOn);
 
-    await say("started", null, undefined, ask.hold ? "Set up, and waiting for you: resume it from its overview when you're ready." : null);
-    console.info(`a6g: ${team} is ${ask.hold ? "set up and paused, as asked" : "started"}: a6g status ${team}`);
+    const waits = holdOf(await deps.store.controls.all())?.note === WAIT_NOTE;
+    await say("started", null, undefined, waits ? "Set up, and waiting for you: resume it from its overview when you're ready." : null);
+    console.info(`a6g: ${team} is ${waits ? "set up and paused, as asked" : "started"}: a6g status ${team}`);
     return true;
   } catch (error) {
     const problem = error instanceof Stop ? error.message : `Something went wrong on ${here}.`;
