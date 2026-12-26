@@ -7,6 +7,7 @@ import type { HoldState } from "./controls.ts";
 import type { Spend } from "./spend.ts";
 import { type ApprovalRules, DEFAULT_MIN_QUEUE } from "./model.ts";
 import { githubRepoOf } from "./start.ts";
+import type { Stuck } from "./stuck.ts";
 
 export interface TeamSettings {
   name: string;
@@ -96,6 +97,9 @@ export interface TeamState {
   own?: LeadsOwn;
   // Why its lead goes by an earlier copy of its organisation's rules than the database has (lib/control-trust.ts).
   rulesStale?: string;
+  // Why its ready work has started nobody for a quarter of an hour or more (lib/tasks/stuck.ts). Missing when nothing holds
+  // it, and from an older factory.
+  stuck?: Stuck;
   at: string;
 }
 export interface MachinesRules {

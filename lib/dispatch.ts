@@ -234,12 +234,15 @@ const usedUp = (due: Pick<Due, "tried" | "wakeAfterTries">): boolean => due.trie
 // it would wait for good; it's back in line once it's approved again, noted, changed or given back to code.
 export const outOfTries = (map: Handoffs, t: Task, members: MemberNow[]): boolean =>
   t.status === "approved" &&
-  routeOf(map, readyFor(t), factsOf(t)).some(
-    (route) =>
-      route.do.includes("start claimant") &&
-      codeTakes(map.mode, { by: route.by, event: route.handoff.on, task: t }) &&
-      usedUp({ tried: triesAt(t, members), ...(route.handoff.wakeAfterTries ? { wakeAfterTries: route.handoff.wakeAfterTries } : {}) })
+  startsOf(map, t).some((route) =>
+    usedUp({ tried: triesAt(t, members), ...(route.handoff.wakeAfterTries ? { wakeAfterTries: route.handoff.wakeAfterTries } : {}) })
   );
+const startsOf = (map: Handoffs, t: Task): Route[] =>
+  routeOf(map, readyFor(t), factsOf(t)).filter(
+    (route) => route.do.includes("start claimant") && codeTakes(map.mode, { by: route.by, event: route.handoff.on, task: t })
+  );
+// Whether code starts the member for an approved task, so nobody waits for the planner to.
+export const codeStarts = (map: Handoffs, t: Task): boolean => startsOf(map, t).length > 0;
 const short = (sha: string | null): string => (sha ?? "none").slice(0, 12);
 
 // How a branch in review stands: what it still needs before it merges.

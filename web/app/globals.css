@@ -1260,7 +1260,8 @@ main:focus {
 .reasons > li > .command {
   margin: 6px 0 0;
 }
-.notice.would-stop {
+.notice.would-stop,
+.notice.stuck {
   --tone: var(--warn-line);
 }
 .notice.would-stop > p {
@@ -1268,6 +1269,10 @@ main:focus {
 }
 .notice.from-then > p {
   margin: 0;
+}
+/* In a panel it stands as far under the heading as the panel's other parts do. */
+.panel > .notice.stuck {
+  margin: 12px 0 16px;
 }
 .rows > li {
   padding: 14px 0;
@@ -3381,11 +3386,6 @@ fieldset.choices > legend {
   fieldset.choices.pair > p {
     grid-column: 1 / -1;
   }
-}
-/* The groups of how a team works with the operator, each set apart by a rule. */
-.step.how > fieldset {
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
 }
 /* A plain-text report (a settled pause's), as written. */
 pre.report {
@@ -6888,11 +6888,15 @@ a.button.s {
 }
 /* One that can't be asked yet: there to see, plainly not to pick, with what to do about it under it. */
 .macs-off {
-  gap: 14px;
+  gap: 20px;
 }
 .mac-off {
   display: grid;
   gap: 4px;
+}
+/* Under its own Mac, nearer to it than to the next. */
+.mac-off > .more {
+  margin-top: 0;
 }
 .mac-off > label.check.choice {
   background: var(--well);
@@ -7103,7 +7107,6 @@ ol.setup > li > * {
   margin: 6px 0 6px;
   font-size: var(--t-title);
 }
-/* What to do if the first command isn't known: shut until it's wanted. */
 /* On the form that starts a project: an order of subscriptions for some roles alone, folded under everyone's. */
 .by-role > summary {
   font-size: var(--t-small);
@@ -7112,6 +7115,7 @@ ol.setup > li > * {
   padding-left: 14px;
   border-left: 1px solid var(--line);
 }
+/* What to do if the first command isn't known: shut until it's wanted. */
 .how-update > summary {
   font-size: var(--t-small);
 }

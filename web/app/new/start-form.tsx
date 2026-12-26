@@ -677,7 +677,7 @@ export function StartForm({
         ) : null}
       </section>
 
-      <section className="panel step how" aria-labelledby="step-how">
+      <section className="panel step" aria-labelledby="step-how">
         <h2 id="step-how">
           <span className="num" aria-hidden="true">
             4

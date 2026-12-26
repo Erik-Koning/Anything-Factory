@@ -23,8 +23,12 @@ export default async function MachinesPage({ searchParams }: { searchParams: Sea
   const [viewer, linked, every, retired] = await Promise.all([requireViewer(), linkedMachines(), allTeams({ retired: true }), retirements()]);
   const everyone = can(viewer, "machines:all");
   const now = Date.now();
-  // Those reporting first, then by name.
-  const machines = visibleMachines(viewer, linked).sort((a, b) => Number(online(b, now)) - Number(online(a, now)) || a.name.localeCompare(b.name));
+  // Those with something that stops their teams first, then those reporting, then by name.
+  const place = (machine: Machine): number => {
+    const up = online(machine, now);
+    return problemsOf(machine, up).some(({ tone }) => tone === "stop") ? 0 : up ? 1 : 2;
+  };
+  const machines = visibleMachines(viewer, linked).sort((a, b) => place(a) - place(b) || a.name.localeCompare(b.name));
   const [owners, subscriptions] = await Promise.all([everyone ? ownersOf(machines) : null, machineSubscriptions(machines.map((m) => m.id))]);
   const off = new Set(every.filter((team) => offSite(team, retired.get(team.name) ?? null)).map((team) => team.name));
   return (

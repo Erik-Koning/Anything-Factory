@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Sideways } from "../../../../components/sideways.tsx";
+import { StuckNote } from "../../../../components/stuck-note.tsx";
 import { TaskCard } from "../../../../components/task-card.tsx";
 import { Ago, Notice, param, type SearchParams } from "../../../../components/ui.tsx";
-import { can } from "../../../../server/access.ts";
+import { can, runs } from "../../../../server/access.ts";
 import { originsFor } from "../../../../server/origin.ts";
-import { kanban } from "../../../../server/views.ts";
+import { kanban, stuckShown } from "../../../../server/views.ts";
 import { readAhead, tasksOf, teamFor } from "../team.ts";
 
 export const metadata: Metadata = { title: "Board" };
@@ -42,6 +43,7 @@ export default async function BoardPage({ params, searchParams }: { params: Prom
           </Link>
         ) : null}
       </div>
+      <StuckNote stuck={runs(viewer, team.name) ? stuckShown(team) : null} />
       {empty ? (
         <p className="panel empty">
           No tasks yet. The planner adds work as it plans{adds ? `, and you can ${adds === "Add a task" ? "add" : "suggest"} some now` : ""}.

@@ -7,6 +7,7 @@ import { TaskGraph } from "../../../components/task-graph.tsx";
 import { MacsPanel } from "../../../components/macs-panel.tsx";
 import { ReleasesPanel } from "../../../components/releases-panel.tsx";
 import { SpendPanel } from "../../../components/spend-panel.tsx";
+import { StuckNote } from "../../../components/stuck-note.tsx";
 import { controlsToSay, TeamControls } from "../../../components/team-controls.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../../components/ui.tsx";
 import { WeekPace } from "../../../components/week-pace.tsx";
@@ -17,7 +18,7 @@ import { inUnit, limitsOf, storeFor, usageOf } from "../../../server/factory.ts"
 import { waitingCount } from "../../../server/inbox.ts";
 import { macsOn } from "../../../server/macs.ts";
 import { askedApart, joinsFrom, macRows } from "../../../server/macs-view.ts";
-import { journeys, merges, progress, releasesShown } from "../../../server/views.ts";
+import { journeys, merges, progress, releasesShown, stuckShown } from "../../../server/views.ts";
 import { proposalAccepted, proposalWaiting } from "../../../../lib/tasks/direction.ts";
 import { queuedView } from "../../../../lib/tasks/graph.ts";
 import { controlsFor, decisionsFor, readAhead, tasksOf, teamFor } from "./team.ts";
@@ -124,6 +125,7 @@ export default async function OverviewPage({ params, searchParams }: { params: P
               <b>Complete:</b> its finish line holds, and it checks it nightly; new work starts it again. {wake}
             </p>
           ) : null}
+          <StuckNote stuck={control ? stuckShown(team) : null} />
           <dl className="facts brief">
             <dt>Planner</dt>
             <dd>{activity ? <PlannerState planner={status?.planner} /> : (status?.planner ?? "not running")}</dd>

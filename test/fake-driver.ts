@@ -12,6 +12,7 @@ export class MongoClient implements MongoClientLike {
   #file: string;
   #client = fakeMongo();
   #used = new Set<string>();
+  #connected = false;
   constructor(uri: string) {
     this.#file = decodeURIComponent(new URL(uri).pathname);
   }
@@ -19,6 +20,7 @@ export class MongoClient implements MongoClientLike {
     const kept = existsSync(this.#file) ? (JSON.parse(readFileSync(this.#file, "utf8")) as Kept) : {};
     for (const [db, collections] of Object.entries(kept))
       for (const [name, docs] of Object.entries(collections)) for (const doc of docs) await this.db(db).collection(name).insertOne(doc);
+    this.#connected = true;
     return this;
   }
   db(db: string): { collection(name: string): MongoCollectionLike } {
@@ -30,6 +32,8 @@ export class MongoClient implements MongoClientLike {
     };
   }
   async close(): Promise<void> {
+    // One that never got in has nothing to keep.
+    if (!this.#connected) return;
     const kept: Kept = {};
     for (const at of this.#used) {
       const [db = "", name = ""] = at.split(" ");

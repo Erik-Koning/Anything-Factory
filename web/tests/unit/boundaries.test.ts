@@ -31,6 +31,8 @@ const ALLOWED = new Set([
   "lib/tasks/on-team.ts",
   // When a machine has spent what the team may there: pure, as the watchdog judges it.
   "lib/budget.ts",
+  // Why ready work starts nobody, and what to do about it: pure.
+  "lib/tasks/stuck.ts",
   "lib/tasks/direction.ts",
   "lib/tasks/sealed.ts",
   "lib/fleet.ts",

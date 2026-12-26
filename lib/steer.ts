@@ -139,25 +139,53 @@ export const spentHere = (run: string): MachineSpent | null => machinesSpent(rea
 // Why no member of `role` can start now (the guard, the dispatcher, a worker's watchdog), or null: none of its
 // subscriptions is open, Claude turns away or doesn't answer what starts on the one it has, or it's moving to another
 // once those at work have finished. `own`: the role's own model.
-export function waitRefusal(run: string | null, role: string, own: string | null = null): string | null {
+export const waitRefusal = (run: string | null, role: string, own: string | null = null): string | null => startWait(run, role, own)?.refusal ?? null;
+// The same with which kind of thing holds it and why in few words, for whoever only says so (lib/stuck.ts).
+export interface StartWait {
+  by: "restart" | "budget" | "subscription" | "outage";
+  why: string;
+  refusal: string;
+}
+export function startWait(run: string | null, role: string, own: string | null = null): StartWait | null {
   // The operator asked to restart the planner: nothing new starts, so those at work finish and it can be.
   const restart = run && role !== "planner" ? restartAsked(run) : null;
   if (restart)
-    return `no ${role} can start now: the operator asked to restart the planner (${restart}), and it restarts once those at work have finished and you're idle. Start no one; you carry on from a fresh thread right after.`;
+    return {
+      by: "restart",
+      why: "you asked to restart the planner, which it does once those at work have finished",
+      refusal: `no ${role} can start now: the operator asked to restart the planner (${restart}), and it restarts once those at work have finished and you're idle. Start no one; you carry on from a fresh thread right after.`,
+    };
   const spent = run && role !== "planner" ? spentHere(run) : null;
-  if (spent)
-    return `no ${role} can start on this machine now: ${spent.said}, so it starts nobody more until ${spent.until}. Carry on with what needs no ${role}; the team's other machines go on.`;
+  if (spent) {
+    const why = `${spent.said}, so ${machineName()} starts nobody more until ${spent.until}`;
+    return {
+      by: "budget",
+      why,
+      refusal: `no ${role} can start on this machine now: ${why}. Carry on with what needs no ${role}; the team's other machines go on.`,
+    };
+  }
   const steering = run ? readSteering(run) : null;
   const wait = steering?.waiting[role];
   if (wait)
-    return `no ${role} can start now: no subscription it runs on is open (${describeWait(wait)}). Carry on with what needs no ${role}; the watchdog says when they can start again.`;
+    return {
+      by: "subscription",
+      why: describeWait(wait),
+      refusal: `no ${role} can start now: no subscription it runs on is open (${describeWait(wait)}). Carry on with what needs no ${role}; the watchdog says when they can start again.`,
+    };
   // One Claude turned away since the watchdog last chose the roles' subscriptions, or on a login it doesn't choose for.
   const limit = run && role !== "planner" ? limitNow(accountOf(role, steering?.roles), own && modelNow(run, role, own)) : null;
-  if (limit) return `no ${role} can start now: ${describeWait(limit)}. Carry on with what needs no ${role}.`;
+  if (limit)
+    return {
+      by: "subscription",
+      why: describeWait(limit),
+      refusal: `no ${role} can start now: ${describeWait(limit)}. Carry on with what needs no ${role}.`,
+    };
   const outage = run && role !== "planner" ? outageRefusal(run, role, steering?.roles) : null;
-  if (outage) return `no ${role} can start now: ${outage}. Carry on with what needs no ${role}.`;
-  if (steering && role !== "planner" && Object.hasOwn(steering.moving, role))
-    return `no ${role} can start now: the ${who(role)} move from ${named(steering.roles[role] ?? null)} to ${named(steering.moving[role] ?? null)} once those at work have finished. Start them after that; it's soon.`;
+  if (outage) return { by: "outage", why: outage, refusal: `no ${role} can start now: ${outage}. Carry on with what needs no ${role}.` };
+  if (steering && role !== "planner" && Object.hasOwn(steering.moving, role)) {
+    const why = `the ${who(role)} move from ${named(steering.roles[role] ?? null)} to ${named(steering.moving[role] ?? null)} once those at work have finished`;
+    return { by: "subscription", why, refusal: `no ${role} can start now: ${why}. Start them after that; it's soon.` };
+  }
   return null;
 }
 

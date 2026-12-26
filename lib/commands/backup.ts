@@ -27,7 +27,7 @@ import { BACKUPS_KEPT, loadTeam } from "../config.ts";
 import { forgetTeam } from "../control-trust.ts";
 import { acquireSlot } from "../lock.ts";
 import { isThisMachine, machineName } from "../machine.ts";
-import { underHome } from "../orders.ts";
+import { pathWord, underHome } from "../orders.ts";
 import { A6G_HOME, defaultRunDir, entryOf, FACTORY_ROOT, PACKAGE, readRegistry, type RegistryEntry, teamFile } from "../paths.ts";
 import { operatorOnly } from "../session.ts";
 import { fileStore, privateDir } from "../tasks/files.ts";
@@ -387,7 +387,7 @@ export async function restore(argv: string[]): Promise<number> {
     if (!resume) {
       if (await holdsTasks(store))
         die(
-          `${tasks.store === "mongo" ? `the database (${tasks.database}) has ${name}'s tasks already, so there's nothing to restore them from here for: a6g register ${underHome(home)}` : `${underHome(run)} has ${name}'s tasks already`}. Nothing was written over`
+          `${tasks.store === "mongo" ? `the database (${tasks.database}) has ${name}'s tasks already, so there's nothing to restore them from here for: a6g register ${pathWord(home)}` : `${underHome(run)} has ${name}'s tasks already`}. Nothing was written over`
         );
       mkdirSync(run, { recursive: true });
       // What this machine knew of an earlier team's asks and approvals here isn't about the ones coming back.
@@ -446,7 +446,7 @@ export async function restore(argv: string[]): Promise<number> {
         ? "  It took only signed asks where it ran, and this machine takes any: a6g connect app --signed, before it starts, if it should here too."
         : "",
       `  Never in a backup: ${NOT_IN_IT.join("; ")}.`,
-      `  Next: a6g check ${underHome(home)}, a6g register ${underHome(home)}, then a6g start ${name}${existsSync(join(run, "paused")) ? `. It was paused, and still is until a6g resume ${name}` : ""}.`,
+      `  Next: a6g check ${pathWord(home)}, a6g register ${pathWord(home)}, then a6g start ${name}${existsSync(join(run, "paused")) ? `. It was paused, and still is until a6g resume ${name}` : ""}.`,
     ]
       .filter(Boolean)
       .join("\n")
