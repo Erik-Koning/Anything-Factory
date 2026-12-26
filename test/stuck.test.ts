@@ -47,6 +47,12 @@ describe("why nothing has started", () => {
       /a6g budget shop/,
     ],
     [
+      "the lead's own limit",
+      { by: "limit", why: "the team has spent $6.50 of the $5.00 a day budget on studio, so studio starts nobody more until tomorrow" },
+      /^#5 waits: the team has spent \$6\.50 .* on studio, so studio starts nobody more until tomorrow\.$/,
+      /a6g budget shop --machine <name>/,
+    ],
+    [
       "tries used up",
       { by: "tries", why: "2 members started for it ended without doing it" },
       /^#5 waits: 2 members started for it ended without doing it\.$/,

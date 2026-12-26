@@ -142,7 +142,7 @@ export const spentHere = (run: string): MachineSpent | null => machinesSpent(rea
 export const waitRefusal = (run: string | null, role: string, own: string | null = null): string | null => startWait(run, role, own)?.refusal ?? null;
 // The same with which kind of thing holds it and why in few words, for whoever only says so (lib/stuck.ts).
 export interface StartWait {
-  by: "restart" | "budget" | "subscription" | "outage";
+  by: "restart" | "limit" | "subscription" | "outage";
   why: string;
   refusal: string;
 }
@@ -159,7 +159,7 @@ export function startWait(run: string | null, role: string, own: string | null =
   if (spent) {
     const why = `${spent.said}, so ${machineName()} starts nobody more until ${spent.until}`;
     return {
-      by: "budget",
+      by: "limit",
       why,
       refusal: `no ${role} can start on this machine now: ${why}. Carry on with what needs no ${role}; the team's other machines go on.`,
     };

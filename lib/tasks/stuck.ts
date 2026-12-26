@@ -7,7 +7,20 @@ import { START_SUBSCRIPTION, START_TEAM } from "./start.ts";
 
 // What holds a start, the worst first: what may last for hours, or never pass by itself, before what passes with the work
 // that's under way.
-export const STUCK_BY = ["outage", "subscription", "budget", "tries", "failed", "dispatcher", "drain", "restart", "load", "planner", "places"] as const;
+export const STUCK_BY = [
+  "outage",
+  "subscription",
+  "budget",
+  "limit",
+  "tries",
+  "failed",
+  "dispatcher",
+  "drain",
+  "restart",
+  "load",
+  "planner",
+  "places",
+] as const;
 export type StuckBy = (typeof STUCK_BY)[number];
 export interface Stuck {
   // In the machine's own words: to be read, and never run.
@@ -33,6 +46,9 @@ export function stuckAdvice({ by, task, signIn }: Pick<Stuck, "by" | "task" | "s
       return `a6g subscriptions shows how much of each is used, and a6g subscriptions use ${team} <name>,<name> lets the team run on another when one closes.`;
     case "budget":
       return `Raise it with a6g budget ${team}, or on the team's Settings page.`;
+    // The team's own limit on the Mac that leads it.
+    case "limit":
+      return `Raise that Mac's own limit from the team's Overview, or with a6g budget ${team} --machine <name>.`;
     case "tries":
       if (task === null) return "The planner has been told, and decides what becomes of it.";
       return typeof task === "string" && /^\d{1,9}$/.test(task)
