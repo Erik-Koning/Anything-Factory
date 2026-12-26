@@ -8,6 +8,10 @@ import { entryOf, FACTORY_ROOT, findHome, PACKAGE, readRegistry, teamFile, VERSI
 const HELP = `Anything Factory ${PACKAGE.version}: provision a software engineering team in any repository, on T3 Code.
 
 Set up and run a team (the operator)
+  a6g setup [--url <url>] [--projects <dir>] [--machine <name>]
+                                      make this machine ready to run projects the web app asks for: its name, the task
+                                      database, your account, the folder, the watchdog; asks only for what's missing
+                                      (--check: only says how it stands)
   a6g doctor                          is this machine ready? (tools, T3 Code's version and contract, watchdog)
   a6g init [<repo>] [options]         detect, make the team's checkout and .a6g/, and interview you to finish it
                                       --name --branch --base --checkout <dir> | --in-place --owner --no-interview
@@ -219,6 +223,7 @@ function handOver(): void {
       "self-install",
       "versions",
       "doctor",
+      "setup",
       "watchdog",
       "teams",
       "subscriptions",
@@ -317,6 +322,7 @@ function handOver(): void {
 // Each command resolves to its exit code (or nothing, for 0).
 const COMMANDS: Record<string, () => Promise<number | void>> = {
   doctor: () => import("../lib/commands/doctor.ts").then((m) => m.doctor(args)),
+  setup: () => import("../lib/commands/setup.ts").then((m) => m.setup(args)),
   init: () => import("../lib/commands/init.ts").then((m) => m.init(args)),
   check: () => import("../lib/commands/check.ts").then((m) => m.check(args)),
   register: () => import("../lib/commands/team.ts").then((m) => m.register(args)),

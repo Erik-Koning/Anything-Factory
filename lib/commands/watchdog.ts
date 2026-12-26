@@ -31,6 +31,7 @@ import { type Contact, contactInForce, DEFAULT_CONTACT, type MessageKind, messag
 import { answers as dockerAnswers, DOCKER_APPS, startEngine } from "../docker.ts";
 import { HEARTBEAT_FILE, heartbeatSettings, hostOf, ping } from "../heartbeat.ts";
 import { doctorDue, machineHealth, noteT3, startDoctor } from "../machine-health.ts";
+import { machineFacts, needsOf } from "../readiness.ts";
 import { sweepTeamEnvs } from "../branch-env.ts";
 import { budgetCheck, budgetedGroups, capsFor, capsNow } from "../budget.ts";
 import { findLoops, HELD, lastStep, loopLimitsOf, stopWords, type TaskLoop, teamStopWords, type TeamLoop } from "../loops.ts";
@@ -69,7 +70,7 @@ import { acquireSlot } from "../lock.ts";
 import { A6G_HOME, entryOf, PACKAGE, readRegistry, type RegistryEntry, teamsDir } from "../paths.ts";
 import { platform } from "../platform/index.ts";
 import { operatorOnly } from "../session.ts";
-import { type MachineReport, type MachineSubscription, type MachineTeam, ONLINE_MIN, REPORT_LIMITS } from "../fleet.ts";
+import { type MachineNeed, type MachineReport, type MachineSubscription, type MachineTeam, ONLINE_MIN, REPORT_LIMITS } from "../fleet.ts";
 import { plain } from "../untrusted.ts";
 import { machineName } from "../machine.ts";
 import {
@@ -601,7 +602,8 @@ async function takeAsksHeld(reach: Channel[], glog: (text: string) => void): Pro
 // This machine, every team registered on it and how it is (lib/fleet.ts), as a full run sees them. A title goes as one
 // plain line the app takes (team.json's has no limit): one that's too long or holds a newline mustn't stop the whole
 // report.
-export function machineReport(): MachineReport {
+// `needs` is how it stands for starting a project (machineNeeds), asked for by whoever sends the report.
+export function machineReport(needs?: MachineNeed[]): MachineReport {
   const teams: MachineTeam[] = [];
   // The teams whose Docker engine matters now: those not paused or finished.
   const working: RegistryEntry[] = [];
@@ -649,6 +651,7 @@ export function machineReport(): MachineReport {
   let health: MachineReport["health"];
   try {
     health = machineHealth({ teams: working, watchdog: { installed: watchdogLoaded(), lastRun: lastFullRun() } });
+    if (needs) health.needs = needs;
   } catch {}
   // The key the app seals the operator's secrets to (lib/seal-key.ts), on a Mac that leads a team the app shows: made
   // in the Keychain the first time.
@@ -658,6 +661,16 @@ export function machineReport(): MachineReport {
       sealKey = machineSealKey();
     } catch {}
   return { name: machineName(), factory: PACKAGE.version, teams, projects, subscriptions, sealKey, ...(health ? { health } : {}) };
+}
+
+// What this machine needs before it can start a project, each and how it stands (lib/readiness.ts); undefined when that
+// couldn't be told, which a report goes without.
+export async function machineNeeds(lastRun = lastFullRun()): Promise<MachineNeed[] | undefined> {
+  try {
+    return needsOf(await machineFacts({ installed: watchdogLoaded(), lastRun }));
+  } catch {
+    return undefined;
+  }
 }
 
 // When the watchdog's last full run began, or null when it hasn't run one.
@@ -697,7 +710,7 @@ async function reportThisMachine(glog: (text: string) => void): Promise<void> {
       // At most hourly: it's marked started before it starts.
       glog(`couldn't start a6g doctor for the web app: ${cleaned((error as Error).message)}`);
     }
-    const sent = await sendReport(link, machineReport());
+    const sent = await sendReport(link, machineReport(await machineNeeds()));
     if (sent.ok) {
       if (sent.note) failed(sent.note);
       else rmSync(mark, { force: true });

@@ -81,7 +81,7 @@ import {
   whatsappSettings,
 } from "../whatsapp.ts";
 import { teamNames } from "./team.ts";
-import { machineReport } from "./watchdog.ts";
+import { machineNeeds, machineReport } from "./watchdog.ts";
 import { keychainVault, keyIdOf, machineSealKey } from "../seal-key.ts";
 import { shownKeyId } from "../tasks/sealed.ts";
 
@@ -108,7 +108,7 @@ function ownerOfTeams(): string | undefined {
   return owners.size === 1 ? [...owners][0] : undefined;
 }
 
-async function ask(question: string): Promise<string> {
+export async function ask(question: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     return (await rl.question(question)).trim();
@@ -517,7 +517,7 @@ function takeSigned(on: boolean): number {
 async function reportNow(): Promise<number> {
   const link = readAppLink();
   if (!link) die("this machine isn't linked to the web app: a6g connect app");
-  const sent = await sendReport(link, machineReport());
+  const sent = await sendReport(link, machineReport(await machineNeeds()));
   if (!sent.ok) {
     console.error(`a6g: the web app didn't take the report: ${sent.problem}`);
     if (sent.unlinked) console.error("  It no longer knows this machine (unlinked there, or quiet too long): a6g connect app links it again.");
@@ -601,7 +601,7 @@ Approve it only if you started this, here, just now. The code works for ${minute
   ${APP_FILE} says what it's linked to.`);
   if (projects !== undefined) keepProjects(projects);
   const linked = readAppLink();
-  const sent = linked ? await sendReport(linked, machineReport()) : null;
+  const sent = linked ? await sendReport(linked, machineReport(await machineNeeds())) : null;
   if (sent && !sent.ok) console.error(`a6g: its first report didn't go through: ${sent.problem}. The watchdog tries again in five minutes.`);
   // Made with that report on a Mac that leads a team the app shows (lib/seal-key.ts): the web app shows the same id.
   const key = machineSealKey(keychainVault, { make: false });

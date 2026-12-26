@@ -322,3 +322,5 @@ Each off until a team's `team.json` says `"journeys": { "whole": true }` ([whole
 - **Stored data, only once a release changes the form of a team's data:** the form it's in (`data.json` in the run folder,
   or a `data` collection, one document per team). `upgrade.json` in the run folder says what the last upgrade came from.
 - **Stored data:** `backup.json` in the run folder of a team that was backed up; the files in `~/.a6g/backups/<team>`.
+- **Command:** `setup` (makes a machine ready to run projects from the web app, and says how it stands: `--check`): the
+  operator's. A machine's report says the same list (`health.needs`).

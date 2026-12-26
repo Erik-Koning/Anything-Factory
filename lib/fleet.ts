@@ -201,7 +201,37 @@ export interface MachineHealth {
   // What a6g doctor found when it last ran here, and with which factory version: its failures and its warnings, a
   // short line each. Null before it has run.
   doctor: { at: string; version: string; fails: string[]; warns: string[] } | null;
+  // What it needs before it can start a project, one by one (lib/readiness.ts); absent from a version that doesn't say.
+  needs?: MachineNeed[];
 }
+
+// What a machine needs to start projects for the web app, in the order a6g setup sees to it. A report says how each
+// stands, in a line of its own; what puts one right is said here, by both sides: a command never comes from a report.
+export const NEEDS = {
+  factory: { label: "Factory", command: "a6g self-install" },
+  claude: { label: "Claude Code", command: "claude update" },
+  t3: { label: "T3 Code", command: "t3 service restart" },
+  name: { label: "Name", command: "a6g setup" },
+  database: { label: "Task database", command: "a6g connect mongo" },
+  link: { label: "Your account", command: "a6g connect app" },
+  folder: { label: "Projects folder", command: "a6g setup" },
+  watchdog: { label: "Watchdog", command: "a6g watchdog install" },
+  subscription: { label: "Subscription", command: "a6g subscriptions" },
+  git: { label: "Git", command: 'git config --global user.name "Your Name" && git config --global user.email you@example.com' },
+  github: { label: "GitHub", command: "gh auth login" },
+  docker: { label: "Docker", command: null },
+  disk: { label: "Disk", command: null },
+} as const;
+export type NeedId = keyof typeof NEEDS;
+export const NEED_IDS = Object.keys(NEEDS) as NeedId[];
+// "stop": no project can start while it's so. "look": one can, and may miss it.
+export interface MachineNeed {
+  id: NeedId;
+  level: "ready" | "look" | "stop";
+  says: string;
+}
+export const inTheWay = (needs: readonly MachineNeed[] | undefined): MachineNeed[] => (needs ?? []).filter((need) => need.level === "stop");
+
 export interface MachineEngine {
   team: string;
   engine: string | null;
@@ -473,13 +503,31 @@ function parseHealth(value: unknown): MachineHealth | undefined {
     if (!isFindings(doctor["fails"]) || !isFindings(doctor["warns"])) return undefined;
     found = { at: doctor["at"], version: doctor["version"], fails: doctor["fails"], warns: doctor["warns"] };
   }
+  const needs = value["needs"] === undefined ? undefined : parseNeeds(value["needs"]);
   return {
     t3: { version: t3Version, range: t3["range"] as string, down },
     claude: { version: claudeVersion, range: claude["range"] as string },
     watchdog: { installed: watchdog["installed"], lastRun },
     docker: engines,
     doctor: found,
+    ...(needs ? { needs } : {}),
   };
+}
+
+// Each need it says, once. One this version doesn't know (a newer factory's) is passed over; a list that's wrong in any
+// other way is no list, and the rest of the health still counts.
+function parseNeeds(value: unknown): MachineNeed[] | undefined {
+  if (!Array.isArray(value) || value.length > 50) return undefined;
+  const needs: MachineNeed[] = [];
+  for (const each of value) {
+    if (!isObject(each) || typeof each["id"] !== "string") return undefined;
+    const { id, level, says } = each;
+    if (!isText(says, REPORT_LIMITS.finding) || (level !== "ready" && level !== "look" && level !== "stop")) return undefined;
+    if (!Object.hasOwn(NEEDS, id as string)) continue;
+    if (needs.some((need) => need.id === id)) return undefined;
+    needs.push({ id: id as NeedId, level, says });
+  }
+  return needs;
 }
 
 // The report in `body`, rebuilt from the fields it may have (anything else is dropped), or null when any is wrong. Its
