@@ -122,6 +122,9 @@ export interface MachineProjects {
   // The GitHub account its gh is signed in as (null: none), which clones, forks and makes repositories for an ask. A
   // report from a version that can't do those, or read the settings an ask may carry since, has no such key.
   github?: string | null;
+  // What else of the app's this version acts on, by name (lib/tasks/start.ts READS). One it doesn't name, it would pass
+  // over without a word, so the app doesn't send it.
+  reads?: string[];
 }
 
 // A window of a subscription's limits: how much of it is used, 0 to 100, and when it resets.
@@ -332,7 +335,7 @@ const GITHUB_ACCOUNT = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 // What a machine offers to start: undefined when it's wrong.
 function parseProjects(value: unknown): MachineProjects | undefined {
   if (!isObject(value)) return undefined;
-  const { dir, repos, subscriptions, github } = value;
+  const { dir, repos, subscriptions, github, reads } = value;
   if (!isText(dir, REPORT_LIMITS.home) || !(dir.startsWith("/") || dir.startsWith("~/"))) return undefined;
   if (!Array.isArray(repos) || repos.length > REPORT_LIMITS.repos || repos.some((repo) => typeof repo !== "string" || !REPO.test(repo))) return undefined;
   if (!Array.isArray(subscriptions) || subscriptions.length > REPORT_LIMITS.subscriptions) return undefined;
@@ -344,7 +347,16 @@ function parseProjects(value: unknown): MachineProjects | undefined {
     listed.push({ name: sub["name"], percent });
   }
   if (github !== undefined && github !== null && (typeof github !== "string" || !GITHUB_ACCOUNT.test(github))) return undefined;
-  return { dir, repos: repos as string[], subscriptions: listed, ...(github === undefined ? {} : { github }) };
+  // Names this app doesn't know yet are kept: only those it looks for matter to it.
+  if (reads !== undefined && (!Array.isArray(reads) || reads.length > 20 || reads.some((name) => typeof name !== "string" || !SUBSCRIPTION.test(name))))
+    return undefined;
+  return {
+    dir,
+    repos: repos as string[],
+    subscriptions: listed,
+    ...(github === undefined ? {} : { github }),
+    ...(reads === undefined ? {} : { reads: reads as string[] }),
+  };
 }
 
 // A model's id as a transcript names it (lib/prices.ts modelKey), a login's hash, a plan's name and a currency.

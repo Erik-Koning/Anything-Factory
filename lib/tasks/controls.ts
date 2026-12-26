@@ -111,8 +111,8 @@ export interface Acted {
 export interface Control extends Doc {
   team: string;
   // `start` and `starting` come before the team does: an ask to start it, and the machine's word on each step
-  // (start.ts). The watchdog of the team they made passes over them. `retire` and `restore` take the team off the web
-  // app and put it back (retiredOf); only the app reads them. `action` asks the team's lead to do something at once
+  // (start.ts), and `stop-start`, an ask to call one off (`of`: which). The watchdog of the team they made passes over
+  // them. `retire` and `restore` take the team off the web app and put it back (retiredOf); only the app reads them. `action` asks the team's lead to do something at once
   // (TEAM_ACTIONS), and `acted` is the lead's word on it. `warning` is the budget's word to the operator (its note).
   // `secret` asks the lead to store a secret the operator sealed to it (sealed.ts); the lead's word on it is an `acted`
   // too.
@@ -125,6 +125,7 @@ export interface Control extends Doc {
     | "subscriptions"
     | "start"
     | "starting"
+    | "stop-start"
     | "retire"
     | "restore"
     | "action"
@@ -161,6 +162,8 @@ export interface Control extends Doc {
   start?: StartAsk | null;
   // Starting: where the machine has got with an ask.
   starting?: StartProgress | null;
+  // An ask to call a start off: the id of the ask that started it, so it says nothing of another under the same name.
+  of?: string | null;
   // An action: what the lead is asked to do, and for allow, the commit.
   action?: TeamAction | null;
   allow?: AllowAsk | null;
@@ -409,6 +412,16 @@ export const startingControl = (team: string, machine: string, progress: StartPr
   starting: progress,
 });
 
+// An ask to call off the start that the ask `of` made, while its machine is at it.
+export const stopStartControl = (team: string, by: string, of: string, at = nowIso()): Omit<Control, "id" | "version"> => ({
+  ...blank,
+  team,
+  kind: "stop-start",
+  by,
+  at,
+  of,
+});
+
 // The team off the web app from now on (`note`: why, for the record), or back on it. Its tasks and history stay; only
 // what the app lists changes.
 export const retireControl = (team: string, by: string, note = "", at = nowIso()): Omit<Control, "id" | "version"> => ({
@@ -531,6 +544,9 @@ export interface StartState {
   // Over without a last word, at the step it had reached: its machine has said nothing for SILENT_MINUTES, or isn't linked
   // to the web app any more, which only the app knows (web/server/starts.ts). Null for one that isn't.
   lost: "silent" | "unlinked" | null;
+  // The ask to call it off that its machine hasn't answered yet; and whether it's over because one was carried out.
+  stopping: Control | null;
+  calledOff: boolean;
   stoppedAt: StartStep | null;
   problem: string | null;
   // For one that stopped: what the command that failed said, what to do about it at the machine, and the command to
@@ -550,12 +566,17 @@ export function startOf(controls: Control[], now = Date.now()): StartState | nul
   if (!control?.start) return null;
   const steps = controls.filter((c) => c.kind === "starting" && c.starting?.of === control.id);
   const said = steps.at(-1);
+  // One that ended was the answer to an ask before it; carried on since, it can be called off again.
+  const ended = controls.findLastIndex((c) => c.starting?.of === control.id && startEnded(c.starting.step));
+  const underWay = said?.starting && !startEnded(said.starting.step);
   const expired = !said && now - Date.parse(control.at) > START_EXPIRES_HOURS * 3_600_000;
   return {
     control,
     ask: control.start,
     step: said?.starting?.step ?? (expired ? "expired" : "waiting"),
-    lost: said?.starting && !startEnded(said.starting.step) && now - Date.parse(said.at) > SILENT_MINUTES * 60_000 ? "silent" : null,
+    lost: underWay && now - Date.parse(said.at) > SILENT_MINUTES * 60_000 ? "silent" : null,
+    stopping: underWay ? (controls.slice(ended + 1).findLast((c) => c.kind === "stop-start" && c.of === control.id) ?? null) : null,
+    calledOff: said?.starting?.step === "failed" && said.starting.calledOff === true,
     stoppedAt: said?.starting?.stoppedAt ?? null,
     problem: said?.starting?.problem ?? null,
     said: said?.starting?.said ?? null,
@@ -566,6 +587,9 @@ export function startOf(controls: Control[], now = Date.now()): StartState | nul
     at: said?.at ?? control.at,
   };
 }
+
+// Whether its machine is at it: picked up, and not yet started, stopped or refused.
+export const startUnderWay = (state: Pick<StartState, "step">): boolean => state.step !== "waiting" && state.step !== "expired" && !startEnded(state.step);
 
 const ids = (list: string[]): string => list.map((id) => `#${id}`).join(", ");
 export function describeHold(hold: Pick<Hold, "scope" | "tasks" | "journeys">): string {

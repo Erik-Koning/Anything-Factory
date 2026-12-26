@@ -121,6 +121,8 @@ describe("what a machine offers to start", () => {
       ],
     };
     assert.deepEqual(parseReport({ ...report, projects: { ...projects, extra: 1 } }), { ...report, projects });
+    // What else its version acts on, by names the app may not know yet.
+    assert.deepEqual(parseReport({ ...report, projects: { ...projects, reads: ["stop", "later"] } })?.projects?.reads, ["stop", "later"]);
     // Null is said: a machine whose version starts projects, and whose operator hasn't said it may.
     assert.deepEqual(parseReport({ ...report, projects: null }), { ...report, projects: null });
     for (const wrong of [
@@ -129,6 +131,8 @@ describe("what a machine offers to start", () => {
       { ...projects, repos: Array.from({ length: 201 }, (_, i) => `r${i}`) },
       { ...projects, subscriptions: [{ name: "Two", percent: 1 }] },
       { ...projects, subscriptions: [{ name: "two", percent: "half" }] },
+      { ...projects, reads: "stop" },
+      { ...projects, reads: ["<b>"] },
       "yes",
     ])
       assert.equal(parseReport({ ...report, projects: wrong }), null);
@@ -154,7 +158,7 @@ describe("what a machine offers to start", () => {
     assert.deepEqual(projectsSetting(), { dir, machine: { id: MACHINE, name: "studio" } });
     assert.deepEqual(
       machineProjects(new Date(), () => null),
-      { dir, repos: ["shop"], subscriptions: [{ name: "default", percent: null }], github: null }
+      { dir, repos: ["shop"], subscriptions: [{ name: "default", percent: null }], github: null, reads: ["stop"] }
     );
     assert.equal(machineProjects(new Date(), () => "octocat")?.github, "octocat", "the GitHub account it clones and forks as");
     assert.equal(setProjects(null), true);
@@ -473,6 +477,41 @@ describe("a machine takes an ask", () => {
     assert.equal(failed?.said, "gate.sh: typecheck failed · 2 errors");
     assert.match(failed?.command ?? "", /^a6g init \S*site --name site && a6g projects start site$/);
     assert.equal(tail("\n\n"), "it said nothing");
+  });
+
+  test("asked again with other answers, the draft that's there takes them: its title, and who chooses the platform and the stack", async () => {
+    const s = setting();
+    const store = storeOver(fakeMongo(), mongoTeam("chooser"));
+    // The factory's own init, with its tasks in files: there's no database here.
+    const sh: Sh = (command, args, { cwd }) => {
+      if (command === "git") {
+        const done = spawnSync("git", args, { cwd, encoding: "utf8" });
+        return { code: done.status ?? 1, out: `${done.stdout}${done.stderr}` };
+      }
+      if (args[1] !== "init") return { code: 1, out: "" };
+      const done = spawnSync(process.execPath, [args[0] ?? "", ...args.slice(1).map((arg) => (arg === "mongo" ? "files" : arg))], {
+        cwd,
+        encoding: "utf8",
+      });
+      return { code: done.status ?? 1, out: `${done.stdout}${done.stderr}` };
+    };
+    const deps = { store, setting: s, sh, engine: () => null, needs: async () => [], setup: () => ({ code: 1, out: "stopped" }) };
+    const asked = async (fields: Partial<StartAsk>) => {
+      await store.controls.create(startControl("chooser", "web:s1", ask({ repo: { create: "chooser" }, ...fields })));
+      const state = startOf(await store.controls.all());
+      assert.ok(state);
+      await carryOut("chooser", state, deps);
+      const team = JSON.parse(readFileSync(join(s.dir, "chooser-a6g", ".a6g", "team.json"), "utf8"));
+      return [team.title, team.operator];
+    };
+    assert.deepEqual(await asked({ title: "First title" }), ["First title", { designCheckIn: true }]);
+    assert.deepEqual(await asked({ title: "Second title", technical: false }), ["Second title", { technical: false }]);
+    // The other way round: the check-in is held again, as nothing is built there yet.
+    assert.deepEqual(await asked({ title: "Second title" }), ["Second title", { designCheckIn: true }]);
+    // The same answer leaves what its operator made of it since.
+    const file = join(s.dir, "chooser-a6g", ".a6g", "team.json");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), operator: { technical: true } }));
+    assert.deepEqual(await asked({ title: "Second title" }), ["Second title", { technical: true }]);
   });
 
   test("a6g init for one: its title, its tasks in MongoDB, and the operator's goal in the brief", async () => {
