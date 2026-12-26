@@ -1,27 +1,50 @@
-// This machine's name in a team's task graph: who holds a claim, and whether this is the team's lead (the always-on
-// machine that merges), and on the web app (a6g connect app). ~/.a6g/machine.json, which `a6g connect mongo|app
-// --machine <name>` writes, or the host's name.
+// This machine: its id, which never changes, and its name in a team's task graph: who holds a claim, and whether this is
+// the team's lead (the always-on machine that merges), and on the web app (a6g connect app). ~/.a6g/machine.json holds
+// both; `a6g connect mongo|app --machine <name>` writes the name, and until then it goes by the host's.
+//
+// What a team keeps is keyed by the name (claims, leases, tasks.lead, usage), and a name can change. So this machine
+// remembers those it had while it ran teams, and whatever asks "is this me?" asks isThisMachine, never the name alone:
+// what was written under an earlier name is still its own.
+import { randomUUID } from "node:crypto";
+import { existsSync, readdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { MACHINE_NAME } from "./fleet.ts";
-import { A6G_HOME } from "./paths.ts";
+import { A6G_HOME, teamsDir } from "./paths.ts";
 import { readJson, writeJson } from "./util.ts";
 
 export const MACHINE_FILE = join(A6G_HOME, "machine.json");
 export { MACHINE_NAME };
+// An id as this file makes one, and as a store or the web app may hold it.
+export const MACHINE_UID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+interface Saved {
+  id: string | null;
+  name: string | null;
+  // The names it had before, the newest first, while it ran teams.
+  formerly: string[];
+}
+function saved(): Saved {
+  let file: { id?: unknown; name?: unknown; formerly?: unknown } = {};
+  try {
+    file = readJson<typeof file>(MACHINE_FILE, {}) ?? {};
+  } catch {}
+  const named = (value: unknown): value is string => typeof value === "string" && MACHINE_NAME.test(value);
+  return {
+    id: typeof file.id === "string" && MACHINE_UID.test(file.id) ? file.id : null,
+    name: named(file.name) ? file.name : null,
+    formerly: Array.isArray(file.formerly) ? file.formerly.filter(named) : [],
+  };
+}
+const keep = ({ id, name, formerly }: Saved): void =>
+  writeJson(MACHINE_FILE, { ...(id ? { id } : {}), ...(name ? { name } : {}), ...(formerly.length ? { formerly } : {}) });
 
 // The name saved for this machine, or null while it goes by its host's.
-export function savedMachineName(): string | null {
-  try {
-    const saved = readJson<{ name?: unknown }>(MACHINE_FILE, {}).name;
-    if (typeof saved === "string" && MACHINE_NAME.test(saved)) return saved;
-  } catch {}
-  return null;
-}
+export const savedMachineName = (): string | null => saved().name;
 
 export function machineName(): string {
-  const saved = savedMachineName();
-  if (saved) return saved;
+  const own = savedMachineName();
+  if (own) return own;
   return (
     hostname()
       .replace(/\.local$/, "")
@@ -32,4 +55,27 @@ export function machineName(): string {
   );
 }
 
-export const saveMachineName = (name: string): void => writeJson(MACHINE_FILE, { name });
+// The names this machine had before, the newest first.
+export const formerNames = (): string[] => saved().formerly;
+
+// Whether `name`, as a claim, a lease or team.json has it, is this machine: by its name now, or one it had.
+export const isThisMachine = (name: string | null | undefined): boolean =>
+  Boolean(name) && (name === machineName() || formerNames().includes(name as string));
+
+// This machine's id, made the first time it's asked for.
+export function machineId(): string {
+  const now = saved();
+  if (now.id) return now.id;
+  const id = randomUUID();
+  keep({ ...now, id });
+  return id;
+}
+
+// Gives this machine a name. The one it had, its host's too, is remembered when it runs teams: their records may hold it.
+export function saveMachineName(name: string): void {
+  const now = saved();
+  const before = machineName();
+  const runsTeams = existsSync(teamsDir) && readdirSync(teamsDir).some((file) => file.endsWith(".json"));
+  const formerly = [...(before !== name && runsTeams ? [before] : []), ...now.formerly].filter((was, n, all) => was !== name && all.indexOf(was) === n);
+  keep({ ...now, name, formerly });
+}
