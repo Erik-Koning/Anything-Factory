@@ -637,7 +637,9 @@ branch until two checks of the team's own pass, and starts a role of its own onc
   start T3 Code keeps failing (three times in an hour) are the planner's too. A task whose tries are used up gives its
   place to the one behind it, and is code's again once somebody notes it, changes it or approves it again. A member that
   ended because Claude couldn't be reached had no try, and a start that waits on this Mac's load, a subscription or the
-  budget isn't handed to the planner for being late. A team at rest (`idle`, or finished)
+  budget isn't handed to the planner for being late. A task that names only files outside a role's lane
+  (`roles.<role>.write` and `deny`, and `protect`) is neither claimed by that role nor given to it, and where no role
+  that takes its kind may change them, it's the planner's to put right. A team at rest (`idle`, or finished)
   starts nobody until work arrives.
 - **A risk nobody gave counts as high.** A review that approves without one goes to the planner where high risk does.
 

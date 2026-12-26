@@ -29,6 +29,7 @@ import type { Start } from "./pace.ts";
 import { cycleName, type Preview, previewDues, type PreviewFacts, previewOf, waitsForPreview } from "./release/previews.ts";
 import { phaseOf } from "./tasks/council.ts";
 import { type Hold, holdRefusal } from "./tasks/controls.ts";
+import { renameFiles } from "./lanes.ts";
 import { isWhole, unfinishedWhole } from "./tasks/journey.ts";
 import {
   asksForIdeas,
@@ -131,6 +132,8 @@ export interface DispatchInput {
   minIdeas?: number | null;
   // The new ideas nobody begins until the operator has promoted some of what waits (team.json release.maxTasks), by id.
   ideasWait?: string[];
+  // For a task that names its files, the roles that may change none of them (lib/lanes.ts), by its id.
+  offLane?: Record<string, string[]>;
   lastIdeas?: { started: string; ended: string } | null;
   // Whether the budget has room only for the work under way.
   budgetBound?: boolean;
@@ -417,9 +420,11 @@ export function owed(input: DispatchInput): Due[] {
   // so nobody builds on files about to change under them.
   // Held work, and work whose tries are used up, takes no place in the pace's line, so what's free to start of it is
   // worked out here, for the planner.
+  const takers = (t: Task): string[] => input.roles.filter((r) => claimRefusal(t, r, all, hold) === null);
+  const offLane = (t: Task): string[] => input.offLane?.[t.id] ?? [];
   const freed = all.flatMap((t) => {
     const free = t.status === "approved" && (isHeld(t) || outOfTries(map, t, members)) && !input.ideasWait?.includes(t.id);
-    const role = free ? input.roles.find((r) => claimRefusal(t, r, all, hold) === null) : undefined;
+    const role = free ? takers(t).find((r) => !offLane(t).includes(r)) : undefined;
     return role ? [{ id: t.id, role }] : [];
   });
   for (const start of [...input.starts.filter((s) => !freed.some((f) => f.id === s.id)), ...freed]) {
@@ -441,6 +446,26 @@ export function owed(input: DispatchInput): Due[] {
           },
           start.role
         );
+  }
+
+  // Work that names only files that nobody who takes its kind may change: whoever built it, its merge would be refused.
+  for (const t of all) {
+    const roles = offLane(t).length ? takers(t) : [];
+    if (roles.length && roles.every((r) => offLane(t).includes(r)))
+      due.push({
+        key: `lane:${t.id}:${timesTo(t, "approved")}`,
+        handoff: "role",
+        event: "task.ready",
+        by: "planner",
+        action: "decide",
+        title: "Give it to a role that may change its files",
+        task: t,
+        branch: t.branch,
+        sha: t.sha,
+        role: null,
+        since: movedTo(t, "approved"),
+        note: `it names only files outside the lane of the ${roles.join(" and the ")} (${t.files.slice(0, 3).join(", ")}), so its branch couldn't merge, and nobody is started on it: ${renameFiles(t)}`,
+      });
   }
 
   // Meant for a role of the team's own that's gone from team.json since: nobody else may claim it, so it waits for good.

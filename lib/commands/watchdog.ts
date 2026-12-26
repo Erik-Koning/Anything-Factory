@@ -59,6 +59,7 @@ import { mindReleases } from "../release/promote.ts";
 import { releases } from "../release/record.ts";
 import { mindRehearsals, rehearsing } from "../release/rehearse.ts";
 import { releasesOf } from "../release/standing.ts";
+import { laneRefusal } from "../lanes.ts";
 import { machineBusy } from "../load.ts";
 import { mapView, noteMapVersion } from "../maps.ts";
 import type { MapView } from "../tasks/map.ts";
@@ -86,7 +87,7 @@ import {
 } from "../tasks/controls.ts";
 import { claimedUnnamed, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, waitsOnlyOnOperator, withEvent } from "../tasks/model.ts";
 import { blendedWeek, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
-import { noteOutages, outageNews, outageOf, plannerTurns, talksSince } from "../outages.ts";
+import { noteOutages, outageNews, outageOf, outageRefusal, plannerTurns, talksSince } from "../outages.ts";
 import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
 import {
   type SignInAlert,
@@ -1844,22 +1845,27 @@ async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void
   }
   const skip = (() => {
     try {
-      return ideasHeld(entry.home, loadTeam(entry.home, { strict: false }), all)?.holds;
+      const team = loadTeam(entry.home, { strict: false });
+      const ideas = ideasHeld(entry.home, team, all);
+      return (t: Task, role: string): boolean => Boolean(ideas?.holds(t)) || laneRefusal(team, role, t) !== null;
     } catch {
       return undefined;
     }
   })();
-  const waiting = readSteering(entry.run)?.waiting ?? {};
+  const { waiting = {}, roles } = readSteering(entry.run) ?? {};
   for (const role of Object.keys(entry.limits)) {
-    // No subscription open to it on this machine (lib/steer.ts): none start until one opens.
-    if (waiting[role]) continue;
+    // No subscription open to it on this machine (lib/steer.ts), or Claude out of reach on it (lib/outages.ts): none
+    // start until that's over.
+    if (waiting[role] || outageRefusal(entry.run, role, roles)) continue;
     const recent = (started[role] ?? []).filter(({ at }) => Date.now() - Date.parse(at) < WORKER_WINDOW_MIN * 60_000);
     const running = (started[role] ?? []).filter(({ id }) => workerBusy(id));
     const limit = entry.limits[role] ?? 0;
-    const claimable = all.filter((t) => !skip?.(t) && claimedUnnamed(t, role, all, hold)).length;
+    const claimable = all.filter((t) => !skip?.(t, role) && claimedUnnamed(t, role, all, hold)).length;
     const n = Math.min(limit - running.length, limit - recent.length, claimable);
     const kept = [...new Map([...running, ...recent].map((thread) => [thread.id, thread])).values()];
     for (let i = 0; i < n; i++) {
+      // After an outage, one tries whether Claude answers before the next.
+      if (i > 0 && outageRefusal(entry.run, role, roles)) break;
       const { id, error } = t3.threadStart(entry.project, WORKER_PROMPT, {
         instance: `a6g-${entry.name}-${role}`,
         model: modelNow(entry.run, role, entry.models?.[role] ?? entry.model),

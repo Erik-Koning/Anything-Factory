@@ -48,6 +48,7 @@ import {
 import { quoted } from "../untrusted.ts";
 import { instancesOf, loadTeam, type Team } from "../config.ts";
 import { loadHandoffs } from "../handoffs.ts";
+import { laneRefusal } from "../lanes.ts";
 import { readLimits } from "../holds.ts";
 import { machineName } from "../machine.ts";
 import { builtWith } from "./group.ts";
@@ -910,7 +911,8 @@ export async function measurePace(
     running: byRole(counts === undefined ? runningByInstance(run, instances) : counts),
     slots: Object.fromEntries(roles.map((role) => [role, team.roles[role]?.limit ?? 0])),
     hold: holdOf(await store.controls.all()),
-    skip,
+    // A role that may change none of a task's files isn't given it.
+    skip: (t, role) => Boolean(skip?.(t)) || laneRefusal(team, role, t) !== null,
   });
   return { ...measured, started: byRole(startedByInstance(run, instances)) };
 }

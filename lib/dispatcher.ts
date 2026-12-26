@@ -31,6 +31,7 @@ import { briefFor, titleFor } from "./briefs.ts";
 import { DEFAULT_MIN_QUEUE, instanceId, instancesOf, type LoadedTeam, loadTeam, roleForBranch, teamVars } from "./config.ts";
 import { AT_REST, type Handoffs, JOBS, loadHandoffs, quietTicks, RELEASE_EVENTS, stepOf, WHILE_PAUSED, workedOut } from "./handoffs.ts";
 import { HARNESS_FILE } from "./harness.ts";
+import { laneRefusal } from "./lanes.ts";
 import { queueNote } from "./holds.ts";
 import { LIGHT_ROLES, machineBusy } from "./load.ts";
 import { acquireSlot } from "./lock.ts";
@@ -300,6 +301,14 @@ export async function gather(
     landed: landedSince(home),
     minIdeas: innovator ? (innovator.minQueue ?? DEFAULT_MIN_QUEUE) : null,
     ...(holds ? { ideasWait: all.filter(holds).map((t) => t.id) } : {}),
+    offLane: Object.fromEntries(
+      all
+        .filter((t) => t.status === "approved")
+        .flatMap((t) => {
+          const off = roles.filter((role) => laneRefusal(team, role, t) !== null);
+          return off.length ? [[t.id, off]] : [];
+        })
+    ),
     lastIdeas: innovator ? lastFinishedOf(team, run, "innovator") : null,
     budgetBound: pace.waiting !== null,
     cycles: await store.cycles.all(),

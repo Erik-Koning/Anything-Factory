@@ -417,6 +417,21 @@ describe("what's done about it", () => {
     assert.deepEqual(what(reviewOf(late, {}, { ledger: [entry(key, "told")] })), ["do"]);
   });
 
+  test("a task no role may change the files of is the planner's, not a start", () => {
+    const x = task({ id: "1", files: ["infra/main.tf"] });
+    const dues = (offLane: Record<string, string[]>) => owed(input({ all: [x], offLane }));
+    const [due, ...more] = dues({ "1": ["builder"] });
+    assert.deepEqual([due?.key, due?.by, due?.action, more.length], ["lane:1:1", "planner", "decide", 0]);
+    assert.match(due?.note ?? "", /infra\/main\.tf.*a6g task edit 1 --files/);
+    assert.deepEqual(dues({}).length, 0);
+    // Held out of code's hands, it's still nobody's to be started on.
+    const held = owed(input({ all: [{ ...x, handsOff: { at: ago(5), by: "planner", reason: "" } }], offLane: { "1": ["builder"] } }));
+    assert.deepEqual(
+      held.map((d) => d.action),
+      ["decide"]
+    );
+  });
+
   test("late counts from when nothing but code kept it waiting", () => {
     const late = inReview({ id: "1" }, 90);
     const held = (min: number) => ({ before: { [key]: { heldTill: ago(min) } } });
