@@ -58,8 +58,11 @@
 - **The site's type and layouts are on one scale.** Seven sizes of type where there were 27, and four widths at which a page
   changes where there were 20. `docs/design.md` says what the look is for, and a test keeps to it.
 - **For whoever runs the site: `npm run deploy -- <stage>` looks first.** It says everything that would stop the deploy
-  before it starts one, and asks the site after. Production without an address for its alarm is refused: a deploy without
-  one used to take the uptime alarm away without a word. `docs/releasing.md` is the one procedure, backups included.
+  before it starts one, and asks the site after. Production without its address, or without one for its alarm, is refused: a
+  deploy without one used to take it away without a word. So is a stage given another stage's address, and an AWS account
+  that has no production site. `docs/releasing.md` is the one procedure, backups included.
+- **A gate ends after two hours.** One that hangs used to hold every merge until somebody noticed. If yours takes longer than
+  that, set `gate.timeLimit` in `team.json` before you upgrade, or it can't merge.
 - **CI leaves nothing out.** It used to skip every test that drives a browser or a container, and never built the web app.
 
 ## 0.9.0: The complete factory, and whole journeys
