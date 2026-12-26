@@ -80,7 +80,7 @@ export interface Platform {
   // A shell command held in (lib/steps.ts): it reads the system and `reads`, nothing else of the person's `home`, writes
   // only in `copy`, and has no network unless it's `open` or has a proxy. The command as it's run, or why it can't be held here.
   hold(command: string, to: Held): { argv: string[] } | { why: string };
-  // The processes at work in a folder, where one that left its parent could still be: held on Linux, it ends with it.
+  // The processes at work in a folder or under it: one a step left behind, or a program in a worktree that's to go.
   workingIn(folder: string): number[];
   // This person's programs that listen on a port, each with the folder it works in ("" when that isn't said).
   listeningOn(port: number): { pid: number; name: string; folder: string }[];

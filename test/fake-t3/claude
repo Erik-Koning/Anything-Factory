@@ -1,0 +1,6 @@
+#!/bin/sh
+# A fake Claude Code for the tests: a version this factory is tested with, and nothing else. No test runs the real one.
+case "$1" in
+  --version) echo "${FAKE_CLAUDE_VERSION:-2.1.300} (Claude Code)" ;;
+esac
+exit 0

@@ -2,15 +2,24 @@
 // Everything here runs as the user, never as root.
 import { spawnSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { alone } from "../lock.ts";
 import { A6G_HOME } from "../paths.ts";
 import { which } from "../util.ts";
 import type { Command, DockerApp, Job, Platform, T3Service } from "./types.ts";
 
 const configHome = (): string => process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+
+// Where a process works (cwd), or the file it runs (exe): "" for one that has ended, or is somebody else's.
+function linkOf(pid: number, what: "cwd" | "exe"): string {
+  try {
+    return readlinkSync(`/proc/${pid}/${what}`).replace(/ \(deleted\)$/, "");
+  } catch {
+    return "";
+  }
+}
 
 // --- Schedules: a timer and the service it starts.
 
@@ -285,17 +294,17 @@ export const linux: Platform = {
       ],
     };
   },
-  workingIn: () => [],
+  workingIn(folder) {
+    return readdirSync("/proc").flatMap((name) => {
+      const at = /^\d+$/.test(name) ? linkOf(Number(name), "cwd") : "";
+      return at === folder || at.startsWith(`${folder}/`) ? [Number(name)] : [];
+    });
+  },
   listeningOn(port) {
     const listed = spawnSync("ss", ["-H", "-ltnp", `sport = :${port}`], { encoding: "utf8", timeout: 10_000 }).stdout ?? "";
     const pids = new Map([...listed.matchAll(/\("([^"]*)",pid=(\d+)/g)].map(([, name = "", pid]) => [Number(pid), name]));
-    return [...pids].map(([pid, name]) => {
-      let folder = "";
-      try {
-        folder = readlinkSync(`/proc/${pid}/cwd`);
-      } catch {}
-      return { pid, name, folder };
-    });
+    // By the file it runs: what it calls itself may be its thread's name, as Node's "MainThread" is.
+    return [...pids].map(([pid, name]) => ({ pid, name: basename(linkOf(pid, "exe")) || name, folder: linkOf(pid, "cwd") }));
   },
   // The first process takes them in, or whichever asked to (a session's own systemd does), so it may be any.
   mayBeLeft: () => true,

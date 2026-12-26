@@ -24,7 +24,8 @@ export default defineConfig({
   // One story, in order: the admin invites the contributor who then signs in, and so on.
   workers: 1,
   fullyParallel: false,
-  timeout: 90_000 * patience,
+  // The longest hold for three of an authenticator's codes, each good once and half a minute, before they've done anything.
+  timeout: 180_000 * patience,
   expect: { timeout: 10_000 * patience },
   reporter: [["list"]],
   use: {

@@ -16,6 +16,8 @@ import { APP, ask, at, joins, log, MINI, reach, STUDIO, watch, withPair } from "
 
 const lead: MacAsk = { do: "lead", machine: MINI, name: "mini" };
 const ATTIC = "maaaaaaaaaaaaaaaaaaaaaaaa";
+// Whoever commits straight to the remote, which has no identity of its own.
+const SOMEONE = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
 // The lead's own checkout, and the remote's integration branch, as .a6g/team.json has them.
 const rules = (p: Pair) => {
   const tasks = (text: string) => (JSON.parse(text) as { tasks: { lead?: string; standby?: string[] } }).tasks;
@@ -100,7 +102,7 @@ describe("the lead names a Mac in the team's rules", { timeout: 900_000 }, () =>
     withPair(async (p) => {
       const [one, two] = [await built(p, "One"), await built(p, "Two")];
       // The remote has something else under the first one's name.
-      const other = git(p.bare, "commit-tree", "a6g/next^{tree}", "-p", "a6g/next", "-m", "older");
+      const other = git(p.bare, ...SOMEONE, "commit-tree", "a6g/next^{tree}", "-p", "a6g/next", "-m", "older");
       git(p.bare, "update-ref", `refs/heads/${one.branch}`, other);
       await ask(p, joins);
       await watch(p.studio);
@@ -216,7 +218,7 @@ describe("while the rules are changed", { timeout: 900_000 }, () => {
     withPair(async (p) => {
       const { branch } = await built(p, "One", true);
       await watch(p.mini);
-      const more = git(p.bare, "commit-tree", `${branch}^{tree}`, "-p", branch, "-m", "reworked on mini");
+      const more = git(p.bare, ...SOMEONE, "commit-tree", `${branch}^{tree}`, "-p", branch, "-m", "reworked on mini");
       git(p.bare, "update-ref", `refs/heads/${branch}`, more);
       await watch(p.studio);
       await ask(p, lead);

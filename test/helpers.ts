@@ -14,8 +14,10 @@ export const tmp = (prefix = "a6g-test-") => realpathSync(mkdtempSync(join(tmpdi
 process.env.A6G_HOME = tmp("a6g-home-");
 process.env.T3CODE_HOME = tmp("a6g-t3-");
 // HOME too, for whatever resolves homedir(): ~/.local/bin, ~/Library/LaunchAgents, ~/.claude. Repositories made here
-// set their own git identity, since a fresh HOME has no ~/.gitconfig.
+// set their own git identity, since a fresh HOME names nobody.
 process.env.HOME = tmp("a6g-user-");
+// A commit without one fails, as it does on a computer that has none to go by: git makes one up from a Mac's own name.
+writeFileSync(join(process.env.HOME, ".gitconfig"), "[user]\n\tuseConfigOnly = true\n");
 // No test downloads a browser: self-install skips the factory's Chromium (lib/browser.ts).
 process.env.A6G_SKIP_BROWSER = "1";
 // The one the page checks drive is in Playwright's own cache, in the home of whoever runs the tests, if it's there at all.
@@ -41,7 +43,7 @@ for (const key of Object.keys(process.env)) if (/_(API_KEY|AUTH_TOKEN)$|^DIRENV_
 // The tests' machine is a Mac, wherever they run: the stand-ins below are macOS's tools. test/platform.test.ts holds
 // what differs on Linux.
 process.env.A6G_PLATFORM = "darwin";
-// Stand-ins for t3, launchctl, docker, osascript, open and an empty Keychain's security first on PATH (test/fake-t3/),
+// Stand-ins for t3, claude, launchctl, docker, osascript, open and an empty Keychain's security first on PATH (test/fake-t3/),
 // for the tests that run a6g without a machine of their own; and a T3 server address where nothing listens, since
 // lib/t3.ts would otherwise try the real server's default port.
 process.env.PATH = `${join(ROOT, "test", "fake-t3")}:${process.env.PATH ?? ""}`;
