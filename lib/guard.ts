@@ -1227,7 +1227,7 @@ export function check(input: HookInput): void {
     const unsure: string[] = [];
     const exported: string[] = [];
     for (const command of commands) {
-      const broken = brokenRule(rules, command);
+      const broken = brokenRule(rules, command, { source: raw, commands });
       if (broken) refuse(broken.reason);
       // Storing a secret changes something, which a read-only role doesn't.
       if (readOnly && storeOf(command))
