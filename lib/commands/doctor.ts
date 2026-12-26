@@ -19,6 +19,7 @@ import { heartbeatSettings, hostOf, lastPing } from "../heartbeat.ts";
 import { fallbackModel, modelName } from "../models.ts";
 import { A6G_HOME, entryOf, type FactoryPackage, PACKAGE, readRegistry, versionDir } from "../paths.ts";
 import { leadTrouble } from "../on-team.ts";
+import { pathWord } from "../orders.ts";
 import { platform } from "../platform/index.ts";
 import { promptFile, promptStale } from "../prompts.ts";
 import { tightRoom } from "../room.ts";
@@ -278,7 +279,7 @@ export async function findings({ checkouts = true }: { checkouts?: boolean } = {
       };
       // The watchdog's run: what the registry and the run folder say, and no more.
       if (!checkouts) {
-        engineChecks(entry.needsDocker, `a6g register ${entry.home} --docker <name>`);
+        engineChecks(entry.needsDocker, `a6g register ${pathWord(entry.home)} --docker <name>`);
         installed();
         keptWork();
         continue;
@@ -294,18 +295,20 @@ export async function findings({ checkouts = true }: { checkouts?: boolean } = {
       if (pin === PACKAGE.version && team.problems.length) throw new TeamError(team.file, team.problems);
       engineChecks(
         team.environment.needsDocker,
-        pin === PACKAGE.version ? `a6g register ${entry.home} --docker <name>` : `a6g upgrade ${name} --docker <name>`
+        pin === PACKAGE.version ? `a6g register ${pathWord(entry.home)} --docker <name>` : `a6g upgrade ${name} --docker <name>`
       );
       installed();
       // Its members in containers (lib/sandbox/): the image register made, and a login for each subscription.
       if (team.sandbox) {
         const built = builtFor(entry.run);
-        if (!built) fail(`${name}: team.json turns the sandbox on, but its members start without it until it's registered (a6g register ${entry.home})`);
+        if (!built)
+          fail(`${name}: team.json turns the sandbox on, but its members start without it until it's registered (a6g register ${pathWord(entry.home)})`);
         else if (engines.length && !imageThere(built.image, entry.docker?.host))
-          fail(`${name}: the image its members run in isn't on its Docker engine (a6g register ${entry.home} makes it)`);
+          fail(`${name}: the image its members run in isn't on its Docker engine (a6g register ${pathWord(entry.home)} makes it)`);
         for (const missing of missingLogins(name)) fail(`${name}: ${missing}`);
       }
-      if (pin !== entry.version) warn(`${name}: pins Anything Factory ${pin} but is registered with ${entry.version} (a6g register ${entry.home})`);
+      if (pin !== entry.version)
+        warn(`${name}: pins Anything Factory ${pin} but is registered with ${entry.version} (a6g register ${pathWord(entry.home)})`);
       if (pin !== PACKAGE.version && !existsSync(versionDir(pin))) {
         fail(`${name}: pins Anything Factory ${pin}, which isn't installed`);
         continue;
@@ -340,7 +343,7 @@ export async function findings({ checkouts = true }: { checkouts?: boolean } = {
           ok(`${name}: rules load; prompts for ${stale.join(", ")} recompile at their next session (the decisions, lessons or notes changed)`);
         else
           warn(
-            `${name}: prompts out of date for ${stale.join(", ")}${known ? ", and team.json changed after it was registered" : ""} (a6g register ${entry.home})`
+            `${name}: prompts out of date for ${stale.join(", ")}${known ? ", and team.json changed after it was registered" : ""} (a6g register ${pathWord(entry.home)})`
           );
       } else ok(`${name}: rules load, prompts current${pin === PACKAGE.version ? "" : ` (judged by ${pin})`}`);
       keptWork();

@@ -45,12 +45,7 @@ const end = (pid: number, signal: NodeJS.Signals): void => {
 function strays(mark: string, since: number): { pid: number; started: string }[] {
   const carries = new RegExp(`(?:^|\\s)${START_MARK}=${mark}(?=\\s|$)`);
   return processes().filter(
-    // A process whose parent has ended is the first one's, or on Linux the session's own.
-    (p) =>
-      (p.parent === 1 || process.platform === "linux") &&
-      p.pid !== process.pid &&
-      !(Date.parse(p.started) < since) &&
-      carries.test(platform.startedWith(p.pid))
+    (p) => platform.mayBeLeft(p.parent) && p.pid !== process.pid && !(Date.parse(p.started) < since) && carries.test(platform.startedWith(p.pid))
   );
 }
 

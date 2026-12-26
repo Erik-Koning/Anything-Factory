@@ -168,6 +168,8 @@ export const darwin: Platform = {
     };
   },
   hold: (command, to) => ({ argv: ["/usr/bin/sandbox-exec", "-p", sandboxProfile(to), "/bin/sh", "-c", command] }),
+  // launchd takes in every process whose parent has ended.
+  mayBeLeft: (parent) => parent === 1,
   startedWith: (pid) =>
     spawnSync("/bin/ps", ["eww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 * 1024 }).stdout ?? "",
   listeningOn(port) {
