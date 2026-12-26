@@ -87,6 +87,51 @@ describe("the engine audit's findings stay fixed", { concurrency: 8 }, () => {
     }
   });
 
+  test("a finished worktree whose work is merged under other commits is kept, and said to be merged", async () => {
+    const w = await fakeWorld();
+    try {
+      writeFileSync(join(w.run, "planner-thread"), "mcp:planner\n");
+      const file = join(w.a6gHome, "teams", "fixture.json");
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(read(file)), branch: "a6g/next" }));
+      const start = git(w.home, "rev-parse", "a6g/next");
+      const member = (name: string): string => {
+        const path = join(w.worktreesDir, name);
+        git(w.home, "worktree", "add", "-q", "--detach", path, start);
+        w.child({ parent: "mcp:planner", id: `c-${name}`, instance: "a6g-fixture-builder", status: "completed", worktreePath: path });
+        return path;
+      };
+      git(w.home, "switch", "-q", "a6g/next");
+      const rebased = member("t3-rebased");
+      const one = commit(rebased, { "src/one.ts": "export const one = 1;\n" }, "one");
+      const two = commit(rebased, { "src/two.ts": "export const two = 2;\n" }, "two");
+      commit(w.home, { "src/other.ts": "export const other = 1;\n" }, "other work");
+      git(w.home, "cherry-pick", one, two);
+      // What was merged has changed since, in the same lines.
+      const changed = member("t3-changed");
+      git(w.home, "cherry-pick", commit(changed, { "src/three.ts": "export const three = 3;\n" }, "three"));
+      commit(w.home, { "src/three.ts": "export const three = 33;\n" }, "three, better");
+      const squashed = member("t3-squashed");
+      commit(squashed, { "src/four.ts": "export const four = 4;\n" }, "four");
+      commit(squashed, { "src/five.ts": "export const five = 5;\n" }, "five");
+      commit(w.home, { "src/four.ts": "export const four = 4;\n", "src/five.ts": "export const five = 5;\n" }, "four and five");
+      const half = member("t3-half");
+      git(w.home, "cherry-pick", commit(half, { "src/six.ts": "export const six = 6;\n" }, "six"));
+      commit(half, { "src/seven.ts": "nowhere else\n" }, "seven");
+
+      const result = await w.a6g("watchdog", "run", "fixture");
+      assert.equal(result.code, 0, result.out);
+      for (const path of [rebased, changed, squashed, half]) assert.ok(existsSync(path), `${path} is kept`);
+      const log = read(join(w.run, "watchdog.log"));
+      assert.match(log, /kept 1 finished worktrees that may hold work: t3-half: commits on a detached HEAD that no branch has$/m);
+      assert.match(log, /3 finished worktrees hold only work that's merged into a6g\/next.*git -C \S+ worktree remove/);
+      const status = await w.a6g("status", "fixture");
+      assert.match(status.out, /3 finished worktrees hold only work that's merged into a6g\/next.*t3-/);
+      assert.match(status.out, /kept 1 finished worktrees that may hold work/);
+    } finally {
+      await w.close();
+    }
+  });
+
   test("a worker's watchdog-started members' worktrees are found by their last run; a person's own threads aren't", async () => {
     const w = await fakeWorld();
     try {
