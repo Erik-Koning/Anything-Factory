@@ -12,7 +12,7 @@ import { codeFollows } from "../dispatch.ts";
 import { kick, pausedNow, tell } from "../dispatcher.ts";
 import { loadHandoffs } from "../handoffs.ts";
 import { queueNote } from "../holds.ts";
-import { machineName } from "../machine.ts";
+import { machineName, machineNames } from "../machine.ts";
 import { boardDir, readRegistry } from "../paths.ts";
 import { secretDestination } from "../policies.ts";
 import { leakRefusal, leaksInWorktree } from "../secrets.ts";
@@ -1415,7 +1415,7 @@ const claim: Handler = async ({ home, team, run, store, who }, [id], options) =>
     const all = await store.tasks.all();
     // The operator's pause in force, read each time: one asked for a moment ago stops this claim too.
     const hold = holdOf(await store.controls.all());
-    const held = all.find((t) => t.status === "building" && heldHere(t.claim, worktree, machineName()));
+    const held = all.find((t) => t.status === "building" && heldHere(t.claim, worktree, machineNames()));
     if (held) throw new Refused(`this worktree holds task ${held.id} already; submit it (a6g task submit ${held.id}) or release it first`);
     // The graph's marks as the team's settings are now, so a setting turned off, or a role gone, holds nothing.
     if ((await inStep(store, team, all)).length) continue;
@@ -1463,7 +1463,7 @@ const claim: Handler = async ({ home, team, run, store, who }, [id], options) =>
           "approved",
           "release",
           who,
-          { all, machine: mine.machine, worktree },
+          { all, machines: [mine.machine], worktree },
           { by: `${who}@${mine.machine}`, why: `#${clash.id} is being built on the same files` }
         )
       );
@@ -1515,7 +1515,7 @@ const release: Handler = async ({ team, run, store, who }, [id], options) => {
   const blocked = optionText(options["blocked"]);
   const to: Status = blocked ? "blocked" : "approved";
   // The claimant hands it back; the planner may free one whose member is gone (the move table).
-  const ctx = { all: [], machine: machineName(), worktree: toplevelOrNull() };
+  const ctx = { all: [], machines: machineNames(), worktree: toplevelOrNull() };
   const task = await getTask(store, id);
   const refusal = moveRefusal(task, to, "release", who, ctx);
   if (refusal) throw new Refused(refusal);
@@ -1546,7 +1546,7 @@ const SECURITY_FILES_KEPT = 50;
 const submit: Handler = async ({ team, run, store, who }, [id]) => {
   if (!claims(team, who)) throw new Refused(`builders, testers and the scaffolder submit what they built; you're the ${who}`);
   const worktree = toplevel();
-  const ctx = { all: [], machine: machineName(), worktree };
+  const ctx = { all: [], machines: machineNames(), worktree };
   const task = await getTask(store, id);
   const refusal = moveRefusal(task, "review", "submit", who, ctx);
   if (refusal) throw new Refused(refusal);
@@ -1732,9 +1732,9 @@ const migrateTasks: Handler = async ({ team, run, store, who }, _positional, opt
     }
     const copied = await migrate(store, target);
     // What this machine counted the team using (lib/usage.ts), so its budget and charts carry on from the same totals.
-    const { countedDays } = await import("../usage.ts");
+    const { countedDays, toPublish } = await import("../usage.ts");
     const days = countedDays(run, team.name, machineName());
-    await target.usage.publish(days);
+    await target.usage.publish(toPublish(days));
     if (store.kind === "files") markMoved(run, to);
     else rmSync(movedMark(run), { force: true });
     console.info(

@@ -34,8 +34,25 @@ export interface UsageDay {
   team: string;
   day: string;
   machine: string;
+  // The machine's id, which a rename doesn't change, and the names it had before (lib/machine.ts); missing in days
+  // published before 0.9.1.
+  id?: string;
+  formerly?: string[];
   rows: UsageRow[];
   updatedAt: string;
+}
+
+// A machine that was renamed publishes a day under its new name, and that replaces what it published of the same day under
+// an earlier one. Another machine may have that name by now, so its days are told apart by their id.
+export const replacesDay = (now: UsageDay, was: Pick<UsageDay, "machine" | "id" | "updatedAt">): boolean =>
+  Boolean(now.formerly?.includes(was.machine)) && (was.id === undefined || (was.id === now.id && was.updatedAt < now.updatedAt));
+// For whoever adds days up: each once, also while the one that was replaced is still there (a machine that stopped
+// between writing the new one and taking the old one away).
+export function daysOnce(days: UsageDay[]): UsageDay[] {
+  const renamed = new Map<string, UsageDay[]>();
+  const key = (day: UsageDay): string => `${day.team}:${day.day}`;
+  for (const day of days) if (day.formerly?.length) renamed.set(key(day), [...(renamed.get(key(day)) ?? []), day]);
+  return renamed.size ? days.filter((day) => !renamed.get(key(day))?.some((now) => replacesDay(now, day))) : days;
 }
 
 // A calendar day on the clock that counted it, YYYY-MM-DD.

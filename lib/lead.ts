@@ -13,7 +13,7 @@
 // side (lib/takeover.ts): a new lead first makes the old one's writes fail by themselves, in the remote and in the store.
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { machineName } from "./machine.ts";
+import { isThisMachine, machineName, sameMachine } from "./machine.ts";
 import { defaultRunDir, readRegistry } from "./paths.ts";
 import { ROLES, type Team } from "./config.ts";
 import type { Lease } from "./tasks/lead.ts";
@@ -68,8 +68,8 @@ const copyOf = (team: Named): LeaseCopy | null => (team.tasks.store === "mongo" 
 export const leaderOf = (team: Named): string | null => copyOf(team)?.lease.machine ?? team.tasks.lead;
 export function leadsHere(team: Named): boolean {
   const copy = copyOf(team);
-  if (copy) return copy.lease.machine === machineName() && copy.ready;
-  return team.tasks.store !== "mongo" || team.tasks.lead === null || machineName() === team.tasks.lead;
+  if (copy) return isThisMachine(copy.lease.machine) && copy.ready;
+  return team.tasks.store !== "mongo" || team.tasks.lead === null || isThisMachine(team.tasks.lead);
 }
 
 // Whether a lease keeps this machine from leading, as far as it knows; a team that never had one is as it always was.
@@ -79,16 +79,16 @@ export const ledElsewhere = (team: Named): boolean => (leased(team.tasks) || cop
 // and the copy says whether that's done.
 const isFirst = (lease: Lease): boolean => lease.by === "start" && lease.from === null;
 export const isReady = (lease: Lease, copy: LeaseCopy | null): boolean =>
-  copy?.lease.number === lease.number && copy.lease.machine === lease.machine ? copy.ready : isFirst(lease);
+  copy?.lease.number === lease.number && sameMachine(copy.lease.machine, lease.machine) ? copy.ready : isFirst(lease);
 
 // Why this machine isn't the lead that lease `number` made it, or null while it is. Number 0: it led without a lease,
 // as tasks.lead.
 export function notLeading(lease: Lease | null, number: number): string | null {
-  const mine = lease?.machine === machineName();
+  const mine = isThisMachine(lease?.machine);
   if (mine && lease?.number === number) return null;
   if (number === 0 && (!inForce(lease) || (mine && lease && isFirst(lease)))) return null;
   if (!lease) return `the team's lease is gone from its store, so ${machineName()} can't tell that it leads`;
-  return lease.machine === machineName()
+  return mine
     ? `${machineName()} stopped leading the team and took it over again since this began (lease ${lease.number}, not ${number})`
     : `${lease.machine} leads the team now (lease ${lease.number}, since ${lease.since.slice(0, 16).replace("T", " ")} UTC); ${machineName()} stood in as lease ${number}`;
 }
@@ -122,7 +122,7 @@ export function fence(store: Store, number: number | null, needed = true): Store
   const hold = async (): Promise<void> => {
     const lease = await lead.read();
     mine ??= inForce(lease)?.number ?? 0;
-    const nobody = needed && !inForce(lease) && lease?.machine !== machineName();
+    const nobody = needed && !inForce(lease) && !isThisMachine(lease?.machine);
     const why = nobody ? notLeading(null, -1) : notLeading(lease, mine);
     if (why) throw new Refused(`${why}. Nothing was changed: what the lead settles is that machine's now`);
   };
@@ -165,11 +165,11 @@ export async function firstLease(store: Store, team: Named): Promise<Lease | nul
   if (!lead) return null;
   const now = await lead.read();
   const me = machineName();
-  if (inForce(now) || !leased(team.tasks) || me !== team.tasks.lead) return inForce(now);
+  if (inForce(now) || !leased(team.tasks) || !isThisMachine(team.tasks.lead)) return inForce(now);
   const at = new Date().toISOString();
   const copy = now ? null : leaseCopy(runOf(team.name));
   const last = now ?? copy?.lease ?? null;
-  let from = last && last.machine !== me ? last.machine : copy && !copy.ready ? (last?.from ?? me) : null;
+  let from = last && !isThisMachine(last.machine) ? last.machine : copy && !copy.ready ? (last?.from ?? me) : null;
   if (!now) from ??= await answeredElsewhere(store);
   const number = now && from === null ? now.number : (last?.number ?? 0) + 1;
   const first: Lease = { number, machine: me, beat: (now?.beat ?? 0) + 1, at, since: at, by: "start", from };
@@ -178,7 +178,7 @@ export async function firstLease(store: Store, team: Named): Promise<Lease | nul
 // The machine that last said how something the operator asked for went, where that's another than this one.
 async function answeredElsewhere(store: Store): Promise<string | null> {
   const by = (await store.controls.all()).findLast((c) => c.kind === "acted")?.by.replace(/^machine:/, "");
-  return by && by !== machineName() ? by : null;
+  return by && !isThisMachine(by) ? by : null;
 }
 
 // Begins work that only the lead does: null for a team on one machine, or why this one can't.
@@ -201,7 +201,7 @@ export async function holdLead(team: Named, open: () => Promise<Store>): Promise
     if (!never)
       return `the team's store couldn't be read (${(error as Error).message.split("\n")[0] ?? ""}), so it isn't known whether ${machineName()} still leads the team`;
   }
-  if (lease && lease.machine !== machineName()) return `${lease.machine} leads the team now (lease ${lease.number}); this is ${machineName()}`;
+  if (lease && !isThisMachine(lease.machine)) return `${lease.machine} leads the team now (lease ${lease.number}); this is ${machineName()}`;
   if (lease && !isReady(lease, leaseCopy(run)))
     return `${machineName()} holds the lead (lease ${lease.number}) and hasn't finished taking over: its watchdog goes on with that, and a6g status says what it waits for`;
   if (!lease && leased(team.tasks)) return `no machine leads the team yet: a6g register it on ${team.tasks.lead}, whose lease is the first`;

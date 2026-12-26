@@ -10,7 +10,7 @@ import type { Doc, Task } from "./model.ts";
 import { type Organisation, organisationFrom, organisationOf } from "./organisation.ts";
 import type { SealedSecret, SealedStore } from "./sealed.ts";
 import type { Collection, Store } from "./store.ts";
-import type { UsageDay } from "./spend.ts";
+import { daysOnce, replacesDay, type UsageDay } from "./spend.ts";
 import type { TeamDoc } from "./teams.ts";
 import { chained, type TrailEntry, type TrailHead, type TrailStore } from "./trail.ts";
 
@@ -349,28 +349,41 @@ export function storeOver(client: MongoClientLike, team: Pick<Team, "name" | "ta
     organisationDocs: () => organisationDocs(db),
     data: dataOver(db, team.name),
     lead: leadOver(db, team.name),
-    // One document per team, day and machine in "usage", replaced whole: publishing again never counts twice.
+    // One document per team, day and machine in "usage", replaced whole: publishing again never counts twice. A machine
+    // that was renamed takes the one under its earlier name away once the new one is there (daysOnce covers the moment
+    // between).
     usage: {
       publish: async (days) => {
-        for (const day of days) await db.collection("usage").updateOne({ _id: `${team.name}:${day.day}:${day.machine}` }, { $set: day }, { upsert: true });
+        const usage = db.collection("usage");
+        for (const day of days) {
+          await usage.updateOne({ _id: `${team.name}:${day.day}:${day.machine}` }, { $set: day }, { upsert: true });
+          for (const name of day.formerly ?? []) {
+            const _id = `${team.name}:${day.day}:${name}`;
+            const was = (await usage.findOne({ _id })) as UsageDay | null;
+            if (was && replacesDay(day, was)) await usage.deleteOne({ _id });
+          }
+        }
       },
       since: async (from) =>
-        (
-          await db
-            .collection("usage")
-            .find({ team: team.name, day: { $gte: from } })
-            .toArray()
+        daysOnce(
+          (
+            await db
+              .collection("usage")
+              .find({ team: team.name, day: { $gte: from } })
+              .toArray()
+          ).map(({ _id: _ignored, ...doc }) => doc as unknown as UsageDay)
         )
-          .map(({ _id: _ignored, ...doc }) => doc as unknown as UsageDay)
           .filter((day) => day.day >= from)
           .sort((a, b) => a.day.localeCompare(b.day) || a.machine.localeCompare(b.machine)),
       of: async (teams, from) =>
-        (
-          await db
-            .collection("usage")
-            .find({ team: { $in: [...teams] }, day: { $gte: from } })
-            .toArray()
-        ).map(({ _id: _ignored, ...doc }) => doc as unknown as UsageDay),
+        daysOnce(
+          (
+            await db
+              .collection("usage")
+              .find({ team: { $in: [...teams] }, day: { $gte: from } })
+              .toArray()
+          ).map(({ _id: _ignored, ...doc }) => doc as unknown as UsageDay)
+        ),
     },
     // One document per team in "teams", by its name: the settings the lead publishes and the state it reports.
     publish: async (settings) => {

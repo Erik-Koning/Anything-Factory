@@ -85,9 +85,9 @@ async function heldTask(): Promise<string | null> {
     const { openStore } = await import("../../lib/tasks/store.ts");
     const store = await openStore(team, run);
     try {
-      const { machineName } = await import("../../lib/machine.ts");
+      const { machineNames } = await import("../../lib/machine.ts");
       const { heldHere } = await import("../../lib/tasks/model.ts");
-      return (await store.tasks.all()).find((t) => t.status === "building" && heldHere(t.claim, worktree, machineName()))?.id ?? null;
+      return (await store.tasks.all()).find((t) => t.status === "building" && heldHere(t.claim, worktree, machineNames()))?.id ?? null;
     } finally {
       await store.close();
     }

@@ -4,7 +4,7 @@
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { leaseCopy } from "../lead.ts";
-import { machineName } from "../machine.ts";
+import { isThisMachine, sameMachine } from "../machine.ts";
 import { readJson, writeJson } from "../util.ts";
 import { listOf, readKeyOf, type Settings, settingOf, workOf } from "./connections.ts";
 import { releases } from "../release/record.ts";
@@ -72,7 +72,7 @@ export async function deliver(
 // again from here would be weeks of old news on a machine that has stood by for weeks.
 function tookOver(dir: string): string | null {
   const lease = leaseCopy(dir)?.lease;
-  return lease && !lease.ended && lease.machine === machineName() && lease.from !== null && lease.from !== lease.machine ? lease.since : null;
+  return lease && !lease.ended && isThisMachine(lease.machine) && lease.from !== null && !sameMachine(lease.from, lease.machine) ? lease.since : null;
 }
 
 export async function runWebhooks(run: Run, settings: Settings): Promise<void> {
