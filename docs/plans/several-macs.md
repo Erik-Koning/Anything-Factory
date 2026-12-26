@@ -110,7 +110,7 @@ licence stay the operator's.
 - [x] C1 stop; C2 by role; C3 the queue
 - [x] D2 the rebase (it was there)
 - [x] D1 `a6g clean`
-- [ ] D3 why nothing starts
+- [x] D3 why nothing starts
 - [x] E1 releasing; E2 the deploy; E3 names by stage; E4 backups
 - [x] F1 the guide; F2 the scales (and `npm run looks`, a picture of each page)
 - [ ] F3 the pages

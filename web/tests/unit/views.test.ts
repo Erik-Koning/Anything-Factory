@@ -229,7 +229,12 @@ test("why nothing starts is shown while its Mac says so, and not once it's pause
     status: { state: "active", planner: null, members: {}, at: new Date(now - min * 60_000).toISOString(), stuck, ...fields } as TeamState,
   });
   const { why, since } = stuck;
-  assert.deepEqual(stuckShown(team({}), now), { why, since, advice: "Raise it with a6g budget shop, or on the team's Settings page." });
+  assert.deepEqual(stuckShown(team({}), now), {
+    why,
+    since,
+    advice: "Raise it with a6g budget shop, or on the team's Settings page.",
+    ordinary: false,
+  });
   assert.equal(stuckShown(team({ state: "paused" }), now), null);
   assert.equal(stuckShown(team({}, 120), now), null, "what a Mac said two hours ago");
   const { stuck: _stuck, ...without } = team({}).status;
@@ -253,7 +258,8 @@ test("what to do about it is the site's own words, whatever a team's state holds
     { do: evil, command: evil },
     { by: "load", do: evil, advice: evil },
   ])
-    assert.deepEqual(shown({ why: "#5 waits.", since, ...more }), { why: "#5 waits.", since, advice: null }, JSON.stringify(more));
+    assert.deepEqual(shown({ why: "#5 waits.", since, ...more }), { why: "#5 waits.", since, advice: null, ordinary: false }, JSON.stringify(more));
+  assert.equal(shown({ why: "#5 waits: 2 of 2 builder places are taken.", since, by: "places" })?.ordinary, true, "a busy team is well");
   assert.equal(shown({ why: "a\u202eb\n  c\u0007", since, by: "load" })?.why, "a b c");
   assert.equal(shown({ why: "w".repeat(5000), since, by: "load" })?.why.length, 400);
   for (const odd of [{ why: 5, since }, { why: "", since }, { why: "w", since: "soon" }, { why: "w" }, "w", []]) assert.equal(shown(odd as object), null);

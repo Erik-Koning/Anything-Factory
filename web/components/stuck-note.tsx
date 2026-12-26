@@ -5,7 +5,7 @@ import { span } from "../server/machine-health.ts";
 
 export const StuckNote = ({ stuck }: { stuck: StuckView | null }) =>
   stuck ? (
-    <p className="notice stuck small">
+    <p className={`notice stuck small${stuck.ordinary ? " ordinary" : ""}`}>
       <b title={new Date(stuck.since).toUTCString()}>Work is ready, and nothing has started for {span(Date.now() - Date.parse(stuck.since))}.</b>{" "}
       {stuck.why} {stuck.advice}
     </p>

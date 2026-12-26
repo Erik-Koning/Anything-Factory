@@ -1261,7 +1261,7 @@ main:focus {
   margin: 6px 0 0;
 }
 .notice.would-stop,
-.notice.stuck {
+.notice.stuck:not(.ordinary) {
   --tone: var(--warn-line);
 }
 .notice.would-stop > p {

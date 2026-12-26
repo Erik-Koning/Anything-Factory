@@ -53,6 +53,8 @@
   - Several members started in one minute no longer count on the same spare room, and a start that waits for this Mac, a
     subscription or the budget isn't handed to the planner as if it had failed.
   - `a6g env` says so when another program is on the app's port, where members used to test yesterday's app.
+  - When work is ready and nothing has started for a quarter of an hour, `a6g status`, the overview and the board say why in
+    one line (an outage, a subscription, the budget, tries used up, a busy Mac, places taken, or the planner), and what to do.
 - **A Mac keeps its place under a new name.** Its claimed tasks, its lead and what it used stay with it when you rename it.
   They used to be lost, and the day's spend was counted twice.
 - **A team knows which Macs run it.** A second lead, or a second Mac with the same name, is refused with what to do instead;

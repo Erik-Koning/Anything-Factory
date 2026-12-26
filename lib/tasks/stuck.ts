@@ -57,11 +57,18 @@ export interface StuckView {
   why: string;
   since: string;
   advice: string | null;
+  // Nothing's amiss: all its members are at work.
+  ordinary: boolean;
 }
 const WHY_MAX = 400;
 export function stuckView(stuck: Stuck | null | undefined, team: string): StuckView | null {
   if (typeof stuck?.why !== "string" || typeof stuck.since !== "string" || Number.isNaN(Date.parse(stuck.since))) return null;
   const why = plain(stuck.why).replace(/\s+/g, " ").trim();
   if (!why) return null;
-  return { why: why.length > WHY_MAX ? `${why.slice(0, WHY_MAX - 1)}…` : why, since: stuck.since, advice: stuckAdvice(stuck, team) };
+  return {
+    why: why.length > WHY_MAX ? `${why.slice(0, WHY_MAX - 1)}…` : why,
+    since: stuck.since,
+    advice: stuckAdvice(stuck, team),
+    ordinary: stuck.by === "places",
+  };
 }
