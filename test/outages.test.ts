@@ -2,9 +2,11 @@
 // starts on a subscription, what lets one try again, and what the operator hears.
 import { tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { fakeWorld } from "./fake-t3.ts";
 import { endedOn, noteOutages, outageNews, outageRefusal, type Talk, talksSince } from "../lib/outages.ts";
 import { encodePath } from "../lib/usage.ts";
 
@@ -18,6 +20,8 @@ const talk = (over: Partial<Talk> = {}): Talk => ({
   began: at(-20),
   answered: null,
   failed: null,
+  spoke: at(-20),
+  turns: [],
   ...over,
 });
 const cutOff = (min: number, kind: "down" | "login" | "limit" = "down"): Talk => talk({ failed: { at: at(min), kind, why: UNREACHED } });
@@ -106,5 +110,57 @@ describe("Claude out of reach", () => {
     assert.equal(of("builder", "3"), null, "the request's own fault");
     assert.equal(of("reviewer", "1"), UNREACHED);
     assert.equal(talks.find((t) => t.role === "builder" && t.task === "1")?.answered, at(1));
+  });
+});
+
+describe("a planner whose turns all fail", () => {
+  test("reaches the operator once, with what the error said, and once when a turn goes through", async () => {
+    const w = await fakeWorld();
+    try {
+      writeFileSync(join(w.run, "planner-thread"), "the-planner\n");
+      w.thread({ id: "the-planner", instance: "a6g-fixture-planner" });
+      const ago = (min: number): string => new Date(Date.now() - min * 60_000).toISOString();
+      let n = 0;
+      const turn = (status: string, min: number) =>
+        w.sql(
+          `insert into orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider, status, requested_at, payload_json) values ('run-${++n}', 'the-planner', ${n}, 'claudeAgent', '${status}', '${ago(min)}', '{}')`
+        );
+      const lines: object[] = [{ type: "agent-setting", agentSetting: "a6g:planner" }];
+      const says = (min: number, over: object) => {
+        lines.push({ type: "user", timestamp: ago(min), cwd: w.home, message: { content: "tick (2026-11-29 12:00)." } });
+        lines.push({ type: "assistant", timestamp: ago(min - 1), cwd: w.home, ...over });
+        write(join(w.env.HOME ?? "", ".claude/projects", encodePath(w.home)), { "p.jsonl": lines.map((line) => `${JSON.stringify(line)}\n`).join("") });
+      };
+      const failed = (text: string) => ({
+        isApiErrorMessage: true,
+        error: "invalid_request",
+        message: { model: "<synthetic>", content: [{ type: "text", text }] },
+      });
+      const heard = async (): Promise<string[]> => {
+        const ran = await w.a6g("watchdog", "run", "fixture");
+        assert.equal(ran.code, 0, ran.out);
+        return w.calls().filter((call) => call.startsWith("osascript") && /planner/.test(call));
+      };
+      turn("completed", 40);
+      turn("failed", 20);
+      turn("failed", 10);
+      says(10, failed("API Error: the first words"));
+      assert.deepEqual(await heard(), [], "two in twenty minutes may pass by themselves");
+      turn("failed", 3);
+      says(3, failed("API Error: the request is too large"));
+      const once = await heard();
+      assert.equal(once.length, 1);
+      assert.match(once.join(), /last 3 turns.*failed.*the request is too large.*a6g rotate fixture/);
+      turn("failed", 2);
+      assert.equal((await heard()).length, 1, "said once");
+      turn("completed", 1);
+      says(1, { message: { model: "claude-opus-5-5", content: [] } });
+      const over = await heard();
+      assert.equal(over.length, 2);
+      assert.match(over[1] ?? "", /planner works again/);
+      assert.equal((await heard()).length, 2);
+    } finally {
+      await w.close();
+    }
   });
 });

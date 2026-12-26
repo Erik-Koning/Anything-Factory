@@ -4,7 +4,8 @@
 // ten minutes hold every start on that subscription. Then one start tries it, after five minutes, then ten, then twenty,
 // until one gets an answer. What's held: <run>/outages.json, written by the dispatcher and the watchdog, and read by
 // whatever starts a member (lib/steer.ts waitRefusal). A usage limit is no outage: that subscription closes until the
-// limit resets (lib/subscriptions.ts).
+// limit resets (lib/subscriptions.ts). And a planner whose turns all fail, whatever the error, which leaves a team that
+// looks idle and does nothing.
 import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -27,9 +28,9 @@ const TRY_MIN = 10;
 // How long it lasts before the operator hears.
 const TOLD_MIN = 15;
 
-type Kind = "down" | "login" | "limit";
+type Kind = "down" | "login" | "limit" | "other";
 // What Claude Code calls the errors it ends a turn on (`error` on the line it writes itself). Any other is the request's
-// own fault, or the member's.
+// own fault.
 const KINDS: Record<string, Kind> = {
   server_error: "down",
   overloaded: "down",
@@ -40,13 +41,21 @@ const KINDS: Record<string, Kind> = {
 
 // A session of the team's, as its transcript has it: whose, what it was opened for, when Claude last answered in it, and
 // the error it ended on, if its last word is one.
+interface End {
+  at: string;
+  kind: Kind;
+  why: string;
+}
 export interface Talk {
   account: string;
   role: string | null;
   task: string | null;
   began: string;
   answered: string | null;
-  failed: { at: string; kind: Kind; why: string } | null;
+  failed: End | null;
+  // When its last word was, and how its latest turns ended, the oldest first: on an error, or not (null).
+  spoke: string;
+  turns: (End | null)[];
 }
 interface Line {
   type?: string;
@@ -92,8 +101,19 @@ function talkIn(path: string, size: number, account: string, ours: (cwd: string)
   const said = linesAt(path, Math.max(0, size - PIECE)).filter(
     (line) => (line.type === "assistant" || line.type === "user") && !line.isSidechain && !line.isMeta && line.timestamp
   );
+  const endOf = (line: Line): End | null =>
+    line.isApiErrorMessage ? { at: line.timestamp ?? "", kind: KINDS[line.error ?? ""] ?? "other", why: wordsOf(line.message?.content) } : null;
+  // A turn is what Claude says after a message, however many lines that takes: its last one is how it ended.
+  const turns: (End | null)[] = [];
+  let opens = true;
+  for (const line of said)
+    if (line.type === "user") opens ||= promptText(line.message?.content) !== null;
+    else {
+      if (!opens) turns.pop();
+      turns.push(endOf(line));
+      opens = false;
+    }
   const last = said.at(-1);
-  const kind = last?.isApiErrorMessage ? KINDS[last.error ?? ""] : undefined;
   const answer = said.findLast((line) => line.type === "assistant" && line.message?.model && !line.message.model.startsWith("<"));
   return {
     account,
@@ -101,7 +121,9 @@ function talkIn(path: string, size: number, account: string, ours: (cwd: string)
     task: opened ? fromPrompt(promptText(opened.message?.content) ?? "", role).task : null,
     began,
     answered: answer?.timestamp ?? null,
-    failed: last?.timestamp && kind ? { at: last.timestamp, kind, why: wordsOf(last.message?.content) } : null,
+    failed: last ? endOf(last) : null,
+    spoke: last?.timestamp ?? began,
+    turns,
   };
 }
 const wordsOf = (content: unknown): string => {
@@ -139,7 +161,7 @@ export function endedOn(member: Pick<Member, "role" | "task" | "at">, talks: Tal
     // (T3 Code says it has started one a moment after its session began.)
     .filter((talk) => talk.role === member.role && talk.task === member.task && Date.parse(talk.began) > from - MIN)
     .sort((a, b) => apart(a) - apart(b));
-  return its?.failed?.why ?? null;
+  return its?.failed && its.failed.kind !== "other" ? its.failed.why : null;
 }
 
 // --- The hold ---------------------------------------------------------------------------------------------------------
@@ -182,7 +204,9 @@ export function noteOutages(
   const after = (min: number): string => new Date(now + min * MIN).toISOString();
   for (const account of new Set([...talks.map((talk) => talk.account), ...Object.keys(kept.on)])) {
     const mine = talks.filter((talk) => talk.account === account);
-    const ends = mine.flatMap(({ failed }) => (failed && failed.kind !== "limit" ? [failed] : [])).sort((a, b) => a.at.localeCompare(b.at));
+    const ends = mine
+      .flatMap(({ failed }) => (failed?.kind === "down" || failed?.kind === "login" ? [failed] : []))
+      .sort((a, b) => a.at.localeCompare(b.at));
     const was = kept.on[account];
     if (!was) {
       const since = [after(-WITHIN_MIN), kept.over[account]?.at ?? ""].sort().at(-1) as string;
@@ -216,6 +240,10 @@ const accountOf = (role: string, roles: Record<string, string | null> | undefine
   const own = join(homedir(), ".claude");
   return roles?.[role] ?? Object.entries(loginDirs()).find(([, dir]) => dir === own)?.[0] ?? "";
 };
+
+// Whether the subscription a role runs on is held for an outage.
+export const outageOf = (run: string, role: string, roles: Record<string, string | null> | undefined): boolean =>
+  Object.hasOwn(read(run).on, accountOf(role, roles));
 
 // Why no member of a role can start now for an outage of its subscription, or null. `roles`: the subscription each of the
 // team's roles runs on (lib/steer.ts). Once its wait is over, the first start is let through, and the rest wait to see
@@ -278,4 +306,30 @@ export function outageNews(run: string, now = Date.now()): { key: string; text: 
         text: `Claude answers on ${name} again (it didn't from ${clock(since)} to ${clock(at)}): the team starts members on it as before.`,
       })),
   ];
+}
+
+// --- The planner ------------------------------------------------------------------------------------------------------
+
+const IN_A_ROW = 3;
+const FOR_MIN = 30;
+// Whether the planner's turns fail, by T3 Code's word for them and by its transcript's, since T3 Code may call a turn
+// that ended on Claude's error done. Three in a row, or half an hour of them: since when, how many, and the error's words
+// where there are any. "well" when its latest went through; null when neither can be said yet.
+export function plannerTurns(
+  runs: { at: string; status: string }[],
+  talks: Talk[],
+  now = Date.now()
+): { since: string; times: number; why: string } | "well" | null {
+  // One a person stopped, or that's still under way, says neither.
+  const byT3 = runs.flatMap(({ at, status }): (End | null)[] =>
+    status === "failed" ? [{ at, kind: "other", why: "" }] : status === "completed" ? [null] : []
+  );
+  const talk = talks.filter(({ role }) => role === "planner").sort((a, b) => b.spoke.localeCompare(a.spoke))[0];
+  const inARow = (ends: (End | null)[]): End[] => ends.slice(ends.findLastIndex((end) => end === null) + 1) as End[];
+  const said = inARow(talk?.turns ?? []);
+  const [failed] = [inARow(byT3), said].sort((a, b) => b.length - a.length);
+  const first = failed?.[0];
+  if (!failed || !first) return byT3.length ? "well" : null;
+  const lasts = failed.length > 1 && now - Date.parse(first.at) >= FOR_MIN * MIN;
+  return failed.length >= IN_A_ROW || lasts ? { since: first.at, times: failed.length, why: said.at(-1)?.why ?? "" } : null;
 }

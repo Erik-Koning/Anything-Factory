@@ -116,7 +116,7 @@ const COLUMNS: Record<string, string[]> = {
     "deleted_at",
   ],
   orchestration_v2_projection_provider_turns: ["thread_id", "started_at", "completed_at", "payload_json"],
-  orchestration_v2_projection_runs: ["thread_id", "ordinal", "status"],
+  orchestration_v2_projection_runs: ["thread_id", "ordinal", "status", "requested_at"],
 };
 const RUNNING = "('running','starting','pending','queued','waiting')";
 const STOPPED = "('interrupted','failed','cancelled')";
@@ -298,6 +298,11 @@ export function threadRuns(threads: string[]): ThreadRun[] | null {
     )?.map((row) => ({ ...row, gone: Boolean(row.gone) })) ?? null
   );
 }
+// How a thread's latest turns went, the oldest first: when each was asked for, and T3 Code's word for it.
+export const runsOf = (thread: string, most = 20): { at: string; status: string }[] =>
+  query<{ at: string; status: string }>(
+    `select requested_at as at, status from orchestration_v2_projection_runs where thread_id = '${q(thread)}' order by ordinal desc limit ${most}`
+  )?.reverse() ?? [];
 export const runAtWork = (run: Pick<ThreadRun, "status" | "gone">): boolean =>
   !run.gone && run.status !== null && ["queued", "preparing", "starting", "running", "waiting"].includes(run.status);
 export const waitingThreads = (threads: string[], waitMin: number, now = Date.now()): WaitingMember[] =>

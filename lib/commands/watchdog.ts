@@ -86,7 +86,7 @@ import {
 } from "../tasks/controls.ts";
 import { claimedUnnamed, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, waitsOnlyOnOperator, withEvent } from "../tasks/model.ts";
 import { blendedWeek, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
-import { noteOutages, outageNews } from "../outages.ts";
+import { noteOutages, outageNews, outageOf, plannerTurns, talksSince } from "../outages.ts";
 import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
 import {
   type SignInAlert,
@@ -110,7 +110,7 @@ import type { TeamState } from "../tasks/teams.ts";
 import { countsNow, quietNow, waitingNow } from "../members.ts";
 import * as t3 from "../t3.ts";
 import { actingAs, noteStart, tendTeamTrail } from "../trail.ts";
-import { answers, die, hash, QUIET, readJson, which, writeFileAtomic, writeJson } from "../util.ts";
+import { answers, die, hash, localTime, QUIET, readJson, which, writeFileAtomic, writeJson } from "../util.ts";
 import { ideasHeld } from "../release.ts";
 import { settleTeamWaits } from "../waits.ts";
 import { leased } from "../lead.ts";
@@ -125,6 +125,10 @@ const FULL_RUN = join(A6G_HOME, ".stamp-full-run");
 const FULL_EVERY_MIN = 4.5;
 // How long a health address that didn't answer at once is given on its second ask (the first can take ~20 s).
 const HEALTH_PATIENCE_MS = 45_000;
+// How far back the team's sessions are read for how their turns ended (lib/outages.ts): past an hourly tick.
+const TALKS_MIN = 90;
+// Since when the operator has known that the planner's turns fail.
+const PLANNER_FAILING = ".planner-failing";
 const stamp = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 
 const { notify } = platform;
@@ -836,7 +840,8 @@ async function watchTeam(registered: RegistryEntry, reach: Channel[], replies: R
 
   // Claude out of reach on a subscription (lib/outages.ts): what holds starts on it, and the operator's word when it
   // lasts and when it's over. The dispatcher looks too, just before it starts anyone.
-  noteOutages(entry);
+  const talks = talksSince(entry, Date.now() - TALKS_MIN * 60_000);
+  noteOutages(entry, talks);
   for (const { key, text } of outageNews(run)) {
     if (!oncePer(key, 7 * 1440)) continue;
     log(text);
@@ -975,6 +980,23 @@ async function watchTeam(registered: RegistryEntry, reach: Channel[], replies: R
   }
   const status = thread.status ?? "unknown";
   const pending = thread.pendingRequestCount ?? 0;
+  // A planner that starts and then fails every turn looks idle, and the team does nothing. (While it waits for a
+  // subscription, or Claude can't be reached on it, the operator hears of that instead.)
+  const failing = join(run, PLANNER_FAILING);
+  const turns = plannerTurns(t3.runsOf(planner), talks);
+  if (turns === "well") {
+    if (existsSync(failing)) {
+      const since = readFileSync(failing, "utf8").trim();
+      rmSync(failing);
+      log("the planner's turns go through again");
+      await alert(`planner-works-${hash(since).slice(0, 12)}`, "The team's planner works again: its latest turn went through.");
+    }
+  } else if (turns && !existsSync(failing) && !plannerWait && !outageOf(run, "planner", readSteering(run)?.roles)) {
+    writeFileSync(failing, `${turns.since}\n`);
+    const text = `The planner's last ${turns.times} turns, since ${localTime(new Date(turns.since)).slice(11, 16)}, all failed${turns.why ? ` ("${turns.why.replace(/[.\s]+$/, "")}")` : ""}, so the team does nothing that needs it. Its thread in T3 Code says more. If the error doesn't pass by itself, a6g rotate ${entry.name} starts a fresh planner.`;
+    log(text);
+    await alert(`planner-failing-${hash(turns.since).slice(0, 12)}`, text);
+  }
   // A reply to the design check-in's message is the operator's answer on the task itself (lib/answers.ts).
   const answered = await answerCheckInByReply(entry, replies, log);
   passReplies(replies, run, (text) => tellPlanner(run, planner, text), seen, log, answered);
