@@ -139,8 +139,8 @@ entry; linked to another, the old entry goes and the permission is asked for aga
 - [x] S1 to S4
 - [x] P1 to P14
 - [x] C1 to C6
-- [ ] The factory's whole suite, the web app's unit, integration and browser tests, all green
-- [ ] An independent review of the whole change, its findings fixed or answered
+- [x] The factory's whole suite, the web app's unit, integration and browser tests, all green
+- [x] An independent review of the whole change, its findings fixed or answered
 
 ## Review
 
