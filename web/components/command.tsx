@@ -1,12 +1,12 @@
 "use client";
 import { Fragment, useEffect, useState } from "react";
 
-// A command's parts, each kept on one line: a new one starts at a joiner (&&, ||, |, ;) and at a flag (--name, with
+// A command's parts, each kept on one line: a new one starts at a joiner (&&, ||, |), after a semicolon, and at a flag (--name, with
 // its value), so a long command breaks where a person would break it and never part-way through "npm install".
 function parts(command: string): string[] {
   const out: string[] = [];
   for (const word of command.split(" ")) {
-    if (!out.length || /^(&&|\|\||\||;)$/.test(word) || word.startsWith("--")) out.push(word);
+    if (!out.length || /^(&&|\|\||\||;)$/.test(word) || out.at(-1)?.endsWith(";") || word.startsWith("--")) out.push(word);
     else out[out.length - 1] += ` ${word}`;
   }
   return out;

@@ -374,7 +374,8 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
       faults.length === 1 ? `${faults[0]}.` : `${faults.length} things are in the way on ${here}.`,
       faults.length === 1 ? null : faults.join("; "),
       `a6g setup says what puts each right, and does what it can; the start then carries on. On ${here}:`,
-      `a6g setup && ${carryOn[1]}`
+      // Whatever setup still finds: the start looks for itself, and may not need what's left.
+      `a6g setup; ${carryOn[1]}`
     );
   };
   // Docker, for a project whose rules say it runs on it: started when it isn't running, as the watchdog does for a team.
