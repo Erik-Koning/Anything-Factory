@@ -769,8 +769,10 @@ On a team on several machines:
 - **Builders on a worker** use their own previews: the team's shared environment runs on the lead (only the planner
   starts it).
 - **After changing `tasks` in `team.json`,** run `a6g register` again on each machine, as for `contact`.
-- **A team that started on one machine** moves its graph with `a6g task migrate --to mongo` (`--dry-run` first): every
-  task, request, stakeholder and cycle keeps its id, and the file store is marked so nothing writes to it again.
+- **A team that started on one machine** connects it (`a6g connect mongo`), pauses, and moves its graph with `a6g task
+migrate --to mongo` in its checkout (`--dry-run` first; one that was cut short carries on when it's run again); then
+  set `tasks` in `team.json`, commit it, and run `a6g register` and `a6g resume`. Every task, request, stakeholder and
+  cycle keeps its id, and the file store is marked so nothing writes to it again.
 
 **Which machine runs what.** `a6g teams` lists the teams registered on this Mac. To see every Mac and what it runs on
 the web app, link each one to your account there with `a6g connect app` (the first time, it asks what to call the
