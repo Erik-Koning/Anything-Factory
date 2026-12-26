@@ -238,3 +238,32 @@ export const repoOf = (ask: Pick<StartAsk, "repo">): { name: string; create: boo
     : "github" in ask.repo
       ? { name: githubRepoOf(ask.repo.github)?.name ?? ask.repo.github, create: true }
       : { name: ask.repo.create, create: true };
+
+// Whether a word of a command is one whole path, written as the factory writes it (lib/orders.ts pathWord), whose last
+// part is `name`.
+function namesFolder(word: string, name: string): boolean {
+  const home = word.startsWith("~/");
+  const rest = home ? word.slice(2) : word;
+  const path = rest.startsWith("'") ? rest.slice(1, -1).replaceAll("'\\''", "'") : rest;
+  const parts = path.split("/");
+  return shellWord(path) === rest && !UNSHOWN.test(path) && (home || path.startsWith("/")) && parts.at(-1) === name && !parts.includes("..");
+}
+
+// The command a machine gave to carry the start of `team` on, or null when it isn't one the factory gives
+// (lib/commands/projects.ts, lib/orders.ts and lib/calling-off.ts, and 0.9.0's, which stopped short of the start). It's
+// shown to be pasted at a terminal, and it comes from the task database, which other machines write too: whatever isn't
+// one of these is nobody's to run.
+export function startCommand(command: string | null | undefined, team: string, ask: StartAsk): string | null {
+  if (!command || !START_TEAM.test(team) || "problem" in startFrom(ask)) return null;
+  const { name } = repoOf(ask);
+  const on = `a6g projects start ${team}`;
+  if (command === on || command === `a6g setup; ${on}`) return command;
+  // The others hold a folder, between how they begin and how they end.
+  const engine = / --docker [A-Za-z0-9][\w.+-]* && /.exec(command)?.[0] ?? " && ";
+  const holds = (begins: string, folder: string, ends: string[]): boolean =>
+    command.startsWith(begins) && ends.some((end) => command.endsWith(end) && namesFolder(command.slice(begins.length, -end.length), folder));
+  const given =
+    holds("a6g init ", name, [` --name ${team} && ${on}`, ` --name ${team}`]) ||
+    holds("a6g register ", `${name}-a6g`, [`${engine}${on}`, `${engine}a6g start ${team}`]);
+  return given ? command : null;
+}
