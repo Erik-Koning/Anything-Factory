@@ -9,14 +9,12 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { MACHINE_NAME } from "./fleet.ts";
+import { MACHINE_NAME, MACHINE_UID } from "./fleet.ts";
 import { A6G_HOME, teamsDir } from "./paths.ts";
 import { readJson, writeJson } from "./util.ts";
 
 export const MACHINE_FILE = join(A6G_HOME, "machine.json");
-export { MACHINE_NAME };
-// An id as this file makes one, and as a store or the web app may hold it.
-export const MACHINE_UID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export { MACHINE_NAME, MACHINE_UID };
 
 interface Saved {
   id: string | null;

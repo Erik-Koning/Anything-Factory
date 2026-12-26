@@ -1,6 +1,7 @@
 // The agreement's five levels (lib/tasks/agreement.ts), from asking first to deciding on its own: what each asks, what
 // a council may settle under the last two (lib/tasks/council.ts), and what the approver may approve once a council has
 // settled on building work that was the operator's (lib/tasks/model.ts settledToBuild).
+import "./helpers.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {

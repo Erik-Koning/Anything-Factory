@@ -10,8 +10,18 @@
 //
 // Against a code someone else asked for being approved by a person who didn't (RFC 8628 section 5.4): the page shows
 // the address and device that asked, and a code asked for from another address than the person's must be typed, not
-// only clicked; a new link replaces an old one only when the CLI shows the old one's token; and the person is emailed
-// whenever a machine is linked to their account.
+// only clicked; the page says whose place a machine takes; and the person is emailed whenever a machine is linked to
+// their account.
+//
+// A machine linked again keeps its place (its id here, which asks to start a project are addressed to), only ever among
+// the machines of the person who approves it, and only when it shows one of two things. The token it had: nobody else
+// holds that. Or its own id (lib/machine.ts, sent when it links), which is no secret, as a team's other machines may
+// read it: so it counts only for a machine that isn't reporting. One that reports has its token, and what shows
+// only its id then isn't that machine, but is added beside it. Taking a quiet machine's place gives what linking any
+// machine to that person does, which they approve each time, and ends no link in use: a machine that wakes to find its
+// place taken says so at its terminal and in its log. For another person it's always a machine of theirs, new: the
+// place it had is ended by the machine itself, with its token (DELETE self), as a6g connect app does before it keeps
+// the new one.
 //
 // A machine's token is kept only as its hash too, and does nothing but report its machine and unlink it. Every
 // ROTATE_DAYS a report is answered with a new one; the old one keeps working ROTATE_GRACE_HOURS for a CLI that missed
@@ -27,6 +37,7 @@ import {
   type LinkError,
   MACHINE_TOKEN,
   MAX_MACHINES,
+  ONLINE_MIN,
   type MachineHealth,
   type MachineProjects,
   type MachineReport,
@@ -73,11 +84,15 @@ interface LinkDoc {
   userId: string | null;
   // The machine it replaces, when the CLI showed that one's token, and whose that is.
   replaces: { id: string; userId: string } | null;
+  // The machine's own id, as the CLI sent it: absent or null from one that doesn't.
+  uid?: string | null;
 }
 
 interface MachineDoc {
   _id: string;
   userId: string;
+  // The machine's own id (lib/machine.ts), as it sent it when it was linked: never shown. Absent from one that didn't.
+  uid?: string;
   // As approved: a report doesn't rename it.
   name: string;
   linkedAt: Date;
@@ -169,12 +184,12 @@ export function ensureIndexes(): Promise<unknown> {
 const hash = (secret: string): string => createHash("sha256").update(secret).digest("hex");
 const duplicate = (error: unknown): boolean => (error as { code?: number })?.code === 11000;
 const newToken = (): string => `a6gm_${randomBytes(32).toString("base64url")}`;
-// Never a token's hash; nor its subscriptions, which only their page reads (machineSubscriptions).
-const VIEW = { projection: { tokenHash: 0, previousHash: 0, orphanHashes: 0, subscriptions: 0 } } as const;
+// Never a token's hash or the machine's own id; nor its subscriptions, which only their page reads (machineSubscriptions).
+const VIEW = { projection: { tokenHash: 0, previousHash: 0, orphanHashes: 0, uid: 0, subscriptions: 0 } } as const;
 // Replaced tokens kept for spotting a second holder: at most this many, and none ever dropped. The old token coming
 // back once more ends the link instead (a CLI misses an answer now and then; a copy can come back every 20 seconds).
 const ORPHANS_KEPT = 10;
-const view = (doc: Omit<MachineDoc, "tokenHash" | "previousHash"> & Partial<MachineDoc>): Machine => ({
+const view = (doc: Omit<MachineDoc, "tokenHash" | "previousHash" | "uid"> & Partial<MachineDoc>): Machine => ({
   id: doc._id,
   userId: doc.userId,
   name: doc.name,
@@ -247,9 +262,16 @@ export const unlinkIfNotAllowed = async (userId: string): Promise<number> => ((a
 // --- Codes --------------------------------------------------------------------------------------------------------
 
 // A new code for the machine `name`, asked for from `ip`; null when that address has asked for CODES_PER_IP in 15
-// minutes. `replacing` is the token of the link the CLI had, when it had one: the new link replaces that machine.
+// minutes. `replacing` is the token of the link the CLI had, when it had one: the new link replaces that machine. `uid` is
+// the machine's own id, when the CLI sends one.
 export async function startLink(
-  { name, ip, userAgent, replacing }: { name: string; ip: string | null; userAgent: string | null; replacing: string | null },
+  {
+    name,
+    ip,
+    userAgent,
+    replacing,
+    uid = null,
+  }: { name: string; ip: string | null; userAgent: string | null; replacing: string | null; uid?: string | null },
   now = new Date()
 ): Promise<{ deviceCode: string; userCode: string; expiresIn: number; interval: number } | null> {
   await ensureIndexes();
@@ -273,6 +295,7 @@ export async function startLink(
         status: "pending",
         userId: null,
         replaces,
+        uid,
       });
       return { deviceCode, userCode, expiresIn: LINK_MINUTES * 60, interval: POLL_SECONDS };
     } catch (error) {
@@ -288,14 +311,29 @@ const takeLook = async (userId: string, ip: string | null, now: Date): Promise<b
   (await takeCodeAttempt(`machine-looks:${userId}`, now, LOOKS_PER_PERSON)) &&
   (await takeCodeAttempt(`machine-looks-ip:${ip ?? "unknown"}`, now, LOOKS_PER_IP));
 
-const replacedName = async (doc: LinkDoc, userId: string): Promise<string | null> =>
-  doc.replaces?.userId === userId ? ((await machines().findOne({ _id: doc.replaces.id }, VIEW))?.name ?? null) : null;
+// Not reporting: its last report is older than a machine that's on leaves between two (lib/fleet.ts online), or it has
+// made none.
+const quiet = (now: Date) => ({ $or: [{ at: null }, { at: { $lte: new Date(now.getTime() - ONLINE_MIN * 60_000) } }] });
+// The machine whose place the link `doc` takes once `userId` has approved it, or null: theirs, by the token it showed or,
+// while it's quiet, by its own id.
+async function placeOf(doc: LinkDoc, userId: string, now: Date): Promise<MachineDoc | null> {
+  const replaced = doc.replaces?.userId === userId ? await machines().findOne({ _id: doc.replaces.id, userId }) : null;
+  if (replaced || !doc.uid) return replaced;
+  return machines()
+    .find({ userId, uid: doc.uid, ...quiet(now) })
+    .sort({ lastSeenAt: -1 })
+    .limit(1)
+    .next();
+}
+// The place of a machine that sends its own id, among one person's: the same each time that one links it, though it was
+// unlinked in between, so what was asked of it is still its own.
+const placeFor = (userId: string, uid: string): string => `m${hash(`machine ${userId} ${uid}`).slice(0, 24)}`;
 
 // The code `userCode` while it waits, as `userId` (from `ip`) looks it up: "tries" when they've none left.
 export async function lookUpLink(userId: string, ip: string | null, userCode: string, now = new Date()): Promise<WaitingLink | null | "tries"> {
   if (!(await takeLook(userId, ip, now))) return "tries";
   const doc = await links().findOne({ userCode, status: "pending", expiresAt: { $gt: now } });
-  return doc ? waiting(doc, await replacedName(doc, userId)) : null;
+  return doc ? waiting(doc, (await placeOf(doc, userId, now))?.name ?? null) : null;
 }
 
 export type Decision = WaitingLink | null | "tries" | "type the code" | "too many";
@@ -313,7 +351,7 @@ export async function decideLink(
   const open = { userCode, status: "pending" as const, expiresAt: { $gt: now } };
   const doc = await links().findOne(open);
   if (!doc) return null;
-  const replaces = await replacedName(doc, userId);
+  const replaces = (await placeOf(doc, userId, now))?.name ?? null;
   if (approve) {
     // An unknown address is never the same one.
     if ((doc.ip === null || doc.ip !== ip) && typed !== userCode) return "type the code";
@@ -354,13 +392,14 @@ export async function redeemLink(
   if (!taken?.userId) return { error: "expired_token" };
   const owner = await standing(taken.userId);
   if (!owner) return { error: "access_denied" };
-  const replaced =
-    taken.replaces?.userId === taken.userId ? (await machines().deleteOne({ _id: taken.replaces.id, userId: taken.userId })).deletedCount : 0;
-  if (!replaced && (await machines().countDocuments({ userId: taken.userId, lastSeenAt: { $gt: idleSince(now) } })) >= MAX_MACHINES)
+  const place = await placeOf(taken, taken.userId, now);
+  if (!place && (await machines().countDocuments({ userId: taken.userId, lastSeenAt: { $gt: idleSince(now) } })) >= MAX_MACHINES)
     return { error: "access_denied" };
   const token = newToken();
+  const another = (): string => `m${randomBytes(12).toString("hex")}`;
   const doc: MachineDoc = {
-    _id: `m${randomBytes(12).toString("hex")}`,
+    _id: place?._id ?? (taken.uid ? placeFor(taken.userId, taken.uid) : another()),
+    ...(taken.uid ? { uid: taken.uid } : {}),
     userId: taken.userId,
     name: taken.name,
     linkedAt: now,
@@ -376,7 +415,18 @@ export async function redeemLink(
     teams: [],
     at: null,
   };
-  await machines().insertOne(doc);
+  if (place) await machines().replaceOne({ _id: doc._id, userId: taken.userId }, doc, { upsert: true });
+  else
+    try {
+      await machines().insertOne(doc);
+    } catch (error) {
+      // Its place is held by a machine that's reporting: this one goes beside it.
+      if (!duplicate(error)) throw error;
+      doc._id = another();
+      await machines().insertOne(doc);
+    }
+  // Another place of its own, left from when it couldn't be told which it was.
+  if (taken.uid) await machines().deleteMany({ userId: taken.userId, uid: taken.uid, _id: { $ne: doc._id }, ...quiet(now) });
   await audit({
     action: "machine.token",
     outcome: "ok",
@@ -385,7 +435,7 @@ export async function redeemLink(
     ip,
     userAgent,
     target: taken.name,
-    detail: `code asked for from ${taken.ip ?? "an unknown address"}${replaced ? `; replaces the machine linked before` : ""}`,
+    detail: `code asked for from ${taken.ip ?? "an unknown address"}${place ? `; replaces the machine linked before` : ""}`,
   });
   await sendMail({
     to: owner.email,
@@ -445,6 +495,7 @@ export async function machineByToken(token: string, ip: string | null, now = new
 // log; nothing when something else ended it first.
 async function endLink(doc: MachineDoc, ip: string | null, detail: string): Promise<void> {
   if (!(await machines().deleteOne({ _id: doc._id })).deletedCount) return;
+  await withdrawAsked([doc._id]);
   const owner = await standing(doc.userId);
   await audit({
     action: "machine.unlinked",
@@ -518,17 +569,46 @@ export async function machineSubscriptions(ids: readonly string[]): Promise<Map<
   return new Map(docs.map((doc) => [doc._id, doc.subscriptions ?? []]));
 }
 
-// Unlinks the machine `id`: only `userId`'s, or anyone's with null (an admin). The machine as it was, or null.
-export async function unlinkMachine(id: string, userId: string | null): Promise<Machine | null> {
+// Which of `ids` are still linked (and not quiet for IDLE_DAYS).
+export async function stillLinked(ids: readonly string[], now = new Date()): Promise<Set<string>> {
+  const docs = await machines()
+    .find({ _id: { $in: [...ids] }, lastSeenAt: { $gt: idleSince(now) } }, { projection: { _id: 1 } })
+    .toArray();
+  return new Set(docs.map((doc) => doc._id));
+}
+
+// The asks to start a project that machines hadn't picked up go with their links (starts.ts): their titles. The link has
+// ended whatever becomes of them, and one left behind reads as over, its machine being gone.
+async function withdrawAsked(ids: readonly string[]): Promise<string[]> {
+  try {
+    // Lazily: starts.ts reads which machines are linked from here.
+    const { withdrawStartsOf } = await import("./starts.ts");
+    return ids.length ? (await withdrawStartsOf(ids)).map((start) => start.ask.title) : [];
+  } catch (error) {
+    console.error("machines: what an unlinked machine hadn't picked up wasn't withdrawn:", (error as Error).message);
+    return [];
+  }
+}
+
+// Unlinks the machine `id`: only `userId`'s, or anyone's with null (an admin). The machine as it was, with the titles of
+// the projects it had been asked to start and hadn't picked up, now withdrawn; or null.
+export async function unlinkMachine(id: string, userId: string | null): Promise<(Machine & { withdrawn: string[] }) | null> {
   if (!/^m[0-9a-f]{24}$/.test(id)) return null;
   const doc = await machines().findOneAndDelete(userId === null ? { _id: id } : { _id: id, userId }, VIEW);
-  return doc ? view(doc) : null;
+  return doc ? { ...view(doc), withdrawn: await withdrawAsked([doc._id]) } : null;
 }
 
 // Unlinks every machine of a person's (a ban): how many there were.
 export async function unlinkAllOf(userId: string): Promise<number> {
   await links().deleteMany({ userId });
-  return (await machines().deleteMany({ userId })).deletedCount;
+  const ids = (
+    await machines()
+      .find({ userId }, { projection: { _id: 1 } })
+      .toArray()
+  ).map((doc) => doc._id);
+  const { deletedCount } = await machines().deleteMany({ userId });
+  await withdrawAsked(ids);
+  return deletedCount;
 }
 
 // Who owns each of `list`: their address, whether they're an admin or banned, and their roles per team.

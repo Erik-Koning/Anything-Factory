@@ -3,20 +3,22 @@
 import { a6g, fakeKeychain, gitRepo, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { saveLink, setProjects } from "../lib/app.ts";
+import { UNATTENDED_MIN } from "../lib/commands/init.ts";
 import { type Sh, carryOut, tail } from "../lib/commands/projects.ts";
 import { TEAM_NAME } from "../lib/config.ts";
 import { parseReport } from "../lib/fleet.ts";
-import { guardedFolder, keepOrderPid, machineProjects, offeredRepos, projectsSetting, refusalOf, takeOrders } from "../lib/orders.ts";
+import { guardedFolder, keepOrderPid, machineProjects, offeredRepos, orderRunning, projectsSetting, refusalOf, takeOrders } from "../lib/orders.ts";
+import { startOf as startedAt } from "../lib/lock.ts";
 import { SUBSCRIPTION_NAME, teamUses } from "../lib/subscriptions.ts";
 import { applySubscriptionControls, subscriptionsView } from "../lib/steer.ts";
 import { type Control, limitsOf, startControl, startingControl, startOf, subscriptionsControl } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { storeOver } from "../lib/tasks/mongo.ts";
-import { START_SUBSCRIPTION, START_TEAM, type StartAsk, slugOf, startFrom } from "../lib/tasks/start.ts";
+import { SILENT_MINUTES, START_SUBSCRIPTION, START_TEAM, type StartAsk, slugOf, startFrom } from "../lib/tasks/start.ts";
 import { instance } from "../lib/t3.ts";
 import { fakeMongo } from "./fake-mongo.ts";
 
@@ -96,6 +98,13 @@ describe("an ask to start a team", () => {
     assert.equal(startOf([asked, doc("k2", startControl("shop-two", "web:s1", null, at(1)))], now), null, "withdrawn");
     assert.equal(startOf([asked], now + 25 * 3_600_000)?.step, "expired");
     assert.equal(startOf([asked, picked], now + 25 * 3_600_000)?.step, "setup", "one that was picked up isn't dropped");
+    // It's over, though, once its machine has said nothing for longer than any step can take; the last step stands.
+    const silentAfter = SILENT_MINUTES * 60_000;
+    assert.ok(SILENT_MINUTES > UNATTENDED_MIN, "the setup agent alone may take that long");
+    assert.equal(startOf([asked, picked], Date.parse(at(2)) + silentAfter)?.lost, null);
+    assert.equal(startOf([asked, picked], Date.parse(at(2)) + silentAfter + 1000)?.lost, "silent");
+    assert.equal(startOf([asked, picked, failed], now + 25 * 3_600_000)?.lost, null, "one that ended isn't lost");
+    assert.equal(startOf([asked], now + 25 * 3_600_000)?.lost, null);
   });
 });
 
@@ -177,6 +186,17 @@ describe("what a machine offers to start", () => {
     assert.equal(on.code, 0, on.out);
     assert.match(on.out, /now starts the projects the web app asks for/);
     assert.match(on.out, /isn't connected to it yet: a6g connect mongo/);
+    // The watchdog is what sees the asks: with no version installed for it to run, that's said, with what to run.
+    assert.match(on.out, /nothing here looks for its asks yet: the watchdog does.*node bin\/a6g\.ts self-install.*a6g watchdog install/s);
+    const job = join(home, "Library", "LaunchAgents", "ca.a6g.watchdog.plist");
+    assert.equal(existsSync(job), false);
+    // With one, it's seen to here, as a6g start sees to it, and said; once it's there, nothing more is.
+    write(A6G_HOME, { "current/bin/a6g.ts": "" });
+    const seen = await a6g(["connect", "app", "--projects", "~/code"]);
+    assert.equal(seen.code, 0, seen.out);
+    assert.match(seen.out, /watchdog installed/);
+    assert.equal(existsSync(job), true);
+    assert.doesNotMatch((await a6g(["connect", "app", "--projects", "~/code"])).out, /watchdog/);
     assert.equal(settings().projects.dir, dir);
     assert.match((await a6g(["connect"])).out, /starts the projects the web app asks for, in .*code/);
     assert.match((await a6g(["projects"])).out, /starts the projects https:\/\/app\.example\.test asks for, in ~\/code/);
@@ -184,6 +204,8 @@ describe("what a machine offers to start", () => {
     for (const [folder, why] of [
       ["~", /not the whole home folder/],
       ["~/Documents/code", /can't read ~\/Documents/],
+      // The same folder on a disk that takes either case (a Mac's); on one that doesn't, there's no such folder.
+      ["~/documents/code", /can't read ~\/Documents|isn't a folder/],
       ["~/nowhere", /isn't a folder/],
     ] as const) {
       const refused = await a6g(["connect", "app", "--projects", folder]);
@@ -301,6 +323,18 @@ describe("a machine takes an ask", () => {
     assert.equal(stopped?.command, "a6g projects start shop-two");
     assert.deepEqual(launched, ["shop-two", "site"], "the next one starts once nothing is under way");
 
+    // Its process is gone, and another program has its number since: that one isn't it.
+    const kept = join(A6G_HOME, "orders", "site.pid");
+    keepOrderPid("site", process.pid);
+    assert.equal(orderRunning("site"), true);
+    const started = readFileSync(kept, "utf8").split("\n")[1] ?? "";
+    assert.equal(started, startedAt(process.pid), "kept with when the process started");
+    writeFileSync(kept, readFileSync(kept, "utf8").replace(started, "Mon Jan  1 00:00:00 2024"));
+    assert.equal(orderRunning("site"), false);
+    // One an earlier version kept has the number alone.
+    writeFileSync(kept, `${process.pid}\n`);
+    assert.equal(orderRunning("site"), true);
+
     // Withdrawn, or older than a day: left alone.
     const late = storeOver(client, mongoTeam("late"));
     await late.controls.create(startControl("late", "web:s1", ask({ repo: { create: "late" } }), new Date(Date.now() - 25 * 3_600_000).toISOString()));
@@ -361,8 +395,8 @@ describe("a machine takes an ask", () => {
     // Why, what to do about it, and the command to run, each apart: a page shows the command as one.
     assert.equal(stopped?.problem, "The setup agent can't finish without you.");
     assert.equal(stopped?.said, "a Stripe key scoped for the team");
-    assert.equal(stopped?.fix, "To finish the setup yourself, on studio:");
-    assert.match(stopped?.command ?? "", /^a6g init \S*shop-two --name shop-two$/);
+    assert.equal(stopped?.fix, "To finish the setup with its agent, which asks you what it needs, and then carry on, on studio:");
+    assert.match(stopped?.command ?? "", /^a6g init \S*shop-two --name shop-two && a6g projects start shop-two$/);
     const repo = join(s.dir, "shop-two");
     assert.match(readFileSync(join(repo, "README.md"), "utf8"), /^# Shop two\n\nA shop that takes orders\./);
     assert.equal(spawnSync("git", ["log", "--format=%s"], { cwd: repo, encoding: "utf8" }).stdout.trim(), "Start Shop two");
@@ -370,7 +404,7 @@ describe("a machine takes an ask", () => {
       `init ${repo} --name shop-two --title Shop two --store mongo --goal-file ${join(A6G_HOME, "orders", "shop-two.goal.md")} --no-interview --non-technical`,
       `check ${join(s.dir, "shop-two-a6g")} --run`,
     ]);
-    assert.equal(limitsOf(await store.controls.all()), null, "no budget before it's registered");
+    assert.equal(limitsOf(await store.controls.all())?.daily, 20, "the budget is there before the team is, whoever finishes it");
 
     // Carried on: what the first try made is its own, and the rest follows.
     checkFails = false;
@@ -433,7 +467,7 @@ describe("a machine takes an ask", () => {
     assert.deepEqual([failed?.step, failed?.stoppedAt], ["failed", "check"]);
     assert.equal(failed?.problem, "The setup didn't pass its check.");
     assert.equal(failed?.said, "gate.sh: typecheck failed · 2 errors");
-    assert.match(failed?.command ?? "", /^a6g init \S*site --name site$/);
+    assert.match(failed?.command ?? "", /^a6g init \S*site --name site && a6g projects start site$/);
     assert.equal(tail("\n\n"), "it said nothing");
   });
 

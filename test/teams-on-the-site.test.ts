@@ -8,7 +8,16 @@ import { describe, test } from "node:test";
 import { nameTaken } from "../lib/commands/init.ts";
 import { putBackOnApp, takeOffApp } from "../lib/commands/team.ts";
 import { applyControls } from "../lib/holds.ts";
-import { type Control, restoreControl, resumeControl, retireControl, retiredOf, startControl, startingControl } from "../lib/tasks/controls.ts";
+import {
+  budgetControl,
+  type Control,
+  restoreControl,
+  resumeControl,
+  retireControl,
+  retiredOf,
+  startControl,
+  startingControl,
+} from "../lib/tasks/controls.ts";
 import { newTask } from "../lib/tasks/model.ts";
 import { storeOver } from "../lib/tasks/mongo.ts";
 import { fakeMongo } from "./fake-mongo.ts";
@@ -63,6 +72,24 @@ describe("a new team's tasks", () => {
     await asked.controls.create(startControl("asked", "web:s1", null));
     await asked.controls.create(startingControl("asked", "studio", { of: "k1", step: "draft", problem: null }));
     assert.equal(await nameTaken(asked), null, "the web app's ask and its Mac's word come before the team");
+    // What a start recorded for the team it was making (its budget, its wait) is that start's, so the same name can be
+    // asked for again on another Mac; once the ask is taken back, it's in the way of a team that never asked for it.
+    const stopped = store("stopped");
+    const ask = {
+      machine: `m${"0".repeat(24)}`,
+      machineName: "studio",
+      title: "S",
+      repo: { create: "s" },
+      goal: "g",
+      technical: true,
+      limits: null,
+      use: [],
+    };
+    await stopped.controls.create(startControl("stopped", "web:s1", ask));
+    await stopped.controls.create(budgetControl("stopped", "web:s1", { daily: 20, weekly: null, total: null, unit: "usd", since: "", autoResume: false }));
+    assert.equal(await nameTaken(stopped), null);
+    await stopped.controls.create(startControl("stopped", "web:s1", null));
+    assert.match((await nameTaken(stopped)) ?? "", /controls are recorded under it/);
     const published = store("published");
     await published.publish({
       name: "published",

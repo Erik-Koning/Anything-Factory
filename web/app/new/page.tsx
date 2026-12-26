@@ -6,6 +6,7 @@ import { Command } from "../../components/command.tsx";
 import { Refresh } from "../../components/refresh.tsx";
 import { keepsTasksHere, macStanding, OFF_WORDS, type OtherMac, whyOff } from "../../components/mac-standing.ts";
 import { LinkMacSteps, MacSteps } from "../../components/mac-steps.tsx";
+import { type Earlier, theMac } from "../../components/start-choices.ts";
 import { MARKS } from "../../components/start-marks.ts";
 import { Chip, Notice, param, type SearchParams } from "../../components/ui.tsx";
 import { can } from "../../server/access.ts";
@@ -88,11 +89,18 @@ export default async function StartPage({ searchParams }: { searchParams: Search
   const [started, before] = await Promise.all([starts(new Set(teams.map((team) => team.name))), again ? startFor(again) : Promise.resolve(null)]);
   const open = started.filter(startOpen);
   const taken = [...teams.map((team) => team.name), ...open.map((start) => start.team)];
+  // Those of theirs that are over, whose names and repositories one asked again may take up. A Mac linked again as another
+  // is the same one by its name.
+  const earlier = [...started, ...(before ? [before] : [])].flatMap((start): Earlier[] => {
+    const mac = startOpen(start) ? null : theMac(linked, start.ask.machine, start.ask.machineName);
+    return mac ? [{ team: start.team, machine: mac.id, repo: start.ask.repo }] : [];
+  });
+  const mac = before ? theMac(linked, before.ask.machine, before.ask.machineName) : null;
   const initial: StartFormState =
     before && !startOpen(before)
       ? {
           ...EMPTY,
-          machine: before.ask.machine,
+          machine: mac?.id ?? before.ask.machine,
           repo: "github" in before.ask.repo ? "github" : "existing" in before.ask.repo ? "existing" : before.ask.repo.publish ? "new-github" : "new",
           create: "create" in before.ask.repo ? before.ask.repo.create : "",
           existing: "existing" in before.ask.repo ? before.ask.repo.existing : "",
@@ -118,7 +126,8 @@ export default async function StartPage({ searchParams }: { searchParams: Search
           use: before.ask.use,
         }
       : { ...EMPTY, machine: from?.id ?? "" };
-  const wanted = before && !startOpen(before) ? { id: before.ask.machine, name: before.ask.machineName } : from ? { id: from.id, name: from.name } : null;
+  const wanted =
+    before && !startOpen(before) ? { id: initial.machine, name: mac?.name ?? before.ask.machineName } : from ? { id: from.id, name: from.name } : null;
   return (
     <>
       <p className="small">
@@ -134,7 +143,7 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       <Notice searchParams={searchParams} />
       {machines.length ? (
         <div className="start-layout">
-          <StartForm machines={machines} others={others} wanted={wanted} baseURL={config().baseURL} taken={taken} initial={initial} />
+          <StartForm machines={machines} others={others} wanted={wanted} baseURL={config().baseURL} taken={taken} earlier={earlier} initial={initial} />
           <aside className="panel next-steps" aria-labelledby="what-happens">
             <h2 id="what-happens">What happens next</h2>
             {/* The same six steps, in the same words, as the marks on a project being started (components/start-marks.ts). */}

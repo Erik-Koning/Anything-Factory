@@ -20,7 +20,7 @@ import { type Approval, designOpen, FOUNDATION, journeyDue, nowIso, Refused, typ
 import type { MapAsk } from "./map.ts";
 import type { CheckAsk } from "./your-checks.ts";
 import type { SecretAsk } from "./sealed.ts";
-import { START_EXPIRES_HOURS, type StartAsk, type StartProgress, type StartStep } from "./start.ts";
+import { SILENT_MINUTES, START_EXPIRES_HOURS, type StartAsk, startEnded, type StartProgress, type StartStep } from "./start.ts";
 
 export const HOLD_SCOPES = ["now", "tasks", "journeys"] as const;
 export type HoldScope = (typeof HOLD_SCOPES)[number];
@@ -528,6 +528,9 @@ export interface StartState {
   control: Control;
   ask: StartAsk;
   step: StartStep | "waiting" | "expired";
+  // Over without a last word, at the step it had reached: its machine has said nothing for SILENT_MINUTES, or isn't linked
+  // to the web app any more, which only the app knows (web/server/starts.ts). Null for one that isn't.
+  lost: "silent" | "unlinked" | null;
   stoppedAt: StartStep | null;
   problem: string | null;
   // For one that stopped: what the command that failed said, what to do about it at the machine, and the command to
@@ -552,6 +555,7 @@ export function startOf(controls: Control[], now = Date.now()): StartState | nul
     control,
     ask: control.start,
     step: said?.starting?.step ?? (expired ? "expired" : "waiting"),
+    lost: said?.starting && !startEnded(said.starting.step) && now - Date.parse(said.at) > SILENT_MINUTES * 60_000 ? "silent" : null,
     stoppedAt: said?.starting?.stoppedAt ?? null,
     problem: said?.starting?.problem ?? null,
     said: said?.starting?.said ?? null,

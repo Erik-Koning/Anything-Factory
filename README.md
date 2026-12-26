@@ -788,9 +788,11 @@ A Mac that runs a team and goes quiet for half an hour (or whose T3 Code hasn't 
 person and to admins, once, and again when it's back; so are a project that didn't start, to the admin who asked,
 and the budget's warnings and pauses, to admins, each a choice in their notification settings. Admins and
 the members of a team link machines, ten each. Unlink one from its card or with `a6g disconnect app`; one that reports
-nothing for 30 days, or whose person is banned or no longer on a team as a member, is unlinked too. Linking a Mac
-again replaces its old link only because the CLI shows the old token: a machine someone else names after yours is a
-second one, never yours replaced. `a6g connect app --test` reports now; `--url` names a deployment of the app other
+nothing for 30 days, or whose person is banned or no longer on a team as a member, is unlinked too. Unlinking a Mac,
+from either side, withdraws the projects it was asked to start and hadn't picked up. A Mac linked again to the same
+account keeps its place there, by the token it shows or, once it has stopped reporting, by its own id: a machine
+someone else names after yours is a second one, never yours replaced. Linked to another account, it ends the old link
+first, and starts projects for the new one only once you say so again. `a6g connect app --test` reports now; `--url` names a deployment of the app other
 than `https://app.anythingfactory.dev` (https, or http://localhost for one on this Mac), which the Mac keeps until
 it's linked elsewhere, and `--machine` the Mac's name.
 
@@ -806,12 +808,15 @@ terminal: `a6g connect app --projects ~/code` names the one folder it may start 
 or Downloads, which the watchdog can't read), and `--no-projects` takes it back. From then on its report names the
 repositories directly inside that folder that have no team, and its subscriptions, and an admin sees **Start a
 project** on the app for it. An ask there takes their authenticator's code and is a control in the task graphs'
-database, like a pause, so the Mac also needs `a6g connect mongo`. At its next full run the watchdog picks it up and
-tells you through your own channels, then makes the repository when it's new, drafts the team (`a6g init
---no-interview`), runs the setup agent with nobody there (a fixed list of tools; it writes what it assumed into the
-brief), proves it with `a6g check --run`, registers it with the budget and subscriptions you chose, and starts it. One
-at a time. `a6g projects` shows each ask and where it stands; `a6g projects start <team>` carries on one that stopped,
-and its log is `~/.a6g/orders/<team>.log`. The link itself still only reports: nothing the app answers is acted on.
+database, like a pause, so the Mac also needs `a6g connect mongo`. The watchdog, which looks each minute and is
+installed with this if it wasn't (`--projects` says so), picks it up and tells you through your own channels, then makes the repository when it's new, drafts the team (`a6g init
+--no-interview`), records the budget, subscriptions, agreement and pause you chose, runs the setup agent with nobody
+there (a fixed list of tools; it writes what it assumed into the brief), proves it with `a6g check --run`, registers it
+and starts it. One at a time. `a6g projects` shows each ask and where it stands, and its log is
+`~/.a6g/orders/<team>.log`. One that stopped says why on the app, and `a6g projects start <team>` carries it on from
+where it stopped: a draft you've changed is kept, a setup that passes its check isn't done again, and a team that's
+registered already is only started. When the setup agent can't finish without you, `a6g init <repository> --name <team>`
+first opens its interview on the same draft. The link itself still only reports: nothing the app answers is acted on.
 
 **From GitHub, and the team's rules.** A Mac signed in to GitHub (`gh auth login`) says so in its report, as which
 account, and the form then offers two more places the code can come from: a new repository that's also made on GitHub
@@ -824,8 +829,8 @@ form also chooses what the setup agent would otherwise settle alone: the base br
 you or the team's approver (up to a medium task) approves new work, how readily it asks you, and what it may do on
 GitHub: nothing, push its branch, or push it with a pull request into the base, for you to merge, to the repository
 it pushes to (a fork's, never the original). And whether it starts once set up, or waits, paused, for you to resume
-it. The Mac drafts with `a6g init --base --mode --approval --push`, records the agreement and any pause when it
-registers the team, and the setup agent keeps them. A Mac on an older factory is offered none of these.
+it. The Mac drafts with `a6g init --base --mode --approval --push`, and the setup agent keeps what it says. A Mac on an
+older factory is offered none of these.
 
 **Which teams the web app shows.** **Teams** shows a team whose tasks are in MongoDB once its lead publishes it
 (`a6g register`). `a6g init` keeps a new team's tasks there by default on a Mac connected to MongoDB, and in files

@@ -1,4 +1,5 @@
 // What a team's map makes due, and who takes it (lib/dispatch.ts): pure, so every rule is a case.
+import "./helpers.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {

@@ -9,13 +9,13 @@ import { join } from "node:path";
 import { after, before, mock, test } from "node:test";
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";
 import type { MachineReport } from "../../../lib/fleet.ts";
-import { startingControl } from "../../../lib/tasks/controls.ts";
+import { startControl, startingControl } from "../../../lib/tasks/controls.ts";
 import type { StartAsk } from "../../../lib/tasks/start.ts";
 import { auth } from "../../server/auth.ts";
 import { createAdmin } from "../../server/bootstrap.ts";
 import { closeMongo } from "../../server/db.ts";
 import { controlsOf, Refused, startFromWeb, storeFor, subscriptionsFromWeb } from "../../server/factory.ts";
-import { decideLink, linkedMachines, machineByToken, recordReport, redeemLink, startLink } from "../../server/machines.ts";
+import { decideLink, linkedMachines, machineByToken, recordReport, redeemLink, startLink, unlinkMachine } from "../../server/machines.ts";
 import { startFor, startingMachines, startOpen, starts } from "../../server/starts.ts";
 
 let database: MongoMemoryReplSet;
@@ -54,7 +54,10 @@ const IP = "198.51.100.20";
 const projects = { dir: "~/code", repos: ["blog", "shop"], subscriptions: [{ name: "default", percent: 41 }] };
 
 // A machine linked to a new admin's account, as a6g connect app links one: the person, its token and its id.
+let addresses = 0;
 async function linked(name: string): Promise<{ userId: string; token: string; id: string }> {
+  // An address may ask for only a few codes: each time from another.
+  const IP = `203.0.113.${++addresses}`;
   const { email } = await createAdmin({ email: `${name}@example.com` });
   const userId = (await (await auth().$context).internalAdapter.findUserByEmail(email))?.user.id;
   assert.ok(userId);
@@ -102,7 +105,7 @@ test("what a machine offers to start goes with each report: only its own person'
 });
 
 test("an ask to start a team stands where its machine last said, until the team has its own row", async () => {
-  const machine = "m0123456789abcdef01234567";
+  const machine = (await linked("bench")).id;
   const none = new Set<string>();
   assert.deepEqual(await starts(none), []);
   const asked = await startFromWeb("shop-two", ask(machine), "s1");
@@ -132,8 +135,12 @@ test("an ask to start a team stands where its machine last said, until the team 
     (await starts(new Set(["shop-two"]))).map((s) => s.team),
     ["site"]
   );
-  // Stopped, then registered by hand at its machine: its own row takes over from the reason it stopped.
-  assert.deepEqual(await starts(new Set(["shop-two", "site"])), []);
+  // Stopped, then registered by hand at its machine: why it stopped and what carries it on stay here until its machine
+  // says it started.
+  assert.deepEqual(
+    (await starts(new Set(["shop-two", "site"]))).map((s) => [s.team, s.step]),
+    [["site", "failed"]]
+  );
   // Cleared from the page: a start control with nothing in it.
   await startFromWeb("site", null, "s1");
   assert.equal(await startFor("site"), null);
@@ -144,6 +151,45 @@ test("an ask to start a team stands where its machine last said, until the team 
   await startFromWeb("late", ask(machine, { title: "Late", repo: { create: "late" } }), "s1");
   assert.equal((await startFor("late", Date.now() + 25 * 3_600_000))?.step, "expired");
   assert.equal(await startFor("Not A Team"), null);
+});
+
+test("unlinking a machine withdraws what it hadn't picked up, on either side; one it was at is over, and can be asked again", async () => {
+  const mac = await linked("cellar");
+  const other = await linked("loft");
+  await startFromWeb("waits", ask(mac.id, { title: "Waits", repo: { create: "waits" } }), "s1");
+  await startFromWeb("going", ask(mac.id, { title: "Going", repo: { create: "going" } }), "s1");
+  await startFromWeb("elsewhere", ask(other.id, { title: "Elsewhere", repo: { create: "elsewhere" } }), "s1");
+  await storeFor("going").controls.create(startingControl("going", "cellar", { of: "k1", step: "setup", problem: null }));
+  const going = await startFor("going");
+  assert.deepEqual([going?.lost, going && startOpen(going)], [null, true]);
+
+  assert.deepEqual((await unlinkMachine(mac.id, mac.userId))?.withdrawn, ["Waits"]);
+  assert.equal(await startFor("waits"), null);
+  const withdrawn = (await controlsOf("waits")).at(-1);
+  assert.deepEqual([withdrawn?.kind, withdrawn?.start, withdrawn?.by], ["start", null, "web:s1"], "as whoever asked, and signed as they would");
+  assert.ok(withdrawn?.proof, "a Mac that takes only signed asks takes this too");
+  // One under way can't be taken back, but its machine can say no more of it: it holds no place and no name.
+  const over = await startFor("going");
+  assert.deepEqual([over?.step, over?.lost, over && startOpen(over)], ["setup", "unlinked", false]);
+  assert.deepEqual([(await startFor("elsewhere"))?.lost, (await starts(new Set())).find((s) => s.team === "going")?.lost], [null, "unlinked"]);
+});
+
+test("a start its machine has said nothing of for longer than a step can take is over, until it says something again", async () => {
+  const mac = await linked("porch");
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  await storeFor("quiet").controls.create(startControl("quiet", "web:s1", ask(mac.id, { title: "Quiet", repo: { create: "quiet" } }), at(200)));
+  const say = (step: "setup" | "check", minutes: number) =>
+    storeFor("quiet").controls.create(startingControl("quiet", "porch", { of: "k1", step, problem: null }, at(minutes)));
+  // The setup agent has three quarters of an hour, and a check forty minutes: that long is only slow.
+  await say("setup", 60);
+  assert.equal((await startFor("quiet"))?.lost, null);
+  const later = Date.now() + 40 * 60_000;
+  const over = await startFor("quiet", later);
+  assert.deepEqual([over?.step, over?.lost, over && startOpen(over)], ["setup", "silent", false]);
+  // Its Mac was only asleep: the next step it says, it's under way again.
+  await say("check", 0);
+  const back = await startFor("quiet", later);
+  assert.deepEqual([back?.step, back?.lost, back && startOpen(back)], ["check", null, true]);
 });
 
 test("a team's subscriptions are chosen from what its lead reports, by a team whose lead reads the choice", async () => {

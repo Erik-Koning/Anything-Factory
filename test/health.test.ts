@@ -1,5 +1,6 @@
 // A health address (lib/util.ts answers): one slow to answer, as a development server is on its first request after a
 // while idle, counts as answering when it's given long enough, as the watchdog's second ask gives it.
+import "./helpers.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";

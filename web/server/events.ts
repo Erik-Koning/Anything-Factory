@@ -8,7 +8,7 @@
 import { capOf, type Control, type StartState } from "../../lib/tasks/controls.ts";
 import { type DecisionRecord, flagged } from "../../lib/tasks/decisions.ts";
 import { MERGE, OPERATOR, type FeatureRequest, type Task } from "../../lib/tasks/model.ts";
-import { START_EXPIRES_HOURS } from "../../lib/tasks/start.ts";
+import { SILENT_MINUTES, START_EXPIRES_HOURS, STEP_WORDS } from "../../lib/tasks/start.ts";
 import type { TeamState } from "../../lib/tasks/teams.ts";
 import { yourChecks } from "../../lib/tasks/your-checks.ts";
 import type { Ability } from "./access.ts";
@@ -274,39 +274,45 @@ export function budgetEvents(team: string, title: string, controls: Control[], s
 
 // --- Starting a project ----------------------------------------------------------------------------------------------
 
-// An ask to start a project that ended without a team, from `since` on: it stopped, the Mac refused it, or no Mac
-// picked it up within a day. For the admin who asked (`to`, their stakeholder id on the new team's name). Null for any
-// other.
+// An ask to start a project that ended without a team, from `since` on: it stopped, the Mac refused it, no Mac picked it
+// up within a day, or the Mac at it went quiet. For the admin who asked (`to`, their stakeholder id on the new team's
+// name). Null for any other, one whose Mac they unlinked themselves among them.
 export function startEvent(team: string, start: StartState, since: string): TeamEvent | null {
   const { ask, step } = start;
-  if (step !== "failed" && step !== "refused" && step !== "expired") return null;
-  const at = step === "expired" ? new Date(Date.parse(start.asked) + START_EXPIRES_HOURS * 3_600_000).toISOString() : start.at;
+  const quiet = start.lost === "silent";
+  if (step !== "failed" && step !== "refused" && step !== "expired" && !quiet) return null;
+  const after = (from: string, minutes: number): string => new Date(Date.parse(from) + minutes * 60_000).toISOString();
+  const at = step === "expired" ? after(start.asked, START_EXPIRES_HOURS * 60) : quiet ? after(start.at, SILENT_MINUTES) : start.at;
   if (at < since) return null;
   const by = start.control.by;
   const mac = ask.machineName;
   const fix = [start.fix ? sentence(start.fix) : "", start.command ? `On ${mac}: ${start.command}` : ""].filter(Boolean).join(" ");
   return {
-    id: `start:${team}:${start.control.id}:${step}`,
+    id: `start:${team}:${start.control.id}:${quiet ? "quiet" : step}`,
     kind: "start",
     team,
     at,
     title:
       step === "expired"
         ? `${ask.title} wasn't started: ${mac} didn't pick it up`
-        : step === "refused"
-          ? `${mac} refused to start ${ask.title}`
-          : `Couldn't start ${ask.title}`,
+        : quiet
+          ? `${mac} went quiet while starting ${ask.title}`
+          : step === "refused"
+            ? `${mac} refused to start ${ask.title}`
+            : `Couldn't start ${ask.title}`,
     detail:
       step === "expired"
         ? `${mac} didn't pick it up within a day, so it was dropped. Check that it's on and still starts projects: on it, a6g projects.`
-        : [
-            sentence(start.problem ?? "It stopped, and didn't say why."),
-            start.said ? `It said: ${clip(start.said, 400)}` : "",
-            fix,
-            "Ask again from its card on the Teams page: the form opens as you left it.",
-          ]
-            .filter(Boolean)
-            .join("\n\n"),
+        : quiet
+          ? `Its last word, ${SILENT_MINUTES} minutes before this, was "${STEP_WORDS[step]}", and no step takes that long. Check that it's on and awake: if it's still at it, it goes on by itself. Otherwise, on it: a6g projects start ${team}. Or ask again from its card on the Teams page.`
+          : [
+              sentence(start.problem ?? "It stopped, and didn't say why."),
+              start.said ? `It said: ${clip(start.said, 400)}` : "",
+              fix,
+              "Ask again from its card on the Teams page: the form opens as you left it.",
+            ]
+              .filter(Boolean)
+              .join("\n\n"),
     path: `/#start-${team}`,
     to: by.startsWith("web:") ? by.slice("web:".length) : null,
   };

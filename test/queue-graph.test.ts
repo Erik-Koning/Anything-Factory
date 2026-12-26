@@ -2,6 +2,7 @@
 // way, inside the journeys that hold them, with the task done last before each run of it faded, what else comes before
 // one and isn't drawn said on its card, and the next one marked. Work under way is at work in every drawing. A
 // direction proposal is never drawn as work.
+import "./helpers.ts";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {

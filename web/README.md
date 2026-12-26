@@ -140,9 +140,12 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   Machines says which GitHub account a Mac uses. Every Mac linked to your account is listed: one that can't be asked
   yet (not turned on, an older factory, no report yet) says why and what to run on it, and can be chosen by itself
   once it reports, with what you've typed kept. `?machine=<id>` opens the form with that Mac chosen. It records a
-  control of kind `start` under the new team's name (`lib/tasks/start.ts`), which the Mac picks up at its next full
-  run and answers step by step; the Teams page shows each step, and for one that stopped: why, what the failing
-  command said, what to do, and the command to run. With no Mac that starts projects yet, the page lists your Macs the
+  control of kind `start` under the new team's name (`lib/tasks/start.ts`), which the Mac picks up within a minute and
+  answers step by step; the Teams page shows each step, and for one that stopped: why, what the failing command said,
+  what to do, and the command to run, until the Mac says the team started (also one its operator finished by hand
+  there) or an admin clears it. One whose Mac has said nothing for an hour and a half, longer than any step takes, or
+  isn't linked any more, says so and can be cleared or asked again; it's under way again if the Mac says another step.
+  With no Mac that starts projects yet, the page lists your Macs the
   same way in place of the form. That's turned on at the Mac's terminal (`a6g connect app --projects <dir>`): it can't
   be turned on from here. The plan is `docs/plans/run-from-the-site.md`.
 - `/machines` Machines: your linked machines (an admin's: every one, with its owner), those reporting first, each with
@@ -365,10 +368,14 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
 OAuth's device authorization grant (RFC 8628). The machine never sees the person's sign-in, and the person never
 handles the machine's token. Admins and the members of a team link machines, at most ten each; contributors don't.
 
-1. The CLI asks `POST /api/machines/link` (a form, or JSON: `client_id=a6g-cli`, `name`) for a code: a device code (32
-   random bytes, kept here only as their hash) and a user code (eight letters without vowels, shown as `BCDF-GHJK`),
-   for ten minutes. An address asks for at most five in 15 minutes. Linking again, the CLI sends its old token
-   (`Authorization: Bearer …`): the new link replaces that machine, and only that one.
+1. The CLI asks `POST /api/machines/link` (a form, or JSON: `client_id=a6g-cli`, `name`, and `machine_id`, the Mac's
+   own id, which an older CLI doesn't send) for a code: a device code (32 random bytes, kept here only as their hash)
+   and a user code (eight letters without vowels, shown as `BCDF-GHJK`), for ten minutes. An address asks for at most
+   five in 15 minutes. Linking again, the CLI sends its old token (`Authorization: Bearer …`): the new link then takes
+   that machine's place, with its id here, so what it was asked to start is still its own. With no token to show (its
+   Keychain lost it, or it was unlinked), the Mac's own id says which it is. That id is no secret, so it counts only
+   among the machines of the person who approves the code, and never for one that's reporting: that one has its token.
+   For another person the machine is always a new one; the CLI ends its old link first, with the token it had.
 2. It shows the user code and opens `/machines/link?code=…`, which only fills the form in. The person signs in as
    anywhere else (their second factor, a confirmed address) and looks the code up: a form post, so a link from
    anywhere else can't spend their looks. Every look and every decision counts, right or wrong, and nothing clears the
@@ -388,7 +395,8 @@ handles the machine's token. Admins and the members of a team link machines, at 
    working for a day, for a CLI that missed it, until the new one is used, and if it's used after that, the link ends
    (RFC 9700's refresh token rotation). An old one that comes back while its successor is unused gets another in the
    successor's place; that successor, if it ever turns up, was someone else's, and the link ends too.
-   `DELETE /api/machines/self` unlinks it (`a6g disconnect app`).
+   `DELETE /api/machines/self` unlinks it (`a6g disconnect app`). However a link ends, the projects its Mac was asked
+   to start and hadn't picked up are withdrawn.
 
 The token reports its machine and does nothing else: no page or Better Auth endpoint takes it, and these endpoints
 take no cookie and set none. It stops working when the machine is unlinked (from its card, or by itself), when its

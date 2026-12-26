@@ -5,7 +5,8 @@
 import { type Control, startOf, type StartState } from "../../lib/tasks/controls.ts";
 import { START_EXPIRES_HOURS, START_TEAM, startEnded } from "../../lib/tasks/start.ts";
 import { graphDb } from "./db.ts";
-import type { Machine } from "./machines.ts";
+import { startFromWeb } from "./factory.ts";
+import { type Machine, stillLinked } from "./machines.ts";
 
 export interface Start extends StartState {
   team: string;
@@ -18,14 +19,23 @@ export const STARTS_A_DAY = 10;
 
 const numbered = (id: string): number => Number(/^k(\d+)$/.exec(id)?.[1] ?? 0);
 
-// Every ask that still says something: under way, waiting, or ended within SHOWN_DAYS. `published` are the teams
-// that have their own card by now; one of those that started is left to it, and so is one that stopped and was then
-// finished by hand at its machine (its reason, and the command to carry on, would say what's no longer so). Newest
-// first.
+// Every ask that still says something: under way, waiting, or over (ended, dropped or lost) within SHOWN_DAYS. `published` are the teams
+// that have their own card by now; one of those that started is left to it. One that stopped stays, registered or not: its
+// start hasn't ended, and what's left of it is only said here. Its machine says it started once it runs, whoever
+// finished it (lib/orders.ts takeOrders). Newest first.
 export async function starts(published: ReadonlySet<string>, now = Date.now()): Promise<Start[]> {
+  const shown = (await readStarts({}, now)).filter((start) => {
+    if (start.step === "started" && published.has(start.team)) return false;
+    return startOpen(start) || now - Date.parse(start.at) <= SHOWN_DAYS * 86_400_000;
+  });
+  return shown.sort((a, b) => b.asked.localeCompare(a.asked));
+}
+
+// The newest ask under each team's name, of the controls `which` picks, with where it stands: withdrawn ones left out.
+async function readStarts(which: Record<string, unknown>, now: number): Promise<Start[]> {
   const rows = await graphDb()
     .collection("controls")
-    .find({ kind: { $in: ["start", "starting"] } })
+    .find({ ...which, kind: { $in: ["start", "starting"] } })
     .toArray();
   const byTeam = new Map<string, Control[]>();
   for (const { _id: _ignored, ...doc } of rows) {
@@ -33,19 +43,21 @@ export async function starts(published: ReadonlySet<string>, now = Date.now()): 
     if (!START_TEAM.test(control.team)) continue;
     byTeam.set(control.team, [...(byTeam.get(control.team) ?? []), control]);
   }
-  const found: Start[] = [];
-  for (const [team, controls] of byTeam) {
+  const found = [...byTeam].flatMap(([team, controls]): Start[] => {
     const state = startOf(
       controls.sort((a, b) => numbered(a.id) - numbered(b.id)),
       now
     );
-    if (!state) continue;
-    if ((state.step === "started" || state.step === "failed") && published.has(team)) continue;
-    const over = state.step === "expired" || startEnded(state.step);
-    if (over && now - Date.parse(state.at) > SHOWN_DAYS * 86_400_000) continue;
-    found.push({ ...state, team });
-  }
-  return found.sort((a, b) => b.asked.localeCompare(a.asked));
+    return state ? [{ ...state, team }] : [];
+  });
+  // One whose machine isn't linked any more is over: it won't see the ask, or say another step.
+  const open = found.filter(startOpen);
+  if (!open.length) return found;
+  const linked = await stillLinked(
+    open.map((start) => start.ask.machine),
+    new Date(now)
+  );
+  return found.map((start) => (startOpen(start) && !linked.has(start.ask.machine) ? { ...start, lost: "unlinked" as const } : start));
 }
 
 // The asks with anything new since `since` (ISO), each with where it stands, for the notifier (notifier.ts): those with a
@@ -53,31 +65,25 @@ export async function starts(published: ReadonlySet<string>, now = Date.now()): 
 // team's every ask and step is read, as its newest step may answer an older ask.
 export async function startsChangedSince(since: string, now = Date.now()): Promise<Start[]> {
   const from = new Date(Date.parse(since) - START_EXPIRES_HOURS * 3_600_000).toISOString();
-  const kinds = { $in: ["start", "starting"] };
   const teams = (
     await graphDb()
       .collection("controls")
-      .distinct("team", { kind: kinds, at: { $gte: from } })
+      .distinct("team", { kind: { $in: ["start", "starting"] }, at: { $gte: from } })
   ).filter((team): team is string => typeof team === "string" && START_TEAM.test(team));
-  if (!teams.length) return [];
-  const rows = await graphDb()
-    .collection("controls")
-    .find({ team: { $in: teams }, kind: kinds })
-    .toArray();
-  const found: Start[] = [];
-  for (const team of teams) {
-    const controls = rows
-      .filter((row) => row["team"] === team)
-      .map(({ _id: _ignored, ...doc }) => doc as unknown as Control)
-      .sort((a, b) => numbered(a.id) - numbered(b.id));
-    const state = startOf(controls, now);
-    if (state) found.push({ ...state, team });
-  }
-  return found;
+  return teams.length ? readStarts({ team: { $in: teams } }, now) : [];
 }
 
-// Whether an ask is still open: waiting for its machine, or being carried out.
-export const startOpen = (start: Pick<Start, "step">): boolean => start.step !== "expired" && !startEnded(start.step);
+// Withdraws the asks `machines` (their ids here) hadn't picked up, once they're unlinked: as whoever asked each, so a
+// machine that takes only signed asks takes that too. Resolves to those it withdrew.
+export async function withdrawStartsOf(machines: readonly string[], now = Date.now()): Promise<Start[]> {
+  const asked = (await readStarts({}, now)).filter((start) => start.step === "waiting" && machines.includes(start.ask.machine));
+  for (const start of asked) await startFromWeb(start.team, null, start.control.by.replace(/^web:/, ""));
+  return asked;
+}
+
+// Whether an ask is still open: waiting for its machine, or being carried out. One that isn't gives back its place and
+// its name.
+export const startOpen = (start: Pick<Start, "step" | "lost">): boolean => start.step !== "expired" && !startEnded(start.step) && !start.lost;
 
 // The machines of `userId`'s that start projects: linked to their own account, and offering to (their operator said so
 // at the machine's terminal, and its last report still says it).
@@ -85,13 +91,5 @@ export const startingMachines = (machines: readonly Machine[], userId: string): 
   machines.filter((machine) => machine.userId === userId && machine.projects !== null);
 
 // The one team's ask, with where it stands; null when there's none, or it was withdrawn.
-export async function startFor(team: string, now = Date.now()): Promise<Start | null> {
-  if (!START_TEAM.test(team)) return null;
-  const rows = await graphDb()
-    .collection("controls")
-    .find({ team, kind: { $in: ["start", "starting"] } })
-    .toArray();
-  const controls = rows.map(({ _id: _ignored, ...doc }) => doc as unknown as Control).sort((a, b) => numbered(a.id) - numbered(b.id));
-  const state = startOf(controls, now);
-  return state ? { ...state, team } : null;
-}
+export const startFor = async (team: string, now = Date.now()): Promise<Start | null> =>
+  START_TEAM.test(team) ? ((await readStarts({ team }, now))[0] ?? null) : null;

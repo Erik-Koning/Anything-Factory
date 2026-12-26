@@ -12,7 +12,7 @@ import type { MachineReport } from "../../../lib/fleet.ts";
 import { auth } from "../../server/auth.ts";
 import { createAdmin } from "../../server/bootstrap.ts";
 import { authDb, closeMongo } from "../../server/db.ts";
-import { decideLink, lookUpLink, machineByToken, recordReport, redeemLink, startLink } from "../../server/machines.ts";
+import { decideLink, lookUpLink, machineByToken, recordReport, redeemLink, startLink, unlinkMachine } from "../../server/machines.ts";
 
 let database: MongoMemoryReplSet;
 const realFetch = globalThis.fetch;
@@ -127,4 +127,94 @@ test("an old token that keeps coming back while its successors go unused ends th
   assert.equal(await machines().countDocuments({ name: "tablet" }), 0);
   assert.match(await unlinkedBecause("tablet"), /came back once more/);
   assert.equal(await reportWith("tablet", String(real)), "refused");
+});
+
+let addresses = 0;
+// Linking a machine again: a6g connect app, run by `userId`, which shows the token it had, its id (lib/machine.ts), or
+// neither.
+async function linkAgain(
+  userId: string,
+  name: string,
+  shown: { token?: string; uid?: string },
+  now = new Date()
+): Promise<{ token: string; id: string; replaces: string | null }> {
+  // An address may ask for only a few codes: each time from another.
+  const ip = `203.0.113.${++addresses}`;
+  const started = await startLink({ name, ip, userAgent: "a6g", replacing: shown.token ?? null, uid: shown.uid ?? null }, now);
+  assert.ok(started);
+  const decided = await decideLink({ userId, ip }, started.userCode, true, null, now);
+  assert.ok(decided && typeof decided === "object", String(decided));
+  const redeemed = await redeemLink(started.deviceCode, { ip, userAgent: "a6g" }, now);
+  assert.ok("token" in redeemed, JSON.stringify(redeemed));
+  return { token: redeemed.token, id: redeemed.machine.id, replaces: decided.replaces };
+}
+async function admin(name: string): Promise<string> {
+  const { email } = await createAdmin({ email: `${name}@example.com` });
+  const userId = (await (await auth().$context).internalAdapter.findUserByEmail(email))?.user.id;
+  assert.ok(userId);
+  return userId;
+}
+const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const saysAgain = async (token: string, at: Date): Promise<boolean> => {
+  const bearing = await machineByToken(token, IP, at);
+  return bearing !== null && (await recordReport(bearing, report, IP, at)) !== false;
+};
+
+test("the same machine linked again by the same person keeps its place: by the token it had, or by its id once it's quiet", async () => {
+  const me = await admin("relinks");
+  const first = await linkAgain(me, "studio", { uid: uuid(1) });
+  assert.equal(first.replaces, null);
+  assert.ok(await saysAgain(first.token, new Date()));
+
+  // With its token, under another name: the same entry, which reports at once, and the token before it is gone.
+  const renamed = await linkAgain(me, "atelier", { token: first.token, uid: uuid(1) });
+  assert.deepEqual([renamed.id, renamed.replaces], [first.id, "studio"]);
+  assert.ok(await saysAgain(renamed.token, new Date()), "its first report isn't too soon after the one before it was linked");
+  assert.equal(await machineByToken(first.token, IP), null);
+  assert.equal(await machines().countDocuments({ userId: me }), 1);
+
+  // Its Keychain lost the token: its id says which it is, once the entry has gone quiet.
+  const later = new Date(Date.now() + 3_600_000);
+  const again = await linkAgain(me, "atelier", { uid: uuid(1) }, later);
+  assert.deepEqual([again.id, again.replaces], [first.id, "atelier"]);
+  assert.equal(await machines().countDocuments({ userId: me }), 1);
+
+  // Unlinked, then linked again: the same place, so what was asked of it is still its own.
+  assert.ok(await unlinkMachine(first.id, me));
+  assert.equal((await linkAgain(me, "atelier", { uid: uuid(1) }, later)).id, first.id);
+});
+
+test("a machine linked by an older a6g, which sends no id, keeps its place by its token", async () => {
+  const me = await admin("older");
+  const first = await linkAgain(me, "shed", {});
+  const again = await linkAgain(me, "shed", { token: first.token });
+  assert.deepEqual([again.id, again.replaces], [first.id, "shed"]);
+  assert.notEqual((await linkAgain(me, "barn", {})).id, first.id, "with neither, it's another machine");
+});
+
+test("an id alone takes nobody's place: not another person's machine, nor one that's reporting", async () => {
+  const mine = await admin("mine");
+  const theirs = await admin("theirs");
+  const ours = await linkAgain(mine, "desk", { uid: uuid(2) });
+  assert.ok(await saysAgain(ours.token, new Date()));
+
+  // Another person who read its id somewhere links with it: a machine of their own, and mine is as it was.
+  const copied = await linkAgain(theirs, "desk", { uid: uuid(2) });
+  assert.notEqual(copied.id, ours.id);
+  assert.equal(copied.replaces, null);
+  assert.equal((await machineByToken(ours.token, IP))?.machine.userId, mine);
+
+  // Someone who had me approve a code that shows my machine's id, while mine reports: a machine that reports has its
+  // token, so one that only shows the id isn't it. It's added beside mine, and the page says so (it replaces nothing).
+  const beside = await linkAgain(mine, "desk", { uid: uuid(2) });
+  assert.notEqual(beside.id, ours.id);
+  assert.equal(beside.replaces, null);
+  assert.equal((await machineByToken(ours.token, IP))?.which, "current");
+  assert.equal(await machines().countDocuments({ userId: mine }), 2);
+
+  // With the token of a machine that's another person's, it's a new one of this person's: the other stays theirs until
+  // it's unlinked with that token (a6g connect app does it) or from their page.
+  const moved = await linkAgain(theirs, "desk", { token: ours.token, uid: uuid(2) });
+  assert.notEqual(moved.id, ours.id);
+  assert.equal((await machines().findOne({ _id: ours.id as never }))?.["userId"], mine);
 });
