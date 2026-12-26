@@ -364,6 +364,23 @@ describe("one team's subscriptions on several machines", () => {
       default: 1,
       "default (mini)": 6,
     });
+    // Those days have no id where an earlier factory counted them, and may be under a name the machine has given up.
+    const unsigned = (machine: string): UsageDay => {
+      const { id: _id, ...day } = on(machine, "default", 40, undefined, "2026-11-03");
+      return day;
+    };
+    assert.deepEqual(seen(unsigned("mini"), said, on("studio", "default", 1)).accounts, { default: 1, "default (mini)": 42 });
+    assert.deepEqual(seen(unsigned("attic"), { ...said, formerly: ["attic"] }, on("studio", "default", 1)).accounts, {
+      default: 1,
+      "default (mini)": 42,
+    });
+    // Another machine has that name now: what was under it before is still the one's that had it.
+    const next = { ...on("attic", "default", 3, { default: { login: "dd", week: 80 } }) };
+    assert.deepEqual(seen(unsigned("attic"), { ...said, formerly: ["attic"] }, next, on("studio", "default", 1)).accounts, {
+      default: 1,
+      "default (mini)": 42,
+      "default (attic)": 3,
+    });
   });
 
   test("a limit on a subscription whose week nobody has measured isn't held to another's", () => {

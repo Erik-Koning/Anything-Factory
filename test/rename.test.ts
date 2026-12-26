@@ -159,6 +159,20 @@ describe("what a machine counted before it was renamed", () => {
     });
   }
 
+  test("is counted once, and the rest of what it publishes with it, where the database user may not take the old day away", async () => {
+    const client = fakeMongo();
+    const refused = Object.assign(new Error("not authorized"), { code: 13 });
+    const team = { name: "shop", tasks: { store: "mongo" as const, database: "a6g", lead: null } };
+    const store = storeOver(
+      { ...client, db: (name) => ({ collection: (c) => ({ ...client.db(name).collection(c), deleteOne: () => Promise.reject(refused) }) }) },
+      team
+    );
+    await store.usage.publish([day("studio", 1, { id: ID })]);
+    const next = { id: ID, formerly: ["studio"], updatedAt: later };
+    await store.usage.publish([day("attic", 3, next), day("attic", 5, { ...next, day: "2026-11-03" })]);
+    assert.deepEqual(costs(await store.usage.since("2026-11-01")), ["attic 3", "attic 5"]);
+  });
+
   test("goes out with the machine's id and the names it had", () => {
     const run = tmp("a6g-run-");
     write(run, { "usage.json": { version: 2, cursors: {}, days: { "2026-11-02": [] } } });
