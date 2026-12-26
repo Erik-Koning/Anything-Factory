@@ -57,6 +57,11 @@ a6g metrics --spend --team my-app --since 2026-12-01     # where every dollar we
 a6g pause my-app           # and a6g resume my-app; a6g rotate my-app for a fresh planner
 ```
 
+When work is ready and nobody has been started for a quarter of an hour, `a6g status` says so on a line of its own, and
+the overview and the board do for whoever runs the team: the worst of what holds it (Claude out of reach, a subscription
+used up, the budget, a task that has had its tries, a start that fails, a drain, a restart of the planner you asked for,
+this Mac's load, the planner, who starts its members and hasn't, or every place taken), and what you can do about it.
+
 What a team spends is counted from its agents' Claude transcripts each watchdog run: tokens by day, role, model and
 what they were for, priced at the API-equivalent rate (`lib/prices.ts`; on a subscription, how fast it uses your
 limits). `a6g status` shows today, this week and in all; the web app adds each day and the costliest journeys and tasks.

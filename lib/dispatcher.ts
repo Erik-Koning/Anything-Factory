@@ -58,7 +58,8 @@ import { noteOutages, noTry, talksSince } from "./outages.ts";
 import { entryOf, FACTORY_ROOT, readRegistry, type RegistryEntry, stateDir } from "./paths.ts";
 import { runner } from "./runner.ts";
 import { UNBOXED } from "./sandbox/boxed.ts";
-import { modelNow, readSteering, waitRefusal } from "./steer.ts";
+import { modelNow, readSteering, startWait } from "./steer.ts";
+import type { Reason } from "./stuck.ts";
 import { holdOf } from "./tasks/controls.ts";
 import { overturnedOpen } from "./tasks/decisions.ts";
 import { branchRef, isLead, leadName } from "./tasks/machines.ts";
@@ -118,7 +119,17 @@ export interface DispatchState {
   pack: string;
   map: string;
   // `heldTill`: until when it waited on something that isn't code's to get past (lib/dispatch.ts before).
-  waiting: { key: string; title: string; task: string | null; since: string; why: string; heldTill?: string | undefined }[];
+  // `role`: who would be started. `by`: which kind of thing holds the start, where that's worth saying (lib/stuck.ts).
+  waiting: {
+    key: string;
+    title: string;
+    task: string | null;
+    since: string;
+    why: string;
+    heldTill?: string | undefined;
+    role?: string | null;
+    by?: Reason | undefined;
+  }[];
   // The tasks held out of its hands, why and how each is given back, and what of each is due by hand.
   held?: { task: string; words: string; due: string[] }[];
   // What waits for the planner, and since when it has been the same (lib/commands/watchdog.ts decides a quiet tick by it).
@@ -403,23 +414,24 @@ function landedSince(home: string): { branch: string; sha: string; at: string }[
 
 // `failed`: it was tried and T3 Code didn't say it worked, which is counted (lib/dispatch.ts FAILS); a refusal isn't.
 // `held`: it waits on something that passes by itself, and that the planner can't start a member past either.
-type Not = { why: string; failed?: true; held?: true };
+// `by`: which kind of thing it waits on, for whoever says why nothing starts (lib/stuck.ts).
+type Not = { why: string; failed?: true; held?: true; by?: Reason };
 type Did = { done: true; said: string } | ({ done: false } & Not);
 
 // Why no member of a role can start now, or null: the same refusals the guard gives the planner (lib/guard.ts).
 function startRefusal({ entry, run, team, home }: World, role: string): Not | null {
   const lane = team.roles[role];
   if (!lane) return { why: `this team has no ${role}` };
-  const waits = waitRefusal(run, role, lane.model ?? entry.model);
-  if (waits) return { why: waits, held: true };
+  const waits = startWait(run, role, lane.model ?? entry.model);
+  if (waits) return { why: waits.refusal, held: true, by: waits.by };
   const busy = LIGHT_ROLES.includes(role) ? null : machineBusy();
-  if (busy) return { why: `this machine is too busy (${busy})`, held: true };
+  if (busy) return { why: `this machine is too busy (${busy})`, held: true, by: "load" };
   const drain = join(stateDir(home), "drain");
-  if (existsSync(drain) && readFileSync(drain, "utf8").split(/\s+/).includes(role)) return { why: "the environment is draining for a reset" };
+  if (existsSync(drain) && readFileSync(drain, "utf8").split(/\s+/).includes(role)) return { why: "the environment is draining for a reset", by: "drain" };
   const counts = runningByInstance(run, instancesOf(team, role));
   if (!counts) return { why: "T3 Code's database couldn't be read" };
   const running = Object.values(counts).reduce((sum, n) => sum + n, 0);
-  return running >= (lane.limit ?? 0) ? { why: `${running} of ${lane.limit} ${role} places are taken` } : null;
+  return running >= (lane.limit ?? 0) ? { why: `${running} of ${lane.limit} ${role} places are taken`, by: "places" } : null;
 }
 
 // How far back a thread nobody recorded may have been started and still be the one an earlier run asked for.
@@ -458,7 +470,7 @@ async function startMember(world: World, role: string, due: Due, all: Task[]): P
       ...(lane?.worktree ? { worktree: team.branch } : {}),
     });
     const thread = id ?? lost();
-    if (!thread) return { done: false, failed: true, why: `T3 Code didn't start it: ${error || "no id"}` };
+    if (!thread) return { done: false, failed: true, why: `T3 Code didn't start it: ${error || "no id"}`, by: "failed" };
     keep(thread);
     noteStart(team, run, { role, thread });
     return { done: true, said: `started a ${role} (${thread})` };
@@ -636,9 +648,15 @@ export async function dispatchOnce(
     const found = owed(input).filter((due) => !only || only.includes(due.action));
     const { dues, held } = heldForYou(world, found);
     const steps = next(input, dues);
-    const waiting: DispatchState["waiting"] = [...held, ...spentStarts(map, dues)].map(({ due, why }) => ({
+    const waits = (due: Due, why: string, by?: Reason): DispatchState["waiting"][number] => ({
       ...{ key: due.key, title: due.title, task: due.task?.id ?? null, since: due.since, why },
-    }));
+      ...(due.role ? { role: due.role } : {}),
+      ...(by ? { by } : {}),
+    });
+    const waiting: DispatchState["waiting"] = [
+      ...held.map(({ due, why }) => waits(due, why)),
+      ...spentStarts(map, dues).map(({ due, why }) => waits(due, why, "tries")),
+    ];
     const couldnt: { due: Due; why: string }[] = [];
     const unread = releaseProblem(home);
     if (unread) waiting.push({ key: "release.json", title: "Read .a6g/release.json", task: null, since: new Date().toISOString(), why: unread });
@@ -674,7 +692,7 @@ export async function dispatchOnce(
       if (what === "would") entry(due, "would");
       else if (what === "tell") {
         if (!settled.has(due.key)) couldnt.push({ due, why: why ?? "" });
-      } else if (what === "wait") waiting.push({ key: due.key, title: due.title, task: due.task?.id ?? null, since: due.since, why: why ?? "" });
+      } else if (what === "wait") waiting.push(waits(due, why ?? "", "failed"));
       else if (dry) said.push(`would ${due.action}: ${due.key}`);
       // The pause may have come since this run began.
       else if (onlyNow(run)?.includes(due.action) === false) continue;
@@ -695,7 +713,7 @@ export async function dispatchOnce(
           if (did.failed) entry(due, "failed", did.why);
           const before = input.before?.[due.key];
           const heldTill = did.held || (!before && due.tried !== undefined) ? new Date().toISOString() : before?.heldTill;
-          waiting.push({ key: due.key, title: due.title, task: due.task?.id ?? null, since: due.since, why: did.why, heldTill });
+          waiting.push({ ...waits(due, did.why, did.by), heldTill });
         }
       }
     }

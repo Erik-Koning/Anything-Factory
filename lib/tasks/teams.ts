@@ -92,7 +92,15 @@ export interface TeamState {
   own?: LeadsOwn;
   // Why its lead goes by an earlier copy of its organisation's rules than the database has (lib/control-trust.ts).
   rulesStale?: string;
+  // Why its ready work has started nobody for a quarter of an hour or more, since when, and what the operator can do
+  // about it (lib/stuck.ts). Missing when nothing holds it, and from an older factory.
+  stuck?: Stuck;
   at: string;
+}
+export interface Stuck {
+  why: string;
+  since: string;
+  do?: string;
 }
 export interface LeadsOwn {
   connections: string[];

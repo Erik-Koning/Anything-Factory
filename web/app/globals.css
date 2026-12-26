@@ -1260,11 +1260,16 @@ main:focus {
 .reasons > li > .command {
   margin: 6px 0 0;
 }
-.notice.would-stop {
+.notice.would-stop,
+.notice.stuck {
   --tone: var(--warn-line);
 }
 .notice.would-stop > p {
   margin: 0 0 12px;
+}
+/* In a panel it stands as far under the heading as the panel's other parts do. */
+.panel > .notice.stuck {
+  margin: 12px 0 16px;
 }
 .rows > li {
   padding: 14px 0;

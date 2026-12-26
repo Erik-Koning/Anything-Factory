@@ -111,6 +111,7 @@ import { expireClaims } from "../tasks/ops.ts";
 import { openStore, type Store, update } from "../tasks/store.ts";
 import type { TeamState } from "../tasks/teams.ts";
 import { countsNow, quietNow, waitingNow } from "../members.ts";
+import { stuckNow } from "../stuck.ts";
 import * as t3 from "../t3.ts";
 import { actingAs, noteStart, tendTeamTrail } from "../trail.ts";
 import { answers, die, hash, localTime, QUIET, readJson, which, writeFileAtomic, writeJson } from "../util.ts";
@@ -1819,7 +1820,8 @@ async function reportState(entry: RegistryEntry, run: string, log: (text: string
     const store = await openStore({ name: entry.name, tasks: entry.tasks as NonNullable<RegistryEntry["tasks"]> }, run);
     try {
       const releases = entry.worker ? null : await releasesOf(entry, (id) => store.tasks.get(id)).catch(() => null);
-      await store.report({ ...state, ...(releases ? { releases } : {}) });
+      const stuck = await stuckNow(entry).catch(() => null);
+      await store.report({ ...state, ...(releases ? { releases } : {}), ...(stuck ? { stuck } : {}) });
     } finally {
       await store.close();
     }

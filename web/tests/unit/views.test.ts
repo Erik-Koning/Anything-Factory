@@ -26,14 +26,15 @@ import {
   journeys,
   kanban,
   merges,
-  progress,
   offSite,
   operatorPaused,
+  progress,
   proposals,
   quietSince,
   rejectionOf,
   releasesShown,
   requestState,
+  stuckShown,
 } from "../../server/views.ts";
 
 let next = 1;
@@ -218,6 +219,20 @@ test("the pause panel shows a pause or resume as waiting until the team's Mac ha
   assert.equal(askedBy("operator"), "the operator, in the terminal");
   assert.equal(askedBy("budget"), "the budget");
   assert.equal(askedBy("watchdog"), "the team's Mac, as the pause settled");
+});
+
+test("why nothing starts is shown while its Mac says so, and not once it's paused or its Mac has gone quiet", () => {
+  const now = Date.parse("2026-11-01T10:00:00.000Z");
+  const stuck = { why: "#5 waits for the budget: $2 is left.", since: "2026-11-01T09:20:00.000Z" };
+  const team = (fields: Partial<TeamState>, min = 3) => ({
+    status: { state: "active", planner: null, members: {}, at: new Date(now - min * 60_000).toISOString(), stuck, ...fields } as TeamState,
+  });
+  assert.deepEqual(stuckShown(team({}), now), stuck);
+  assert.equal(stuckShown(team({ state: "paused" }), now), null);
+  assert.equal(stuckShown(team({}, 120), now), null, "what a Mac said two hours ago");
+  const { stuck: _stuck, ...without } = team({}).status;
+  assert.equal(stuckShown({ status: without }, now), null, "an older factory says nothing of it");
+  assert.equal(stuckShown({ status: null }, now), null);
 });
 
 test("a pause asked to end at the usage limit's reset says so, and the resume its Mac makes then is the Mac's, as asked", () => {

@@ -179,6 +179,9 @@ What came with the complete factory, each off, or unused, until a team asks for 
   only on a team that has or had a file.
 - **In `a6g status`, `a6g dispatch` and `a6g task show`:** what waits for the operator's own word, with the command. The
   dispatcher's state (`run/dispatch.json`) has it as `yours`.
+- **In `a6g status`, and on the site's overview and board:** why ready work has started nobody for a quarter of an hour, and
+  what to do (`lib/stuck.ts`). The team's published state has it as `stuck`, and the dispatcher's `waiting` gains `role`
+  and `by`.
 - **In `a6g metrics`:** the planner's turns that changed nothing, and `planner` in its `--json`.
 - **Page:** `account/tokens`, for programs that use the HTTP API (`/api/v1/openapi.json`).
 - **Files:** `.a6g/briefs/` (the planner's to write, only on a team whose code starts members), and `.a6g/handoffs.json` takes packs, checks,
