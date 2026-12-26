@@ -382,11 +382,13 @@ describe("a machine takes an ask", () => {
     let setups = 0;
     // No Docker engine chosen: the tests don't reach this machine's.
     const engine = () => null;
+    const needs = async () => [];
     const first = await carryOut("shop-two", (await state()) as NonNullable<Awaited<ReturnType<typeof state>>>, {
       store,
       setting: s,
       sh,
       engine,
+      needs,
       setup: () => ({ code: 0, out: `working…\nNeeds the operator: a Stripe key scoped for the team\n${++setups}` }),
     });
     assert.equal(first, false);
@@ -414,6 +416,7 @@ describe("a machine takes an ask", () => {
       setting: s,
       sh,
       engine,
+      needs,
       setup: () => ({ code: 0, out: "done" }),
     });
     assert.equal(second, true);
@@ -442,7 +445,7 @@ describe("a machine takes an ask", () => {
     const asked = startOf(await third.controls.all()) as NonNullable<ReturnType<typeof startOf>>;
     assert.equal(asked.control.id, "k2");
     assert.equal(refusalOf(asked.ask, "shop-two", s), null);
-    assert.equal(await carryOut("shop-two", asked, { store: third, setting: s, sh, engine, setup: () => ({ code: 0, out: "" }) }), true);
+    assert.equal(await carryOut("shop-two", asked, { store: third, setting: s, sh, engine, needs, setup: () => ({ code: 0, out: "" }) }), true);
     assert.equal(
       readFileSync(brief, "utf8"),
       "# Brief\n\n## What should exist when the team is done\n\nA shop that also takes returns.\n\n## How done is proven\n\nTests.\n"
@@ -459,6 +462,7 @@ describe("a machine takes an ask", () => {
         setting: s,
         sh: failing,
         engine,
+        needs,
         setup: () => ({ code: 0, out: "" }),
       }),
       false

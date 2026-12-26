@@ -105,7 +105,7 @@ licence stay the operator's.
 ## Checklist
 
 - [x] A1 `a6g setup`; A2 the list and its place in the report
-- [ ] A3 a start checks first
+- [x] A3 a start checks first
 - [ ] B1 the panel; B2 put on; B3 take off; B4 move the lead; B5 each Mac's subscriptions; B6 a cap on one Mac
 - [ ] C1 stop; C2 by role; C3 the queue
 - [x] D2 the rebase (it was there)

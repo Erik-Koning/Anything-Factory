@@ -9,7 +9,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { carryOut, type Sh } from "../lib/commands/projects.ts";
-import { parseReport } from "../lib/fleet.ts";
+import { type MachineNeed, parseReport } from "../lib/fleet.ts";
 import { githubAccount, keepOrderPid, refusalOf, takeOrders } from "../lib/orders.ts";
 import { teamUses } from "../lib/subscriptions.ts";
 import { agreementOf, budgetControl, holdOf, limitsOf, startControl, startOf } from "../lib/tasks/controls.ts";
@@ -239,6 +239,9 @@ describe("a machine takes an ask from GitHub", () => {
         github: me,
         wait: () => void waited++,
         engine: () => null,
+        // This machine has all it needs, unless a test says otherwise; and no test starts a Docker here.
+        needs: async (): Promise<MachineNeed[]> => [],
+        docker: { answers: () => true, start: () => assert.fail("no Docker is started") },
       },
     };
   }
@@ -434,10 +437,64 @@ describe("a machine takes an ask from GitHub", () => {
       const stopped = await state(none.store);
       assert.equal(stopped.problem, "No subscription it may use is open.");
       assert.match(stopped.said ?? "", /two has used its week \(until .* UTC\); default has used its week/);
-      assert.deepEqual([stopped.stoppedAt, stopped.command], ["setup", "a6g projects start hello"]);
+      assert.deepEqual([stopped.stoppedAt, stopped.command], ["picked-up", "a6g projects start hello"]);
+      assert.deepEqual([none.ran, none.gh], [[], []], "before anything is spent");
     } finally {
       rmSync(join(A6G_HOME, "subscriptions.json"), { force: true });
       rmSync(join(A6G_HOME, "subscriptions", "state.json"), { force: true });
+    }
+  });
+
+  test("everything in the way is said at once, before anything is spent; put right, the start goes on", async () => {
+    const need = (id: MachineNeed["id"], level: MachineNeed["level"], says: string): MachineNeed => ({ id, level, says });
+    const w = world({ "octocat/hello": { push: true } });
+    await w.store.controls.create(startControl("hello", "web:s1", ask({ push: "pull-request" })));
+    let needs = [
+      need("t3", "stop", "T3 Code 0.1.9 is installed, but its server doesn't answer"),
+      need("git", "stop", "git has no email address to commit with"),
+      need("github", "look", "GitHub isn't signed in"),
+      // Nothing this start needs: it was asked already, and nothing runs on Docker as far as is known.
+      need("watchdog", "stop", "Its watchdog isn't installed"),
+      need("docker", "look", "Docker isn't running"),
+    ];
+    const deps = { ...w.deps, needs: async () => needs };
+    assert.equal(await carryOut("hello", await state(w.store), deps), false);
+    let stopped = await state(w.store);
+    assert.deepEqual([stopped.step, stopped.stoppedAt], ["failed", "picked-up"]);
+    assert.equal(stopped.problem, "3 things are in the way on studio.");
+    assert.equal(
+      stopped.said,
+      "T3 Code 0.1.9 is installed, but its server doesn't answer; git has no email address to commit with; GitHub isn't signed in, where the team is to open its pull requests"
+    );
+    assert.equal(stopped.command, "a6g setup && a6g projects start hello");
+    assert.deepEqual([w.ran, w.gh], [[], []], "nothing was cloned or run");
+    // One left: it's the problem itself.
+    needs = needs.slice(0, 1);
+    assert.equal(await carryOut("hello", await state(w.store), deps), false);
+    stopped = await state(w.store);
+    assert.deepEqual([stopped.problem, stopped.said], ["T3 Code 0.1.9 is installed, but its server doesn't answer.", null]);
+    // A machine that can't tell how it stands holds nothing up.
+    assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, needs: async () => undefined }), true);
+  });
+
+  test("a project whose rules say it runs on Docker has it started, and stops before its setup when it won't come up", async () => {
+    // What a6g init drafts: a team that runs on Docker.
+    const factory = (command: string, cwd: string) => {
+      if (command === "init") write(`${cwd}-a6g`, { ".a6g/team.json": JSON.stringify({ name: "hello", environment: { needsDocker: true } }) });
+      return null;
+    };
+    for (const comesUp of [true, false]) {
+      const w = world({ "octocat/hello": { push: true } }, { factory });
+      await w.store.controls.create(startControl("hello", "web:s1", ask()));
+      let asked = 0;
+      const docker = { answers: () => comesUp && w.waited() >= 2, start: () => (asked++, "Docker isn't running; starting Docker") };
+      const setup = comesUp ? w.deps.setup : () => assert.fail("no setup without it");
+      assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, docker, setup }), comesUp);
+      assert.equal(asked, 1);
+      if (comesUp) continue;
+      const stopped = await state(w.store);
+      assert.deepEqual([stopped.stoppedAt, stopped.problem], ["draft", "The project needs Docker, which isn't running on studio."]);
+      assert.equal(stopped.command, "a6g projects start hello");
     }
   });
 
@@ -604,7 +661,15 @@ describe("a machine takes an ask from GitHub", () => {
       assert.deepEqual([stopped.stoppedAt, stopped.command], ["register", "a6g projects start hello"]);
       registerHere(w.s.dir);
       w.ran.length = 0;
-      assert.equal(await carryOut("hello", await state(w.store), w.deps), true, "carried on, though the name is registered: it's its own");
+      // All that's left is to start it: what only a setup needs is no matter now, and T3 Code is.
+      const need = (id: MachineNeed["id"]) => async (): Promise<MachineNeed[]> => [{ id, level: "stop", says: `${id} is in the way` }];
+      assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, needs: need("t3") }), false);
+      assert.deepEqual([(await state(w.store)).problem, w.ran], ["t3 is in the way.", []]);
+      assert.equal(
+        await carryOut("hello", await state(w.store), { ...w.deps, needs: need("git") }),
+        true,
+        "carried on, though the name is registered: it's its own"
+      );
       assert.deepEqual(
         w.ran.map((line) => line.split(" ")[0]),
         ["register", "start"]

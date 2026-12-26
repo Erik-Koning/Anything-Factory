@@ -7,7 +7,8 @@
 //   a6g projects start <team>   carries one out: the watchdog starts it in a process of its own when it picks an ask
 //                               up; the operator runs it to carry on one that stopped
 //
-// Carrying one out: the repository (made, when it's new, and on GitHub too when asked; cloned from GitHub, or forked to
+// Carrying one out: a look at what this machine needs for it (lib/readiness.ts), so that it stops with every fault at once
+// and before anything is spent; the repository (made, when it's new, and on GitHub too when asked; cloned from GitHub, or forked to
 // this machine's GitHub account first when that account can't push to it), a draft with a6g init --no-interview and
 // the rules the ask chose, what else it chose (the budget, the subscriptions, the working agreement, a pause when it asked
 // to wait), the setup agent with nobody there, a6g check --run, a6g register and a6g start. The choices are recorded with
@@ -21,7 +22,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appSettings } from "../app.ts";
 import { channels } from "../channels.ts";
-import { contexts, forStart, type Pin, pinOf, running, useEngine } from "../docker.ts";
+import { loadTeam } from "../config.ts";
+import { answers, contexts, forStart, type Pin, pinOf, running, startEngine, useEngine } from "../docker.ts";
+import { inTheWay, type MachineNeed, type NeedId } from "../fleet.ts";
 import { machineName } from "../machine.ts";
 import {
   type Ask,
@@ -69,6 +72,7 @@ import { plain } from "../untrusted.ts";
 import { die } from "../util.ts";
 import { setupUnattended } from "./init.ts";
 import { githubRepo, remoteUrl } from "./pr.ts";
+import { machineNeeds } from "./watchdog.ts";
 
 const USAGE = "usage: a6g projects [start <team>]";
 
@@ -173,6 +177,40 @@ export interface CarryDeps {
   wait?: (ms: number) => void;
   // The Docker engine the team's containers go on, or null to leave it to whatever the steps find.
   engine?: (team: string, checkout: string) => Pin | null;
+  // How this machine stands (lib/readiness.ts); undefined when that can't be told, and nothing is held up for it.
+  needs?: () => Promise<MachineNeed[] | undefined>;
+  // Whether that engine answers, and starting it.
+  docker?: { answers: (pin: Pin | null) => boolean; start: (pin: Pin | null) => string };
+}
+
+// What a start needs of this machine, of all that one can (lib/fleet.ts NEEDS): the rest it has, being asked at all.
+const FOR_A_START: readonly NeedId[] = ["claude", "t3", "subscription", "git", "disk"];
+// How long a Docker app gets to come up once it's started.
+const ENGINE_WAIT = { tries: 36, ms: 5_000 };
+
+// The first of the subscriptions the ask chose that's open, as the team's roles will be on, not this Mac's own login
+// unless that's the one chosen (null); and when none of them is, why and until when.
+function subscriptionFor(ask: Pick<StartAsk, "use">): { configDir: string | null; closed: string | null } {
+  const logins = accounts();
+  const names = logins.map((account) => account.name);
+  const [reading, limits] = [subscriptionState(), subscriptionLimits()];
+  const gateOf = (sub: string) => gate(sub, reading, limits, names);
+  const may = ask.use.filter((sub) => names.includes(sub));
+  const on = choose(may, null, gateOf);
+  return {
+    configDir: logins.find((account) => account.name === on)?.configDir ?? null,
+    closed: may.length && !on ? may.map((sub) => describeWait({ why: gateOf(sub).why ?? `${sub} is closed`, until: gateOf(sub).until })).join("; ") : null,
+  };
+}
+
+// Whether a team's rules say that it runs on Docker, as a6g register reads them.
+function needsDocker(checkout: string): boolean {
+  try {
+    const team = loadTeam(checkout, { strict: false });
+    return team.environment.needsDocker || team.sandbox !== null;
+  } catch {
+    return false;
+  }
 }
 
 // The Docker engine for a team being started here (lib/docker.ts forStart); null when there's none to choose or it
@@ -273,7 +311,9 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     `a6g init ${underHome(repo)} --name ${team} && ${carryOn[1]}`,
   ] as const;
   const before = orderMade(team);
-  let step: StartStep = "repository";
+  // This ask's own draft, from an earlier try: it's kept as it is, with whatever its operator has changed since.
+  const drafted = before?.control === of && before.checkout === checkout && before.drafted === true && existsSync(join(checkout, ".a6g", "team.json"));
+  let step: StartStep = "picked-up";
   // What a step did that the operator should know, said with the next step (the repository cloned or forked).
   const begin = async (next: StartStep, note: string | null = null): Promise<void> => {
     if (startOf(await deps.store.controls.all())?.control.id !== of) throw new Withdrawn();
@@ -284,7 +324,47 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
   const gh = (cwd: string, args: string[], timeoutMin?: number) => sh("gh", args, { cwd, ...(timeoutMin === undefined ? {} : { timeoutMin }) });
   const fromGithub = "github" in ask.repo ? githubRepoOf(ask.repo.github) : null;
   let note: string | null = null;
+  const noneOpen = (closed: string): Stop => new Stop("No subscription it may use is open.", closed, `Once one is, on ${here}:`, carryOn[1]);
+  // Everything in the way here, said at once and before anything is spent. A team that's registered is only started; one
+  // that's drafted may be set up already, by hand, so what its setup agent would run on is looked at when it's its turn.
+  const lookFirst = async (): Promise<void> => {
+    const registered = registeredBy(of, team) !== null;
+    const needs = (await (deps.needs ?? machineNeeds)()) ?? [];
+    const ownName = () => existsSync(repo) && ["user.name", "user.email"].every((key) => sh("git", ["config", "--get", key], { cwd: repo }).code === 0);
+    const matters = ({ id }: MachineNeed): boolean =>
+      registered ? id === "t3" : FOR_A_START.includes(id) && !(id === "subscription" && (drafted || ask.use.length > 0)) && !(id === "git" && ownName());
+    const faults = inTheWay(needs)
+      .filter(matters)
+      .map(({ says }) => says);
+    // Only to be looked at on a Mac, since most projects start without it; this one's team is to open pull requests there.
+    const github = needs.find(({ id }) => id === "github");
+    if (!registered && ask.push === "pull-request" && github && github.level !== "ready")
+      faults.push("GitHub isn't signed in, where the team is to open its pull requests");
+    const closed = registered || drafted ? null : subscriptionFor(ask).closed;
+    if (closed && !faults.length) throw noneOpen(closed);
+    if (closed) faults.push(`no subscription it may use is open: ${closed}`);
+    if (!faults.length) return;
+    throw new Stop(
+      faults.length === 1 ? `${faults[0]}.` : `${faults.length} things are in the way on ${here}.`,
+      faults.length === 1 ? null : faults.join("; "),
+      `a6g setup says what puts each right, and does what it can; the start then carries on. On ${here}:`,
+      `a6g setup && ${carryOn[1]}`
+    );
+  };
+  // Docker, for a project whose rules say it runs on it: started when it isn't running, as the watchdog does for a team.
+  const lookForDocker = (pin: Pin | null): void => {
+    const docker = deps.docker ?? { answers, start: startEngine };
+    if (!needsDocker(checkout) || docker.answers(pin)) return;
+    const said = docker.start(pin);
+    console.info(`a6g: ${team}: ${said}`);
+    for (let tries = 0; tries < ENGINE_WAIT.tries; tries++) {
+      (deps.wait ?? pause)(ENGINE_WAIT.ms);
+      if (docker.answers(pin)) return;
+    }
+    throw new Stop(`The project needs Docker, which isn't running on ${here}.`, plain(said), `Start it, then, on ${here}:`, carryOn[1]);
+  };
   try {
+    await lookFirst();
     await begin("repository");
     // A clone an earlier try under this name made is used again only when it's the repository asked for (or its fork).
     if (fromGithub && existsSync(join(repo, ".git"))) {
@@ -437,8 +517,6 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     await begin("draft", note);
     // Registered already, by an earlier try or by hand: what's left is to start it.
     const registered = registeredBy(of, team) !== null;
-    // This ask's own draft, from an earlier try: it's kept as it is, with whatever its operator has changed since.
-    const drafted = before?.control === of && before.checkout === checkout && before.drafted === true && existsSync(join(checkout, ".a6g", "team.json"));
     const made = { control: of, ...(create ? { repo } : {}), checkout };
     if (!drafted && !registered) {
       mkdirSync(ORDERS, { recursive: true });
@@ -482,7 +560,9 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
 
     // One Docker engine from here on: what the setup agent starts, the check's environment and register's choice all
     // reach the same one, rather than register refusing a machine that runs several.
-    useEngine((deps.engine ?? engineForStart)(team, checkout));
+    const engine = (deps.engine ?? engineForStart)(team, checkout);
+    useEngine(engine);
+    lookForDocker(engine);
 
     const check = async () => {
       await begin("check");
@@ -493,23 +573,10 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
     // over it. A team that's registered has been through it.
     if (!registered && !(drafted && (await check()).code === 0)) {
       await begin("setup");
-      // On the first subscription the ask chose that's open, as the team's roles will be, not this Mac's own login unless
-      // that's the one chosen. With none open an agent couldn't work, so it waits for one.
-      const logins = accounts();
-      const names = logins.map((account) => account.name);
-      const [reading, limits] = [subscriptionState(), subscriptionLimits()];
-      const gateOf = (sub: string) => gate(sub, reading, limits, names);
-      const may = ask.use.filter((sub) => names.includes(sub));
-      const on = choose(may, null, gateOf);
-      if (may.length && !on)
-        throw new Stop(
-          "No subscription it may use is open.",
-          may.map((sub) => describeWait({ why: gateOf(sub).why ?? `${sub} is closed`, until: gateOf(sub).until })).join("; "),
-          `Once one is, on ${here}:`,
-          carryOn[1]
-        );
-      const login = logins.find((account) => account.name === on);
-      const setup = (deps.setup ?? setupUnattended)(repo, checkout, { configDir: login?.configDir ?? null });
+      // With none of its subscriptions open an agent couldn't work, so it waits for one.
+      const { configDir, closed } = subscriptionFor(ask);
+      if (closed) throw noneOpen(closed);
+      const setup = (deps.setup ?? setupUnattended)(repo, checkout, { configDir });
       process.stdout.write(setup.out.endsWith("\n") ? setup.out : `${setup.out}\n`);
       if (setup.code !== 0) throw new Stop("The setup agent stopped before the team was ready.", tail(setup.out), ...carryOn);
       // Its last word when it says it can't go on without the operator (plugin/agents/setup.md). The check it was to make

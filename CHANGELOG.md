@@ -14,6 +14,10 @@
 - **One command makes a Mac ready: `a6g setup`.** It goes through the thirteen things a Mac needs to start projects, asks
   only for what's missing, and ends by saying how the Mac stands. `a6g setup --check` only says it, and changes nothing.
   The Mac's report to the site carries the same list.
+- **A start checks first.** Before it makes or clones anything, the Mac goes through all a project needs of it: T3 Code
+  and Claude Code, a subscription that's open, git, GitHub where the team is to open pull requests, room on its disk. It says
+  everything that's in the way at once, with one command that puts right what it can and carries on. A project that runs
+  on Docker has it started when it isn't running. The form says the same beforehand, from the Mac's last report.
 - **`a6g clean <team>` says which finished worktrees can go.** Each is a whole checkout with its own packages and build
   output. It lists those that hold nothing, and says what each of the rest does: files nobody committed, commits no branch
   has, a task or a program still at it. Alone it changes nothing; `--remove` removes the first kind, looking at each again
