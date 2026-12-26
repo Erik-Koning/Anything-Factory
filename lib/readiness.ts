@@ -14,7 +14,7 @@ import * as docker from "./docker.ts";
 import { type MachineNeed, NEED_IDS, type NeedId, ONLINE_MIN, outOfRange } from "./fleet.ts";
 import { savedMachineName } from "./machine.ts";
 import { shortLine } from "./machine-health.ts";
-import { githubAccount, projectsSetting, underHome } from "./orders.ts";
+import { asksFor, githubAccount, ORDERS_DATABASE, projectsSetting, underHome } from "./orders.ts";
 import { A6G_HOME, type FactoryPackage, PACKAGE } from "./paths.ts";
 import { accounts, gate, loginOf, onOwn, subscriptionLimits, subscriptionState, untilWords } from "./subscriptions.ts";
 import * as t3 from "./t3.ts";
@@ -56,7 +56,7 @@ export function needsOf(facts: MachineFacts, now = Date.now()): MachineNeed[] {
     database: !facts.database.connected
       ? ["stop", "It isn't connected to the task database, where a project keeps its tasks"]
       : facts.database.problem
-        ? ["stop", `The task database doesn't answer: ${facts.database.problem}`]
+        ? ["stop", `The task database can't be used: ${facts.database.problem}`]
         : ["ready", "The task database answers"],
     link: facts.link ? ["ready", `Linked to ${facts.link.url} as ${facts.link.name}`] : ["stop", "It isn't linked to your account on the web app"],
     folder: facts.folder.dir
@@ -111,31 +111,43 @@ function subscriptionNeed(subs: MachineFacts["subscriptions"]): [MachineNeed["le
   if (!signedIn.length)
     return ["stop", subs.length ? `No subscription is signed in (${subs.map((sub) => sub.name).join(", ")})` : "No Claude login was found here"];
   const open = signedIn.filter((sub) => !sub.closed);
-  // One used up for now isn't in the way: a project is set up, and its members start when it opens.
-  if (!open.length) return ["look", `Every subscription is closed for now: ${signedIn[0]?.closed ?? ""}`];
+  // A start stops at one that's closed too: its setup agent has nothing to work on until one opens.
+  if (!open.length) return ["stop", `No subscription is open: ${signedIn.map((sub) => sub.closed).join("; ")}`];
   return ["ready", `${open.map((sub) => sub.name).join(", ")} ${open.length === 1 ? "is" : "are"} open`];
 }
 
 // --- The facts ---------------------------------------------------------------------------------------------------------
 
 const PING_MS = 5000;
-// One database ping: null when it answered, else why not, with nothing of the address in it.
+// Whether the task database answers, and shows this machine what's asked of it: null when it does, else why not, with
+// nothing of the address in it.
 async function ping(uri: string): Promise<string | null> {
+  let answered = false;
   try {
     const { MongoClient } = await driver();
     const client = new MongoClient(uri, { serverSelectionTimeoutMS: PING_MS, appName: "a6g" });
     try {
       await client.connect();
+      answered = true;
+      const id = appSettings()?.machine.id;
+      if (id) await asksFor(client, ORDERS_DATABASE, id);
       return null;
     } finally {
       await client.close();
     }
   } catch (error) {
-    const text = inShort(error);
-    if (/auth/i.test(text)) return "it refused the user or the password";
-    if (/timed? ?out|selection/i.test(text)) return "nothing answered in five seconds (is this address allowed in its network access?)";
-    return /ENOTFOUND|EAI_AGAIN|querySrv/i.test(text) ? "its address wasn't found (is there a network?)" : "it refused the connection";
+    return whyNot(inShort(error), answered);
   }
+}
+// Why the task database can't be used, in words that hold nothing of what it said itself: its address has a password.
+export function whyNot(said: string, answered: boolean): string {
+  if (answered)
+    return /not authorized|not allowed/i.test(said)
+      ? "its user may not read what's asked of this machine there"
+      : "what's asked of this machine there couldn't be read";
+  if (/auth/i.test(said)) return "it refused the user or the password";
+  if (/timed? ?out|selection/i.test(said)) return "nothing answered in five seconds (is this address allowed in its network access?)";
+  return /ENOTFOUND|EAI_AGAIN|querySrv/i.test(said) ? "its address wasn't found (is there a network?)" : "it refused the connection";
 }
 
 function freeGb(): number | null {

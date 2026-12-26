@@ -9,7 +9,7 @@ import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { inTheWay, type MachineHealth, type MachineNeed, NEED_IDS, type NeedId, parseReport } from "../lib/fleet.ts";
 import { PACKAGE } from "../lib/paths.ts";
-import { LEAST_GB, type MachineFacts, needsOf } from "../lib/readiness.ts";
+import { LEAST_GB, type MachineFacts, needsOf, whyNot } from "../lib/readiness.ts";
 import { FAKE_DRIVER } from "./fake-driver.ts";
 import { fakeWorld } from "./fake-t3.ts";
 
@@ -35,6 +35,17 @@ const need = (facts: Partial<MachineFacts>, id: NeedId): MachineNeed => {
   return found;
 };
 
+test("a task database that can't be used says why in plain words, and nothing of its address", () => {
+  const address = "mongodb+srv://ada:hunter2@cluster0.example.net/x";
+  // It answers, and doesn't show what's asked of this machine: no use to a start either.
+  assert.match(whyNot("not authorized on a6g to execute command { find: ... }", true), /its user may not read/);
+  assert.match(whyNot(`cursor lost at ${address}`, true), /couldn't be read/);
+  assert.match(whyNot("bad auth : authentication failed", false), /refused the user or the password/);
+  assert.match(whyNot("Server selection timed out after 5000 ms", false), /network access/);
+  assert.match(whyNot("querySrv ENOTFOUND _mongodb._tcp.cluster0.example.net", false), /address wasn't found/);
+  for (const answered of [true, false]) assert.doesNotMatch(whyNot(address, answered), /hunter2|cluster0/);
+});
+
 test("a machine that has everything needs nothing, and each thing it lacks is said in words", () => {
   assert.deepEqual(
     needsOf(well, NOW).filter(({ level }) => level !== "ready"),
@@ -57,8 +68,8 @@ test("a machine that has everything needs nothing, and each thing it lacks is sa
     [{ watchdog: { installed: true, lastRun: "2026-12-25T11:00:00Z" } }, "watchdog", "stop", /60 minutes ago/],
     [{ subscriptions: [] }, "subscription", "stop", /No Claude login/],
     [{ subscriptions: [{ name: "a", signedIn: false, closed: null }] }, "subscription", "stop", /No subscription is signed in \(a\)/],
-    // Closed for now holds nothing up: the project is set up, and its members start when it opens.
-    [{ subscriptions: [{ name: "a", signedIn: true, closed: "a has used its week" }] }, "subscription", "look", /closed for now: a has used its week/],
+    // One that's used up stops a start too: its setup agent would have nothing to work on.
+    [{ subscriptions: [{ name: "a", signedIn: true, closed: "a has used its week" }] }, "subscription", "stop", /is open: a has used its week$/],
     [{ git: { found: true, name: "Ada", email: null } }, "git", "stop", /no email address/],
     [{ github: null }, "github", "look", /isn't signed in/],
     [{ docker: false }, "docker", "look", /isn't running/],

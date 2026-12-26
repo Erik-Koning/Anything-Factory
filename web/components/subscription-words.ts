@@ -17,3 +17,7 @@ export function usedWords(option: Pick<SubscriptionOption, "percent" | "resetsAt
   const when = option.resetsAt ? ` · ${option.closed ? "opens again" : "resets"} ${day.format(new Date(option.resetsAt))}` : "";
   return `${option.percent}% of its week used${when}`;
 }
+
+// Why a closed one is, in its own words: null when its week is used up, which the figure says already.
+export const whyClosed = (option: Pick<SubscriptionOption, "percent" | "closed"> | undefined): string | null =>
+  option?.closed && (option.percent ?? 0) < 100 ? option.closed : null;

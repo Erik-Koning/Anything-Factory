@@ -568,8 +568,9 @@ async function connectApp(argv: string[]): Promise<number> {
   const base = appUrl(given);
   if (!base) die(`--url: the web app's address, https://… (or http://localhost:<port> for one on ${platform.here}), not ${given}`);
   let name = text(options["machine"]);
-  // The host's name often names its owner, and every member of a team sees a machine's name: asked, the first time.
-  if (name === undefined && !savedMachineName() && process.stdin.isTTY)
+  // The host's name often names its owner, and every member of a team sees a machine's name: asked, the first time it's
+  // linked, also when a command before it (a6g connect mongo) kept the host's.
+  if (name === undefined && (!savedMachineName() || !appSettings()) && process.stdin.isTTY)
     name = (await ask(`What should the web app call this machine? (team members see it) [${machineName()}]: `)) || machineName();
   name ??= machineName();
   if (!MACHINE_NAME.test(name)) die("--machine: lowercase letters, digits and dashes, such as studio");

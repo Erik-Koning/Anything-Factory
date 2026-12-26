@@ -6,6 +6,7 @@ import { type Control, startOf, type StartState } from "../../lib/tasks/controls
 import { START_EXPIRES_HOURS, START_TEAM, startEnded } from "../../lib/tasks/start.ts";
 import { graphDb } from "./db.ts";
 import { startFromWeb } from "./factory.ts";
+import { waysOf } from "./machine-health.ts";
 import { type Machine, stillLinked } from "./machines.ts";
 
 export interface Start extends StartState {
@@ -86,9 +87,9 @@ export async function withdrawStartsOf(machines: readonly string[], now = Date.n
 export const startOpen = (start: Pick<Start, "step" | "lost">): boolean => start.step !== "expired" && !startEnded(start.step) && !start.lost;
 
 // The machines of `userId`'s that start projects: linked to their own account, and offering to (their operator said so
-// at the machine's terminal, and its last report still says it).
+// at the machine's terminal, and its last report still says it), with nothing in the way of their seeing an ask.
 export const startingMachines = (machines: readonly Machine[], userId: string): Machine[] =>
-  machines.filter((machine) => machine.userId === userId && machine.projects !== null);
+  machines.filter((machine) => machine.userId === userId && machine.projects !== null && !waysOf(machine.health).asks.length);
 
 // The one team's ask, with where it stands; null when there's none, or it was withdrawn.
 export const startFor = async (team: string, now = Date.now()): Promise<Start | null> =>

@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, before, mock, test } from "node:test";
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";
-import type { MachineReport } from "../../../lib/fleet.ts";
+import type { MachineNeed, MachineReport } from "../../../lib/fleet.ts";
 import { startControl, startingControl } from "../../../lib/tasks/controls.ts";
 import type { StartAsk } from "../../../lib/tasks/start.ts";
 import { auth } from "../../server/auth.ts";
@@ -97,8 +97,23 @@ test("what a machine offers to start goes with each report: only its own person'
     startingMachines(machines, mine.userId).map((m) => m.name),
     ["studio"]
   );
+  // It says it would see no ask: it can't be asked, by the form or past it.
+  const cutOff: MachineNeed = { id: "database", level: "stop", says: "It isn't connected to the task database" };
+  const health = {
+    t3: { version: "0.1.9", range: ">=0.1.4 <0.2.0", down: null },
+    claude: { version: "2.1.400", range: ">=2.1.300" },
+    watchdog: { installed: true, lastRun: null },
+    docker: [],
+    doctor: null,
+  };
+  await report(
+    mine.token,
+    { name: "studio", factory: "0.9.1", teams: [], projects, health: { ...health, needs: [cutOff] } },
+    new Date(now.getTime() + 30_000)
+  );
+  assert.deepEqual(startingMachines(await linkedMachines(), mine.userId), []);
   // Its operator took it back at the terminal: the next report says nothing of it, and the form has no machine.
-  await report(mine.token, { name: "studio", factory: "0.8.0", teams: [] }, new Date(now.getTime() + 30_000));
+  await report(mine.token, { name: "studio", factory: "0.8.0", teams: [] }, new Date(now.getTime() + 60_000));
   const after = await linkedMachines();
   assert.equal(after.find((m) => m.id === mine.id)?.projects, null);
   assert.deepEqual(startingMachines(after, mine.userId), []);

@@ -268,7 +268,7 @@ export function atTerminal(
     for (const stream of [child.stdout, child.stderr])
       stream.on("data", (chunk: Buffer) => {
         out += chunk;
-        if (!asked && /Type .+ to go ahead/.test(out)) {
+        if (!asked && /Type .+ to go ahead|call this machine\?/.test(out)) {
           asked = true;
           void Promise.resolve(typeof typed === "string" ? typed : typed()).then((answer) => child.stdin.write(`${answer}\n`));
         }

@@ -12,8 +12,8 @@ import { Chip, Notice, param, type SearchParams } from "../../components/ui.tsx"
 import { can } from "../../server/access.ts";
 import { config } from "../../server/config.ts";
 import { allTeams } from "../../server/factory.ts";
-import { linkedMachines } from "../../server/machines.ts";
-import { UPDATE_FACTORY } from "../../server/machine-health.ts";
+import { linkedMachines, machineSubscriptions } from "../../server/machines.ts";
+import { waysOf, UPDATE_FACTORY } from "../../server/machine-health.ts";
 import { startFor, startingMachines, startOpen, starts } from "../../server/starts.ts";
 import { requireViewer } from "../../server/viewer.ts";
 import type { StartFormState } from "./actions.ts";
@@ -58,7 +58,10 @@ export default async function StartPage({ searchParams }: { searchParams: Search
   if (!can(viewer, "projects:start")) notFound();
   const linked = all.filter((machine) => machine.userId === viewer.userId);
   const now = Date.now();
-  const machines: StartMachine[] = startingMachines(linked, viewer.userId)
+  const asked = startingMachines(linked, viewer.userId);
+  // Which of their subscriptions are closed, and why: a start on none but those would stop.
+  const reported = await machineSubscriptions(asked.map((machine) => machine.id));
+  const machines: StartMachine[] = asked
     .sort((a, b) => Number(online(b, now)) - Number(online(a, now)) || a.name.localeCompare(b.name))
     .map((machine) => ({
       id: machine.id,
@@ -66,7 +69,12 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       up: online(machine, now),
       dir: machine.projects?.dir ?? "",
       repos: machine.projects?.repos ?? [],
-      subscriptions: machine.projects?.subscriptions ?? [],
+      subscriptions: (machine.projects?.subscriptions ?? []).map((sub) => {
+        const closed = reported.get(machine.id)?.find((each) => each.name === sub.name)?.closed;
+        return { ...sub, closed: closed?.why ?? null, resetsAt: closed?.until ?? null };
+      }),
+      // As it stood at its last report: one that isn't reporting may be another matter by now.
+      trouble: online(machine, now) ? waysOf(machine.health).starts : [],
       teams: machine.teams.map((team) => team.name),
       // Whether it reads an ask's newer choices (its report says which GitHub account it uses, or none), and which.
       newer: machine.projects?.github !== undefined,
@@ -78,7 +86,17 @@ export default async function StartPage({ searchParams }: { searchParams: Search
       const up = online(machine, now);
       const standing = macStanding(machine, up);
       if (standing === "ready" || standing === "quiet") return [];
-      return [{ id: machine.id, name: machine.name, standing, up, factory: machine.factory, database: keepsTasksHere(machine.teams) }];
+      return [
+        {
+          id: machine.id,
+          name: machine.name,
+          standing,
+          up,
+          factory: machine.factory,
+          database: keepsTasksHere(machine.teams) || Boolean(machine.health?.needs?.some((need) => need.id === "database" && need.level === "ready")),
+          way: waysOf(machine.health).asks,
+        },
+      ];
     })
     .sort((a, b) => Number(b.up) - Number(a.up) || a.name.localeCompare(b.name));
   // Asked again after one stopped: the form opens with what that one said. From a Mac's own card: with that Mac chosen.

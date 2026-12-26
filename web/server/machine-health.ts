@@ -3,12 +3,27 @@
 // machine has stopped looking after its teams, which is emailed (notifier.ts): gone quiet, or T3 Code not answering
 // there, for QUIET_MIN minutes. A machine that's well has no problems, and the page says nothing more of it. Pure: the
 // page and the notifier read it, and the unit tests prove it.
-import { type MachineHealth, type MachineTeam, ONLINE_MIN, outOfRange } from "../../lib/fleet.ts";
+import { inTheWay, type MachineHealth, type MachineTeam, type NeedId, NEEDS, ONLINE_MIN, outOfRange } from "../../lib/fleet.ts";
 
 // How long a machine that runs a team may say nothing (or say T3 Code doesn't answer) before its person is emailed:
 // six of its reports missed, so a restart or a moment off the network isn't news. The page marks one "not reporting"
 // after ONLINE_MIN.
 export const QUIET_MIN = 30;
+// What's in the way of a project asked of a machine, as its last report said (lib/fleet.ts MachineNeed), each with what's
+// run there to put it right: of its seeing an ask at all, or of a start once it has. Nothing from a factory version that
+// doesn't say.
+const SEEN_BY: readonly NeedId[] = ["database", "watchdog"];
+export interface InTheWay {
+  said: string;
+  command: string | null;
+}
+export function waysOf(health: Pick<MachineHealth, "needs"> | null): { asks: InTheWay[]; starts: InTheWay[] } {
+  const stops = inTheWay(health?.needs);
+  const said = (seen: boolean): InTheWay[] =>
+    stops.filter((need) => SEEN_BY.includes(need.id) === seen).map((need) => ({ said: `${need.says}.`, command: NEEDS[need.id].command }));
+  return { asks: said(true), starts: said(false) };
+}
+
 // The command that updates the factory on a Mac, as the Machines page gives it.
 export const UPDATE_FACTORY = "git pull && npm install && node bin/a6g.ts self-install";
 

@@ -7,6 +7,8 @@ import { LinkMacSteps, MacSteps } from "../../components/mac-steps.tsx";
 import { Refresh } from "../../components/refresh.tsx";
 import { carriesOn, type Earlier } from "../../components/start-choices.ts";
 import { SubscriptionOrder } from "../../components/subscription-order.tsx";
+import type { SubscriptionOption } from "../../components/subscription-words.ts";
+import type { InTheWay } from "../../server/machine-health.ts";
 import { startProjectAction, type StartFormState } from "./actions.ts";
 
 // A Mac of the person's own that starts projects, as its last report said.
@@ -16,7 +18,9 @@ export interface StartMachine {
   up: boolean;
   dir: string;
   repos: string[];
-  subscriptions: { name: string; percent: number | null }[];
+  subscriptions: SubscriptionOption[];
+  // What a start on it would stop at now, and what to run on it.
+  trouble: InTheWay[];
   // The teams it runs already, by name: a new one can't take one of theirs.
   teams: string[];
   // Whether its factory reads the newer choices (GitHub, the team's rules, waiting once set up), and the GitHub account
@@ -135,6 +139,22 @@ function MacChoice({
           running.
         </p>
       )}
+      {machine.trouble.length ? (
+        <div className="notice attention" role="status">
+          <p>
+            {machine.name} sees an ask, but a start on it would stop{machine.trouble.length > 1 ? `, for ${machine.trouble.length} reasons` : ""}. Put it
+            right first, on {machine.name}:
+          </p>
+          <ul className="plain">
+            {machine.trouble.map(({ said, command }) => (
+              <li key={said}>
+                {said}
+                {command ? <Command>{command}</Command> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {others.length ? (
         <fieldset className="choices macs-off">
           <legend>

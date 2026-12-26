@@ -71,13 +71,16 @@ export async function setup(argv: string[]): Promise<number> {
 
   // What only its operator can put in, one thing after another. Without a terminal, only what was given as an option.
   const missing: string[] = [];
-  if (machine !== undefined || !savedMachineName()) {
+  // Asked until it's linked, since a command before this one (a6g connect mongo) may have kept the host's.
+  if (machine !== undefined || !savedMachineName() || !appSettings()) {
     const given =
       machine ??
       (terminal ? (await ask(`What should this machine be called? (team members see it) [${machineName()}]: `)) || machineName() : machineName());
     if (!MACHINE_NAME.test(given)) die("a machine's name: lowercase letters, digits and dashes, such as studio");
     nameMachine(given);
   }
+  // The name goes with a first link, which asks for one otherwise; one that's linked already keeps its link as it is.
+  const named = (): string[] => (appSettings() ? [] : ["--machine", machineName()]);
   if (!hasUri()) {
     if (terminal) {
       console.info("\nThe task database: where projects started from the web app keep their tasks. Whoever set the web app up has its address.");
@@ -92,13 +95,13 @@ export async function setup(argv: string[]): Promise<number> {
         ? (await ask(`\nThe one folder this machine may start projects in, when you ask on the web app ("no" for none) [${FOLDER}]: `)) || FOLDER
         : "");
     if (typed && !wantsNone(typed)) {
-      const code = await connect(["app", "--projects", makeFolder(typed), ...(url === undefined ? [] : ["--url", url])]);
+      const code = await connect(["app", ...named(), "--projects", makeFolder(typed), ...(url === undefined ? [] : ["--url", url])]);
       if (code) return code;
     } else if (!typed) missing.push("the folder it may start projects in (--projects <dir>)");
   }
   // Linked without a folder: it reports its teams, and starts nothing.
   if (!appSettings() && terminal) {
-    const code = await connect(["app", ...(url === undefined ? [] : ["--url", url])]);
+    const code = await connect(["app", ...named(), ...(url === undefined ? [] : ["--url", url])]);
     if (code) return code;
   }
   // One installed this moment hasn't run yet, which isn't a fault.

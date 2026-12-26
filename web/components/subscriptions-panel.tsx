@@ -8,7 +8,7 @@ import type { Control, TeamDoc } from "../server/factory.ts";
 import { askedBy } from "../server/views.ts";
 import { Command } from "./command.tsx";
 import { Refresh } from "./refresh.tsx";
-import { usedWords } from "./subscription-words.ts";
+import { usedWords, whyClosed } from "./subscription-words.ts";
 import { SubscriptionsForm } from "./subscriptions-form.tsx";
 import { Ago, Chip } from "./ui.tsx";
 
@@ -69,8 +69,7 @@ export function SubscriptionsPanel({ team, controls, open = false }: { team: Tea
           {ordered.map((sub) => {
             const at = place(sub.name);
             const state = sub.percent === null ? "" : sub.percent >= 100 ? "over" : sub.percent >= 80 ? "near" : "";
-            // A week that's used up says so already: any other reason for being closed is said in its own words.
-            const why = sub.closed && (sub.percent ?? 0) < 100 ? sub.closed : null;
+            const why = whyClosed(sub);
             return (
               <li key={sub.name} className={at < 0 ? "unused" : undefined}>
                 <span className="place" aria-hidden="true">
