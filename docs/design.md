@@ -84,7 +84,8 @@ field with a mistake says so under itself, and the first one gets the focus.
 
 ## Before it ships
 
-1. Look at it in a real browser at 360 and 1280, day and night, with the longest name you can make and with nothing at all.
+1. Look at it at 360 and 1280, day and night: `npm run looks` in `web/` takes a picture of each page and says what scrolls
+   sideways or is cut off (`LOOKS=/new npm run looks` for one). Then with the longest name you can make, and with nothing.
 2. Use it with the keyboard alone. The focus is always visible, and a dialog gives it back.
 3. A page test (`web/tests/e2e`) that does what a person came for, and one line that checks nothing overflows at 360.
 4. A new page is judged from its screenshots by someone who hasn't seen the code, and changed until it's 8 of 10 or more.

@@ -580,6 +580,7 @@ npm test               # tsc, then node --test: the unit tests (access rules, th
                        #   the Better Auth pin) and the integration tests (the real server/auth.ts over a throwaway local MongoDB)
 npm run test:e2e       # next build, then Playwright against a local MongoDB
 npm run test:e2e:story # one of the three groups CI runs side by side: story, map, organisations (playwright.config.ts)
+npm run looks          # a picture of each page, phone and desk, day and night (tests/looks), into test-results/looks
 npm run test:e2e:atlas # the same against a real cluster, from the repository's .env (below)
 npm run check:infra    # sst install, then tsc against SST's platform: the deployment (sst.config.ts) type-checks
 ```
