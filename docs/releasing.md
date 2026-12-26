@@ -35,17 +35,19 @@ operator. A page that reads what its user may not read fails for everyone.
 ```sh
 cd web
 export AWS_PROFILE=<the account's profile>
-export A6G_WEB_SENDER=<the address its email comes from> A6G_WEB_DOMAIN=<its domain>
+export A6G_WEB_SENDER=<the address its email comes from>
 export A6G_WEB_ALERTS=<who hears when it stops answering>
 export BUILDX_BUILDER=a6g-rosetta            # on Apple silicon
-npm run deploy -- dev --look                 # only looks: what would stop it, all at once
-npm run deploy -- dev
-npm run deploy -- production
+# Each stage has an address of its own, so it's given with the stage, never for both.
+A6G_WEB_DOMAIN=<dev's domain> npm run deploy -- dev --look      # only looks: what would stop it, all at once
+A6G_WEB_DOMAIN=<dev's domain> npm run deploy -- dev
+A6G_WEB_DOMAIN=<production's domain> npm run deploy -- production
 ```
 
-It refuses what has gone wrong before: files nobody committed, a commit that isn't pushed, the wrong AWS account
-(`A6G_WEB_ACCOUNT`, when you set it), version 1 of `aws`, Docker asleep, and production without its alarm. After, it asks
-the site for its sign-in page and its database, and AWS for the alarm.
+It refuses what has gone wrong before, or would: files nobody committed, a commit that isn't pushed, an AWS account that
+has no production site (`A6G_WEB_ACCOUNT` says it's the right one), version 1 of `aws`, Docker asleep, an address that's
+another stage's, a deploy that would take a stage's address away, and production without its alarm. After, it asks the site
+for its sign-in page and its database, and AWS for the alarm.
 
 Then look yourself: sign in, open a team, open Machines.
 

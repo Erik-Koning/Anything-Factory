@@ -133,12 +133,12 @@ entry; linked to another, the old entry goes and the permission is asked for aga
 
 ## Checklist
 
-- [ ] E1 to E11
-- [ ] G1 to G5
-- [ ] M1 to M7
-- [ ] S1 to S4
-- [ ] P1 to P14
-- [ ] C1 to C6
+- [x] E1 to E11
+- [x] G1 to G5
+- [x] M1 to M7
+- [x] S1 to S4
+- [x] P1 to P14
+- [x] C1 to C6
 - [ ] The factory's whole suite, the web app's unit, integration and browser tests, all green
 - [ ] An independent review of the whole change, its findings fixed or answered
 

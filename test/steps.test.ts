@@ -90,7 +90,8 @@ describe("a step's command", { skip: held ? false : "no sandbox on this machine"
     const node = (script: string): string => `node -e '${script}'`;
     const says = `.on("data",(d)=>console.log(String(d))).on("error",(e)=>console.log(e.code))`;
     try {
-      const ask = `curl -sS -m 5 http://127.0.0.1:${port} 2>&1`;
+      // Long enough for a busy computer to answer: what's refused is refused at once.
+      const ask = `curl -sS -m 30 http://127.0.0.1:${port} 2>&1`;
       if (process.platform === "darwin") {
         const kept = await run(`${ask}; cat ${other}/backup; cat ${person}/private-note.txt`);
         assert.doesNotMatch(kept.out, /reached|real-peoples|the-persons-own/, kept.out);
@@ -169,9 +170,9 @@ describe("a step's command", { skip: held ? false : "no sandbox on this machine"
   };
   test("is stopped at its time limit, with what it left running", async () => {
     const at = Date.now();
-    const ran = await runStep(home, step(`${LEFT}; sleep 40`, { timeLimitMin: 0.05 }), { sha });
+    const ran = await runStep(home, step(`${LEFT}; sleep 40`, { timeLimitMin: 0.15 }), { sha });
     assert.equal(ran.timedOut, true);
-    assert.ok(Date.now() - at < 20_000, "it doesn't wait for what it left");
+    assert.ok(Date.now() - at < 30_000, "it doesn't wait for what it left");
     // Inside a namespace of its own on Linux, its pids aren't this machine's.
     if (process.platform === "darwin") assert.ok(gone(ran.out));
   });

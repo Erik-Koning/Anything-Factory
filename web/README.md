@@ -719,9 +719,10 @@ export A6G_WEB_ALERTS=<who hears when it stops answering>
 npm run deploy -- production            # --look only says what would stop it
 ```
 
-`scripts/deploy.ts` looks before it deploys (what's committed and pushed, the AWS account, Docker, the alarm's address) and
-asks the site after. **Production without `A6G_WEB_ALERTS` is refused:** SST takes away what a deploy no longer asks for,
-so one that left it out would remove the alarm. A stage that shares a cluster with another names databases of its own
+`scripts/deploy.ts` looks before it deploys (what's committed and pushed, the AWS account and the addresses its sites have,
+Docker) and asks the site after. **Production without `A6G_WEB_ALERTS` or `A6G_WEB_DOMAIN` is refused:** SST takes away what
+a deploy no longer asks for, so one that left them out would remove the alarm, or the site's address. Each stage has an
+address of its own. A stage that shares a cluster with another names databases of its own
 (`A6G_WEB_DATABASE`, `A6G_WEB_AUTH_DATABASE`). [docs/releasing.md](../docs/releasing.md) has the whole release.
 
 It prints the app's `url` and Lightsail's `origin`. Then make the first admin (above) against the production database
