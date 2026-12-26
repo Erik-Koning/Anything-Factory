@@ -73,7 +73,12 @@ export function byLogin(
   here: Record<string, SubscriptionThere>,
   isMine: (day: UsageDay) => boolean
 ): { days: UsageDay[]; weeks: Record<string, number | null> } {
-  const from = (day: UsageDay): string => day.id ?? day.machine;
+  // Whose a day is, by its machine's id. One published before there were any is the machine's that had its name: first one
+  // that was renamed since, as another may have the name by now.
+  const ids = new Map<string, string>();
+  for (const { id, machine } of days) if (id) ids.set(machine, id);
+  for (const { id, formerly = [] } of days) if (id) for (const name of formerly) ids.set(name, id);
+  const from = (day: UsageDay): string => day.id ?? ids.get(day.machine) ?? day.machine;
   const theirs = days.filter((day) => day.subscriptions && !isMine(day)).sort((a, b) => (a.updatedAt < b.updatedAt ? -1 : 1));
   // What each machine said last, for its days from before it said so; and each account's latest week and machines.
   const last = new Map<string, Record<string, SubscriptionThere>>();
