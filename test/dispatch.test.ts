@@ -417,6 +417,19 @@ describe("what's done about it", () => {
     assert.deepEqual(what(reviewOf(late, {}, { ledger: [entry(key, "told")] })), ["do"]);
   });
 
+  test("late counts from when nothing but code kept it waiting", () => {
+    const late = inReview({ id: "1" }, 90);
+    const held = (min: number) => ({ before: { [key]: { heldTill: ago(min) } } });
+    assert.deepEqual(what(reviewOf(late, {}, held(1))), ["do"], "a busy Mac or a used-up subscription held it until a minute ago");
+    assert.deepEqual(what(reviewOf(late, {}, held(61))), ["do", "tell"], "and an hour ago");
+    // A start is due when the pace has room for it, however long ago its task was approved.
+    const x = task({ id: "1", history: [{ at: ago(300), by: "approver", what: "", from: "proposed", to: "approved" }] });
+    const at = (before: DispatchInput["before"]) => what(input({ all: [x], starts: [{ id: "1", role: "builder", size: "M", cost: 1 }], before }));
+    assert.deepEqual(at({}), ["do"], "the first look at which it may start");
+    assert.deepEqual(at({ "start:1:1": { heldTill: ago(30) } }), ["do"]);
+    assert.deepEqual(at({ "start:1:1": { heldTill: ago(61) } }), ["do", "tell"]);
+  });
+
   test("a merge that ended without a word is queued once more, and then the planner hears", () => {
     const merged = `merge:1:${SHA.slice(0, 12)}`;
     const at = (facts: Partial<BranchFacts>, ...ledger: LedgerEntry[]) => what(reviewOf(t, { review: approved(), ...facts }, { ledger }));

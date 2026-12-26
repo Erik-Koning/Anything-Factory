@@ -10,6 +10,7 @@ import { pendingNotes } from "../lib/holds.ts";
 import { defaultModel } from "../lib/models.ts";
 import { actionsOf, checkControl } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
+import { newTask } from "../lib/tasks/model.ts";
 import { publicKeyText, signed, signingKeyFrom } from "../lib/tasks/signed.ts";
 import { type CheckAsk, yourChecks } from "../lib/tasks/your-checks.ts";
 
@@ -391,6 +392,57 @@ describe("the dispatcher", { concurrency: 4 }, () => {
       assert.equal((await a6g(["task", "note", "1", "Begin with the header"], { cwd: w.home, env })).code, 0);
       await w.a6g("dispatch", "run", "fixture");
       assert.deepEqual(titles(), ["b1", "b1", "b2", "b1"]);
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("a start that waits on this Mac or a subscription isn't handed to the planner; one that code can't get done is", async () => {
+    const w = await world({ extends: "flow", mode: "on" });
+    const told = () => w.calls().filter((call) => call.startsWith("t3 thread send the-planner"));
+    type Waits = { key: string; why: string; heldTill?: string };
+    const state = () => JSON.parse(readFileSync(join(w.run, "dispatch.json"), "utf8")) as { waiting: Waits[] };
+    const why = () => state().waiting.find((x) => x.key.startsWith("start:1:"))?.why ?? "";
+    // The wait as it is after two hours of looks like the last one.
+    const twoHoursOn = () => {
+      const now = state();
+      const waiting = now.waiting.map((x) => ({ ...x, heldTill: new Date(Date.now() - 120 * 60_000).toISOString() }));
+      write(w.run, { "dispatch.json": { ...now, waiting } });
+    };
+    const look = async (over: NodeJS.ProcessEnv = {}) => {
+      const ran = await a6g(["dispatch", "run", "fixture"], { cwd: w.root, env: { ...w.env, ...over } });
+      assert.equal(ran.code, 0, ran.out);
+    };
+    try {
+      const task = newTask({ team: "fixture", title: "Say hello", kind: "chore", status: "approved", by: "operator" });
+      const at = new Date(Date.now() - 180 * 60_000).toISOString();
+      await fileStore(w.run, "fixture").tasks.createAs("1", { ...task, history: [{ at, by: "operator", what: "", to: "approved" }] });
+      await look({ A6G_MACHINE_LOAD: "100000" });
+      assert.match(why(), /this machine is too busy/);
+      twoHoursOn();
+      await look({ A6G_MACHINE_LOAD: "100000" });
+      assert.deepEqual([w.starts().length, told()], [0, []], "however long the Mac stays busy");
+      const wait = { why: "work is used up", until: null, key: "work" };
+      write(w.run, { "subscription.json": { roles: { builder: "work" }, moving: {}, waiting: { builder: wait }, at: "" } });
+      twoHoursOn();
+      await look();
+      assert.match(why(), /no subscription it runs on is open/);
+      assert.deepEqual([w.starts().length, told()], [0, []]);
+      // Held by neither, and still not started: that's the planner's to hear, with the reason.
+      rmSync(join(w.run, "subscription.json"));
+      write(w.home, { ".a6g/run/state/drain": "builder\n" });
+      await look();
+      assert.deepEqual(told(), [], "nothing but code has kept it waiting for a minute");
+      twoHoursOn();
+      await look();
+      assert.equal(told().length, 1);
+      assert.match(w.calls().join("\n"), /#1 Say hello.*it has waited 1[12]\d min \(the environment is draining for a reset\)/s);
+      // One that starts after all isn't handed over as well.
+      rmSync(join(w.home, ".a6g/run/state/drain"));
+      rmSync(join(w.run, "dispatch.jsonl"));
+      twoHoursOn();
+      await look();
+      assert.deepEqual([w.starts().length, told().length], [1, 1]);
     } finally {
       await w.close();
     }

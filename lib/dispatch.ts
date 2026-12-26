@@ -123,6 +123,9 @@ export interface DispatchInput {
   words?: Record<string, Record<string, Judged>>;
   // Since when each thing code couldn't do has waited, by its key.
   waited?: Record<string, string>;
+  // The same, by its key, for each it tried at its last look: until when it was held by something that isn't code's to
+  // get past (this Mac's load, a subscription, the budget), if it was.
+  before?: Record<string, { heldTill?: string | undefined }> | undefined;
   // Merges that landed since the planner's log last had one, by the merge's own record.
   landed?: { branch: string; sha: string; at: string }[];
   minIdeas?: number | null;
@@ -818,7 +821,11 @@ export function next(input: DispatchInput, dues: Due[]): Next[] {
   return dues.flatMap((due): Next[] => {
     const was = results.get(due.key);
     const mine = members.filter((m) => m.key === due.key);
-    const waited = (now - Date.parse(due.since)) / 60_000;
+    // Late is late for want of code: what else held it doesn't count. The pace held a start until the first look it's
+    // due at, however long ago its task was approved.
+    const before = input.before?.[due.key];
+    const heldTill = before ? Date.parse(before.heldTill ?? "") || 0 : input.before && due.tried !== undefined ? now : 0;
+    const waited = (now - Math.max(Date.parse(due.since), heldTill)) / 60_000;
     if (!codeTakes(map.mode, due)) return map.mode === "shadow" && due.by === "code" && !was ? [{ due, what: "would" }] : [];
     const tell = (why: string): Next[] => (was?.has("told") ? [] : [{ due, what: "tell", why }]);
     const most = due.wakeAfterTries ?? TRIES;
