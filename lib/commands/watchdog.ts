@@ -19,7 +19,10 @@ import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { answerCheckInByReply, relayAnswers } from "../answers.ts";
 import { applyActions, interruptOnWorker, interruptTasks } from "../actions.ts";
+import { leaves } from "../leaving.ts";
+import { applyMacAsks, takeMacAsks } from "../macs.ts";
 import { applySecrets } from "../secret-set.ts";
+import { macAskWords } from "../tasks/mac.ts";
 import { machineSealKey } from "../seal-key.ts";
 import { loadTeam } from "../config.ts";
 import { applyReviews } from "../reviews.ts";
@@ -605,12 +608,21 @@ async function takeAsksHeld(reach: Channel[], glog: (text: string) => void): Pro
             glog(line);
         },
       });
+      await takeMacAsks({
+        client,
+        log: glog,
+        tell: async (team, ask) => {
+          const text = `The web app asked ${macAskWords(ask)} (${team}). a6g projects shows how it goes.\n\nIf you didn't ask for it: a6g connect app --no-projects stops this machine taking more, and change your web app password.`;
+          notify(`The web app asked ${macAskWords(ask)}`, `${team}. a6g projects shows how it goes.`);
+          for (const line of await alertChannels(reach, A6G_HOME, `mac-${team}`, `[Anything Factory] ${team}: asked from the web app`, text)) glog(line);
+        },
+      });
       rmSync(mark, { force: true });
     } finally {
       await client.close();
     }
   } catch (error) {
-    failed(`couldn't read the web app's asks to start a project: ${cleaned((error as Error).message.replace(/mongodb(\+srv)?:\/\/\S+/g, "(MongoDB)"))}`);
+    failed(`couldn't read the web app's asks of this machine: ${cleaned((error as Error).message.replace(/mongodb(\+srv)?:\/\/\S+/g, "(MongoDB)"))}`);
   }
 }
 
@@ -1349,6 +1361,12 @@ export async function applyTeamControls(entry: RegistryEntry, log: (text: string
       } catch (error) {
         problem(`couldn't start storing the secrets the operator set: ${(error as Error).message.split("\n")[0]}`);
       }
+      // Another Mac asked to build for the team, which needs its rules to name this one as its lead (lib/macs.ts).
+      try {
+        acted.push(...applyMacAsks(entry, controls));
+      } catch (error) {
+        problem(`couldn't see to another Mac's joining the team: ${(error as Error).message.split("\n")[0]}`);
+      }
     } finally {
       await store.close();
     }
@@ -1855,6 +1873,8 @@ async function interruptWorkers(entry: RegistryEntry, log: (text: string) => voi
 
 async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void): Promise<void> {
   if (!entry.tasks || !entry.limits) return;
+  // It's leaving the team (lib/commands/macs.ts): those at work finish, and nobody new starts.
+  if (leaves(entry.run)) return;
   const file = join(entry.run, "worker-threads.json");
   const started = readJson<WorkerThreads>(file, {});
   const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);

@@ -2,6 +2,7 @@
 import { atTerminal, git, ROOT, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fakeMongo } from "./fake-mongo.ts";
@@ -11,7 +12,7 @@ import { PACKAGE } from "../lib/paths.ts";
 import { subscriptionsControl } from "../lib/tasks/controls.ts";
 import type { Lease } from "../lib/tasks/lead.ts";
 import { type MongoClientLike, storeOver } from "../lib/tasks/mongo.ts";
-import { heardWords, leadUnanswered, nameHolder, type TeamMachine, whoLeads } from "../lib/tasks/on-team.ts";
+import { heardWords, leadUnanswered, nameHolder, type TeamMachine, twinOf, whoLeads } from "../lib/tasks/on-team.ts";
 
 const NOW = Date.parse("2026-12-20T12:00:00.000Z");
 const ago = (hours: number): string => new Date(NOW - hours * 3_600_000).toISOString();
@@ -64,6 +65,18 @@ describe("what the records say", () => {
     // A machine that took over leads by its lease, whatever the file says; one that was let go is no word of that.
     assert.equal(said("studio", [on(2, "mini")], lease), null);
     assert.notEqual(said("studio", [on(2, "mini")], { ...lease, ended: true }), null);
+  });
+
+  test("another Mac with this one's id is told by its host, and by a record this one didn't write", () => {
+    const mine = { machine: ID(1), host: "studio.local", wrote: ago(0.02) };
+    const twin = (record: Partial<TeamMachine>, me = mine) => twinOf([on(1, "studio", { host: "loft.local", ...record })], me, NOW)?.host ?? null;
+    assert.equal(twin({}), "loft.local");
+    assert.equal(twin({ host: "studio.local" }), null, "its own");
+    assert.equal(twin({ seen: mine.wrote }), null, "its own, from before its host was called something else");
+    assert.equal(twin({ seen: ago(1) }), null, "one that has stopped: this Mac was set up from it");
+    assert.equal(twin({ machine: ID(2) }), null, "another machine");
+    const { host: _none, ...older } = on(1, "studio");
+    assert.equal(twinOf([older], mine, NOW), null, "a record from before hosts were kept says nothing");
   });
 
   test("a quiet machine is said to be", () => {
@@ -251,6 +264,31 @@ describe("a team that names no lead", { timeout: 600_000 }, () => {
       await watch(p.mini);
       const file = JSON.parse(readFileSync(join(p.mini.a6gHome, "machine.json"), "utf8")) as { name: string; formerly: string[]; taken: unknown };
       assert.deepEqual([file.name, file.formerly, file.taken], ["attic", ["studio"], { fixture: ["studio"] }]);
+    })
+  );
+
+  test(
+    "two Macs with one id don't take turns with its record: the second says so, and starts nothing by hand",
+    withPair(async (p) => {
+      const all = async (): Promise<TeamMachine[]> => (await p.store.machines?.all()) ?? [];
+      await watch(p.studio);
+      const [own] = await all();
+      assert.equal(own?.host, hostname());
+      // What a Mac set up from a copy of this one's ~/.a6g writes.
+      const copy = { ...(own as TeamMachine), host: "loft.local", seen: new Date().toISOString() };
+      await p.store.machines?.put(copy);
+      await watch(p.studio);
+      const why = /another Mac runs fixture as this one does \(its host is loft\.local, heard from 0 minutes ago\)/;
+      assert.equal(lines(p.studio, why), 1, p.studio.log());
+      assert.match(p.studio.log(), /a6g watchdog remove/);
+      assert.deepEqual(await all(), [copy], "the record stays whose it is");
+      const start = await p.studio.a6g("start", "fixture");
+      assert.notEqual(start.code, 0);
+      assert.match(start.out, why);
+      // The copy has stopped: the record is this one's again.
+      await p.store.machines?.put({ ...copy, seen: new Date(Date.now() - 20 * 60_000).toISOString() });
+      await watch(p.studio);
+      assert.equal((await all())[0]?.host, hostname());
     })
   );
 

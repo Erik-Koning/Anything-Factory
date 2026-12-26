@@ -104,9 +104,9 @@ export const START_ROLES = ["planner", "builder", "tester"] as const;
 export const subscriptionsIn = (ask: Pick<StartAsk, "use" | "roles">): string[] => [...new Set([...ask.use, ...Object.values(ask.roles ?? {}).flat()])];
 
 // What a machine of this version acts on besides, each named in its report (lib/fleet.ts MachineProjects `reads`): "stop",
-// an ask to call a start off (controls.ts stopStartControl); "roles", an ask's subscriptions by role. The app sends what a
-// machine doesn't name to no machine.
-export const READS = ["stop", "roles"] as const;
+// an ask to call a start off (controls.ts stopStartControl); "roles", an ask's subscriptions by role; "mac", one about its
+// part in a team (mac.ts). The app sends what a machine doesn't name to no machine.
+export const READS = ["stop", "roles", "mac"] as const;
 export type Reads = (typeof READS)[number];
 export const readsOf = (projects: { reads?: readonly string[] } | null | undefined, name: Reads): boolean => projects?.reads?.includes(name) === true;
 
@@ -257,7 +257,7 @@ export const repoOf = (ask: Pick<StartAsk, "repo">): { name: string; create: boo
 
 // Whether a word of a command is one whole path, written as the factory writes it (lib/orders.ts pathWord), whose last
 // part is `name`.
-function namesFolder(word: string, name: string): boolean {
+export function namesFolder(word: string, name: string): boolean {
   const home = word.startsWith("~/");
   const rest = home ? word.slice(2) : word;
   const path = rest.startsWith("'") ? rest.slice(1, -1).replaceAll("'\\''", "'") : rest;

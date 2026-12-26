@@ -8,7 +8,8 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { carryOut, type Sh } from "../lib/commands/projects.ts";
+import { type Sh } from "../lib/carrying-out.ts";
+import { carryOut } from "../lib/commands/projects.ts";
 import { type MachineNeed, parseReport } from "../lib/fleet.ts";
 import { githubAccount, keepOrderPid, refusalOf, takeOrders } from "../lib/orders.ts";
 import { teamUses } from "../lib/subscriptions.ts";
@@ -750,7 +751,7 @@ describe("a machine takes an ask from GitHub", () => {
 
 describe("what the review found, fixed", () => {
   test("a token in what a command said never reaches the site", async () => {
-    const { tail } = await import("../lib/commands/projects.ts");
+    const { tail } = await import("../lib/carrying-out.ts");
     assert.equal(tail("fatal: https://x-access-token:ghs_secret@github.com/o/r.git not found"), "fatal: https://github.com/o/r.git not found");
   });
 
