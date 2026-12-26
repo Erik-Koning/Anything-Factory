@@ -18,6 +18,7 @@ import { readDispatchState } from "../../lib/dispatcher.ts";
 import { stateDir } from "../../lib/paths.ts";
 import { promptFile, promptStale, writePrompt } from "../../lib/prompts.ts";
 import { ideasHeld, unreleased } from "../../lib/release.ts";
+import { machineLimitWords } from "../../lib/steer.ts";
 import { type HookInput, inTeam, teamSession } from "../../lib/session.ts";
 import { seatsOf } from "../../lib/tasks/journey.ts";
 import { betsDue } from "../../lib/tasks/model.ts";
@@ -140,6 +141,7 @@ async function graph(): Promise<string | null> {
         ),
         direction ? clip(direction, 1200) : null,
         paceText,
+        ...machineLimitWords(run).map((line) => `${line}.`),
         clip(checkIns, 2800),
       ]
         .filter(Boolean)

@@ -199,7 +199,14 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
   the Claude API today, this week and in all (against the budget, when there is one), each of the last 14 days, and
   the journeys and tasks that cost the most, with a way to **Where it went** and to the budget on Settings. Once the subscription is measured
   (`a6g subscriptions`), every figure also shows its share of a subscription's week, and the panel what the
-  subscription's own usage report says.
+  subscription's own usage report says. Before it, **Macs**: each Mac the team runs on, with its part, who is at work there and
+  on what, when it was last heard from and what was spent on it, and behind ⋯ its subscriptions, a limit on what the
+  team spends there, making it the lead and taking it off the team, each with a code. What a Mac was asked shows on its
+  line until it's done, step by step, and one that stopped says why and what to run.
+- `/t/<team>/macs` Put another Mac on the team (admins, with a code): one of your own linked Macs that starts projects,
+  the rest listed with why they can't; whether you trust the team's code there, when the repository isn't its GitHub
+  account's own; which of its subscriptions it runs on; and, before you agree, that the team pushes its work to its
+  repository from then on. The control is `mac`, signed and addressed to that Mac alone, and its word on it is `mac-said`.
 - `/t/<team>/spend` Where it went (admins), from the overview's Spend: every dollar the team spent in the last 7 or 30
   days, or ever, by the member that spent it (its role, with its share and how many members, each a thread, where
   that's known), each folded to the tasks and reasons it was for; the costliest tasks, each with who spent on it; what

@@ -238,6 +238,7 @@ export function SubscriptionFacts({ subs }: { subs: import("../../server/usage-v
               ) : (
                 "Limits not read yet"
               )}
+              {s.latest.unread ? (s.latest.at ? `, and not since (${s.latest.unread.why})` : ` (${s.latest.unread.why})`) : ""}
               {s.counted ? (
                 <>
                   {" "}

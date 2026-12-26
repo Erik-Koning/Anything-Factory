@@ -17,6 +17,7 @@ import {
   directionAnswerAction,
   checkAction,
   levelAction,
+  machineLimitsAction,
   mapAction,
   subscriptionsAction,
 } from "../t/[team]/actions.ts";
@@ -35,6 +36,7 @@ const RUNS: Record<string, (form: FormData) => Promise<ActionResult>> = {
   setSecretAction,
   budgetAction,
   subscriptionsAction,
+  machineLimitsAction,
   checkAction,
   mapAction,
   levelAction: async (form) => said(await levelAction({ error: null, level: "" }, form)),

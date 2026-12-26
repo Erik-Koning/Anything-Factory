@@ -4,6 +4,7 @@
 //
 // A record is a machine's own word, and an older factory writes none: what isn't there says nothing, and refuses nothing.
 import type { Lease } from "./lead.ts";
+import type { TeamSubscriptions } from "./teams.ts";
 
 export interface TeamMachine {
   team: string;
@@ -20,6 +21,9 @@ export interface TeamMachine {
   factory: string;
   // What the machine itself is called, which a copy of its ~/.a6g doesn't change; missing in records from before 0.10.0.
   host?: string;
+  // The subscriptions there, and which of them the team runs on there. A machine whose record has them takes the ones asked
+  // for it by itself (controls.ts SubscriptionsAsk.machine).
+  subscriptions?: TeamSubscriptions;
 }
 
 export interface MachinesStore {
@@ -78,6 +82,10 @@ const called = (name: string, machines: readonly TeamMachine[]): TeamMachine | n
 // Whether two names are one machine's, as far as the records say.
 export const oneMachine = (a: string, b: string, machines: readonly TeamMachine[]): boolean =>
   a === b || (called(a, machines) !== null && called(a, machines) === called(b, machines));
+
+// What's kept by a machine's name, by the name it has now.
+export const byNameNow = <T>(kept: Record<string, T>, machines: readonly TeamMachine[]): Record<string, T> =>
+  Object.fromEntries(Object.entries(kept).map(([name, value]) => [called(name, machines)?.name ?? name, value]));
 
 // Which machine leads a team, and what says so.
 export interface TeamLead {

@@ -262,15 +262,17 @@ export function SpendPanel({
 // a code from the authenticator. `week` is a subscription's week in dollars, once measured.
 export function BudgetForm({ team, limits, week }: { team: string; limits: Limits | null; week: number | null }) {
   const unit = limits?.unit ?? "usd";
-  // The team's limits on single subscriptions, in the budget's unit: "40% a week, 90% in all".
-  const accounts = Object.entries(limits?.accounts ?? {}).map(([name, own]) => {
+  // The team's limits on single subscriptions and single Macs, in the budget's unit: "40% a week, 90% in all".
+  const inWords = ([name, own]: [string, { daily: number | null; weekly: number | null; total?: number | null }]) => {
     const each = [
       [own.daily, "a day"],
       [own.weekly, "a week"],
-      [own.total, "in all"],
+      [own.total ?? null, "in all"],
     ] as const;
     return { name, says: each.flatMap(([n, per]) => (n === null ? [] : [`${unit === "usd" ? `$${n}` : `${n}%`} ${per}`])).join(", ") };
-  });
+  };
+  const accounts = Object.entries(limits?.accounts ?? {}).map(inWords);
+  const machines = Object.entries(limits?.machines ?? {}).map(inWords);
   return (
     // Drawn again with the budget as it now stands once one is set.
     <ActionForm key={JSON.stringify(limits)} action={budgetAction} className="stack">
@@ -303,20 +305,26 @@ export function BudgetForm({ team, limits, week }: { team: string; limits: Limit
           <input id="budget-total" name="total" inputMode="decimal" defaultValue={limits?.total ?? ""} autoComplete="off" />
         </label>
       </div>
-      {accounts.length ? (
+      {accounts.length || machines.length ? (
         <fieldset className="choices">
-          <legend>On single subscriptions</legend>
+          <legend>On single {accounts.length ? (machines.length ? "subscriptions and Macs" : "subscriptions") : "Macs"}</legend>
           <ul className="plain small">
             {accounts.map(({ name, says }) => (
               <li key={name}>
                 On <b>{name}</b>: {says}
               </li>
             ))}
+            {machines.map(({ name, says }) => (
+              <li key={`mac ${name}`}>
+                On the Mac <b>{name}</b>: {says}
+              </li>
+            ))}
           </ul>
           <p className="hint">
-            At one of these the team moves to its next subscription. They&apos;re set at the Mac (a6g budget {team} --account), and stay as they are
-            whatever you set here. But they&apos;re in {unit === "usd" ? "dollars" : "percent of a subscription's week"}, as the budget is: to change what
-            it&apos;s in, they have to go.
+            {accounts.length ? `At one on a subscription the team moves to its next. They're set at the Mac (a6g budget ${team} --account). ` : null}
+            {machines.length ? "At one on a Mac, that Mac starts nobody more until the next day or week. They're set on the team's overview. " : null}
+            They stay as they are whatever you set here. But they&apos;re in {unit === "usd" ? "dollars" : "percent of a subscription's week"}, as the
+            budget is: to change what it&apos;s in, they have to go.
           </p>
           <label className="check">
             <input type="checkbox" name="dropAccounts" value="yes" />

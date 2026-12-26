@@ -23,7 +23,7 @@ export function Tabs({
       <ul className="tabs" ref={row} onFocus={(e) => showFocused(e)}>
         {links.map(({ href, label, exact, also = [], count = 0 }) => {
           const under = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
-          const current = exact ? path === href : under(href) || also.some(under);
+          const current = (exact ? path === href : under(href)) || also.some(under);
           return (
             <li key={href}>
               <Link href={href} aria-current={current ? "page" : undefined}>

@@ -131,8 +131,16 @@ export default async function TeamLayout({ children, params }: { children: React
             label: LABELS[s] ?? s,
             exact: s === "",
             count: s === "inbox" ? waiting : s === "decided" ? unreviewed : 0,
-            // A task's page and adding one are the board's; the agreement is one of the settings.
-            also: s === "board" ? [`${base}/tasks`, `${base}/add`] : s === "settings" ? [`${base}/agreement`, `${base}/map`] : [],
+            // Putting another Mac on the team is its overview's; a task's page and adding one are the board's; the agreement
+            // is one of the settings.
+            also:
+              s === ""
+                ? [`${base}/macs`]
+                : s === "board"
+                  ? [`${base}/tasks`, `${base}/add`]
+                  : s === "settings"
+                    ? [`${base}/agreement`, `${base}/map`]
+                    : [],
           }))}
       />
       {children}

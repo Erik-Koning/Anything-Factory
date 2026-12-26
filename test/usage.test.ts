@@ -8,7 +8,7 @@ import { costOf, modelKey } from "../lib/prices.ts";
 import { loginHash } from "../lib/subscriptions.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { newTask, type Task } from "../lib/tasks/model.ts";
-import { byLogin, dayOf, type Spend, spendByWork, spendOf, type UsageDay, weekOf } from "../lib/tasks/spend.ts";
+import { machineIn, byLogin, dayOf, type Spend, spendByWork, spendOf, type UsageDay, weekOf } from "../lib/tasks/spend.ts";
 import { collectUsage, countedDays, encodePath, READ, transcriptDirs } from "../lib/usage.ts";
 
 const close = (actual: number | null, expected: number) => assert.ok(actual !== null && Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
@@ -278,9 +278,25 @@ describe("what a team spent", () => {
         at: "",
         // Rows from before subscriptions were told apart ran on the machine's own login.
         accounts: { default: { today: 1.5, week: 3.5, total: 8.5 } },
+        machines: { studio: { today: 1, week: 3 }, worker: { today: 0.5, week: 0.5 } },
       }
     );
     assert.equal(spendOf(days, now, new Date("2026-11-02T09:00:00").toISOString()).total, 3.5);
+  });
+
+  test("each machine's own, a renamed one's in one under the name it has now", () => {
+    const [old, , newer] = [1, 2, 3].map((n) => new Date(Date.UTC(2026, 10, n)).toISOString()) as [string, string, string];
+    const { machines } = spendOf(
+      [
+        { ...day("2026-11-02", "laptop", [2, null]), updatedAt: old },
+        { ...day("2026-11-03", "laptop", [3, null]), id: "id-1", updatedAt: old },
+        { ...day("2026-11-04", "mini", [4, null]), id: "id-1", formerly: ["laptop"], updatedAt: newer },
+        { ...day("2026-11-04", "studio", [1, null]), id: "id-2", updatedAt: newer },
+      ],
+      now
+    );
+    assert.deepEqual(machines, { mini: { today: 4, week: 9, formerly: ["laptop"] }, studio: { today: 1, week: 1 } });
+    assert.deepEqual([machineIn(machines, "laptop")?.[0], machineIn(machines, "studio")?.[0], machineIn(machines, "other")], ["mini", "studio", null]);
   });
 
   test("by journey and by task: a task's cost is its journey's too; the planner's own is no journey's", () => {

@@ -3,7 +3,7 @@
 //
 // Only these modules of ../lib/tasks are imported: mongo.ts (storeOver), store.ts (update), model.ts, requests.ts,
 // decide.ts, answer.ts, add.ts, teams.ts, graph.ts, controls.ts, agreement.ts, decisions.ts, spend.ts, start.ts,
-// direction.ts and sealed.ts (server/secrets.ts).
+// mac.ts, on-team.ts, direction.ts and sealed.ts (server/secrets.ts).
 // Never files.ts, ops.ts, machines.ts, migrate.ts or mongoUri.ts, and never openStore (the Keychain, the run folder and
 // child processes are the CLI's).
 import { seatsOf } from "../../lib/tasks/journey.ts";
@@ -26,6 +26,7 @@ import {
   type HoldScope,
   type Limits,
   limitsOf,
+  macControl,
   mapControl,
   pauseControl,
   restoreControl,
@@ -41,6 +42,8 @@ import {
 import type { MapAsk } from "../../lib/tasks/map.ts";
 import type { CheckAsk } from "../../lib/tasks/your-checks.ts";
 import type { StartAsk } from "../../lib/tasks/start.ts";
+import { type MacAsk, macFrom } from "../../lib/tasks/mac.ts";
+import { byNameNow, type TeamMachine } from "../../lib/tasks/on-team.ts";
 import { councilTightened, type DecisionRecord, requestReview } from "../../lib/tasks/decisions.ts";
 import type { UsageDay } from "../../lib/tasks/spend.ts";
 import { type Decision, decide } from "../../lib/tasks/decide.ts";
@@ -393,14 +396,14 @@ export const usageOf = (team: string, from: string): Promise<UsageDay[]> => stor
 export const usageOfTeams = async (teams: readonly string[], from: string): Promise<UsageDay[]> =>
   teams[0] ? ((await storeFor(teams[0]).usage.of?.(teams, from)) ?? []) : [];
 
-// What a budget in `unit` does to the team's limits on single subscriptions: `names` of those it has, whether they stay, and
-// why it's refused, when it would take them away and nobody has said so. Pure.
+// What a budget in `unit` does to the team's limits on single subscriptions and single machines: `names` of those it has,
+// whether they stay, and why it's refused, when it would take them away and nobody has said so. Pure.
 export function accountsAfter(
   current: Limits | null,
   unit: "usd" | "subscription",
   drop: boolean
 ): { names: string; stay: boolean; refusal: string | null } {
-  const each = Object.keys(current?.accounts ?? {});
+  const each = [...Object.keys(current?.accounts ?? {}), ...Object.keys(current?.machines ?? {})];
   const names = each.length > 1 ? `${each.slice(0, -1).join(", ")} and ${each.at(-1)}` : (each[0] ?? "");
   const stay = each.length > 0 && (current?.unit ?? "usd") === unit;
   const refusal =
@@ -412,8 +415,8 @@ export function accountsAfter(
 
 // A budget from the web, by an admin's stakeholder id: each limit in dollars, or null for none (all null clears it). The
 // total keeps counting from when the budget began, unless `restart`. The team's limits on one subscription (a6g budget
-// --account) stay, whatever becomes of its own, but they're counted in the budget's unit: a change of that takes them
-// away, and only when `dropAccounts` says so.
+// --account) and on one machine (machineLimitsFromWeb) stay, whatever becomes of its own, but they're counted in the
+// budget's unit: a change of that takes them away, and only when `dropAccounts` says so.
 export async function budgetFromWeb(
   team: string,
   ask: {
@@ -437,9 +440,9 @@ export async function budgetFromWeb(
   const loops = ask.loops && Object.keys(ask.loops).length ? ask.loops : null;
   const { stay, refusal } = accountsAfter(current, ask.unit, ask.dropAccounts === true);
   if (refusal) throw new Refused(refusal);
-  const kept = stay ? current?.accounts : null;
+  const { accounts, machines } = (stay ? current : null) ?? {};
   const limits: Limits | null =
-    daily === null && weekly === null && total === null && !loops && !kept
+    daily === null && weekly === null && total === null && !loops && !accounts && !machines
       ? null
       : {
           daily,
@@ -448,10 +451,45 @@ export async function budgetFromWeb(
           unit: ask.unit,
           autoResume: ask.autoResume,
           since: ask.restart || !current ? new Date().toISOString() : current.since,
-          ...(kept ? { accounts: kept } : {}),
+          ...(accounts ? { accounts } : {}),
+          ...(machines ? { machines } : {}),
           ...(loops ? { loops } : {}),
         };
   return sent(store, budgetControl(team, `web:${ask.from}`, limits), ask.yes);
+}
+
+// Whether a budget says how much may be spent, on anything: with that, what it's in is settled (a limit on one machine is
+// counted as the rest is).
+export const inUnit = (limits: Limits | null): "usd" | "subscription" | null =>
+  limits && (limits.daily !== null || limits.weekly !== null || limits.total !== null || Object.keys({ ...limits.accounts, ...limits.machines }).length)
+    ? (limits.unit ?? "usd")
+    : null;
+
+// What the team may spend on one of its machines, a day and a week (a6g budget --machine), by an admin's stakeholder id: in
+// the budget's unit, beside the rest of the budget, which stays. Both null takes the limit away. `machines` are the team's
+// records: one that was renamed goes by the name it has now, and so do its limits.
+export async function machineLimitsFromWeb(
+  team: string,
+  ask: { machine: string; daily: number | null; weekly: number | null; unit: "usd" | "subscription"; from: string; yes?: Yes },
+  machines: readonly TeamMachine[]
+): Promise<Control> {
+  const store = storeFor(team);
+  const current = limitsOf(await store.controls.all());
+  const { machine, daily, weekly } = ask;
+  const { [machine]: before, ...others } = byNameNow(current?.machines ?? {}, machines);
+  if ((before?.daily ?? null) === daily && (before?.weekly ?? null) === weekly)
+    throw new Refused(before ? `Nothing changed: that is ${machine}'s limit already.` : `Nothing changed: ${machine} has no limit to take away.`);
+  const { machines: _before, ...rest } = current ?? {
+    daily: null,
+    weekly: null,
+    total: null,
+    unit: ask.unit,
+    autoResume: false,
+    since: new Date().toISOString(),
+  };
+  const each = daily === null && weekly === null ? others : { ...others, [machine]: { daily, weekly } };
+  const limits: Limits = { ...rest, unit: inUnit(current) ?? ask.unit, ...(Object.keys(each).length ? { machines: each } : {}) };
+  return sent(store, budgetControl(team, `web:${ask.from}`, inUnit(limits) || limits.loops ? limits : null), ask.yes);
 }
 
 // What the team decided in the operator's place, oldest first (lib/tasks/decisions.ts). The app only reads these: the
@@ -516,20 +554,35 @@ export async function levelFromWeb(
 // The team's subscriptions from the web, by an admin's stakeholder id: every role's list, or one role's own, in order
 // (an empty list clears it). Only what the team's lead last reported it has may be named, and only by a team whose
 // lead reads the control (it reports its subscriptions when it does): the lead's watchdog writes the list and moves the
-// roles within a minute. One that changes nothing is refused.
-export async function subscriptionsFromWeb(team: string, ask: { role: string | null; use: string[]; from: string; yes?: Yes }): Promise<Control> {
+// roles within a minute. With `on`, the same for another of the team's machines, which takes the ones asked of it by the
+// app's id for it, and says in its own record what it has. One that changes nothing is refused.
+export async function subscriptionsFromWeb(
+  team: string,
+  ask: { role: string | null; use: string[]; from: string; on?: { id: string; record: TeamMachine }; yes?: Yes }
+): Promise<Control> {
   const doc = await teamDoc(team);
-  const reported = doc?.status?.subscriptions;
-  if (!doc || !reported) throw new Refused("This team's Mac doesn't take its subscriptions from here yet: it needs a newer factory version.");
+  const { on } = ask;
+  const whose = on ? on.record.name : "The team's Mac";
+  const reported = on ? on.record.subscriptions : doc?.status?.subscriptions;
+  if (!doc || !reported) throw new Refused(`${whose} doesn't take its subscriptions from here yet: it needs a newer factory version.`);
   if (ask.role !== null && !doc.roles.includes(ask.role)) throw new Refused(`The team has no ${ask.role}.`);
   const known = reported.available.map((a) => a.name);
   const use = [...new Set(ask.use)];
   const unknown = use.filter((name) => !known.includes(name));
-  if (unknown.length) throw new Refused(`The team's Mac has no subscription named ${unknown.join(", ")}.`);
+  if (unknown.length) throw new Refused(`${whose} has no subscription named ${unknown.join(", ")}.`);
   const current = reported.use[ask.role ?? "*"] ?? [];
   if (current.length === use.length && current.every((name, i) => name === use[i]))
     throw new Refused(use.length ? "Nothing changed: it runs on those already, in that order." : "Nothing changed: there's no list to clear.");
-  return sent(storeFor(team), subscriptionsControl(team, `web:${ask.from}`, { role: ask.role, use }), ask.yes);
+  const machine = on ? { machine: { id: on.id, name: on.record.name } } : {};
+  return sent(storeFor(team), subscriptionsControl(team, `web:${ask.from}`, { role: ask.role, use, ...machine }), ask.yes);
+}
+
+// An ask to one linked Mac about its part in the team (lib/tasks/mac.ts), by an admin's stakeholder id: signed, as all is
+// that's asked here, since it makes that Mac run the team's code. The Mac takes it within a minute, and says how it goes.
+export async function macFromWeb(team: string, ask: MacAsk, { from, yes }: { from: string; yes?: Yes }): Promise<Control> {
+  const checked = macFrom(ask);
+  if ("problem" in checked) throw new Refused(checked.problem);
+  return sent(storeFor(team), macControl(team, `web:${from}`, checked), yes);
 }
 
 // An admin takes the team off the site, by their stakeholder id, with a note for the record: only once no Mac runs it

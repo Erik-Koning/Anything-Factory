@@ -8,11 +8,11 @@
 import { inForce, organisationLayer } from "./layers.ts";
 import { describeLoops, loopLimitsOf } from "./loops.ts";
 export { describeLoops };
-import { capOf, type Control, holdOf, type Limits, pauseControl, resumeControl } from "./tasks/controls.ts";
+import { type AccountLimits, capOf, type Control, holdOf, type Limits, pauseControl, resumeControl } from "./tasks/controls.ts";
 import type { Task } from "./tasks/model.ts";
 import type { Store } from "./tasks/store.ts";
 import type { GroupBudget, Organisation } from "./tasks/organisation.ts";
-import { type AccountSpend, dollars, limitDollars, percentOf, type Spend, spentBy, type UsageDay, weekOf } from "./tasks/spend.ts";
+import { type AccountSpend, dollars, limitDollars, machineIn, percentOf, type Spend, spentBy, type UsageDay, weekOf } from "./tasks/spend.ts";
 
 // A budget in words, in its own unit (dollars, or percent of a subscription's week), with its limits on each
 // subscription: what a6g budget says, and the watchdog's log when one is set.
@@ -22,8 +22,11 @@ export function describeLimits(limits: Limits): string {
   const each = Object.entries(limits.accounts ?? {}).map(
     ([name, own]) => `; on ${name}: ${one(own.daily)} a day, ${one(own.weekly)} a week, ${one(own.total)} in all`
   );
+  const machines = Object.entries(limits.machines ?? {}).map(
+    ([name, own]) => `; on the machine ${name}: ${one(own.daily)} a day, ${one(own.weekly)} a week`
+  );
   const loops = limits.loops && Object.keys(limits.loops).length ? `; ${describeLoops(loopLimitsOf(limits))}` : "";
-  return `${one(limits.daily)} a day, ${one(limits.weekly)} a week, ${one(limits.total)} in all since ${limits.since.slice(0, 10)}${shares}${each.join("")}${loops}`;
+  return `${one(limits.daily)} a day, ${one(limits.weekly)} a week, ${one(limits.total)} in all since ${limits.since.slice(0, 10)}${shares}${[...each, ...machines].join("")}${loops}`;
 }
 
 export const WARN_AT = 0.8;
@@ -107,28 +110,58 @@ function spentWords(spent: number, cap: number, per: string, limits: Limits, wee
     : `${dollars(spent)} of the ${dollars(cap)} ${per} budget`;
 }
 
-// Each of the team's limits on one subscription (Limits.accounts), against what it spent there, in that subscription's
-// week when the budget is in shares: its share of the limit, or null when the week isn't measured yet.
-function accountShares(
-  limits: Limits | null,
-  spend: Spend
-): { name: string; limit: (typeof LIMITS)[number]; cap: number; share: number | null; said: string }[] {
-  const out: { name: string; limit: (typeof LIMITS)[number]; cap: number; share: number | null; said: string }[] = [];
-  if (!limits) return out;
-  for (const [name, caps] of Object.entries(limits.accounts ?? {})) {
+// A limit on part of what a team spends, against what it spent there: its share of the limit, or null when the week that a
+// budget in shares is of isn't measured yet.
+interface Share {
+  name: string;
+  limit: (typeof LIMITS)[number];
+  cap: number;
+  share: number | null;
+  said: string;
+}
+// Each of the team's limits on one subscription (Limits.accounts), in that subscription's week.
+function accountShares(limits: Limits | null, spend: Spend): Share[] {
+  if (!limits) return [];
+  return Object.entries(limits.accounts ?? {}).flatMap(([name, caps]) => {
     const spent: AccountSpend = spend.accounts?.[name] ?? { today: 0, week: 0, total: 0 };
     // One that was looked at and isn't known holds it to nothing: another subscription's week says nothing of this one's.
-    const week = spent.subscriptionWeek === undefined ? spend.subscriptionWeek : spent.subscriptionWeek;
-    for (const limit of LIMITS) {
-      const cap = caps[limit.name];
-      if (!cap) continue;
-      const capDollars = limitDollars(cap, limits, week);
-      const amount = spent[limit.spent];
-      out.push({ name, limit, cap, share: capDollars === null ? null : amount / capDollars, said: spentWords(amount, cap, limit.per, limits, week) });
-    }
-  }
-  return out;
+    return sharesOf(name, caps, spent, limits, spent.subscriptionWeek === undefined ? spend.subscriptionWeek : spent.subscriptionWeek);
+  });
 }
+const sharesOf = (name: string, caps: Partial<AccountLimits>, spent: Partial<AccountSpend>, limits: Limits, week: number | null | undefined): Share[] =>
+  LIMITS.flatMap((limit) => {
+    const cap = caps[limit.name];
+    if (!cap) return [];
+    const capDollars = limitDollars(cap, limits, week);
+    const amount = spent[limit.spent] ?? 0;
+    return [{ name, limit, cap, share: capDollars === null ? null : amount / capDollars, said: spentWords(amount, cap, limit.per, limits, week) }];
+  });
+
+// Each machine that has spent what the team may there (Limits.machines), by the name it has now: which period that's for,
+// why in words, and when it's over. It starts nobody more until then; the team goes on on the others. A budget in shares
+// counts in the team's own week, as its other limits do.
+export interface MachineSpent {
+  period: string;
+  said: string;
+  until: "tomorrow" | "Monday";
+}
+export function machinesSpent(limits: Limits | null, spend: Spend | null): Record<string, MachineSpent> {
+  const over: Record<string, MachineSpent> = {};
+  if (!limits || !spend) return over;
+  for (const [named, caps] of Object.entries(limits.machines ?? {})) {
+    const [name, spent] = machineIn(spend.machines, named) ?? [];
+    // The longest period it has used up: the shorter one's end wouldn't free it.
+    const last = name && sharesOf(name, caps, spent ?? {}, limits, spend.subscriptionWeek).findLast(({ share }) => share !== null && share >= 1);
+    if (name && last)
+      over[name] = {
+        period: periodOf(last.limit.name, spend, limits),
+        said: `the team has spent ${last.said} on ${name}`,
+        until: last.limit.name === "weekly" ? "Monday" : "tomorrow",
+      };
+  }
+  return over;
+}
+export const machineSpentWords = (name: string, { said, until }: MachineSpent): string => `${said}, so ${name} starts nobody more until ${until}`;
 
 // The subscriptions the team's own budget on each has closed to it, and why: it moves on to its next one (lib/steer.ts).
 export function accountClosures(limits: Limits | null, spend: Spend | null): Record<string, string> {

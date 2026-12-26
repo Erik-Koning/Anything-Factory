@@ -25,6 +25,7 @@ import {
 } from "../lib/subscriptions.ts";
 import { readHold, readLimits } from "../lib/holds.ts";
 import { PACKAGE } from "../lib/paths.ts";
+import { limitsHere } from "../lib/steer.ts";
 import { budgetControl } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { instance, teamInstances, type T3Settings, withHomes } from "../lib/t3.ts";
@@ -831,6 +832,31 @@ describe("a6g subscriptions use and limit, the guard and the watchdog", () => {
     } finally {
       await w.close();
     }
+  });
+});
+
+describe("a team's subscriptions on each of its machines", () => {
+  test("a limit on one goes by the lead's name for it, and holds the same account on a worker under its own", () => {
+    const own = { daily: null, weekly: 10, total: null };
+    const limits = {
+      ...{ daily: 40, weekly: null, total: null, since: "2026-11-01T00:00:00.000Z", autoResume: false },
+      accounts: { default: own, spare: { ...own, weekly: 20 }, old: { ...own, weekly: 30 } },
+    };
+    const there = [
+      { name: "default", login: "aaaa" },
+      { name: "spare", login: "bbbb" },
+      { name: "old", login: null },
+    ].map((a) => ({ ...a, percent: null, resetsAt: null, closed: null }));
+    const here = [
+      { name: "default", login: "cccc" },
+      { name: "work", login: "aaaa" },
+      { name: "old", login: "dddd" },
+    ];
+    // The lead's default is this one's "work"; its spare isn't here; and nobody can say which account "old" is there.
+    const held = limitsHere(limits, { available: there, use: {}, roles: {}, moving: {}, waiting: {}, models: {} }, here);
+    assert.deepEqual(held?.accounts, { work: own, old: { ...own, weekly: 30 } });
+    assert.equal(held?.daily, 40);
+    assert.deepEqual(limitsHere(limits, null, here), limits, "a lead that hasn't said: by name, as before");
   });
 });
 

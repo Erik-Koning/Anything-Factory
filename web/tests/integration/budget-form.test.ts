@@ -1,5 +1,6 @@
-// The budget's form on a team's settings, sent as its admin's browser sends it (tests/site.ts): what becomes of the
-// limits on single subscriptions, which are set at the Mac (a6g budget --account) and which the form shows.
+// The budget's form on a team's settings, sent as its admin's browser sends it (tests/site.ts): what becomes of
+// the limits on single subscriptions and single Macs, which are set elsewhere (a6g budget --account, the team's Macs on its
+// overview) and which the form shows.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { createElement } from "react";
@@ -24,6 +25,23 @@ const form = async () => {
   return page(op, { default: async () => createElement(BudgetForm, { team: "shop", limits, week: null }) }, {});
 };
 const accounts = { work: { daily: null, weekly: 40, total: null }, home: { daily: 5, weekly: null, total: null } };
+
+test("limits on single Macs are there beside them, and stay and go as they do", async () => {
+  const machines = { mini: { daily: 10, weekly: null } };
+  const set = async (more: Partial<Limits>) =>
+    store().controls.create(
+      budgetControl("shop", "operator", { daily: null, weekly: 80, total: null, since: "2026-12-01T00:00:00.000Z", autoResume: false, unit: "usd", ...more }) // prettier-ignore
+    );
+  await set({ machines });
+  const alone = wordsOf(await form());
+  assert.match(alone, /On single Macs On the Mac mini ?: \$10 a day At one on a Mac, that Mac starts nobody more/);
+  assert.doesNotMatch(alone, /--account/);
+  await set({ machines, accounts });
+  assert.match(wordsOf(await form()), /On single subscriptions and Macs On work ?: \$40 a week/);
+  assert.match((await budget({ unit: "usd", weekly: "90" })).ok ?? "", /limits on work, home and mini stay/);
+  assert.match((await budget({ unit: "subscription", weekly: "60", dropAccounts: "yes" })).ok ?? "", /limits on work, home and mini are gone/);
+  assert.deepEqual([(await now())?.machines, (await now())?.accounts], [undefined, undefined]);
+});
 
 test("limits on single subscriptions are on the form, stay while the budget's unit does, and go only when that's said", async () => {
   await store().controls.create(

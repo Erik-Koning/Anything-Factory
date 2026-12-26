@@ -10,8 +10,10 @@ import { join } from "node:path";
 import { type Browser, type BrowserContext, type BrowserContextOptions, expect, test } from "@playwright/test";
 import { DEFAULT_IP, ORIGIN_SECRET } from "../../playwright.config.ts";
 import type { MachineNeed } from "../../../lib/fleet.ts";
-import { startControl, startingControl } from "../../../lib/tasks/controls.ts";
+import { budgetControl, type Control, macControl, macSaidControl, startControl, startingControl } from "../../../lib/tasks/controls.ts";
 import { type MongoClientLike, storeOver } from "../../../lib/tasks/mongo.ts";
+import type { MacAsk, MacProgress } from "../../../lib/tasks/mac.ts";
+import type { TeamMachine } from "../../../lib/tasks/on-team.ts";
 import type { StartAsk } from "../../../lib/tasks/start.ts";
 import { closeDatabases, databases, newPage, signInAsAdmin, state } from "../e2e/helpers.ts";
 
@@ -44,11 +46,12 @@ const PAGES = [
   "/t/shop/settings",
   "/t/shop/map",
   "/t/shop/add",
+  "/t/shop/macs",
   "/t/shop/tasks/2",
 ];
 // These again, as <page>.macs.<size>.<light or dark>.png, once there's more to them: several Macs, each in another state,
-// and projects being started on them.
-const WITH_MACS = ["/", "/new", "/machines"];
+// projects being started on them, and one team built on three of them.
+const WITH_MACS = ["/", "/new", "/machines", "/t/shop", "/t/shop/macs"];
 // And these, as <page>.stuck.…, while the team's ready work starts nobody.
 const WHEN_STUCK = ["/t/shop", "/t/shop/board"];
 // A phone is one to the page too: a finger for a pointer, and nothing to hover with.
@@ -131,7 +134,7 @@ async function look(
 async function moreMacs(): Promise<void> {
   const { graph, accounts } = await databases();
   const machines = accounts.collection<{ _id: string }>("machines");
-  const attic = await machines.findOne({ name: "attic" });
+  const attic = (await machines.findOne({ name: "attic" })) as { _id: string; teams: object[] } | null;
   if (!attic) throw new Error("no attic");
   const now = new Date();
   const projects = {
@@ -142,7 +145,7 @@ async function moreMacs(): Promise<void> {
       { name: "spare", percent: 100 },
     ],
     github: "octocat",
-    reads: ["stop", "roles"],
+    reads: ["stop", "roles", "mac"],
   };
   const health = (needs: MachineNeed[]) => ({
     t3: { version: "0.1.9", range: ">=0.1.4 <0.2.0", down: null },
@@ -167,11 +170,13 @@ async function moreMacs(): Promise<void> {
     mac(3, "shed", { health: health([stop("database", "It isn't connected to the task database, where a project keeps its tasks")]) }),
     mac(4, "loft", { projects: null }),
   ] as never[]);
-  const start = async (team: string, ask: Pick<StartAsk, "title" | "goal" | "repo">, then: Omit<Parameters<typeof startingControl>[2], "of">[]) => {
-    const { controls } = storeOver({ db: () => graph, close: async () => {} } as unknown as MongoClientLike, {
+  const store = (team: string) =>
+    storeOver({ db: () => graph, close: async () => {} } as unknown as MongoClientLike, {
       name: team,
       tasks: { store: "mongo", database: state().a6gDatabase, lead: null },
     });
+  const start = async (team: string, ask: Pick<StartAsk, "title" | "goal" | "repo">, then: Omit<Parameters<typeof startingControl>[2], "of">[]) => {
+    const { controls } = store(team);
     const whole: StartAsk = { machine: `m${"1".repeat(24)}`, machineName: "studio-mini", technical: true, limits: null, use: [], ...ask };
     const { id } = await controls.create(startControl(team, "web:s1", whole));
     for (const said of then) await controls.create(startingControl(team, whole.machineName, { of: id, ...said }));
@@ -210,6 +215,71 @@ async function moreMacs(): Promise<void> {
       command: "a6g projects start frost-dates",
     },
   ]);
+
+  // Shop on four Macs: its lead; one that builds, with a limit it has reached; one with a long name that nobody has heard
+  // from, asked to leave; and the attic. One is joining, and one stopped on its way.
+  const shop = store("shop");
+  const subscriptions = {
+    available: [
+      { name: "work", percent: 41, resetsAt: null, closed: null },
+      { name: "spare", percent: 100, resetsAt: null, closed: "it has used its week" },
+    ],
+    ...{ use: {}, roles: { builder: null }, moving: {}, waiting: {} },
+  };
+  const at = now.toISOString();
+  const on = (name: string, part: TeamMachine["part"], more: object = {}) =>
+    shop.machines?.put({ team: "shop", machine: `uid-${name}`, name, formerly: [], part, since: at, seen: at, factory: "0.10.0", subscriptions, ...more } as TeamMachine); // prettier-ignore
+  const LONG = "the-old-mac-under-the-stairs";
+  await machines.insertMany([
+    mac(5, "studio", { uid: "uid-studio", teams: [{ ...attic.teams[0], part: "lead", members: { builder: 2, reviewer: 1 } }] }),
+    mac(6, LONG, { uid: `uid-${LONG}`, at: new Date(now.getTime() - 3 * 3_600_000) }),
+    mac(7, "annex", {}),
+  ] as never[]);
+  await machines.updateOne({ _id: `m${"1".repeat(24)}` }, { $set: { uid: "uid-studio-mini", teams: [{ ...attic.teams[0], members: { builder: 2 } }] } });
+  await on("studio", "lead");
+  await on("studio-mini", "worker");
+  await on(LONG, "worker", { seen: new Date(now.getTime() - 3 * 3_600_000).toISOString() });
+  await graph.collection<{ _id: string }>("teams").updateOne(
+    { _id: "shop" },
+    {
+      $set: {
+        "status.machines": { lead: "studio", named: true, may: ["studio", "studio-mini"], pushes: true },
+        "status.at": at,
+        "status.spend": {
+          ...{ day: at.slice(0, 10), today: 8, week: 21.25, total: 27.75, since: null, unpriced: 0, at },
+          machines: { studio: { today: 1.5, week: 14.25 }, "studio-mini": { today: 6.5, week: 7 } },
+        },
+      },
+    }
+  );
+  await shop.controls.create(
+    budgetControl("shop", "web:s1", { daily: null, weekly: 200, total: null, since: "2026-01-01T00:00:00.000Z", autoResume: false, machines: { "studio-mini": { daily: 5, weekly: 40 } } }) // prettier-ignore
+  );
+  const asked = async (ask: MacAsk, ...then: Omit<MacProgress, "of">[]): Promise<Control> => {
+    const made = await shop.controls.create(macControl("shop", "web:s1", ask));
+    for (const said of then) await shop.controls.create(macSaidControl("shop", ask.name, { of: made.id, ...said }));
+    return made;
+  };
+  const join = { do: "join" as const, repo: "octocat/shop", branch: "a6g/next", use: ["work"] };
+  await asked(
+    { ...join, machine: `m${"7".repeat(24)}`, name: "annex" },
+    { step: "picked-up", problem: null },
+    { step: "repository", problem: null, note: "The team's rules name studio as its lead, and it pushes to octocat/shop." }
+  );
+  await asked(
+    { ...join, machine: `m${"4".repeat(24)}`, name: "loft" },
+    { step: "picked-up", problem: null },
+    {
+      ...{
+        step: "failed",
+        stoppedAt: "repository",
+        problem: "octocat can read octocat/shop but not push to it, and what's built on loft reaches the team's lead through it.",
+      },
+      fix: "Ask its owner to let octocat write to it. Then, on loft:",
+      command: "a6g projects join shop",
+    }
+  );
+  await asked({ do: "leave", machine: `m${"6".repeat(24)}`, name: LONG, stop: "finish" });
 }
 
 // The shop's lead says that its approved task waits for the budget, which takes the most words.

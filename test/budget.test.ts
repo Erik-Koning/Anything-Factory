@@ -1,9 +1,9 @@
-import { write } from "./helpers.ts";
+import { guard, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { budgetCheck, budgetedGroups, capsNow, groupCaps, pausedUntil, resumesWhen } from "../lib/budget.ts";
+import { budgetCheck, budgetedGroups, capsNow, groupCaps, machinesSpent, pausedUntil, resumesWhen } from "../lib/budget.ts";
 import { readHold, readLimits } from "../lib/holds.ts";
 import { budgetControl, type Control, holdOf, type Limits, pauseControl, resumeControl } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
@@ -13,6 +13,7 @@ import { storeOver } from "../lib/tasks/mongo.ts";
 import { changed, newOrganisation } from "../lib/tasks/organisation.ts";
 import type { Spend, UsageDay } from "../lib/tasks/spend.ts";
 import { encodePath } from "../lib/usage.ts";
+import { pair, raw } from "./pair.ts";
 
 const limits = (fields: Partial<Limits> = {}): Limits => ({
   daily: 10,
@@ -194,6 +195,39 @@ describe("the budget's rules", () => {
     assert.equal(pausedUntil([paused], auto), "tomorrow");
     assert.equal(pausedUntil([paused], limits()), null);
     assert.equal(pausedUntil([paused, control(pauseControl(graph, "app", { scope: "now", by: "operator" }))], auto), null);
+  });
+});
+
+describe("what a team may spend on one machine", () => {
+  const spent = spend({
+    today: 14,
+    week: 60,
+    subscriptionWeek: 200,
+    machines: { mini: { today: 12, week: 40, formerly: ["laptop"] }, studio: { today: 2, week: 20 } },
+  });
+  const none = { daily: null, weekly: null, total: null };
+
+  test("stops that one at its limit, until the period is over, and pauses nothing", () => {
+    const daily = limits({ ...none, machines: { mini: { daily: 10, weekly: null }, studio: { daily: 10, weekly: null } } });
+    assert.deepEqual(machinesSpent(daily, spent), {
+      mini: { period: "daily:2026-11-04", said: "the team has spent $12 of the $10 a day budget on mini", until: "tomorrow" },
+    });
+    assert.deepEqual(budgetCheck("app", daily, spent, [], graph, false), { warn: [], control: null, why: null });
+    // Both used up: only the week's end frees it.
+    assert.equal(machinesSpent(limits({ ...none, machines: { mini: { daily: 10, weekly: 40 } } }), spent)["mini"]?.until, "Monday");
+    assert.deepEqual(machinesSpent(limits({ ...none, machines: { mini: { daily: 12.01, weekly: 41 } } }), spent), {});
+  });
+
+  test("goes with it when it's renamed, and holds nothing where the spend doesn't say which machine", () => {
+    const old = limits({ ...none, machines: { laptop: { daily: 10, weekly: null } } });
+    assert.deepEqual(Object.keys(machinesSpent(old, spent)), ["mini"]);
+    assert.deepEqual(machinesSpent(old, spend({ today: 99 })), {});
+  });
+
+  test("in shares, against the team's week; with no week known, nothing", () => {
+    const shares = limits({ ...none, unit: "subscription", machines: { mini: { daily: null, weekly: 20 } } });
+    assert.match(machinesSpent(shares, spent)["mini"]?.said ?? "", /20% of the 20% a week budget \(shares of a subscription's week\) on mini/);
+    assert.deepEqual(machinesSpent(shares, { ...spent, subscriptionWeek: null }), {});
   });
 });
 
@@ -396,5 +430,63 @@ describe("a department's budget, over all its teams", () => {
     // Without starting again by itself, a new day leaves it paused; a budget that's gone lets it go on.
     assert.equal(check(log, budget, []).control, null);
     assert.equal(budgetCheck("app", null, own(0), log, graph, true, groupCaps(o(null), "app", [], NOW)).control?.kind, "resume");
+  });
+});
+
+describe("a limit on one of a team's machines", { timeout: 300_000 }, () => {
+  test("stops that machine and not the other, until there's room", async () => {
+    const p = await pair(raw({ tasks: { store: "mongo", lead: "studio" } }));
+    try {
+      for (const m of [p.studio, p.mini]) {
+        const { standsBy: _standsBy, ...entry } = m.entry();
+        write(m.a6gHome, { "teams/fixture.json": { ...entry, tasks: { store: "mongo", database: "a6g", lead: "studio" }, limits: { builder: 1 } } });
+      }
+      transcript(p.studio.root, p.studio.home, 2);
+      transcript(p.mini.root, p.mini.home, 12);
+      await p.store.tasks.create(newTask({ team: "fixture", title: "Copy", kind: "chore", status: "approved", by: "planner" }));
+      const set = await p.studio.a6g("budget", "fixture", "--machine", "mini", "--daily", "10");
+      assert.equal(set.code, 0, set.out);
+      assert.match(set.out, /on the machine mini: \$10 a day, none a week/);
+      assert.match(set.out, /once the team reaches a limit on mini, that machine starts nobody more until the next day or week/);
+      assert.notEqual((await p.studio.a6g("budget", "fixture", "--machine", "mini", "--total", "10")).code, 0);
+      assert.notEqual((await p.studio.a6g("budget", "fixture", "--machine", "mini", "--account", "default", "--daily", "10")).code, 0);
+
+      const starts = () => p.mini.calls().filter((c) => c.startsWith("t3 thread start")).length;
+      const said = () => (p.mini.log().match(/starts nobody here until tomorrow: the team has spent \$12 of the \$10 a day budget on mini/g) ?? []).length;
+      for (const _ of [1, 2]) assert.equal((await p.mini.a6g("watchdog", "run", "fixture")).code, 0);
+      assert.deepEqual([starts(), said()], [0, 1], p.mini.log());
+
+      // The lead carries on: nothing pauses, its guard lets a builder start, and it says why mini starts none.
+      assert.equal((await p.studio.a6g("watchdog", "run", "fixture")).code, 0);
+      assert.deepEqual(
+        (await p.store.controls.all()).map((c) => c.kind),
+        ["budget"]
+      );
+      const start = () =>
+        guard(
+          p.studio.home,
+          "planner",
+          "mcp__t3-code__delegate_task",
+          { target: { providerInstanceId: "a6g-fixture-builder", model: "claude-opus-5-6" }, isolation: "worktree" },
+          { run: p.studio.run, env: { ...p.studio.env, A6G_RUN: p.studio.run } }
+        );
+      assert.doesNotMatch(start().said, /on this machine now/);
+      assert.match((await p.studio.a6g("status", "fixture")).out, /budget on mini, so mini starts nobody more until tomorrow/);
+
+      // Its own limit stops the lead's members in the same way.
+      assert.equal((await p.studio.a6g("budget", "fixture", "--machine", "studio", "--weekly", "1")).code, 0);
+      const refused = start();
+      assert.equal(refused.outcome, "refuse");
+      assert.match(refused.said, /no builder can start on this machine now: the team has spent \$2\.00 of the \$1\.00 a week budget on studio/);
+      assert.equal((await p.studio.a6g("budget", "fixture", "--machine", "studio", "--clear")).code, 0);
+      assert.doesNotMatch(start().said, /on this machine now/);
+
+      // More to spend there: mini builds again, on its next run.
+      assert.equal((await p.studio.a6g("budget", "fixture", "--machine", "mini", "--daily", "20")).code, 0);
+      assert.equal((await p.mini.a6g("watchdog", "run", "fixture")).code, 0);
+      assert.equal(starts(), 1, p.mini.log());
+    } finally {
+      await p.close();
+    }
   });
 });

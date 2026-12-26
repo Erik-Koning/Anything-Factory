@@ -5,6 +5,7 @@ import { ONLINE_MIN } from "../../lib/fleet.ts";
 import type { UsageDay } from "../../lib/tasks/spend.ts";
 import { mapAskWords, type MapView } from "../../lib/tasks/map.ts";
 import { checkAskWords } from "../../lib/tasks/your-checks.ts";
+import { macAskWords } from "../../lib/tasks/mac.ts";
 import { type StuckView, stuckView } from "../../lib/tasks/stuck.ts";
 import type { ReleasesState, TeamState } from "../../lib/tasks/teams.ts";
 
@@ -177,10 +178,12 @@ export function controlSaid(c: Control): string {
   if (c.kind === "budget") return "Asked to set the budget";
   if (c.kind === "agreement") return "Changed the working agreement";
   if (c.kind === "review") return `${c.review?.verdict === "overturned" ? "Overturned" : "Agreed with"} ${c.review?.decision ?? "a decision"}`;
-  if (c.kind === "subscriptions") return "Asked to change the subscriptions";
+  if (c.kind === "subscriptions") return `Asked to change the subscriptions${c.subscriptions?.machine ? ` on ${c.subscriptions.machine.name}` : ""}`;
   if (c.kind === "start") return c.start ? "Asked to start the team" : "Withdrew the ask to start the team";
   if (c.kind === "starting") return "Said how far the team's start had got";
   if (c.kind === "stop-start") return "Asked to stop the team's start";
+  if (c.kind === "mac") return c.mac ? `Asked ${macAskWords(c.mac)}` : "Asked a Mac of the team to do something";
+  if (c.kind === "mac-said") return "Said how far what was asked of a Mac had got";
   if (c.kind === "retire") return "Took the team off the site";
   if (c.kind === "restore") return "Put the team back on the site";
   if (c.kind === "warning") return "Warned about the budget";

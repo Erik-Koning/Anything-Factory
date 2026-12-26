@@ -46,7 +46,7 @@ import {
   teamUses,
 } from "../subscriptions.ts";
 import { outageWords } from "../outages.ts";
-import { heldFallbacks, plannerBusy, readSteering, retirePlanner, steer } from "../steer.ts";
+import { heldFallbacks, machineLimitWords, plannerBusy, readSteering, retirePlanner, steer } from "../steer.ts";
 import { describeSpend, type Spend } from "../tasks/spend.ts";
 import { blindSettings, compile, promptFile, writePrompt } from "../prompts.ts";
 import { plannerWindow } from "../room.ts";
@@ -62,7 +62,8 @@ import * as t3 from "../t3.ts";
 import { die, git, localTime, type Options, parseArgs, readJson, writeJson } from "../util.ts";
 import { acquireSlot } from "../lock.ts";
 import { answers, applyTeamControls, ensureWatchdog, keptWorktrees, mergedWorktrees, reportTeamState, watchOnce } from "./watchdog.ts";
-import { isThisMachine, machineId, machineName } from "../machine.ts";
+import { isThisMachine, MACHINE_NAME, machineId, machineName } from "../machine.ts";
+import { byNameNow } from "../tasks/on-team.ts";
 import { inTheWay, inTheWayWords, keepRecord, leadTrouble, noteLead, takeOffRecord } from "../on-team.ts";
 import { holdLead, mayLead } from "../lead.ts";
 import { stopLeaving } from "../leaving.ts";
@@ -791,7 +792,7 @@ export async function pause(argv: string[]): Promise<number> {
 }
 
 const BUDGET_USAGE =
-  "usage: a6g budget <team> [--account <subscription>] [--daily <$|%>] [--weekly <$|%>] [--total <$|%>] [--auto-resume | --no-auto-resume] [--restart] [--clear] [--loop-task <$|off>] [--loop-team <$|off>]";
+  "usage: a6g budget <team> [--account <subscription> | --machine <name>] [--daily <$|%>] [--weekly <$|%>] [--total <$|%>] [--auto-resume | --no-auto-resume] [--restart] [--clear] [--loop-task <$|off>] [--loop-team <$|off>]";
 
 // a6g budget <team>: the team's spending limits, in API-equivalent dollars (lib/budget.ts enforces them: a warning at
 // four fifths, a pause after the work under way at the limit, a pause now a tenth past it). With no limit given, what
@@ -800,7 +801,8 @@ const BUDGET_USAGE =
 // --loop-task and --loop-team: after how many dollars with nothing moving forward the watchdog stops a task, and pauses
 // the team (lib/loops.ts); "off" turns one off and "default" gives it back to the factory.
 // With --account, the limits are on what the team spends on that subscription: reaching one moves the team to its next
-// subscription (lib/steer.ts) rather than pausing it, and --clear removes only those.
+// subscription (lib/steer.ts) rather than pausing it, and --clear removes only those. With --machine, a day's and a week's
+// are on what it spends on that machine: once there, that one starts nobody more until the next, and the others go on.
 export async function budget(argv: string[]): Promise<number> {
   operatorOnly("budget");
   const { positional, options } = parseArgs(argv, { booleans: ["auto-resume", "no-auto-resume", "restart", "clear"] });
@@ -810,6 +812,12 @@ export async function budget(argv: string[]): Promise<number> {
   if (account !== null && !SUBSCRIPTION_NAME.test(account)) die(`${BUDGET_USAGE}\n(--account: a subscription's name, as a6g subscriptions lists it)`);
   if (account && !accounts().some((a) => a.name === account))
     console.warn(`a6g: note: ${account} isn't a subscription on ${platform.here} (a6g subscriptions add); the limits apply wherever it's one`);
+  const named = options["machine"];
+  if (named !== undefined && (typeof named !== "string" || !MACHINE_NAME.test(named.trim())))
+    die(`${BUDGET_USAGE}\n(--machine: a machine's name, as a6g connect mongo --machine sets it)`);
+  if (named !== undefined && account !== null) die("--account and --machine are limits of their own: give one at a time");
+  if (named !== undefined && options["total"] !== undefined) die("--total: a machine has a limit a day and a week (--daily, --weekly)");
+  let machine = typeof named === "string" ? named.trim() : null;
   // The limits in force are the store's (the web app may have changed them a moment ago, and a worker never applies
   // them); the run folder's copy only when the store can't be reached.
   let current = readLimits(entry.run);
@@ -820,6 +828,15 @@ export async function budget(argv: string[]): Promise<number> {
       const controls = await store.controls.all();
       current = limitsOf(controls);
       held = holdOf(controls)?.by === "budget";
+      const machines = machine ? ((await store.machines?.all()) ?? []) : [];
+      // One that was renamed goes by the name it has now, and so do its limits.
+      const [now] = Object.keys(byNameNow({ [machine ?? ""]: null }, machines));
+      if (machine && now) machine = now;
+      if (machine && current?.machines) current = { ...current, machines: byNameNow(current.machines, machines) };
+      if (machine && machines.length && !machines.some(({ name }) => name === machine))
+        console.warn(
+          `a6g: note: no machine of ${entry.name} is called ${machine} (${machines.map((m) => m.name).join(", ")}); the limits hold once one is`
+        );
     } finally {
       await store.close();
     }
@@ -836,16 +853,23 @@ export async function budget(argv: string[]): Promise<number> {
   if (units.size > 1) die("give every limit in dollars, or every limit as a percentage of a subscription, not some of each");
   const unit: "usd" | "subscription" = units.size ? ([...units][0] as "usd" | "subscription") : (current?.unit ?? "usd");
   const switched = unit !== (current?.unit ?? "usd");
-  const inForce = current !== null && (keys.some((key) => current?.[key] !== null) || Object.keys(current.accounts ?? {}).length > 0);
-  if (account && switched && inForce)
+  const inForce =
+    current !== null && (keys.some((key) => current?.[key] !== null) || Object.keys({ ...current.accounts, ...current.machines }).length > 0);
+  // Limits on one subscription, or on one machine, beside the budget's own.
+  const one = account ?? machine;
+  if (one && switched && inForce)
     die(
-      `${entry.name}'s budget is in ${current?.unit === "subscription" ? "percent of a subscription's week" : "dollars"}: give the limits on ${account} the same way (or change the budget's own first)`
+      `${entry.name}'s budget is in ${current?.unit === "subscription" ? "percent of a subscription's week" : "dollars"}: give the limits on ${one} the same way (or change the budget's own first)`
     );
   if (account && unit === "subscription" && accounts().find((a) => a.name === account)?.route)
     die(`${account} is paid by use and has no week to take a share of: give ${entry.name}'s budget in dollars`);
   if (units.has("subscription") && paidByUse(entry.name))
     die(`everything ${entry.name} runs on is paid by use, and has no week to take a share of: give its budget in dollars`);
-  const base: Partial<Record<(typeof keys)[number], number | null>> | null = account ? (current?.accounts?.[account] ?? null) : current;
+  const base: Partial<Record<(typeof keys)[number], number | null>> | null = account
+    ? (current?.accounts?.[account] ?? null)
+    : machine
+      ? (current?.machines?.[machine] ?? null)
+      : current;
   const amount = (key: (typeof keys)[number]): number | null => {
     const given = options[key];
     if (typeof given !== "string") return switched ? null : (base?.[key] ?? null);
@@ -898,7 +922,7 @@ export async function budget(argv: string[]): Promise<number> {
   const own = (limits: { daily: number | null; weekly: number | null; total: number | null }): boolean =>
     limits.daily !== null || limits.weekly !== null || limits.total !== null;
   let limits: Limits | null = null;
-  if (account || !options["clear"]) {
+  if (one || !options["clear"]) {
     // The subscriptions' own limits: kept in the same unit, dropped with a switch of the budget's, this one's as asked.
     const each = { ...(switched ? {} : (current?.accounts ?? {})) };
     if (account) {
@@ -906,17 +930,24 @@ export async function budget(argv: string[]): Promise<number> {
       if (options["clear"] || !own(mine)) delete each[account];
       else each[account] = mine;
     }
+    const machines = { ...(switched ? {} : (current?.machines ?? {})) };
+    if (machine) {
+      const its = { daily: amount("daily"), weekly: amount("weekly") };
+      if (options["clear"] || !own({ ...its, total: null })) delete machines[machine];
+      else machines[machine] = its;
+    }
     limits = {
-      daily: account ? (current?.daily ?? null) : amount("daily"),
-      weekly: account ? (current?.weekly ?? null) : amount("weekly"),
-      total: account ? (current?.total ?? null) : amount("total"),
+      daily: one ? (current?.daily ?? null) : amount("daily"),
+      weekly: one ? (current?.weekly ?? null) : amount("weekly"),
+      total: one ? (current?.total ?? null) : amount("total"),
       since: options["restart"] || !current ? nowIso() : current.since,
       autoResume: options["auto-resume"] ? true : options["no-auto-resume"] ? false : (current?.autoResume ?? false),
       unit,
       ...(Object.keys(each).length ? { accounts: each } : {}),
+      ...(Object.keys(machines).length ? { machines } : {}),
       ...(Object.keys(loops).length ? { loops } : {}),
     };
-    if (!own(limits) && !limits.accounts && !limits.loops) limits = null;
+    if (!own(limits) && !limits.accounts && !limits.machines && !limits.loops) limits = null;
   }
   const past = limits && budgetRefusal(keptOrganisation(entry.name, entry.run), limits);
   if (past) die(past);
@@ -931,6 +962,8 @@ export async function budget(argv: string[]): Promise<number> {
     console.info(
       `a6g: once the team reaches a limit on ${account}, it moves to its next subscription (a6g subscriptions use), and roles with none left wait`
     );
+  if (machine && limits?.machines?.[machine])
+    console.info(`a6g: once the team reaches a limit on ${machine}, that machine starts nobody more until the next day or week, and its others go on`);
   // A change doesn't lift a pause the budget made, but with auto-resume the watchdog does once nothing is over.
   if (held)
     console.info(
@@ -1065,6 +1098,7 @@ export async function status(argv: string[]): Promise<number> {
     for (const line of await yourWord(entry)) console.info(`   waiting on you: ${line}`);
     const spend = readJson<Spend | null>(join(entry.run, "spend.json"), null);
     if (spend) console.info(`   ${describeSpend(spend, readLimits(entry.run))}`);
+    for (const line of machineLimitWords(entry.run)) console.info(`   ${line}`);
     const saved = describeBackup(entry.run) ?? (entry.backup && !entry.worker ? "not backed up yet, though team.json asks for it" : null);
     if (saved) console.info(`   ${saved}`);
     for (const { says, since } of await releaseTroubles(entry))

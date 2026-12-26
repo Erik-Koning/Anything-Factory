@@ -216,9 +216,10 @@ function stayPaused(run: string, controls: Control[], status: TeamState | null):
 }
 
 // Its choices of subscription were made for the machine that led: what stands of them here is adoptSubscriptions' to say.
-// One made since that machine was last heard from (`heard`) nobody has done yet.
+// One made since that machine was last heard from (`heard`) nobody has done yet, and one made for a machine by itself is
+// that machine's whoever leads.
 const chosenThere = (controls: Control[], heard: string | null): Control[] =>
-  controls.filter((c) => c.kind === "subscriptions" && heard !== null && c.at <= heard);
+  controls.filter((c) => c.kind === "subscriptions" && !c.subscriptions?.machine && heard !== null && c.at <= heard);
 
 // The same for a machine that a6g register makes the lead where another was (`from`, or whichever is on record), on a team
 // with no machine to stand by. Resolves to what the operator should know of it, or null.

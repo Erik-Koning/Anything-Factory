@@ -4,6 +4,7 @@ import { DirectionCard } from "../../../components/direction-card.tsx";
 import { originFor } from "../../../components/graph-key.tsx";
 import { AtWork, PlannerState } from "../../../components/pixel-loader.tsx";
 import { TaskGraph } from "../../../components/task-graph.tsx";
+import { MacsPanel } from "../../../components/macs-panel.tsx";
 import { ReleasesPanel } from "../../../components/releases-panel.tsx";
 import { SpendPanel } from "../../../components/spend-panel.tsx";
 import { StuckNote } from "../../../components/stuck-note.tsx";
@@ -13,8 +14,10 @@ import { WeekPace } from "../../../components/week-pace.tsx";
 import { can, decides, holds, runs } from "../../../server/access.ts";
 import { originsFor } from "../../../server/origin.ts";
 import { activityOf, workingNow } from "../../../server/activity.ts";
-import { limitsOf, storeFor, usageOf } from "../../../server/factory.ts";
+import { inUnit, limitsOf, storeFor, usageOf } from "../../../server/factory.ts";
 import { waitingCount } from "../../../server/inbox.ts";
+import { macsOn } from "../../../server/macs.ts";
+import { askedApart, joinsFrom, macRows } from "../../../server/macs-view.ts";
 import { journeys, merges, progress, releasesShown, stuckShown } from "../../../server/views.ts";
 import { proposalAccepted, proposalWaiting } from "../../../../lib/tasks/direction.ts";
 import { queuedView } from "../../../../lib/tasks/graph.ts";
@@ -37,7 +40,7 @@ export default async function OverviewPage({ params, searchParams }: { params: P
   const limits = limitsOf(controls);
   // Every day counted since the budget began (or ever), and at least the chart's last 14.
   const from = limits ? [limits.since.slice(0, 10), new Date(Date.now() - 15 * 86_400_000).toISOString().slice(0, 10)].sort()[0] : undefined;
-  const usage = control ? await usageOf(team.name, from ?? "0000-00-00") : [];
+  const [usage, macs] = control ? await Promise.all([usageOf(team.name, from ?? "0000-00-00"), macsOn(team)]) : [[], []];
   const status = team.status;
   const atWork = status ? Object.entries(status.members).filter(([, n]) => n > 0) : [];
   // At work now, as its Mac last reported: the pictures play only then (server/activity.ts).
@@ -230,14 +233,26 @@ export default async function OverviewPage({ params, searchParams }: { params: P
       {/* What people have of it, for a team that says how its app reaches them. */}
       {releases ? <ReleasesPanel team={team.name} shown={releases} /> : null}
 
-      {/* Under the work, for its admins: where its controls stand, when there's something to say of them, then what it
-          spent. What it may spend, the subscriptions it runs on, the agreement and its place on the site are on
+      {/* Under the work, for its admins: where its controls stand, when there's something to say of them, the Macs it runs
+          on, then what it spent. What it may spend, the subscriptions it runs on, the agreement and its place on the site are on
           Settings. */}
       {control && controlsToSay(team, controls) ? (
         <section className="panel runs" aria-labelledby="runs">
           <h2 id="runs">How it runs</h2>
           <TeamControls team={team} controls={controls} />
         </section>
+      ) : null}
+      {control ? (
+        <MacsPanel
+          team={team}
+          rows={macRows({ team, macs, tasks, controls, limits })}
+          apart={askedApart(controls, macs, team)}
+          from={joinsFrom(team, macs)}
+          limits={limits}
+          week={status?.spend?.subscriptionWeek ?? null}
+          unit={inUnit(limits)}
+          own={status?.own ?? null}
+        />
       ) : null}
       {control ? <SpendPanel team={team.name} spend={team.status?.spend ?? null} usage={usage} limits={limits} tasks={tasks} /> : null}
     </>

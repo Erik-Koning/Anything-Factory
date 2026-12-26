@@ -166,6 +166,8 @@ export interface MachineSubscription {
   plan: string | null;
   // When its limits were last read (null: never), and those that haven't reset since.
   at: string | null;
+  // Since when they couldn't be read, and why: null while they can, absent from a version that doesn't say.
+  unread?: { since: string; why: string } | null;
   weekly: LimitWindow | null;
   session: LimitWindow | null;
   models: (LimitWindow & { model: string })[];
@@ -398,12 +400,15 @@ function parseSubscriptions(value: unknown): MachineSubscription[] | undefined {
   let usage = 0;
   for (const sub of value) {
     if (!isObject(sub)) return undefined;
-    const { name, login, email, plan, at, weekly, session, models, extra, week, limits, closed, teams, today, days, hours, sessions, counted } = sub;
+    const { name, login, email, plan, at, unread, weekly, session, models, extra, week, limits, closed, teams, today, days, hours, sessions, counted } =
+      sub;
     if (typeof name !== "string" || !SUBSCRIPTION.test(name)) return undefined;
     const ownLogin = orNull(login, (v): v is string => typeof v === "string" && LOGIN.test(v));
     // An address that isn't one is left out, and the subscription still counts under its name: the address is one
     // label on the page, and a version that sends a form this one doesn't take shouldn't hide a machine's limits.
     const address = isEmail(email) ? email : null;
+    // And so is why its limits couldn't be read.
+    const lost = isObject(unread) && isTime(unread["since"]) && isText(unread["why"], 300) ? { since: unread["since"], why: unread["why"] } : null;
     const ownPlan = orNull(plan, (v): v is string => isText(v, 40));
     const readAt = orNull(at, isTime);
     const week7 = parseWindow(weekly);
@@ -466,6 +471,7 @@ function parseSubscriptions(value: unknown): MachineSubscription[] | undefined {
       email: address,
       plan: ownPlan,
       at: readAt,
+      ...(unread === undefined ? {} : { unread: lost }),
       weekly: week7,
       session: five,
       models: scoped,

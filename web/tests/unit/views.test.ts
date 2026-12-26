@@ -6,12 +6,15 @@ import { type FeatureRequest, MERGE, newTask, type Status, type Task } from "../
 import {
   budgetControl,
   type Control,
+  macControl,
+  macSaidControl,
   mapControl,
   pauseControl,
   restoreControl,
   resumeControl,
   retireControl,
   settledControl,
+  subscriptionsControl,
 } from "../../../lib/tasks/controls.ts";
 import type { MapView } from "../../../lib/tasks/map.ts";
 import type { ReleasesState, TeamState } from "../../../lib/tasks/teams.ts";
@@ -286,6 +289,28 @@ test("a pause asked to end at the usage limit's reset says so, and the resume it
     ]
   );
   assert.equal(askedBy("reset"), "the team's Mac, as the pause asked");
+});
+
+test("what was asked of one of a team's Macs says which, and what", () => {
+  const ask = { machine: `m${"1".repeat(24)}`, name: "mini" };
+  assert.deepEqual(
+    [
+      macControl("shop", "web:s1", { do: "join", ...ask, repo: "octocat/shop", branch: "main", use: [] }),
+      macControl("shop", "web:s1", { do: "leave", ...ask, stop: "now" }),
+      macControl("shop", "web:s1", { do: "lead", ...ask }),
+      macSaidControl("shop", "mini", { of: "k1", step: "done", problem: null }),
+      subscriptionsControl("shop", "web:s1", { role: null, use: ["work"], machine: { id: ask.machine, name: "mini" } }),
+      subscriptionsControl("shop", "web:s1", { role: null, use: ["work"] }),
+    ].map((control) => controlSaid({ ...control, id: "k1", version: 1 })),
+    [
+      "Asked mini to build for the team",
+      "Asked mini to leave the team, stopping those at work there",
+      "Asked mini to lead the team",
+      "Said how far what was asked of a Mac had got",
+      "Asked to change the subscriptions on mini",
+      "Asked to change the subscriptions",
+    ]
+  );
 });
 
 test("a team a person paused or stopped, and hasn't resumed, isn't counted as waiting on you; one the budget paused is", () => {

@@ -1,10 +1,11 @@
-import { tmp } from "./helpers.ts";
+import { tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { type MachineSubscription, parseReport, USAGE_FIELDS } from "../lib/fleet.ts";
+import { A6G_HOME } from "../lib/paths.ts";
 import { costOf, costParts } from "../lib/prices.ts";
 import {
   type Account,
@@ -247,6 +248,27 @@ describe("a machine's subscriptions in its report", () => {
     ...fields,
   });
   const report = (subscriptions: unknown) => parseReport({ name: "studio", factory: "0.8.5", teams: [], subscriptions });
+
+  test("say since when their limits couldn't be read, and why; one that says it in another form is still counted", () => {
+    const dir = tmp("a6g-login-");
+    setAccounts([{ name: "work", configDir: dir }]);
+    const since = "2026-11-15T10:00:00.000Z";
+    try {
+      write(join(A6G_HOME, "subscriptions"), {
+        "state.json": { readings: {}, estimates: [], week: null, unread: { work: { since, why: "claude said nothing", told: true } } },
+      });
+      const sent = subscriptionsReport({}).find((s) => s.name === "work");
+      assert.deepEqual(sent?.unread, { since, why: "claude said nothing" });
+      write(join(A6G_HOME, "subscriptions"), { "state.json": { readings: {}, estimates: [], week: null } });
+      assert.equal(subscriptionsReport({}).find((s) => s.name === "work")?.unread, null);
+      const read = (unread: unknown) => report([{ ...sub(), ...(unread === undefined ? {} : { unread }) }])?.subscriptions?.[0];
+      assert.deepEqual(read({ since, why: "no answer" })?.unread, { since, why: "no answer" });
+      assert.deepEqual([read({ since: "yesterday" })?.unread, read({ since: "yesterday" })?.name, read(undefined)?.unread], [null, "default", undefined]);
+    } finally {
+      setAccounts([]);
+      rmSync(join(A6G_HOME, "subscriptions", "state.json"), { force: true });
+    }
+  });
 
   test("kept as sent when it's right; absent from an older version", () => {
     assert.deepEqual(report([sub()])?.subscriptions, [sub()]);

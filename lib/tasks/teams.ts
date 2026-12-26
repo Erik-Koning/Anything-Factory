@@ -78,6 +78,10 @@ export interface TeamState {
   // Its lead ends a pause asked to end at the usage limit's reset (controls.ts Control.until): reported by a factory
   // version that does, so the web app offers it only where it will be read.
   untilReset?: boolean;
+  // What its rules say of the machines it runs on: reported by a lead whose factory version leaves to another machine
+  // what's asked of that one (controls.ts), names itself as the lead when asked, and holds each machine to a limit of its
+  // own, so the web app offers those only where they will be read.
+  machines?: MachinesRules;
   // Who does each hand-off (map.ts), as its lead has it: reported by a factory version that changes it when asked.
   map?: MapView | null;
   // The release its people have now, how that stands, and the machine that put it live (lib/release-elsewhere.ts): said on
@@ -97,6 +101,15 @@ export interface TeamState {
   // it, and from an older factory.
   stuck?: Stuck;
   at: string;
+}
+export interface MachinesRules {
+  // The machine that leads, by its name; and whether the rules name a lead (tasks.lead), as they do once another builds.
+  lead: string;
+  named: boolean;
+  // Those that may lead, the lead's own among them (tasks.lead and tasks.standby): none when nobody stands by.
+  may: string[];
+  // Whether its work is pushed anywhere (push), which is where another machine gets it.
+  pushes: boolean;
 }
 export interface LeadsOwn {
   connections: string[];

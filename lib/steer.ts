@@ -28,12 +28,14 @@ import { platform } from "./platform/index.ts";
 import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { accountClosures } from "./budget.ts";
+import { accountClosures, machineSpentWords, type MachineSpent, machinesSpent } from "./budget.ts";
 import { restartAsked } from "./actions.ts";
 import { type ClaudeCode, claudeCodeHere, tooOldFor, tooOldWords } from "./claude-code.ts";
-import { applied, markApplied, readLimits, whoAsked } from "./holds.ts";
+import { appSettings, signedOnly } from "./app.ts";
+import { applied, firstUse, markApplied, readLimits, whoAsked } from "./holds.ts";
 import { inForce, modelAllowed, organisationLayer } from "./layers.ts";
 import { fallbackModel, familyOf, modelId, modelName } from "./models.ts";
+import { machineName } from "./machine.ts";
 import { keptOrganisation } from "./organisation.ts";
 import { FACTORY_ROOT, type RegistryEntry } from "./paths.ts";
 import { writeRouteLauncher } from "./routes.ts";
@@ -66,8 +68,10 @@ import {
 import { accountOf, outageRefusal, outageWaits, outageWords } from "./outages.ts";
 import { runner } from "./runner.ts";
 import { runningByInstance } from "./members.ts";
+import { unproven } from "./signed-asks.ts";
 import * as t3 from "./t3.ts";
-import type { Control } from "./tasks/controls.ts";
+import type { Control, Limits } from "./tasks/controls.ts";
+import { signatureMark } from "./tasks/signed.ts";
 import type { Spend } from "./tasks/spend.ts";
 import type { TeamSubscriptions } from "./tasks/teams.ts";
 import { hash, readJson, writeJson } from "./util.ts";
@@ -118,13 +122,27 @@ export function fallbackOf(run: string | null, role: string, own: string, now = 
 // The model a role's members and the watchdog's threads of it start on now: its own, or its fallback.
 export const modelNow = (run: string | null, role: string, own: string, now = new Date()): string => fallbackOf(run, role, own, now)?.model ?? own;
 
+// What the team spent as this machine last counted it (the run folder's spend.json).
+function spendKept(run: string): Spend | null {
+  try {
+    return readJson<Spend | null>(join(run, "spend.json"), null);
+  } catch {
+    return null;
+  }
+}
+// The machines that have spent what the team may there (lib/budget.ts), each in words; and this one's own limit, once it
+// has. It goes on with those at work, and starts nobody.
+export const machineLimitWords = (run: string): string[] =>
+  Object.entries(machinesSpent(readLimits(run), spendKept(run))).map(([name, spent]) => machineSpentWords(name, spent));
+export const spentHere = (run: string): MachineSpent | null => machinesSpent(readLimits(run), spendKept(run))[machineName()] ?? null;
+
 // Why no member of `role` can start now (the guard, the dispatcher, a worker's watchdog), or null: none of its
 // subscriptions is open, Claude turns away or doesn't answer what starts on the one it has, or it's moving to another
 // once those at work have finished. `own`: the role's own model.
 export const waitRefusal = (run: string | null, role: string, own: string | null = null): string | null => startWait(run, role, own)?.refusal ?? null;
 // The same with which kind of thing holds it and why in few words, for whoever only says so (lib/stuck.ts).
 export interface StartWait {
-  by: "restart" | "subscription" | "outage";
+  by: "restart" | "budget" | "subscription" | "outage";
   why: string;
   refusal: string;
 }
@@ -137,6 +155,15 @@ export function startWait(run: string | null, role: string, own: string | null =
       why: "you asked to restart the planner, which it does once those at work have finished",
       refusal: `no ${role} can start now: the operator asked to restart the planner (${restart}), and it restarts once those at work have finished and you're idle. Start no one; you carry on from a fresh thread right after.`,
     };
+  const spent = run && role !== "planner" ? spentHere(run) : null;
+  if (spent) {
+    const why = `${spent.said}, so ${machineName()} starts nobody more until ${spent.until}`;
+    return {
+      by: "budget",
+      why,
+      refusal: `no ${role} can start on this machine now: ${why}. Carry on with what needs no ${role}; the team's other machines go on.`,
+    };
+  }
   const steering = run ? readSteering(run) : null;
   const wait = steering?.waiting[role];
   if (wait)
@@ -178,7 +205,7 @@ export function steeringNote(run: string): string {
   const fallbacks = Object.entries(heldFallbacks(steering))
     .filter(([role]) => role !== "planner")
     .map(([role, fallback]) => `${who(role)} with target.model "${fallback.model}" ${untilWords(fallback.until)} (${fallback.why})`);
-  const outages = outageWords(run);
+  const outages = [...outageWords(run), ...machineLimitWords(run)];
   return `${outages.length ? ` ${outages.join(". ")}.` : ""}${waiting.length || moving.length ? ` Waiting for a subscription, so start none of them yet: ${[...waiting, ...moving].join("; ")}.` : ""}${
     fallbacks.length ? ` On another model than your table's for now, which the guard holds you to: start ${fallbacks.join("; ")}.` : ""
   }`;
@@ -237,10 +264,7 @@ export function steer(entry: SteerEntry, now = new Date(), here?: ClaudeCode): S
   const list = accounts();
   const roles = Object.keys(instances);
   const current: Record<string, string | null> = Object.fromEntries(roles.map((role) => [role, accountAt(instances[role]?.homePath, list)]));
-  let spend: Spend | null = null;
-  try {
-    spend = readJson<Spend | null>(join(entry.run, "spend.json"), null);
-  } catch {}
+  const spend = spendKept(entry.run);
   const use = teamUses()[entry.name];
   const state = subscriptionState();
   const ownModel = (role: string): string | null => entry.models?.[role] ?? entry.model ?? null;
@@ -430,13 +454,26 @@ export function resetFor(entry: Pick<RegistryEntry, "name" | "run">, now = new D
   return nextReset(names, steering?.waiting ?? {}, subscriptionState(), subscriptionLimits(), now);
 }
 
+// Whether an ask for the team's subscriptions is this machine's to apply: the lead takes those for no machine in
+// particular, and each those addressed to it, under the id the web app linked it as.
+const isOurs = (control: Control, entry: Pick<RegistryEntry, "worker">): boolean =>
+  control.subscriptions?.machine ? control.subscriptions.machine.id === appSettings()?.machine.id : !entry.worker;
+// Why one that's ours isn't taken, or null. Which asks a lead takes is settled before they get here (lib/control-trust.ts);
+// a worker that takes only signed ones checks its own, each once.
+const refusedHere = (control: Control, entry: SteerEntry): string | null => {
+  if (!entry.worker || !signedOnly()) return null;
+  const why = unproven(control);
+  if (why) return why;
+  return firstUse(entry.run, signatureMark(control.proof as string)) ? null : "It's a copy of one asked before.";
+};
+
 // The operator's `subscriptions` controls the run folder hasn't applied yet (the web app's; a6g subscriptions use
 // writes the list itself): each one's list is written where that command writes it, oldest first, and the team is
 // steered once. A subscription this machine doesn't have, or a role the team doesn't, is refused whole and said in
 // the log: the list stays as it was. Resolves to lines for the team's log; empty when there was none.
 export function applySubscriptionControls(entry: SteerEntry, controls: Control[], now = new Date()): string[] {
   const done = applied(entry.run);
-  const fresh = controls.filter((c) => c.kind === "subscriptions" && !done(c.id));
+  const fresh = controls.filter((c) => c.kind === "subscriptions" && isOurs(c, entry) && !done(c.id));
   if (!fresh.length) return [];
   const said: string[] = [];
   const known = accounts().map((a) => a.name);
@@ -448,6 +485,11 @@ export function applySubscriptionControls(entry: SteerEntry, controls: Control[]
     const ask = control.subscriptions;
     if (!ask) continue;
     const whose = ask.role ? `the ${ask.role} role's` : "the team's";
+    const refused = refusedHere(control, entry);
+    if (refused) {
+      said.push(`left alone ${control.id}, which sets ${whose} subscriptions here: ${refused}`);
+      continue;
+    }
     const unknown = ask.use.filter((name) => !known.includes(name));
     if (unknown.length) {
       said.push(
@@ -493,13 +535,17 @@ export function applySubscriptionControls(entry: SteerEntry, controls: Control[]
 // it's signed in to the same accounts.
 
 type Here = { name: string; login: string | null };
-// The lists of the lead before (`there`), in this machine's names: by account, or by name where either doesn't say which
-// account it is. What isn't here is left out, and named.
+// The subscription that another machine calls `name` (`there` is what it has), as this one has it: by account, or by name
+// where either doesn't say which account it is.
+const theSame = (name: string, there: TeamSubscriptions["available"], here: Here[]): Here | undefined => {
+  const login = there.find((a) => a.name === name)?.login;
+  return (login && here.find((a) => a.login === login)) || here.find((a) => a.name === name && !(login && a.login));
+};
+// The lists of the lead before (`there`), in this machine's names. What isn't here is left out, and named.
 export function sameHere(there: Pick<TeamSubscriptions, "available" | "use">, here: Here[]): { use: TeamUse; missing: string[] } {
   const missing = new Set<string>();
   const find = (name: string): string[] => {
-    const login = there.available.find((a) => a.name === name)?.login;
-    const same = (login && here.find((a) => a.login === login)) || here.find((a) => a.name === name && !(login && a.login));
+    const same = theSame(name, there.available, here);
     if (!same) missing.add(name);
     return same ? [same.name] : [];
   };
@@ -513,6 +559,16 @@ const hereNow = (): Here[] => {
     return { name: account.name, login: login && loginHash(login) };
   });
 };
+// The team's limits on single subscriptions go by the lead's names for them (`there`). On a worker, the same: each on the
+// account that name is there, under the name it has here, and one on an account that isn't here holds nothing here.
+export function limitsHere(limits: Limits | null, there: TeamSubscriptions | null | undefined, here: Here[] = hereNow()): Limits | null {
+  if (!limits?.accounts || !there) return limits;
+  const accounts = Object.entries(limits.accounts).flatMap(([name, own]) => {
+    const same = theSame(name, there.available, here);
+    return same ? [[same.name, own] as const] : [];
+  });
+  return { ...limits, accounts: Object.fromEntries(accounts) };
+}
 const useWords = (use: TeamUse): string =>
   Object.entries(use)
     .map(([role, names]) => `${role === "*" ? "" : `the ${role} on `}${names.join(", then ")}`)
@@ -543,17 +599,14 @@ export function adoptSubscriptions(team: string, from: string | null, there: Tea
   return `Its members run on ${useWords(use)} here, as on ${before}.${without}`;
 }
 
-// The subscriptions on this machine and which the team runs on, as its lead reports them to the web app
-// (lib/tasks/teams.ts): names and readings, and which account each is as a hash, never a login or a folder.
+// The subscriptions on this machine and which the team runs on here, as its lead reports them to the web app
+// (lib/tasks/teams.ts), and every machine of the team in its record (lib/tasks/on-team.ts): names and readings, and which account each is as a hash, never a login or a folder.
 export function subscriptionsView(entry: Pick<RegistryEntry, "name" | "run">, now = new Date()): TeamSubscriptions {
   const list = accounts();
   const names = list.map((a) => a.name);
   const state = subscriptionState();
   const limits = subscriptionLimits();
-  let spend: Spend | null = null;
-  try {
-    spend = readJson<Spend | null>(join(entry.run, "spend.json"), null);
-  } catch {}
+  const spend = spendKept(entry.run);
   const closedFor = accountClosures(readLimits(entry.run), spend);
   const steering = readSteering(entry.run);
   return {

@@ -1043,6 +1043,7 @@ export function subscriptionsReport(on: Record<string, MachineSubscription["team
     const folder = loginOf(account);
     const login = accountLogin(account, state, folder);
     const week = weekFor(state, name);
+    const lost = state.unread?.[name];
     return {
       name,
       login: login ? loginHash(login) : null,
@@ -1051,6 +1052,7 @@ export function subscriptionsReport(on: Record<string, MachineSubscription["team
       email: account.login ? (isEmail(account.email) ? account.email : null) : login && folder?.login === login ? folder.email : null,
       plan: reading?.plan?.slice(0, 40) ?? null,
       at: reading?.at ?? null,
+      unread: lost ? { since: lost.since, why: lost.why.slice(0, 300) } : null,
       weekly: reading ? live(reading) : null,
       session: live(reading?.session),
       models: (reading?.scoped ?? [])
