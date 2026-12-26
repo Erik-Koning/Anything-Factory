@@ -106,17 +106,25 @@ licence stay the operator's.
 
 - [x] A1 `a6g setup`; A2 the list and its place in the report
 - [x] A3 a start checks first
-- [ ] B1 the panel; B2 put on; B3 take off; B4 move the lead; B5 each Mac's subscriptions; B6 a cap on one Mac
+- [x] B1 the panel; B2 put on; B3 take off; B4 move the lead; B5 each Mac's subscriptions; B6 a cap on one Mac
 - [x] C1 stop; C2 by role; C3 the queue
 - [x] D2 the rebase (it was there)
 - [x] D1 `a6g clean`
 - [x] D3 why nothing starts
 - [x] E1 releasing; E2 the deploy; E3 names by stage; E4 backups
 - [x] F1 the guide; F2 the scales (and `npm run looks`, a picture of each page)
-- [ ] F3 the pages
-- [ ] Docs, parity, changelog, version
+- [x] F3 the pages
+- [x] Docs, parity, changelog, version
 - [ ] An independent review, its findings fixed or answered
 
 ## Review
 
-(Filled in as it's done.)
+The first review (`bug-fixes-0.9.1.md`) covered part A, D1, E and F. B, C and D3 were built after it, each tested by whoever
+built it and read again as it was merged; nobody apart from them has reviewed those yet.
+
+Before the release:
+
+- The independent review of B, C and D3.
+- On the finished tree: the whole factory suite, all web tests, and the three groups of browser tests. The last whole runs
+  were before the panel of B and before D3.
+- CI, which needs a push.

@@ -57,6 +57,15 @@
     one line (an outage, a subscription, the budget, tries used up, a busy Mac, places taken, or the planner), and what to do.
 - **A Mac keeps its place under a new name.** Its claimed tasks, its lead and what it used stay with it when you rename it.
   They used to be lost, and the day's spend was counted twice.
+- **More than one Mac on a team, from the site.** A team's overview has a line for each of its Macs: its part, who's at work
+  there, when it was last heard from and what was spent on it. From there, with a code each time:
+  - **Put another Mac on it.** One of your own that starts projects clones the team's code from GitHub, registers and
+    builds beside the others. The first time, the lead puts its own name in the team's rules and pushes that; the page says
+    what the team does differently from then on, before you agree.
+  - **Take one off it,** once those at work there have finished or at once, **or make another the lead.**
+  - **Give each Mac its own subscriptions, and a limit of its own.** At the limit that Mac starts nobody more until the next
+    day or week, and the others go on. At a terminal it's `a6g budget <team> --machine <name>`.
+  - Each Mac needs this version, and carries out only what's signed and addressed to it. One that's asked says each step.
 - **A team knows which Macs run it.** A second lead, or a second Mac with the same name, is refused with what to do instead;
   `a6g register --force` goes on when the other Mac is gone for good. A team that named no lead used to be led by every Mac it
   was registered on. When no Mac answers to the name in `tasks.lead`, `a6g status` and `a6g doctor` say so, with what to do.
