@@ -200,7 +200,7 @@ async function goOnRecord(team: Team, run: string): Promise<void> {
   try {
     const store = await openStore(team, run);
     try {
-      await keepRecord(store, team.name, readRegistry(team.name)?.worker ? "worker" : "lead");
+      await keepRecord(store, team.name, run, readRegistry(team.name)?.worker ? "worker" : "lead");
     } finally {
       await store.close();
     }

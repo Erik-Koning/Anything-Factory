@@ -4,6 +4,9 @@
 // other's claims, and two leads would both merge.
 //
 // Nothing here stops a team: a store that can't be read, or a machine whose factory writes no record, says nothing.
+import { mkdirSync } from "node:fs";
+import { hostname } from "node:os";
+import { join } from "node:path";
 import { formerNames, machineId, machineName, namesTaken } from "./machine.ts";
 import { PACKAGE, type RegistryEntry } from "./paths.ts";
 import type { Team } from "./config.ts";
@@ -17,26 +20,40 @@ import {
   nameTakenWords,
   type TeamLead,
   type TeamMachine,
+  TWIN_STEPS,
+  twinOf,
+  twinWords,
   whoLeads,
 } from "./tasks/on-team.ts";
 import { openStore, type Store } from "./tasks/store.ts";
+import { readJson, writeJson } from "./util.ts";
 
 type Shared = Pick<Team, "name" | "tasks">;
 type Part = TeamMachine["part"];
 
+// When this machine last wrote its record, and whether another one with its id has since (tasks/on-team.ts twinOf).
+const wroteFile = (run: string): string => join(run, "on-team.json");
+const twinHere = (all: readonly TeamMachine[], run: string, now: number): ReturnType<typeof twinOf> =>
+  twinOf(all, { machine: machineId(), host: hostname(), wrote: readJson<{ at?: string }>(wroteFile(run), {}).at ?? null }, now);
+
 // Writes this machine's record, and notes which of the names it had are another's there now. Resolves to every machine
-// on record, this one with them; null for a store no other machine shares.
-export async function keepRecord(store: Store, team: string, part: Part, now = new Date()): Promise<TeamMachine[] | null> {
+// on record, this one with them; null for a store no other machine shares. A record another machine is writing as this one
+// is left as it is.
+export async function keepRecord(store: Store, team: string, run: string, part: Part, now = new Date()): Promise<TeamMachine[] | null> {
   if (!store.machines) return null;
   const all = await store.machines.all();
+  if (twinHere(all, run, now.getTime())) return all;
   const machine = machineId();
   namesTaken(team, namesOfOthers(all, { machine }));
   const at = now.toISOString();
   const was = all.find((m) => m.machine === machine);
   const mine: TeamMachine = {
     ...{ team, machine, name: machineName(), formerly: formerNames(team), part },
-    ...{ since: was?.part === part ? was.since : at, seen: at, factory: PACKAGE.version },
+    ...{ since: was?.part === part ? was.since : at, seen: at, factory: PACKAGE.version, host: hostname() },
   };
+  // Before the record itself: stopped between the two, it doesn't take its own for another's.
+  mkdirSync(run, { recursive: true });
+  writeJson(wroteFile(run), { at });
   await store.machines.put(mine);
   return [...all.filter((m) => m !== was), mine];
 }
@@ -53,8 +70,10 @@ export interface InTheWay {
   // What to do about it, a step a line.
   steps: string[];
 }
-async function against(store: Store, team: Shared, part: Part, name = machineName(), now = Date.now()): Promise<InTheWay | null> {
+async function against(store: Store, team: Shared, run: string, part: Part, name = machineName(), now = Date.now()): Promise<InTheWay | null> {
   const all = (await store.machines?.all()) ?? [];
+  const twin = twinHere(all, run, now);
+  if (twin) return { machine: twin, why: twinWords(team.name, twin, now), steps: TWIN_STEPS };
   const me = { machine: machineId(), name };
   const holder = nameHolder(all, me, now);
   if (holder)
@@ -88,14 +107,14 @@ async function withStore<T>(team: Shared, run: string, use: (store: Store) => Pr
 // Why this machine can't run the team like that, or null, as when the store can't be read.
 export async function inTheWay(team: Shared, run: string, part: Part): Promise<InTheWay | null> {
   try {
-    return await withStore(team, run, (store) => against(store, team, part));
+    return await withStore(team, run, (store) => against(store, team, run, part));
   } catch {
     return null;
   }
 }
 // The same of a name this machine would take, on a team it runs.
 export const nameInTheWay = (team: Shared, run: string, name: string): Promise<InTheWay | null> =>
-  withStore(team, run, (store) => against(store, team, "worker", name));
+  withStore(team, run, (store) => against(store, team, run, "worker", name));
 export const inTheWayWords = ({ why, steps }: InTheWay): string => `${why}.\n${steps.map((step) => `  - ${step}`).join("\n")}`;
 
 // The operator said the machine in the way is gone (a6g register --force): its record goes.
@@ -116,8 +135,8 @@ export async function sayOnTeam(entry: RegistryEntry, { log, alert, once }: Says
   const part: Part = entry.worker ? "worker" : "lead";
   try {
     await withStore(team, entry.run, async (store) => {
-      if (!(await keepRecord(store, entry.name, part))) return;
-      const found = await against(store, team, part);
+      if (!(await keepRecord(store, entry.name, entry.run, part))) return;
+      const found = await against(store, team, entry.run, part);
       if (!found || isQuiet(found.machine, Date.now()) || !once("on-team", 24 * 60)) return;
       log(`${found.why}. ${found.steps.join(" ")}`);
       await alert("on-team", inTheWayWords(found));
