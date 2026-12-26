@@ -814,7 +814,8 @@ no shell). An admin sets it here, and this server never holds the value:
    ones the page sealed to, the moment is within a quarter of an hour, and no earlier ask for the task still waits.
    It records the ask in the team's controls (kind `secret`: the task, the destination, the Mac and its key id) and
    the ciphertext beside it in `sealed`, which MongoDB drops after an hour (`expiresAt`, and the lead drops any it
-   finds past it). The audit log (`secret.set`) says where it goes and to which key, never the value.
+   finds past it). When the database won't keep the ciphertext, the ask is called off at once (an `acted` control that
+   says why, naming the grant when that's what's missing), so the form is offered again. The audit log (`secret.set`) says where it goes and to which key, never the value.
 4. **The Mac applies it** (`lib/secret-set.ts`). Its watchdog starts a job for the ask within a minute (`a6g act`),
    which opens it with the Keychain's key, checks what it's bound to and reads the destination again against what
    the task asks now, runs exactly those words in the team's checkout with no shell and the value on standard input,

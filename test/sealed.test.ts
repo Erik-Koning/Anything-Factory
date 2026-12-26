@@ -417,6 +417,20 @@ describe("what the web app keeps", () => {
     assert.match(word?.acted?.said ?? "", /longer than a secret waits/);
   });
 
+  test("an ask the app called off, its value not kept, is left alone: its word on why stands", async () => {
+    const { store, task } = await blockedTeam();
+    const { key } = leadKey();
+    const control = await setFromWeb(store, task, key, { now: Date.now() - 5 * 60_000 });
+    await store.sealed?.remove(control.id);
+    const why = "It couldn't be kept in the database, so nothing was sent to the team's Mac. Set the secret again.";
+    await store.controls.create({ ...actedControl("shop", "studio", { of: control.id, outcome: "failed", said: why }), by: "web:s1" });
+    const started: string[] = [];
+    const entry = { name: "shop", home: tmp(), run: tmp("a6g-run-"), tasks: TEAM.tasks } as unknown as RegistryEntry;
+    const look = async () => applySecrets(entry, store, await store.controls.all(), "studio", { start: (_e, c) => started.push(c.id) });
+    assert.deepEqual([await look(), await look(), started], [[], [], []]);
+    assert.equal(secretsOf(await store.controls.all()).get(task.id)?.said, why);
+  });
+
   test("where an ask stands: asked, the lead storing it, and what came of it", async () => {
     const { store, task } = await blockedTeam();
     const { key } = leadKey();
