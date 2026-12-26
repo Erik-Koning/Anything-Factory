@@ -65,3 +65,6 @@ export const hasSetup = (factory: string | null): boolean => factory !== null &&
 export const CONNECT_DATABASE = "a6g connect mongo";
 export const REPORT_NOW = "a6g connect app --test";
 export const TURN_ON = `mkdir -p ~/code && a6g connect app --projects ~/code && ${REPORT_NOW}`;
+
+// "mini", "mini and attic", "mini, attic and studio".
+export const listed = (words: readonly string[]): string => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? ""));

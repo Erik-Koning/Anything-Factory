@@ -15,6 +15,7 @@ import { Ago, Chip, Notice, QuietMark, type SearchParams } from "../components/u
 import { machinesRunning, type MachineTeam, online } from "../../lib/fleet.ts";
 import { readsOf } from "../../lib/tasks/start.ts";
 import { can, decides, deletes, holds, LIMITS, roleIn, runs, runsTeam } from "../server/access.ts";
+import { joiningNow } from "../server/mac-asks.ts";
 import {
   allTeams,
   controlsFor,
@@ -82,6 +83,7 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
   // Each ask's Mac, to say whether it's there to pick the ask up: every linked one, not only those that run a team. An
   // admin's also say which teams they run that this page doesn't show.
   const linked = asked.length || viewer.admin ? all : [];
+  const joins = await joiningNow(asked.filter(({ step }) => step === "waiting").map(({ ask }) => ask.machine));
   const published = new Set(every.map((team) => team.name));
   const unshown = viewer.admin
     ? linked.flatMap((machine) => machine.teams.filter((t) => t.part === "lead" && !published.has(t.name)).map((team) => ({ machine, team })))
@@ -132,6 +134,7 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
                 up={upOf(start.ask.machine)}
                 published={published.has(start.team)}
                 ahead={aheadOf(start, asked)}
+                joining={joins.get(start.ask.machine)}
                 stops={readsOf(linked.find((machine) => machine.id === start.ask.machine)?.projects, "stop")}
               />
             ))}

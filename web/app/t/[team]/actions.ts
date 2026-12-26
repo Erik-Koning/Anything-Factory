@@ -7,7 +7,7 @@ import { refresh, revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import type { ActionResult } from "../../../components/action-result.ts";
-import { JOINS, whyOff } from "../../../components/mac-standing.ts";
+import { JOINS, listed, whyOff } from "../../../components/mac-standing.ts";
 import { clip, withNotice } from "../../../components/ui.tsx";
 import { agreementFrom, DEFAULT_AGREEMENT, isLevel, isReserved, LEVEL_NAMES, levelAt, TOPICS } from "../../../../lib/tasks/agreement.ts";
 import { DIRECTION_LIMITS, DIRECTION_VERDICTS, type DirectionVerdict, VERDICT_WORDS } from "../../../../lib/tasks/direction.ts";
@@ -50,10 +50,12 @@ import {
   limitsOf,
   machineLimitsFromWeb,
   macFromWeb,
+  macWithdrawnFromWeb,
   pauseFromWeb,
   Refused,
   restoreFromWeb,
   resumeFromWeb,
+  retiredOf,
   retireFromWeb,
   reviewFromWeb,
   sendRequest,
@@ -68,9 +70,11 @@ import {
 import { answerText, asRecommended, shownAs, waitingOf } from "../../../server/inbox.ts";
 import { organisationOfTeam } from "../../../server/organisations.ts";
 import { linkedMachines } from "../../../server/machines.ts";
+import { othersLeave } from "../../../server/mac-asks.ts";
 import { macsOn } from "../../../server/macs.ts";
 import {
   busyWith,
+  goneWords,
   joining,
   joinsFrom,
   leads,
@@ -82,14 +86,16 @@ import {
   type NotNow,
   type OnTeam,
   ownRepo,
+  seenAt,
 } from "../../../server/macs-view.ts";
 import { memberships, takeRequestAllowance } from "../../../server/people.ts";
 import { askerCan, Waits, WENT_WRONG, yesTo } from "../../../server/approvals.ts";
 import { checkCode } from "../../../server/step-up.ts";
-import { type MacAsk, macAskWords, macOf, macsOf } from "../../../../lib/tasks/mac.ts";
+import { type MacAsk, macAskWords, macOf, macOpen, macsOf, macStepWords, macWithdraws } from "../../../../lib/tasks/mac.ts";
 import { mapAskOf, mapAskWords } from "../../../../lib/tasks/map.ts";
+import { noForget } from "../../../../lib/tasks/on-team.ts";
 import { aboutWords, type CheckAsk, checkAskWords, yourChecks } from "../../../../lib/tasks/your-checks.ts";
-import { quietSince } from "../../../server/views.ts";
+import { offSite, quietSince } from "../../../server/views.ts";
 import { allowed, allowedRight, allowedToStop, authHeaders, getViewer, NotAllowed, record } from "../../../server/viewer.ts";
 
 const text = (form: FormData, key: string): string => {
@@ -515,25 +521,31 @@ export async function teamAction(form: FormData): Promise<ActionResult> {
     if (action === "map") throw new Refused("Change who does each hand-off from the team's map.");
     if (action === "check") throw new Refused("Give a check from Waiting on you.");
     if (note.length > LIMITS.note) throw new Refused(`Keep the note to ${LIMITS.note} characters.`);
-    if (!(await teamDoc(team))) throw new Refused("No such team.");
+    const doc = await teamDoc(team);
+    if (!doc) throw new Refused("No such team.");
     if (action === "unregister") {
       if (text(form, "confirm").trim() !== team) throw new Refused(`Type the team's name, ${team}, to delete it.`);
       const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
       if (wrong) throw new Refused(wrong);
     }
     const from = (await stakeholderOf(team, viewer, "operator")).id;
-    const control = await actionFromWeb(team, {
-      action,
-      note,
-      from,
-      ...(action === "interrupt"
-        ? {}
-        : { yes: () => yesTo(person, team, "run", { action: "teamAction", form, says: ACTION_WORDS[action].asked, one: true }) }),
-    });
+    const yes = () => yesTo(person, team, "run", { action: "teamAction", form, says: ACTION_WORDS[action].asked, one: true });
+    // Read while its Macs are still on it.
+    const macs = action === "unregister" ? await macsOn(doc) : [];
+    const control = await actionFromWeb(team, { action, note, from, ...(action === "interrupt" ? {} : { yes }) });
+    const others = action === "unregister" ? await othersLeave(doc, macs, from, yes) : null;
     result = {
       ok:
-        action === "unregister"
-          ? `Deleted from the site, and stopped. ${await applies(team)} It's taken off its Mac then, its files and history kept.`
+        others !== null
+          ? [
+              `Deleted from the site, and stopped. ${await applies(team)} It's taken off its Mac then, its files and history kept.`,
+              others.asked.length ? `${listed(others.asked)} ${others.asked.length === 1 ? "was" : "were"} asked to leave it too.` : "",
+              others.there.length
+                ? `${listed(others.there)} can't be asked from here, and ${others.there.length === 1 ? "starts" : "start"} nobody more for it: a6g unregister ${team} there takes it off.`
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" ")
           : action === "interrupt"
             ? (await noMac(team))
               ? "Stopped. No Mac runs the team now: its work is interrupted once one does."
@@ -946,12 +958,16 @@ export async function machineLimitsAction(form: FormData): Promise<ActionResult>
     viewer = person;
     const doc = await teamDoc(team);
     if (!doc) throw new Refused("No such team.");
-    const refused = noLimit(doc);
-    if (refused) throw new Refused(told(refused));
     const macs = await macsOn(doc);
     const name = text(form, "name");
-    if (!macs.some((mac) => nameOf(mac) === name)) throw new Refused("That Mac isn't on the team any more.");
+    const mac = macs.find((one) => nameOf(one) === name);
+    if (!mac) throw new Refused("That Mac isn't on the team any more.");
+    const refused = noLimit(doc, mac);
+    if (refused) throw new Refused(told(refused));
     const unit = inUnit(limitsOf(await storeFor(team).controls.all())) ?? (text(form, "unit") === "subscription" ? "subscription" : "usd");
+    // A budget takes nought for none; here that would let a Mac spend freely when it was meant to spend nothing.
+    if ([text(form, "daily"), text(form, "weekly")].some((typed) => /^\s*\$?\s*0+(\.0*)?\s*%?\s*$/.test(typed)))
+      throw new Refused(`Nought isn't a limit. Leave it blank for none; to have nobody start on ${name}, take it off the team.`);
     const daily = amountIn(text(form, "daily"), unit, "A day's limit");
     const weekly = amountIn(text(form, "weekly"), unit, "A week's limit");
     const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
@@ -1024,6 +1040,7 @@ async function macAsked(team: string, what: string, form: FormData): Promise<Mac
   const { mac, macs } = on;
   const stop = text(form, "stop") === "now" ? "now" : "finish";
   const busy = busyWith(macOf(await controlsOf(team), on.mac.machine.id), what === "leave" && stop === "now");
+  if (what === "lead" && offSite(on.team, retiredOf(await controlsOf(team)))) throw new Refused("The team is off this site: put it back first.");
   const refused = (what === "leave" ? noLeave(on.team, mac, macs) : noLead(on.team, mac, macs)) ?? busy;
   if (refused) throw new Refused(told(refused));
   const its = { machine: on.mac.machine.id, name: nameOf(mac) };
@@ -1035,7 +1052,7 @@ async function joinAsked(userId: string, team: string, form: FormData): Promise<
   const doc = await teamDoc(team);
   if (!doc) throw new Refused("No such team.");
   const [macs, linked, controls] = await Promise.all([macsOn(doc), linkedMachines(), controlsOf(team)]);
-  const from = joinsFrom(doc, macs);
+  const from = joinsFrom(doc, macs, offSite(doc, retiredOf(controls)) !== null);
   if ("why" in from) throw new Refused(told(from));
   const mine = linked.filter((machine) => machine.userId === userId);
   const { able, others, asked } = joining(mine, macs, macsOf(controls));
@@ -1063,6 +1080,87 @@ async function joinAsked(userId: string, team: string, form: FormData): Promise<
   const unknown = use.filter((name) => !known.includes(name));
   if (unknown.length) throw new Refused(`${mac.name} has no subscription named ${unknown.join(", ")}.`);
   return { do: "join", machine: mac.id, name: mac.name, repo: from.repo, branch: from.branch, use, ...(trusted ? { trusted } : {}) };
+}
+
+// Takes back what one Mac was asked, `of` naming the ask the person saw: until the Mac is at what it can't leave half done.
+// One that has stopped is cleared away the same way; a Mac that was leaving goes on building for the team. It takes no code,
+// as withdrawing a start takes none: nothing runs that didn't before.
+export async function withdrawMacAction(form: FormData): Promise<ActionResult> {
+  const team = text(form, "team");
+  const of = text(form, "of");
+  if (!TEAM_PARAM.test(team)) return { error: "No such team." };
+  let result: ActionResult;
+  let viewer = null;
+  try {
+    const person = await allowedRight("run", team);
+    viewer = person;
+    const state = macsOf(await controlsOf(team)).find(({ control }) => control.id === of);
+    if (!state || state.withdrawn) throw new Refused("That ask isn't the one that stands any more: look at how the Macs are first.");
+    const { name, do: what } = state.ask;
+    if (!macWithdraws(state)) throw new Refused(`It's too late to withdraw that: ${name} is at "${macStepWords(state).toLowerCase()}".`);
+    const open = macOpen(state);
+    const from = (await stakeholderOf(team, viewer, "operator")).id;
+    const words = `${open ? "withdrew" : "cleared"} the ask of ${macAskWords(state.ask)}`;
+    const control = await macWithdrawnFromWeb(team, of, {
+      from,
+      yes: () => yesTo(person, team, "run", { action: "withdrawMacAction", form, says: words, one: true }),
+    });
+    result = {
+      ok:
+        what === "leave" && state.step !== "refused" && state.step !== "expired"
+          ? `${name} stays on the team: members start there again within a minute.`
+          : !open
+            ? "Cleared from this page."
+            : what === "join"
+              ? `Withdrawn: ${name} isn't put on the team.`
+              : `Withdrawn: ${name} doesn't take the lead.`,
+    };
+    logged(viewer, { action: "team.mac", outcome: "ok", team, target: control.id, detail: words, trail: words });
+  } catch (error) {
+    result = outcomeOf(error);
+    if (result.error) logged(viewer ?? (await getViewer()), { action: "team.mac", outcome: "refused", team, target: null, detail: result.error ?? "" });
+  }
+  refresh();
+  return result;
+}
+
+// Takes a Mac that's gone for good off the team's list, with a code: only its record goes, since nobody can ask that Mac
+// anything (lib/tasks/on-team.ts noForget). If it's on again after all, it puts itself back.
+export async function forgetMacAction(form: FormData): Promise<ActionResult> {
+  const team = text(form, "team");
+  const name = text(form, "name");
+  if (!TEAM_PARAM.test(team)) return { error: "No such team." };
+  let result: ActionResult;
+  let viewer = null;
+  try {
+    const person = await allowedRight("run", team);
+    viewer = person;
+    const doc = await teamDoc(team);
+    if (!doc) throw new Refused("No such team.");
+    const macs = await macsOn(doc);
+    // Another may have its name since, once nobody had heard from it for long enough.
+    const named = macs.filter((one) => nameOf(one) === name && one.record);
+    const mac = named.find((one) => goneWords(one)) ?? named[0];
+    if (!mac?.record) throw new Refused("That Mac isn't on the team any more.");
+    const seen = seenAt(mac) ?? mac.record.seen;
+    const refused = noForget(team, { ...mac.record, seen }, leads(doc, mac, macs), Date.now());
+    if (refused) throw new Refused(refused);
+    const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
+    if (wrong) throw new Refused(wrong);
+    const words = `take ${name}, which is gone, off the team`;
+    await yesTo(person, team, "run", { action: "forgetMacAction", form, says: words, one: true, coded: true });
+    await storeFor(team).machines?.remove(mac.record.machine);
+    // What it was asked and never did isn't waited for either.
+    const asked = mac.machine ? macOf(await controlsOf(team), mac.machine.id) : null;
+    if (asked && macWithdraws(asked)) await macWithdrawnFromWeb(team, asked.control.id, { from: (await stakeholderOf(team, viewer, "operator")).id });
+    result = { ok: `${name} is off the team. If it's on again after all, it puts itself back within a few minutes.` };
+    logged(viewer, { action: "team.mac", outcome: "ok", team, target: name, detail: words, trail: words });
+  } catch (error) {
+    result = outcomeOf(error);
+    if (result.error) logged(viewer ?? (await getViewer()), { action: "team.mac", outcome: "refused", team, target: null, detail: result.error ?? "" });
+  }
+  refresh();
+  return result;
 }
 
 // An admin reviews what the team decided in the operator's place: agrees with it, or overturns it and says what to do

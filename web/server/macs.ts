@@ -4,7 +4,7 @@ import "server-only";
 import { cache } from "react";
 import type { TeamDoc } from "../../lib/tasks/teams.ts";
 import { hasSetup } from "../components/mac-standing.ts";
-import { runsTeam } from "./access.ts";
+import { runsAs } from "./access.ts";
 import { storeFor } from "./factory.ts";
 import type { OnTeam } from "./macs-view.ts";
 import { linkedByOwnId, ownersOf } from "./machines.ts";
@@ -19,7 +19,7 @@ export const macsOn = cache(async (team: TeamDoc): Promise<OnTeam[]> => {
     records.map(({ machine }) => machine)
   );
   const owners = await ownersOf(linked.map(({ machine }) => machine));
-  const theirs = linked.filter(({ machine }) => runsTeam(owners.get(machine.userId), team.name));
+  const theirs = linked.filter(({ machine }) => runsAs(owners.get(machine.userId), team.name));
   const reports = ({ machine }: (typeof theirs)[number]): boolean => machine.teams.some((t) => t.name === team.name);
   const on = records.map((record): OnTeam => {
     const own =

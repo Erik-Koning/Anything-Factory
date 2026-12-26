@@ -61,7 +61,22 @@ function StopStart({ start, why }: { start: Start; why: string | null }) {
 
 // `published`: the team has its own row by now, though its start hasn't ended. `stops`: whether its Mac's version reads
 // an ask to stop. `ahead`: those its Mac does before it.
-export function StartCard({ start, up, published, stops, ahead }: { start: Start; up: boolean; published: boolean; stops: boolean; ahead: Start[] }) {
+// `joining`: the teams its Mac is joining right now (server/mac-asks.ts), which it finishes first.
+export function StartCard({
+  start,
+  up,
+  published,
+  stops,
+  ahead,
+  joining = [],
+}: {
+  start: Start;
+  up: boolean;
+  published: boolean;
+  stops: boolean;
+  ahead: Start[];
+  joining?: string[];
+}) {
   const { ask, step, team, lost } = start;
   const ended = step === "failed" || step === "refused" || step === "expired" || lost !== null;
   const { name: folder, create } = repoOf(ask);
@@ -95,7 +110,7 @@ export function StartCard({ start, up, published, stops, ahead }: { start: Start
   const chip = lost
     ? { text: lost === "unlinked" ? "Mac not linked" : "gone quiet", tone: "warn" }
     : step === "waiting"
-      ? { text: ahead.length ? "waiting its turn" : "waiting for the Mac", tone: "caution" }
+      ? { text: ahead.length || joining.length ? "waiting its turn" : "waiting for the Mac", tone: "caution" }
       : step === "expired"
         ? { text: "not picked up", tone: "warn" }
         : step === "failed"
@@ -171,6 +186,8 @@ export function StartCard({ start, up, published, stops, ahead }: { start: Start
               {ahead.length > 1 ? "," : ""} on {ask.machineName}, which sets up one project at a time. It starts by itself once{" "}
               {ahead.length > 1 ? "those are" : "that's"} done.
             </>
+          ) : joining.length ? (
+            `${ask.machineName} is joining ${joining.join(" and ")}, and does one thing at a time. It starts by itself once that's done.`
           ) : (
             `${ask.machineName} looks every minute.`
           )}

@@ -1,5 +1,5 @@
 // A linked machine unlinks itself (a6g disconnect app, or linked for someone else), with its token: the token stops
-// working, the machine leaves its person's Machines page, and what it hadn't picked up is withdrawn.
+// working, the machine leaves its person's Machines page, and what it was asked and hadn't done yet is withdrawn.
 import { audit } from "../../../../server/audit.ts";
 import { answer, bearerMachine, fromCdn, ipOf, unknownMachine } from "../../../../server/machine-api.ts";
 import { unlinkMachine } from "../../../../server/machines.ts";
@@ -19,7 +19,7 @@ export async function DELETE(request: Request): Promise<Response> {
     ip: ipOf(request),
     userAgent: request.headers.get("user-agent"),
     target: machine.name,
-    detail: `by the machine (a6g disconnect app)${machine.withdrawn.length ? `; withdrew ${machine.withdrawn.length} it hadn't picked up` : ""}`,
+    detail: `by the machine (a6g disconnect app)${machine.withdrawn.length ? `; withdrew ${machine.withdrawn.length} it hadn't done` : ""}`,
   });
   return answer(null, 204);
 }

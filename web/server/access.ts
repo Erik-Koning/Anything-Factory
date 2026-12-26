@@ -389,6 +389,11 @@ type Owner = Pick<Viewer, "admin" | "teams" | "given">;
 export const runsTeam = (owner: Owner | undefined, team: string): boolean =>
   owner !== undefined && (owner.admin || abilitiesOn(owner, team).includes("machines:link"));
 
+// Whether a linked machine may be asked something for `team` as one of its Macs: its owner runs the team. A member's link
+// can say it is any of them, and the machine an ask names acts on it.
+export const runsAs = (owner: Owner | undefined, team: string): boolean =>
+  owner !== undefined && (owner.admin || abilitiesOn(owner, team).includes("team:control") || owner.given?.rights[team]?.run === true);
+
 // Whether `viewer` sees a request: every one with requests:all, otherwise only one sent from their own stakeholder on
 // that team (`own`, or null when they have none there).
 export function canSeeRequest(viewer: Viewer | null, team: string, request: { from: string | null }, own: string | null): boolean {

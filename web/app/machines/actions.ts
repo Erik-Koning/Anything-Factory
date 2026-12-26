@@ -104,8 +104,8 @@ export async function unlinkMachineAction(form: FormData): Promise<ActionResult>
     action: "machine.unlinked",
     outcome: "ok",
     target: machine.name,
-    detail: `${machine.userId === viewer.userId ? "from the Machines page" : "another person's, by an admin"}${machine.withdrawn.length ? `; withdrew ${machine.withdrawn.length} it hadn't picked up` : ""}`,
+    detail: `${machine.userId === viewer.userId ? "from the Machines page" : "another person's, by an admin"}${machine.withdrawn.length ? `; withdrew ${machine.withdrawn.length} it hadn't done` : ""}`,
   });
-  const withdrawn = machine.withdrawn.length ? ` It hadn't picked up ${machine.withdrawn.join(" and ")}: withdrawn.` : "";
+  const withdrawn = machine.withdrawn.length ? ` What it was asked and hadn't done yet is withdrawn: ${machine.withdrawn.join(", ")}.` : "";
   return done({ ok: `${machine.name} is unlinked: its token no longer works, and it reports nothing more.${withdrawn}` });
 }

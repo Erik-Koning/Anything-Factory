@@ -1,12 +1,13 @@
 // What happened that someone may want to hear about, worked out from what's stored (never stored itself): from a
 // team's graph's history, a question or a check for the operator, a call the team made in their place and flagged, work that's
 // blocked, a merge, a journey done, a request taken up or turned down, the team stopping or finishing; from its
-// controls, the budget warning, pausing it or starting it again; an ask to start a project that stopped; and a linked
-// Mac that stopped looking after its teams, and came back. Pure: the notifier (notifier.ts) reads it, and the unit
+// controls, the budget warning, pausing it or starting it again, and a Mac that didn't do what was asked of its part in
+// the team; an ask to start a project that stopped; and a linked Mac that stopped looking after its teams, and came back. Pure: the notifier (notifier.ts) reads it, and the unit
 // tests prove it. Each event has an id of its own, made from what it is and when, so it's emailed to a person once
 // however often it's read.
 import { capOf, type Control, type StartState } from "../../lib/tasks/controls.ts";
 import { type DecisionRecord, flagged } from "../../lib/tasks/decisions.ts";
+import { type MacDoes, macOverAt, macsOf, macStepWords } from "../../lib/tasks/mac.ts";
 import { MERGE, OPERATOR, type FeatureRequest, type Task } from "../../lib/tasks/model.ts";
 import { SILENT_MINUTES, START_EXPIRES_HOURS, STEP_WORDS } from "../../lib/tasks/start.ts";
 import type { TeamState } from "../../lib/tasks/teams.ts";
@@ -32,7 +33,7 @@ export const AUDIENCE: Record<EventKind, Ability> = {
   // And only the request's sender (its stakeholder's account).
   request: "requests:send",
   // Those who may link a Mac, a team's members and admins (access.ts mayLinkMachines); and of each Mac, only those who
-  // see it on the Machines page: its own person, and admins.
+  // see it on the Machines page: its own person, and admins. What was asked of one for a team, only whoever asked it.
   machine: "team:board",
   // And only the admin who asked for it.
   start: "projects:start",
@@ -51,7 +52,7 @@ export interface TeamEvent {
   detail: string;
   // The app's page for it (a path).
   path: string;
-  // A request's sender, or the admin who asked for a project, by stakeholder id: only they hear of it.
+  // A request's sender, or the admin who asked for a project or something of a Mac, by stakeholder id: only they hear of it.
   to?: string | null;
   // The Mac it's about, by name, and its id (for whose it is).
   machine?: string;
@@ -320,6 +321,52 @@ export function startEvent(team: string, start: StartState, since: string): Team
     path: `/#start-${team}`,
     to: by.startsWith("web:") ? by.slice("web:".length) : null,
   };
+}
+
+// --- A Mac's part in a team --------------------------------------------------------------------------------------------
+
+const DIDNT: Record<MacDoes, string> = { join: "didn't join", leave: "didn't leave", lead: "didn't take the lead of" };
+const WHILE: Record<MacDoes, string> = { join: "joining", leave: "leaving", lead: "taking the lead of" };
+const REFUSED: Record<MacDoes, string> = { join: "join", leave: "leave", lead: "lead" };
+// The asks of one Mac to build for the team, leave it or lead it (lib/tasks/mac.ts) that ended without being done, from
+// `since` on: for whoever asked, as a start's is. Controls oldest first, as the store lists them.
+export function macEvents(team: string, title: string, controls: readonly Control[], since: string, now = Date.now()): TeamEvent[] {
+  return macsOf(controls, now).flatMap((state): TeamEvent[] => {
+    const at = macOverAt(state);
+    if (at === null || at < since) return [];
+    const { control, step, ask } = state;
+    const { name, do: what } = ask;
+    // Its own list there says what it was asked, and how far it got.
+    const there = "Check that it's on. To see what it has to do, and how far it got, on it: a6g projects.";
+    return [
+      {
+        id: `mac:${team}:${control.id}:${state.lost ? "quiet" : step}`,
+        kind: "machine",
+        team,
+        at,
+        title: state.lost
+          ? `${name} went quiet while ${WHILE[what]} ${title}`
+          : step === "refused"
+            ? `${name} refused to ${REFUSED[what]} ${title}`
+            : `${name} ${DIDNT[what]} ${title}`,
+        detail:
+          step === "expired"
+            ? `It didn't pick that up within a day, so it was dropped. ${there}`
+            : state.lost
+              ? `Its last word was "${macStepWords(state)}", and no step takes that long. ${there}`
+              : [
+                  sentence(state.problem ?? "It stopped, and didn't say why."),
+                  state.said ? `It said: ${clip(state.said, 400)}` : "",
+                  // A fix that ends in a colon goes on to its command, or to the list there when that one isn't the factory's.
+                  state.fix ? `${state.fix.trim()} ${state.command ?? (state.fix.trim().endsWith(":") ? "a6g projects" : "")}`.trim() : "",
+                ]
+                  .filter(Boolean)
+                  .join("\n\n"),
+        path: `/t/${team}#macs`,
+        to: control.by.startsWith("web:") ? control.by.slice("web:".length) : null,
+      },
+    ];
+  });
 }
 
 // --- A Mac's health --------------------------------------------------------------------------------------------------

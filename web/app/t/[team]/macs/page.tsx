@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { retiredOf } from "../../../../../lib/tasks/controls.ts";
 import { macsOf } from "../../../../../lib/tasks/mac.ts";
 import { Command } from "../../../../components/command.tsx";
 import { JOINS } from "../../../../components/mac-standing.ts";
+import { Refresh } from "../../../../components/refresh.tsx";
 import { Notice, param, type SearchParams } from "../../../../components/ui.tsx";
-import { runs } from "../../../../server/access.ts";
+import { holds } from "../../../../server/access.ts";
 import { config } from "../../../../server/config.ts";
 import { linkedMachines, machineSubscriptions } from "../../../../server/machines.ts";
 import { macsOn } from "../../../../server/macs.ts";
 import { type JoinsFrom, joining, joinsFrom, ownRepo } from "../../../../server/macs-view.ts";
+import { offSite } from "../../../../server/views.ts";
 import { controlsFor, teamFor } from "../team.ts";
 import { JoinForm, type JoinOption } from "./join-form.tsx";
 
@@ -20,9 +23,9 @@ export const metadata: Metadata = { title: "Put another Mac on the team" };
 export default async function AnotherMacPage({ params, searchParams }: { params: Promise<{ team: string }>; searchParams: SearchParams }) {
   const { team: name } = await params;
   const { viewer, team } = await teamFor(name);
-  if (!runs(viewer, team.name)) notFound();
+  if (!holds(viewer, "run", team.name)) notFound();
   const [macs, linked, controls, query] = await Promise.all([macsOn(team), linkedMachines(), controlsFor(team.name), searchParams]);
-  const from = joinsFrom(team, macs);
+  const from = joinsFrom(team, macs, offSite(team, retiredOf(controls)) !== null);
   const mine = linked.filter((machine) => machine.userId === viewer.userId);
   const { able, others, asked } = joining(mine, macs, macsOf(controls));
   const closed = await machineSubscriptions(able.map(({ id }) => id));
@@ -63,6 +66,8 @@ export default async function AnotherMacPage({ params, searchParams }: { params:
               baseURL={config().baseURL}
               joins={JOINS}
             />
+            {/* One that's turned on, or linked, meanwhile shows by itself. */}
+            <Refresh every={20} forMinutes={20} />
           </section>
           <aside className="panel add-side" aria-labelledby="what-happens">
             <h2 id="what-happens">What happens next</h2>

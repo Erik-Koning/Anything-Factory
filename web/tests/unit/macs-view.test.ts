@@ -3,7 +3,7 @@
 // be put on a team, and what stands in the way when none can.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Control, type Limits, macControl, macSaidControl } from "../../../lib/tasks/controls.ts";
+import { type Control, type Limits, macControl, macSaidControl, macWithdrawnControl } from "../../../lib/tasks/controls.ts";
 import type { MacAsk, MacProgress } from "../../../lib/tasks/mac.ts";
 import type { Task } from "../../../lib/tasks/model.ts";
 import type { TeamMachine } from "../../../lib/tasks/on-team.ts";
@@ -125,12 +125,22 @@ test("what can't be asked of a Mac says why, and what to run instead", () => {
   assert.equal(no("mini").limit, null);
   assert.equal(no("mini").subscriptions, null);
 
-  // To lead, the rules have to name it: with what to put there, beside those they name already.
-  assert.match(no("mini").lead?.why ?? "", /put "standby": \["mini"\] in "tasks" and commit that/);
-  assert.equal(no("mini").lead?.command, "a6g register");
+  // To lead, the rules have to name it, which the lead sees to when it's there; else with what to put there, beside those
+  // they name already.
+  assert.deepEqual([no("mini").lead, row("mini").named], [null, false]);
+  const away = { ...studio, machine: linked(1, "studio", { at: ago(9000) }) };
+  const alone = (lead: OnTeam, over = {}) => no("mini", { ...over, macs: [lead, mini] }).lead;
+  assert.match(
+    alone(away)?.why ?? "",
+    /studio, which leads the team, puts that in when it's asked from here, and isn't reporting now\..*put "standby": \["mini"\] in "tasks" and commit that/
+  );
+  assert.equal(alone(away)?.command, "a6g register");
+  assert.match(alone({ ...studio, machine: null })?.why ?? "", /and isn't linked to this site by anyone who runs the team/);
   const may = (...names: string[]) => ({ team: team({ machines: { lead: "studio", named: true, may: names, pushes: true } }) });
-  assert.match(no("mini", may("studio", "attic")).lead?.why ?? "", /put "standby": \["attic","mini"\] in "tasks"/);
+  assert.match(alone(away, may("studio", "attic"))?.why ?? "", /put "standby": \["attic","mini"\] in "tasks"/);
   assert.equal(no("mini", may("studio", "mini")).lead, null);
+  const untold = { ...mini, machine: linked(2, "mini", { projects: null }) };
+  assert.match(no("mini", { macs: [studio, untold] }).lead?.why ?? "", /isn't among them\. mini hasn't been told that it may.*By hand: in the team's/);
 
   // One that isn't linked, wasn't told it may, or has an older factory is taken off, or made the lead, at its own terminal.
   const as = (machine: Machine | null) => ({ ...may("studio", "mini"), macs: [studio, { ...mini, machine }] });
@@ -151,12 +161,15 @@ test("what can't be asked of a Mac says why, and what to run instead", () => {
   const old = { team: team({ machines: undefined }) };
   for (const each of [no("mini", old).limit, no("mini", old).subscriptions, no("mini", old).lead])
     assert.match(each?.why ?? "", /The team's lead has an older factory/);
+  // One of an older factory would start past a limit of its own.
+  const before = { macs: [studio, { ...mini, record: record("mini", "worker", { factory: "0.9.0" }) }] };
+  assert.match(no("mini", before).limit?.why ?? "", /mini has an older factory \(0\.9\.0\), which wouldn't hold to a limit/);
   // It leaves by itself, whatever its lead has.
   assert.equal(no("mini", old).leave, null);
 });
 
 test("where another Mac gets the team's code, or what stands in the way of any", () => {
-  const from = (status: object = {}, more: object = {}, macs = [studio]) => joinsFrom(team(status, more), macs, NOW);
+  const from = (status: object = {}, more: object = {}, macs = [studio]) => joinsFrom(team(status, more), macs, false, NOW);
   const why = (...args: Parameters<typeof from>) => {
     const said = from(...args);
     return "why" in said ? said : assert.fail("nothing in the way");
@@ -236,6 +249,28 @@ test("what was asked of a Mac shows until it's done, and what stopped until it's
   assert.deepEqual(shown(left), [[], []], "it's back on the team");
   const long = asked(leaves, ago(60 * 26), { step: "done", minutes: 60 * 25 });
   assert.deepEqual(shown(long, [studio]), [[], []]);
+  // One that stopped halfway keeps anybody from starting there, so it's said for as long as it does.
+  const stuck = asked(leaves, ago(60 * 24 * 20), { step: "failed", problem: "No.", minutes: 60 * 24 * 20 });
+  assert.deepEqual(shown(stuck), [["mini: failed"], []]);
+  // Withdrawn, or cleared away.
+  for (const each of [asked(joins, ago(10)), failed, stuck]) {
+    const [{ id } = { id: "" }] = each;
+    const back = { ...macWithdrawnControl("shop", "web:s1", id, ago(1)), id: "k999", version: 1 };
+    assert.deepEqual(shown([...each, back]), [[], []]);
+  }
+});
+
+test("a Mac nobody has heard from for a day may be gone for good; its lead may not be taken off for that", () => {
+  const off = (hours: number, on: OnTeam, linkedToo = true): OnTeam => ({
+    record: on.record && { ...on.record, seen: ago(hours * 60) },
+    machine: linkedToo && on.machine ? { ...on.machine, at: ago(hours * 60) } : null,
+  });
+  assert.equal(row("mini").gone, null);
+  assert.equal(row("mini", { macs: [studio, off(20, mini)] }).gone, null);
+  assert.equal(row("mini", { macs: [studio, off(30, mini)] }).gone, "not heard from for 30 hours");
+  assert.equal(row("mini", { macs: [studio, off(90, mini, false)] }).gone, "not heard from for 3 days");
+  assert.equal(row("mini", { macs: [studio, { ...off(90, mini), machine: mini.machine }] }).gone, null, "its link still reports");
+  assert.equal(row("studio", { macs: [off(90, studio), mini] }).gone, null);
 });
 
 test("a Mac that's at one thing isn't asked another, but those who finish there can still be stopped", () => {
@@ -244,6 +279,12 @@ test("a Mac that's at one thing isn't asked another, but those who finish there 
   assert.match(busyWith(state(leaves))?.why ?? "", /mini was asked to leave the team already/);
   assert.equal(busyWith(state(leaves), true), null);
   assert.ok(busyWith(state({ ...leaves, stop: "now" }), true));
+  // The page says so before anyone types a code.
+  const { no } = row("mini", { controls: asked(leaves, ago(3)), team: team({ machines: { lead: "studio", named: true, may: ["mini"], pushes: true } }) });
+  assert.match(no.lead?.why ?? "", /mini was asked to leave the team already, and isn't done: withdraw that first/);
+  assert.equal(no.leave, null);
+  // Nobody carries on stopping those at work for hours: that's over, and can be asked again.
+  assert.equal(busyWith(state({ ...leaves, stop: "now" }, { step: "leaving", minutes: 60 * 20 })), null);
   assert.equal(busyWith(state(leaves, { step: "failed", problem: "No.", minutes: 1 })), null);
 });
 

@@ -21,7 +21,10 @@ export const KIND_TEXT: Record<EventKind, { label: string; hint: string }> = {
   team: { label: "A team pauses or finishes", hint: "It stopped, or reached its finish line." },
   merged: { label: "Work merged", hint: "Each task the merge queue lands." },
   request: { label: "Your requests", hint: "The planner takes up or turns down a request you sent." },
-  machine: { label: "A Mac goes quiet", hint: "A linked Mac that runs a team stops reporting, or can't run its teams; and when it's back." },
+  machine: {
+    label: "A Mac needs a look",
+    hint: "A linked Mac that runs a team stops reporting, or can't run its teams, and when it's back; or one didn't do what you asked of it for a team.",
+  },
   start: { label: "A project doesn't start", hint: "A project you asked a Mac to start stopped, was refused, or wasn't picked up." },
   budget: { label: "Budget warnings", hint: "A team has spent four fifths of a limit, or its budget paused it or started it again." },
 };

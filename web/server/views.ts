@@ -232,13 +232,6 @@ export function quietSince(team: { status: { at: string } | null; publishedAt?: 
 export const stuckShown = (team: { name: string; status: TeamState | null }, now = Date.now()): StuckView | null =>
   team.status?.state === "active" && !quietSince(team, now) ? stuckView(team.status.stuck, team.name) : null;
 
-// The control that took the team off the site, while it's off: a report from its lead after that means a Mac runs it
-// again (one that was asleep, or a lead moved to another Mac), and a team a Mac runs is never hidden. A team deleted
-// (an ask to unregister it) stays off whatever its lead reports in the minute before it's taken off: a6g register on
-// its Mac puts it back.
-export const offSite = (team: { status: { at: string } | null }, retired: Control | null): Control | null =>
-  retired && (retired.kind === "action" || !(team.status?.at && team.status.at > retired.at)) ? retired : null;
-
 // Whether a team's Mac runs a factory version from before organisations: it reads none of an organisation's rules, nor
 // whose yes an ask carries. One that hasn't reported yet isn't known to.
 export const beforeOrganisations = (team: { status: Pick<TeamState, "held"> | null }): boolean => team.status !== null && team.status.held === undefined;
@@ -287,6 +280,7 @@ export function axis(max: number): { top: number; ticks: number[] } {
 }
 
 export { dollars } from "../../lib/tasks/spend.ts";
+export { offSite } from "../../lib/tasks/controls.ts";
 
 // What the overview shows of how the team's app reaches its people, or null for a team that says nothing of it: as its
 // lead last reported, `quiet` where no Mac has said since; the faults less those whose task has been closed meanwhile;

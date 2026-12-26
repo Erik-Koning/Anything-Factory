@@ -14,11 +14,12 @@ import { WeekPace } from "../../../components/week-pace.tsx";
 import { can, decides, holds, runs } from "../../../server/access.ts";
 import { originsFor } from "../../../server/origin.ts";
 import { activityOf, workingNow } from "../../../server/activity.ts";
-import { inUnit, limitsOf, storeFor, usageOf } from "../../../server/factory.ts";
+import { inUnit, limitsOf, retiredOf, storeFor, usageOf } from "../../../server/factory.ts";
 import { waitingCount } from "../../../server/inbox.ts";
+import { aheadOfJoins } from "../../../server/mac-asks.ts";
 import { macsOn } from "../../../server/macs.ts";
 import { askedApart, joinsFrom, macRows } from "../../../server/macs-view.ts";
-import { journeys, merges, progress, releasesShown, stuckShown } from "../../../server/views.ts";
+import { journeys, merges, offSite, progress, releasesShown, stuckShown } from "../../../server/views.ts";
 import { proposalAccepted, proposalWaiting } from "../../../../lib/tasks/direction.ts";
 import { queuedView } from "../../../../lib/tasks/graph.ts";
 import { controlsFor, decisionsFor, readAhead, tasksOf, teamFor } from "./team.ts";
@@ -30,17 +31,23 @@ export default async function OverviewPage({ params, searchParams }: { params: P
   readAhead(name, "controls", "decisions");
   const { viewer, team } = await teamFor(name);
   const control = runs(viewer, team.name);
+  // What's asked of its Macs is for whoever holds the right to it, which an organisation may give to others than those above.
+  const may = { run: holds(viewer, "run", team.name), rules: holds(viewer, "rules", team.name) };
+  const macsShown = control || may.rules;
   const [tasks, cycles, controls, decisions] = await Promise.all([
     tasksOf(team.name),
     team.mode === "cycles" ? storeFor(team.name).cycles.all() : Promise.resolve([]),
-    control ? controlsFor(team.name) : Promise.resolve([]),
+    macsShown ? controlsFor(team.name) : Promise.resolve([]),
     // What the team decided in the operator's place is part of the graph, for those who may read its decision log.
     can(viewer, "decisions:read", team.name) ? decisionsFor(team.name) : Promise.resolve([]),
   ]);
   const limits = limitsOf(controls);
   // Every day counted since the budget began (or ever), and at least the chart's last 14.
   const from = limits ? [limits.since.slice(0, 10), new Date(Date.now() - 15 * 86_400_000).toISOString().slice(0, 10)].sort()[0] : undefined;
-  const [usage, macs] = control ? await Promise.all([usageOf(team.name, from ?? "0000-00-00"), macsOn(team)]) : [[], []];
+  const off = offSite(team, retiredOf(controls)) !== null;
+  const [usage, macs] = await Promise.all([control ? usageOf(team.name, from ?? "0000-00-00") : [], macsShown ? macsOn(team) : []]);
+  const apart = askedApart(controls, macs, team);
+  const ahead = await aheadOfJoins(team.name, apart);
   const status = team.status;
   const atWork = status ? Object.entries(status.members).filter(([, n]) => n > 0) : [];
   // At work now, as its Mac last reported: the pictures play only then (server/activity.ts).
@@ -242,12 +249,14 @@ export default async function OverviewPage({ params, searchParams }: { params: P
           <TeamControls team={team} controls={controls} />
         </section>
       ) : null}
-      {control ? (
+      {macsShown ? (
         <MacsPanel
           team={team}
-          rows={macRows({ team, macs, tasks, controls, limits })}
-          apart={askedApart(controls, macs, team)}
-          from={joinsFrom(team, macs)}
+          rows={macRows({ team, macs, tasks, controls, limits, off })}
+          apart={apart}
+          from={joinsFrom(team, macs, off)}
+          may={may}
+          ahead={ahead}
           limits={limits}
           week={status?.spend?.subscriptionWeek ?? null}
           unit={inUnit(limits)}

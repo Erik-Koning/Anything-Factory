@@ -17,7 +17,18 @@ import { isAdminRole } from "./auth.ts";
 import { config } from "./config.ts";
 import { authDb, graphDb } from "./db.ts";
 import type { AskWaiting } from "./approvals.ts";
-import { approvalEvent, AUDIENCE, budgetEvents, eventsOf, machineNews, type MachineMark, startEvent, stateEvent, type TeamEvent } from "./events.ts";
+import {
+  approvalEvent,
+  AUDIENCE,
+  budgetEvents,
+  eventsOf,
+  macEvents,
+  machineNews,
+  type MachineMark,
+  startEvent,
+  stateEvent,
+  type TeamEvent,
+} from "./events.ts";
 import { allTeams, storeFor } from "./factory.ts";
 import { inbox } from "./inbox.ts";
 import { downOf } from "./machine-health.ts";
@@ -176,6 +187,7 @@ export async function notifyOnce(now = new Date()): Promise<Run> {
     const events = [
       ...eventsOf(team.name, tasks, requests, since, decisions),
       ...budgetEvents(team.name, titles.get(team.name) ?? team.name, controls, since),
+      ...macEvents(team.name, titles.get(team.name) ?? team.name, controls, since, now.getTime()),
       ...(changed ? [changed] : []),
     ];
     const owners = new Map(stakeholders.map((s) => [s.id, s.userId ?? null]));
@@ -188,7 +200,8 @@ export async function notifyOnce(now = new Date()): Promise<Run> {
       if (mine?.muted.includes(team.name)) continue;
       for (const { id, ...event } of events) {
         if (!hears(viewer, AUDIENCE[event.kind], team.name)) continue;
-        if (event.kind === "request" && (!event.to || owners.get(event.to) !== person.userId)) continue;
+        // One that's for whoever asked goes to nobody else.
+        if (event.to !== undefined && (!event.to || owners.get(event.to) !== person.userId)) continue;
         const mode = modeFor(mine, event.kind, role);
         if (mode === "off") continue;
         docs.push(queuedOf(person.userId, { id, ...event }, mode, now));

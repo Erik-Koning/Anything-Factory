@@ -1,5 +1,6 @@
 // The Macs a team runs on, from its Overview: the operator puts another of their Macs on it, watches it join, limits what
-// it spends and chooses what it runs on, and takes it off again; by keyboard, and on a phone. What the Macs would say is
+// it spends and chooses what it runs on, takes back what they asked, and takes it off again, also once it's gone for good; by
+// keyboard, and on a phone. What the Macs would say is
 // written here as they write it (lib/macs.ts), since no Mac runs in these tests.
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { macSaidControl } from "../../../lib/tasks/controls.ts";
@@ -55,8 +56,8 @@ test.afterAll(async () => {
   await closeDatabases();
 });
 
-const onTheTeam = (name: string, part: "lead" | "worker") => {
-  const now = new Date().toISOString();
+const onTheTeam = (name: string, part: "lead" | "worker", at = new Date()) => {
+  const now = at.toISOString();
   const available = ["work", "spare"].map((sub) => ({ name: sub, percent: 5, resetsAt: null, closed: null }));
   const subscriptions = { available, use: {}, roles: { builder: null }, moving: {}, waiting: {} };
   return store.machines?.put({ team: "shop", machine: `uid-${name}`, name, formerly: [], part, since: now, seen: now, factory: "0.10.0", subscriptions }); // prettier-ignore
@@ -157,12 +158,18 @@ test("the operator limits what a Mac spends and chooses what it runs on; what ca
   await expect(page.locator(".toast")).toContainText("The team runs on work on annex");
   expect(await lastAsk("subscriptions")).toMatchObject({ subscriptions: { use: ["work"], machine: { id: ID(2), name: "annex" } } });
 
-  // Its rules don't name it yet among those that may lead; and the lead can't leave.
+  // The team's rules don't let it lead yet, which the lead puts right first. Taken back before either has begun.
   const lead = await more("annex", "Make it the lead…");
-  await expect(lead).toContainText("The team's rules say who may lead it, and annex isn't among them");
-  await expect(lead.getByRole("button", { name: "Make it the lead" })).toBeDisabled();
-  await page.keyboard.press("Escape");
+  await expect(lead).toContainText("First workshop says in the team's rules that annex may lead, and pushes that");
+  await lead.getByLabel("Code from your authenticator").fill(await code());
+  await lead.getByRole("button", { name: "Make it the lead" }).click();
+  await expect(page.locator(".toast")).toContainText("Asked annex to lead the team");
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  const asked = await lastAsk();
+  expect(asked).toMatchObject({ mac: { do: "lead", machine: ID(2), name: "annex" } });
+  await line("annex").getByRole("button", { name: "Withdraw: annex" }).click();
+  await expect(line("annex")).not.toContainText("Asked to lead the team");
+  expect(await lastAsk("mac-withdrawn")).toMatchObject({ of: asked?.id });
   const leave = await more("workshop", "Take it off the team…");
   await expect(leave).toContainText("a team can't do without its lead");
   await expect(leave.getByRole("button", { name: "Take it off the team" })).toBeDisabled();
@@ -201,6 +208,23 @@ test("on a phone the operator takes a Mac off the team, by keyboard, and it's go
   await expect(line("annex")).toContainText("Its checkout is still in ~/code/shop-a6g.");
   await fits("a Mac that left");
   await page.setViewportSize({ width: 1280, height: 720 });
+});
+
+test("a Mac that's gone for good is taken off the list, with a code", async () => {
+  const { page } = admin;
+  const long = new Date(Date.now() - 3 * 86_400_000);
+  await onTheTeam("annex", "worker", long);
+  const { accounts } = await databases();
+  await accounts.collection("machines").updateOne({ name: "annex" }, { $set: { at: long, lastSeenAt: long } });
+  await page.goto("/t/shop");
+  await page.locator('summary[aria-label="More for annex"]').click();
+  await line("annex").getByRole("button", { name: "Take it off the team…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("annex was not heard from for 3 days, so it can't be asked to leave");
+  await dialog.getByLabel("Code from your authenticator").fill(await code());
+  await dialog.getByRole("button", { name: "Take it off the team" }).click();
+  await expect(page.locator(".toast")).toContainText("annex is off the team");
+  expect((await store.machines?.all())?.map(({ name }) => name)).toEqual(["workshop"]);
 });
 
 test("a member sees none of it, and can't open the page", async ({ browser }) => {

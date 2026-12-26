@@ -1,17 +1,18 @@
-// The Macs a team runs on, on its overview, for whoever runs it: a line for each, with its part, who is at work there,
+// The Macs a team runs on, on its overview, for whoever runs it or sets its rules, each with what's theirs: a line for each, with its part, who is at work there,
 // when it was last heard from and what the team spent on it, and behind ⋯ what can be asked of it, each with a code: its
 // subscriptions, a limit on what the team spends there, that it takes the lead, or leaves. One that can't be asked says why
 // and what to run instead. What was asked last shows on the Mac's own line until it's done, and one being put on the team
 // has a line from the moment it's asked. A page of its own (app/t/[team]/macs) puts another Mac on it.
 import Link from "next/link";
 import { type ReactNode, useId } from "react";
-import { machineLimitsAction, macAction } from "../app/t/[team]/actions.ts";
+import { forgetMacAction, machineLimitsAction, macAction, withdrawMacAction } from "../app/t/[team]/actions.ts";
 import type { Limits } from "../../lib/tasks/controls.ts";
-import { macOpen, type MacState, macStepWords } from "../../lib/tasks/mac.ts";
+import { macOpen, type MacState, macStepWords, macWithdraws } from "../../lib/tasks/mac.ts";
 import { limitDollars } from "../../lib/tasks/spend.ts";
 import type { LeadsOwn } from "../../lib/tasks/teams.ts";
 import type { JoinsFrom, MacRow, NotNow } from "../server/macs-view.ts";
 import { dollars } from "../server/views.ts";
+import { listed } from "./mac-standing.ts";
 import { ActionForm } from "./action-form.tsx";
 import { percentWords } from "./budget-words.ts";
 import { Command } from "./command.tsx";
@@ -26,7 +27,12 @@ import { CodeField } from "./team-controls.tsx";
 import { Ago, Chip } from "./ui.tsx";
 
 type Unit = "usd" | "subscription";
-const listed = (words: string[]): string => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? ""));
+// What the viewer may ask here: of the Macs' part in the team, and of its rules (its subscriptions and its limits). An
+// organisation may give the two to different people.
+interface May {
+  run: boolean;
+  rules: boolean;
+}
 
 export function MacsPanel({
   team,
@@ -37,6 +43,8 @@ export function MacsPanel({
   week,
   unit,
   own,
+  may,
+  ahead,
 }: {
   team: { name: string; title: string; roles: string[] };
   rows: MacRow[];
@@ -49,9 +57,13 @@ export function MacsPanel({
   unit: Unit | null;
   // What only its lead has, by name.
   own: LeadsOwn | null;
+  may: May;
+  // What a Mac that's asked to join does first, by its id.
+  ahead: Record<string, string[]>;
 }) {
   const [one] = rows;
-  const alone = rows.length === 1 && one && !apart.length;
+  // One that has nothing of its own to say or to change: it leads, it reports, and no limit is on it alone.
+  const alone = rows.length === 1 && one?.part === "leads" && !one.quiet && !one.limit && !one.ask && !apart.length;
   const asked = [...rows.flatMap(({ ask }) => ask ?? []), ...apart].some(macOpen);
   return (
     <section className="panel" id="macs" aria-labelledby="macs-h">
@@ -62,9 +74,21 @@ export function MacsPanel({
         </p>
       ) : rows.length || apart.length ? (
         <ul className="plain rows">
-          {rows.map((row) => (
-            <Row key={row.name} team={team} row={row} lead={rows.find(({ part }) => part === "leads")?.name ?? null} {...{ limits, week, unit, own }} />
-          ))}
+          {rows.map((row, index) => {
+            // A name taken over from a Mac that's gone is on two lines until that one is off the list.
+            const same = rows.slice(0, index).filter(({ name }) => name === row.name).length;
+            const id = `mac-${row.name}${same ? `-${same + 1}` : ""}`;
+            return (
+              <Row
+                key={id}
+                id={id}
+                team={team}
+                row={row}
+                lead={rows.find(({ part }) => part === "leads")?.name ?? null}
+                {...{ limits, week, unit, own, may }}
+              />
+            );
+          })}
           {apart.map((state) => (
             <li key={state.ask.machine}>
               <div className="head">
@@ -73,14 +97,14 @@ export function MacsPanel({
                 </h3>
                 <AskChip state={state} />
               </div>
-              <Asked team={team.name} state={state} />
+              <Asked team={team.name} state={state} mayRun={may.run} ahead={ahead[state.ask.machine]} />
             </li>
           ))}
         </ul>
       ) : (
         <p className="empty">Which Macs run the team shows here once they say so themselves, at their next run.</p>
       )}
-      <AnotherMac team={team.name} from={from} />
+      {may.run ? <AnotherMac team={team.name} from={from} /> : null}
       {asked ? <Refresh every={10} /> : null}
     </section>
   );
@@ -114,6 +138,7 @@ function AnotherMac({ team, from }: { team: string; from: JoinsFrom | NotNow }) 
 const PART_SAID: Record<MacRow["part"], string> = { leads: "leads", "stands by": "stands by to lead", builds: "builds" };
 
 function Row({
+  id,
   team,
   row,
   lead,
@@ -121,7 +146,9 @@ function Row({
   week,
   unit,
   own,
+  may,
 }: {
+  id: string;
   team: { name: string; title: string; roles: string[] };
   row: MacRow;
   lead: string | null;
@@ -129,10 +156,11 @@ function Row({
   week: number | null;
   unit: Unit | null;
   own: LeadsOwn | null;
+  may: May;
 }) {
   const { name } = row;
   const title = team.title || team.name;
-  const dialog = (what: string): string => `mac-${name}-${what}`;
+  const dialog = (what: string): string => `${id}-${what}`;
   return (
     <li>
       <div className="head">
@@ -143,21 +171,29 @@ function Row({
         {row.quiet ? <Chip tone="caution">not reporting</Chip> : null}
         {row.full ? <Chip tone="caution">at its limit</Chip> : null}
         <MoreMenu label={`More for ${name}`}>
-          <OpenDialog target={dialog("subscriptions")} className="menu-item">
-            Its subscriptions…
-          </OpenDialog>
-          <OpenDialog target={dialog("limit")} className="menu-item">
-            Limit what it spends…
-          </OpenDialog>
-          {row.part === "leads" ? null : (
+          {may.rules ? (
+            <>
+              <OpenDialog target={dialog("subscriptions")} className="menu-item">
+                Its subscriptions…
+              </OpenDialog>
+              <OpenDialog target={dialog("limit")} className="menu-item">
+                Limit what it spends…
+              </OpenDialog>
+            </>
+          ) : null}
+          {row.part === "leads" || !may.run ? null : (
             <OpenDialog target={dialog("lead")} className="menu-item">
               Make it the lead…
             </OpenDialog>
           )}
-          <hr />
-          <OpenDialog target={dialog("leave")} className="menu-item danger">
-            Take it off the team…
-          </OpenDialog>
+          {may.run ? (
+            <>
+              {may.rules || row.part !== "leads" ? <hr /> : null}
+              <OpenDialog target={dialog("leave")} className="menu-item danger">
+                Take it off the team…
+              </OpenDialog>
+            </>
+          ) : null}
         </MoreMenu>
       </div>
       <p className="small">
@@ -174,32 +210,37 @@ function Row({
         <SpentThere row={row} limits={limits} week={week} />
       </p>
       {row.full ? <p className="small">{row.full}</p> : null}
-      {row.ask ? <Asked team={team.name} state={row.ask} quiet={row.quiet} /> : null}
+      {row.gone ? <p className="small">{`${name} was ${row.gone}. If it's gone for good, take it off the team, behind ⋯.`}</p> : null}
+      {row.ask ? <Asked team={team.name} state={row.ask} quiet={row.quiet} mayRun={may.run} /> : null}
 
-      <Dialog id={dialog("subscriptions")} title={`${title}'s subscriptions on ${name}`}>
-        <OrWhy no={row.no.subscriptions} label="Save this order">
-          <p className="small">
-            {row.part === "leads"
-              ? `The Claude subscriptions on ${name}, in the order the team takes them there. Settings has the same order, with what each role runs on now.`
-              : `The Claude subscriptions on ${name}. Its members take them in order, and move to the next when one closes.`}
-          </p>
-          <SubscriptionsForm
-            team={team.name}
-            {...(row.part === "leads" || !row.id ? {} : { machine: { id: row.id, name } })}
-            roles={row.part === "leads" ? team.roles : Object.keys(row.subscriptions?.roles ?? {})}
-            options={row.subscriptions?.available ?? []}
-            use={row.subscriptions?.use ?? {}}
-          />
-        </OrWhy>
-      </Dialog>
+      {may.rules ? (
+        <>
+          <Dialog id={dialog("subscriptions")} title={`${title}'s subscriptions on ${name}`}>
+            <OrWhy no={row.no.subscriptions} label="Save this order">
+              <p className="small">
+                {row.part === "leads"
+                  ? `The Claude subscriptions on ${name}, in the order the team takes them there. Settings has the same order, with what each role runs on now.`
+                  : `The Claude subscriptions on ${name}. Its members take them in order, and move to the next when one closes.`}
+              </p>
+              <SubscriptionsForm
+                team={team.name}
+                {...(row.part === "leads" || !row.id ? {} : { machine: { id: row.id, name } })}
+                roles={row.part === "leads" ? team.roles : Object.keys(row.subscriptions?.roles ?? {})}
+                options={row.subscriptions?.available ?? []}
+                use={row.subscriptions?.use ?? {}}
+              />
+            </OrWhy>
+          </Dialog>
 
-      <Dialog id={dialog("limit")} title={`What ${title} may spend on ${name}`}>
-        <OrWhy no={row.no.limit} label="Set the limit">
-          <LimitForm team={team.name} row={row} unit={unit} week={week} id={dialog("limit")} />
-        </OrWhy>
-      </Dialog>
+          <Dialog id={dialog("limit")} title={`What ${title} may spend on ${name}`}>
+            <OrWhy no={row.no.limit} label="Set the limit">
+              <LimitForm team={team.name} row={row} unit={unit} week={week} id={dialog("limit")} />
+            </OrWhy>
+          </Dialog>
+        </>
+      ) : null}
 
-      {row.part === "leads" ? null : (
+      {row.part === "leads" || !may.run ? null : (
         <Dialog id={dialog("lead")} title={`Make ${name} the lead`}>
           <OrWhy no={row.no.lead} label="Make it the lead">
             <MacForm team={team.name} what="lead" machine={row.id} id={dialog("lead")} label="Make it the lead">
@@ -207,6 +248,11 @@ function Row({
                 {name} takes over the planner, the reviews and the merges, from what the team has pushed. {lead ?? "The lead before it"} stops leading once
                 it sees that, and stands by.
               </p>
+              {row.named ? null : (
+                <p className="small">
+                  First {lead ?? "the lead"} says in the team&apos;s rules that {name} may lead, and pushes that: one line of <code>.a6g/team.json</code>.
+                </p>
+              )}
               {own && (own.connections.length || own.secrets.length) ? (
                 <p className="small">
                   What only {lead ?? "that Mac"} has stays there: {listed([...own.connections.map((c) => `its connection to ${c}`), ...own.secrets])}. The
@@ -218,28 +264,17 @@ function Row({
         </Dialog>
       )}
 
-      <Dialog id={dialog("leave")} title={`Take ${name} off ${title}`}>
-        <OrWhy no={row.no.leave} label="Take it off the team">
-          <MacForm team={team.name} what="leave" machine={row.id} id={dialog("leave")} label="Take it off the team">
-            <p>
-              Nobody starts there any more, and what they had claimed goes back to the team. {name} keeps its checkout, with anything in it that isn&apos;t
-              pushed, and says where that is. You can put it back on the team from here.
-            </p>
-            <fieldset className="choices">
-              <legend>Those at work there now</legend>
-              <label className="check">
-                <input type="radio" name="stop" value="finish" defaultChecked />
-                <span>Finish what they&apos;re on first</span>
-              </label>
-              <label className="check">
-                <input type="radio" name="stop" value="now" />
-                <span>Are stopped now; what they hadn&apos;t handed in is begun again elsewhere</span>
-              </label>
-            </fieldset>
-            {row.quiet ? <p className="hint">{name} isn&apos;t reporting now, so it leaves once it&apos;s back, if that&apos;s within a day.</p> : null}
-          </MacForm>
-        </OrWhy>
-      </Dialog>
+      {may.run ? (
+        <Dialog id={dialog("leave")} title={`Take ${name} off ${title}`}>
+          {row.gone ? (
+            <Forget team={team.name} name={name} gone={row.gone} id={dialog("leave")} />
+          ) : (
+            <OrWhy no={row.no.leave} label="Take it off the team">
+              <LeaveForm team={team.name} row={row} id={dialog("leave")} />
+            </OrWhy>
+          )}
+        </Dialog>
+      ) : null}
     </li>
   );
 }
@@ -259,6 +294,64 @@ function OrWhy({ no, label, children }: { no: NotNow | null; label: string; chil
         <CloseDialog className="quiet">Close</CloseDialog>
       </div>
     </div>
+  );
+}
+
+function LeaveForm({ team, row, id }: { team: string; row: MacRow; id: string }) {
+  const { name } = row;
+  // It's leaving once those at work there have finished: all that's left to ask is that they stop.
+  const finishing = row.ask?.ask.do === "leave" && macOpen(row.ask);
+  return (
+    <MacForm team={team} what="leave" machine={row.id} id={id} label={finishing ? "Stop them, and take it off" : "Take it off the team"}>
+      {finishing ? (
+        <>
+          <input type="hidden" name="stop" value="now" />
+          <p>It leaves once those at work there have finished. This stops them now, and what they hadn&apos;t handed in is begun again elsewhere.</p>
+        </>
+      ) : (
+        <>
+          <p>
+            Nobody starts there any more, and what they had claimed goes back to the team. {name} keeps its checkout, with anything in it that isn&apos;t
+            pushed, and says where that is. You can put it back on the team from here.
+          </p>
+          <fieldset className="choices">
+            <legend>Those at work there now</legend>
+            <label className="check">
+              <input type="radio" name="stop" value="finish" defaultChecked />
+              <span>Finish what they&apos;re on first</span>
+            </label>
+            <label className="check">
+              <input type="radio" name="stop" value="now" />
+              <span>Are stopped now; what they hadn&apos;t handed in is begun again elsewhere</span>
+            </label>
+          </fieldset>
+        </>
+      )}
+      {row.quiet ? <p className="hint">{name} isn&apos;t reporting now, so it leaves once it&apos;s back, if that&apos;s within a day.</p> : null}
+    </MacForm>
+  );
+}
+
+// One nobody has heard from for a day or longer: it can't be asked to leave, and its record can go.
+function Forget({ team, name, gone, id }: { team: string; name: string; gone: string; id: string }) {
+  return (
+    <ActionForm action={forgetMacAction} className="stack">
+      <input type="hidden" name="team" value={team} />
+      <input type="hidden" name="name" value={name} />
+      <p>
+        {name} was {gone}, so it can&apos;t be asked to leave. This takes it off the team&apos;s list, and changes nothing on {name}: if it&apos;s on again
+        after all, it puts itself back within a few minutes.
+      </p>
+      <p className="small">
+        {name} keeps what it had, the password of the team&apos;s task database among it. If somebody else may have that Mac now, change that password, and
+        unlink it under <Link href="/machines">Machines</Link>.
+      </p>
+      <CodeField id={`${id}-code`} />
+      <div className="inline">
+        <SubmitButton className="danger">Take it off the team</SubmitButton>
+        <CloseDialog className="quiet">Cancel</CloseDialog>
+      </div>
+    </ActionForm>
   );
 }
 
@@ -331,7 +424,7 @@ function LimitForm({ team, row, unit, week, id }: { team: string; row: MacRow; u
           : unit
             ? `In percent of a subscription's week, as the team's budget is: ${percentWords(week)}. `
             : ""}
-        Blank for no limit.
+        Blank for no limit. To have nobody start there, take it off the team.
       </p>
       <CodeField id={`${id}-code`} />
       <div className="inline">
@@ -417,13 +510,16 @@ function doing({ step, ask, problem }: MacState): string {
 }
 
 // What a Mac was asked last and how far it has got, and when it stopped, why and what to do about it.
-function Asked({ team, state, quiet = false }: { team: string; state: MacState; quiet?: boolean }) {
+function Asked({ team, state, mayRun, quiet = false, ahead = [] }: { team: string; state: MacState; mayRun: boolean; quiet?: boolean; ahead?: string[] }) {
   const { ask, step, lost } = state;
   const { name } = ask;
   const over = !macOpen(state) && step !== "done";
   const marks = ask.do === "join" ? joinMarks(state) : null;
   const wanted = ask.do === "join" ? "join the team" : ask.do === "lead" ? "lead the team" : "leave the team";
   const reached = marks && step !== "done" ? JOIN_MARKS[marks.at] : undefined;
+  // Taking the ask back: what that does, for one still under way and for one that's over.
+  const leaving = ask.do === "leave" && step !== "refused" && step !== "expired";
+  const back = leaving ? "Keep it on the team" : over ? "Clear" : "Withdraw";
   return (
     <div className="stack mac-ask">
       {marks ? (
@@ -460,17 +556,11 @@ function Asked({ team, state, quiet = false }: { team: string; state: MacState; 
             // It gave one this site doesn't know as the factory's own, so it isn't shown to be pasted; there, it's listed.
             <Command>a6g projects</Command>
           ) : null}
-          {ask.do === "join" ? (
-            <div className="start-actions">
-              <Link className="button s" href={`/t/${team}/macs?machine=${ask.machine}`}>
-                Ask it again
-              </Link>
-            </div>
-          ) : null}
         </>
       ) : step === "waiting" ? (
         <p className="small">
-          Asked to {wanted} <Ago at={state.asked} />. {name} looks every minute.
+          Asked to {wanted} <Ago at={state.asked} />.{" "}
+          {ahead.length ? `${name} does one thing at a time, and this waits behind ${listed(ahead)}.` : `${name} looks every minute.`}
           {quiet ? " It isn't reporting now, so nothing happens until it's on with its watchdog running." : ""}
         </p>
       ) : (
@@ -489,6 +579,24 @@ function Asked({ team, state, quiet = false }: { team: string; state: MacState; 
             </li>
           ))}
         </ul>
+      ) : null}
+      {mayRun && macWithdraws(state) ? (
+        <div className="start-actions">
+          {over && ask.do === "join" ? (
+            <Link className="button s" href={`/t/${team}/macs?machine=${ask.machine}`}>
+              Ask it again
+            </Link>
+          ) : null}
+          <ActionForm action={withdrawMacAction}>
+            <input type="hidden" name="team" value={team} />
+            <input type="hidden" name="of" value={state.control.id} />
+            <SubmitButton className="quiet s" label={`${back}: ${name}`}>
+              {back}
+            </SubmitButton>
+          </ActionForm>
+          {/* Nobody starts there until it's settled, which the reason it stopped doesn't say. */}
+          {leaving && over ? <span className="hint">Nobody starts on {name} until it has left, or you keep it.</span> : null}
+        </div>
       ) : null}
     </div>
   );

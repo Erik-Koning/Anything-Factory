@@ -27,6 +27,7 @@ import {
   type Limits,
   limitsOf,
   macControl,
+  macWithdrawnControl,
   mapControl,
   pauseControl,
   restoreControl,
@@ -584,6 +585,10 @@ export async function macFromWeb(team: string, ask: MacAsk, { from, yes }: { fro
   if ("problem" in checked) throw new Refused(checked.problem);
   return sent(storeFor(team), macControl(team, `web:${from}`, checked), yes);
 }
+
+// Takes back the ask `of`, by an admin's stakeholder id: signed too, or the Mac goes on with it (lib/macs.ts asSigned).
+export const macWithdrawnFromWeb = (team: string, of: string, { from, yes }: { from: string; yes?: Yes }): Promise<Control> =>
+  sent(storeFor(team), macWithdrawnControl(team, `web:${from}`, of), yes);
 
 // An admin takes the team off the site, by their stakeholder id, with a note for the record: only once no Mac runs it
 // (views.ts quietSince), since one that still did would carry on unseen. Its tasks, history and name stay.

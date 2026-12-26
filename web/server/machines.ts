@@ -588,21 +588,25 @@ export async function stillLinked(ids: readonly string[], now = new Date()): Pro
   return new Set(docs.map((doc) => doc._id));
 }
 
-// The asks to start a project that machines hadn't picked up go with their links (starts.ts): their titles. The link has
-// ended whatever becomes of them, and one left behind reads as over, its machine being gone.
+// What machines were asked and hadn't begun goes with their links: projects to start (starts.ts), and their part in a team
+// (mac-asks.ts). Resolves to what each was, in words: a project's title, or "to join shop". The link has ended whatever becomes
+// of them, and one left behind reads as over, its machine being gone.
+const MAC_ASKED = { join: "to join", leave: "to leave", lead: "to lead" } as const;
 async function withdrawAsked(ids: readonly string[]): Promise<string[]> {
+  if (!ids.length) return [];
   try {
-    // Lazily: starts.ts reads which machines are linked from here.
-    const { withdrawStartsOf } = await import("./starts.ts");
-    return ids.length ? (await withdrawStartsOf(ids)).map((start) => start.ask.title) : [];
+    // Lazily: both read which machines are linked from here.
+    const [{ withdrawStartsOf }, { withdrawMacsOf }] = await Promise.all([import("./starts.ts"), import("./mac-asks.ts")]);
+    const [starts, macs] = await Promise.all([withdrawStartsOf(ids), withdrawMacsOf(ids)]);
+    return [...starts.map((start) => start.ask.title), ...macs.map(({ team, state }) => `${MAC_ASKED[state.ask.do]} ${team}`)];
   } catch (error) {
     console.error("machines: what an unlinked machine hadn't picked up wasn't withdrawn:", (error as Error).message);
     return [];
   }
 }
 
-// Unlinks the machine `id`: only `userId`'s, or anyone's with null (an admin). The machine as it was, with the titles of
-// the projects it had been asked to start and hadn't picked up, now withdrawn; or null.
+// Unlinks the machine `id`: only `userId`'s, or anyone's with null (an admin). The machine as it was, with what it had been
+// asked and hadn't begun, now withdrawn; or null.
 export async function unlinkMachine(id: string, userId: string | null): Promise<(Machine & { withdrawn: string[] }) | null> {
   if (!/^m[0-9a-f]{24}$/.test(id)) return null;
   const doc = await machines().findOneAndDelete(userId === null ? { _id: id } : { _id: id, userId }, VIEW);
