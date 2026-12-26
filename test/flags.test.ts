@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { loadTeam } from "../lib/config.ts";
 import { FLAG_DAYS, FLAGS_FILE, fileFlags, readFlags } from "../lib/flags.ts";
 import { loadHandoffs } from "../lib/handoffs.ts";
-import { outsideLane } from "../lib/commands/merge.ts";
+import { outsideLane } from "../lib/lanes.ts";
 import { compile } from "../lib/prompts.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 

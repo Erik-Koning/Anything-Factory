@@ -11,6 +11,7 @@ import { isBlind, type Team } from "../config.ts";
 import { codeFollows } from "../dispatch.ts";
 import { kick, pausedNow, tell } from "../dispatcher.ts";
 import { loadHandoffs } from "../handoffs.ts";
+import { laneRefusal, renameFiles } from "../lanes.ts";
 import { queueNote } from "../holds.ts";
 import { machineName, machineNames } from "../machine.ts";
 import { boardDir, readRegistry } from "../paths.ts";
@@ -1422,7 +1423,9 @@ const claim: Handler = async ({ home, team, run, store, who }, [id], options) =>
     if ((await inStep(store, team, all)).length) continue;
     // Past what the operator lets wait for a promotion, no new idea is started (team.json release.maxTasks).
     const ideas = ideasHeld(home, team, all);
-    const target = id ? all.find((t) => t.id === id.replace(/^#/, "")) : nextClaim(all, who, kind, hold, ideas?.holds);
+    const target = id
+      ? all.find((t) => t.id === id.replace(/^#/, ""))
+      : nextClaim(all, who, kind, hold, (t) => Boolean(ideas?.holds(t)) || laneRefusal(team, who, t) !== null);
     if (!target) {
       if (id) throw new Refused(`no task ${id}`);
       const why = hold ? ` the operator is pausing the team after ${describeHold(hold)}, and nothing in that is free.` : "";
@@ -1433,15 +1436,18 @@ const claim: Handler = async ({ home, team, run, store, who }, [id], options) =>
       const held = design && all.some((t) => t.status === "approved" && kinds.includes(t.kind) && !FOUNDATION.includes(t.kind));
       const unproven = all.find((t) => t[WITHHELD] && t.status === "approved" && kinds.includes(t.kind));
       const byHand = all.filter((t) => isHeld(t) && claimRefusal(t, who, all, hold) === null).map((t) => `#${t.id}`);
+      const outside = all.flatMap((t) => (claimRefusal(t, who, all, hold) === null ? (laneRefusal(team, who, t) ?? []) : []));
       const begun = ideas && all.some((t) => t.status === "approved" && ideas.holds(t)) ? ` ${tooMany(ideas)}.` : "";
-      const waits = `${held ? ` Approved work waits for the operator to agree the design (#${design.id}, ${design.status}).` : ""}${unproven ? ` ${unproven[WITHHELD]}.` : ""}${byHand.length ? ` ${byHand.join(", ")} ${byHand.length === 1 ? "is" : "are"} held out of code's hands: claimed only by number, by whoever was started on ${byHand.length === 1 ? "it" : "one"}.` : ""}${begun}`;
+      const waits = `${held ? ` Approved work waits for the operator to agree the design (#${design.id}, ${design.status}).` : ""}${unproven ? ` ${unproven[WITHHELD]}.` : ""}${byHand.length ? ` ${byHand.join(", ")} ${byHand.length === 1 ? "is" : "are"} held out of code's hands: claimed only by number, by whoever was started on ${byHand.length === 1 ? "it" : "one"}.` : ""}${outside.map((why) => ` ${why}.`).join("")}${begun}`;
       console.info(
         `nothing to claim: no approved ${CLAIMS[who] ? kinds.join(", ") : `task meant for the ${who}`}${CLAIMS[who] ? " task" : ""} is free.${why}${waits} Say so in your report and stop.`
       );
       return 3;
     }
     if (ideas?.holds(target)) throw new Refused(`#${target.id} is a new idea, and ${tooMany(ideas)}`);
-    const refusal = claimRefusal(target, who, all, hold);
+    const outside = laneRefusal(team, who, target);
+    const refusal =
+      claimRefusal(target, who, all, hold) ?? (outside && `${outside}. Say so in your report and stop; the planner puts it right: ${renameFiles(target)}`);
     if (refusal) {
       if (id) throw new Refused(refusal);
       continue;

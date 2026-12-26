@@ -31,7 +31,7 @@ export interface PaceInput {
   slots: Record<string, number>;
   hold?: Hold | null;
   // What no claim takes for now, though it's approved: new ideas, past what waits to be promoted (release.ts ideasHeld).
-  skip?: ((t: Task) => boolean) | undefined;
+  skip?: ((t: Task, role: string) => boolean) | undefined;
   now?: Date;
 }
 export interface Start {
@@ -150,7 +150,7 @@ export function pace({ all, days, spend, limits, running, slots, hold = null, sk
       .filter((role) => (free[role] ?? 0) > 0)
       .flatMap((role) => {
         const t = graph
-          .filter((x) => (!waiting || sentBack(x)) && !skip(x) && claimRefusal(x, role, graph, hold) === null)
+          .filter((x) => (!waiting || sentBack(x)) && !skip(x, role) && claimRefusal(x, role, graph, hold) === null)
           .sort(claimRankFor(role, graph))[0];
         return t ? [{ t, role }] : [];
       })

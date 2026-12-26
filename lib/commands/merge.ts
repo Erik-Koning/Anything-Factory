@@ -38,7 +38,8 @@ import { codeFollows } from "../dispatch.ts";
 import { DISPATCHER, kick } from "../dispatcher.ts";
 import type { Handoffs } from "../handoffs.ts";
 import { noteAppBuild } from "../app-build.ts";
-import { factoryPath, factoryWrite, laneAllows, roleForBranch, STANDING_BRIEF, type Team, throughHost } from "../config.ts";
+import { factoryPath, factoryWrite, roleForBranch, type Team, throughHost } from "../config.ts";
+import { outsideLane } from "../lanes.ts";
 import { FLAGS_FILE, readFlags } from "../flags.ts";
 import { HARNESS_FILE, readHarness } from "../harness.ts";
 import { acquire, TIMED_OUT, withLock } from "../lock.ts";
@@ -204,17 +205,6 @@ function codeHears(home: string, team: Team, result: string, task: string | unde
   } catch {
     return false;
   }
-}
-
-// The paths in a diff that a role may not change: outside its lane, the factory's own files, or the paths only the
-// team's scripts write (team.json protect).
-export function outsideLane(team: Team, role: string, paths: string[]): string[] {
-  return paths.filter(
-    (path) =>
-      // Its standing briefs, which the guard lets it write only on a team whose code starts members.
-      !(role === "planner" && STANDING_BRIEF.test(path)) &&
-      (factoryWrite(team, role, path) || !laneAllows(team, role, path) || team.protect.some((rule) => new RegExp(rule).test(path)))
-  );
 }
 
 export { removedLines };
