@@ -36,7 +36,7 @@ export async function starts(published: ReadonlySet<string>, now = Date.now()): 
 async function readStarts(which: Record<string, unknown>, now: number): Promise<Start[]> {
   const rows = await graphDb()
     .collection("controls")
-    .find({ ...which, kind: { $in: ["start", "starting"] } })
+    .find({ ...which, kind: { $in: ["start", "starting", "stop-start"] } })
     .toArray();
   const byTeam = new Map<string, Control[]>();
   for (const { _id: _ignored, ...doc } of rows) {
@@ -85,6 +85,15 @@ export async function withdrawStartsOf(machines: readonly string[], now = Date.n
 // Whether an ask is still open: waiting for its machine, or being carried out. One that isn't gives back its place and
 // its name.
 export const startOpen = (start: Pick<Start, "step" | "lost">): boolean => start.step !== "expired" && !startEnded(start.step) && !start.lost;
+
+// Why a start under way can't be stopped from the site, or null when it can. `reads`: whether its machine's version acts
+// on the ask (lib/tasks/start.ts READS); `published`: whether its team has its own row by now.
+export function noStop(start: Pick<Start, "step" | "ask">, { reads, published }: { reads: boolean; published: boolean }): string | null {
+  if (published) return "Its team is registered, so it isn't a start any more: stop the team, from its row below.";
+  if (start.step === "register") return "Its team is being registered, so it's too late to stop the start: stop the team once its row shows below.";
+  if (!reads) return `${start.ask.machineName} runs an older factory, which can't stop a start. Update it there, or stop the team once it's registered.`;
+  return null;
+}
 
 // The machines of `userId`'s that start projects: linked to their own account, and offering to (their operator said so
 // at the machine's terminal, and its last report still says it), with nothing in the way of their seeing an ask.

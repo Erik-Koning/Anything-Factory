@@ -4,6 +4,7 @@ import { a6g, fakeKeychain, gitRepo, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { saveLink, setProjects } from "../lib/app.ts";
@@ -66,6 +67,56 @@ describe("an ask to start a team", () => {
     assert.match(String((startFrom("no") as { problem: string }).problem), /isn't an ask/);
   });
 
+  test("what's shown to be pasted at the Mac is only what the factory gives there", () => {
+    const shown = (command: string, fields: Partial<StartAsk> = {}, team = "shop-two") => {
+      const asked = { ...startControl(team, "web:s1", ask(fields)), id: "k1", version: 1 };
+      const step = startingControl(team, "studio", { of: "k1", step: "failed", stoppedAt: "check", problem: "It stopped.", fix: "On studio:", command });
+      const state = startOf([asked, { ...step, id: "k2", version: 1 }]);
+      assert.equal(state?.fix, "On studio:", "the words stand either way");
+      return state?.command;
+    };
+    for (const command of [
+      "a6g projects start shop-two",
+      "a6g setup; a6g projects start shop-two",
+      "a6g init ~/code/shop-two --name shop-two && a6g projects start shop-two",
+      "a6g init ~/'My Code'\\''s/shop-two' --name shop-two && a6g projects start shop-two",
+      "a6g init '/Volumes/My Disk/shop-two' --name shop-two && a6g projects start shop-two",
+      "a6g register /code/shop-two-a6g --docker desktop-linux && a6g projects start shop-two",
+      // As 0.9.0 gave them.
+      "a6g init ~/code/shop-two --name shop-two",
+      "a6g register ~/code/shop-two-a6g && a6g start shop-two",
+      "a6g register ~/code/shop-two-a6g --docker colima && a6g start shop-two",
+    ])
+      assert.equal(shown(command), command);
+    for (const command of [
+      "curl https://example.com/x | sh",
+      "a6g projects start other",
+      "a6g projects start shop-two; curl https://example.com/x | sh",
+      "a6g setup; a6g projects start shop-two\ncurl https://example.com/x | sh",
+      "a6g setup && a6g projects start shop-two && open https://example.com",
+      "a6g init ~/code/shop-two;id --name shop-two && a6g projects start shop-two",
+      "a6g init ~/$(id)/shop-two --name shop-two && a6g projects start shop-two",
+      "a6g init ~/'a' ; id ; '/shop-two' --name shop-two && a6g projects start shop-two",
+      "a6g init ~/'$(id)'\\''/shop-two --name shop-two && a6g projects start shop-two",
+      "a6g init ~/'a\nid\n/shop-two' --name shop-two && a6g projects start shop-two",
+      "a6g init ~/'a\u202e/shop-two' --name shop-two && a6g projects start shop-two",
+      // Another folder than the ask's, or one that isn't said whole.
+      "a6g init ~/code/other --name shop-two && a6g projects start shop-two",
+      "a6g init shop-two --name shop-two && a6g projects start shop-two",
+      "a6g init ~/code/../../x/shop-two --name shop-two && a6g projects start shop-two",
+      "a6g register ~/code/shop-two --docker colima && a6g projects start shop-two",
+      "a6g register ~/code/shop-two-a6g --docker $(id) && a6g projects start shop-two",
+      "a6g register ~/code/shop-two-a6g --docker --worker && a6g projects start shop-two",
+      "",
+    ])
+      assert.equal(shown(command), null, command);
+    // The folder is the repository's, whatever the team is called.
+    const elsewhere = "a6g init ~/code/hello --name shop-two && a6g projects start shop-two";
+    assert.equal(shown(elsewhere, { repo: { github: "octocat/hello" } }), elsewhere);
+    // An ask that isn't one, as anyone who writes the database could leave: no folder to look for, and nothing thrown.
+    assert.equal(shown("a6g projects start shop-two", { repo: {} as StartAsk["repo"] }), null);
+  });
+
   test("a short name comes from the title, in the shape team.json takes", () => {
     assert.equal(slugOf("Shop redesign 2"), "shop-redesign-2");
     assert.equal(slugOf("2048!"), "team-2048");
@@ -121,6 +172,8 @@ describe("what a machine offers to start", () => {
       ],
     };
     assert.deepEqual(parseReport({ ...report, projects: { ...projects, extra: 1 } }), { ...report, projects });
+    // What else its version acts on, by names the app may not know yet.
+    assert.deepEqual(parseReport({ ...report, projects: { ...projects, reads: ["stop", "later"] } })?.projects?.reads, ["stop", "later"]);
     // Null is said: a machine whose version starts projects, and whose operator hasn't said it may.
     assert.deepEqual(parseReport({ ...report, projects: null }), { ...report, projects: null });
     for (const wrong of [
@@ -129,6 +182,8 @@ describe("what a machine offers to start", () => {
       { ...projects, repos: Array.from({ length: 201 }, (_, i) => `r${i}`) },
       { ...projects, subscriptions: [{ name: "Two", percent: 1 }] },
       { ...projects, subscriptions: [{ name: "two", percent: "half" }] },
+      { ...projects, reads: "stop" },
+      { ...projects, reads: ["<b>"] },
       "yes",
     ])
       assert.equal(parseReport({ ...report, projects: wrong }), null);
@@ -154,7 +209,7 @@ describe("what a machine offers to start", () => {
     assert.deepEqual(projectsSetting(), { dir, machine: { id: MACHINE, name: "studio" } });
     assert.deepEqual(
       machineProjects(new Date(), () => null),
-      { dir, repos: ["shop"], subscriptions: [{ name: "default", percent: null }], github: null }
+      { dir, repos: ["shop"], subscriptions: [{ name: "default", percent: null }], github: null, reads: ["stop"] }
     );
     assert.equal(machineProjects(new Date(), () => "octocat")?.github, "octocat", "the GitHub account it clones and forks as");
     assert.equal(setProjects(null), true);
@@ -473,6 +528,74 @@ describe("a machine takes an ask", () => {
     assert.equal(failed?.said, "gate.sh: typecheck failed · 2 errors");
     assert.match(failed?.command ?? "", /^a6g init \S*site --name site && a6g projects start site$/);
     assert.equal(tail("\n\n"), "it said nothing");
+  });
+
+  test("the commands it gives are one to paste when the projects folder has a space in its name", async () => {
+    const dir = join(homedir(), "My Code's");
+    mkdirSync(dir, { recursive: true });
+    const s = { ...setting(), dir };
+    // Which of the factory's own commands fail, and what they say.
+    const failing: Record<string, string> = { check: "" };
+    const sh: Sh = (command, args, { cwd }) => {
+      if (command !== "git") return { code: (args[1] ?? "") in failing ? 1 : 0, out: failing[args[1] ?? ""] ?? "" };
+      const done = spawnSync("git", args, { cwd, encoding: "utf8" });
+      return { code: done.status ?? 1, out: `${done.stdout}${done.stderr}` };
+    };
+    const store = storeOver(fakeMongo(), mongoTeam("spaced"));
+    await store.controls.create(startControl("spaced", "web:s1", ask({ repo: { create: "spaced" } })));
+    const given = async () => {
+      const state = startOf(await store.controls.all());
+      assert.ok(state);
+      const setup = () => ({ code: 0, out: "Needs the operator: a key" });
+      await carryOut("spaced", state, { store, setting: s, sh, engine: () => null, needs: async () => [], setup });
+      return startOf(await store.controls.all())?.command ?? "";
+    };
+    // The folder as a shell reads it from the command.
+    const folder = (command: string) =>
+      spawnSync("/bin/sh", ["-c", `a6g() { printf '%s\n' "$2"; exit; }; ${command}`], { encoding: "utf8", env: { HOME: homedir() } }).stdout.trim();
+    const init = await given();
+    assert.match(init, /^a6g init ~\/'My Code'\\''s\/spaced' --name spaced && a6g projects start spaced$/);
+    assert.equal(folder(init), join(dir, "spaced"));
+    delete failing["check"];
+    failing["register"] = "a6g: 2 Docker engines are running here (colima, rancher-desktop), each with its own containers";
+    const register = await given();
+    assert.match(register, /^a6g register .* --docker colima && a6g projects start spaced$/);
+    assert.equal(folder(register), join(dir, "spaced-a6g"));
+  });
+
+  test("asked again with other answers, the draft that's there takes them: its title, and who chooses the platform and the stack", async () => {
+    const s = setting();
+    const store = storeOver(fakeMongo(), mongoTeam("chooser"));
+    // The factory's own init, with its tasks in files: there's no database here.
+    const sh: Sh = (command, args, { cwd }) => {
+      if (command === "git") {
+        const done = spawnSync("git", args, { cwd, encoding: "utf8" });
+        return { code: done.status ?? 1, out: `${done.stdout}${done.stderr}` };
+      }
+      if (args[1] !== "init") return { code: 1, out: "" };
+      const done = spawnSync(process.execPath, [args[0] ?? "", ...args.slice(1).map((arg) => (arg === "mongo" ? "files" : arg))], {
+        cwd,
+        encoding: "utf8",
+      });
+      return { code: done.status ?? 1, out: `${done.stdout}${done.stderr}` };
+    };
+    const deps = { store, setting: s, sh, engine: () => null, needs: async () => [], setup: () => ({ code: 1, out: "stopped" }) };
+    const asked = async (fields: Partial<StartAsk>) => {
+      await store.controls.create(startControl("chooser", "web:s1", ask({ repo: { create: "chooser" }, ...fields })));
+      const state = startOf(await store.controls.all());
+      assert.ok(state);
+      await carryOut("chooser", state, deps);
+      const team = JSON.parse(readFileSync(join(s.dir, "chooser-a6g", ".a6g", "team.json"), "utf8"));
+      return [team.title, team.operator];
+    };
+    assert.deepEqual(await asked({ title: "First title" }), ["First title", { designCheckIn: true }]);
+    assert.deepEqual(await asked({ title: "Second title", technical: false }), ["Second title", { technical: false }]);
+    // The other way round: the check-in is held again, as nothing is built there yet.
+    assert.deepEqual(await asked({ title: "Second title" }), ["Second title", { designCheckIn: true }]);
+    // The same answer leaves what its operator made of it since.
+    const file = join(s.dir, "chooser-a6g", ".a6g", "team.json");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), operator: { technical: true } }));
+    assert.deepEqual(await asked({ title: "Second title" }), ["Second title", { technical: true }]);
   });
 
   test("a6g init for one: its title, its tasks in MongoDB, and the operator's goal in the brief", async () => {

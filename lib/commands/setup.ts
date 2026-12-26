@@ -7,14 +7,16 @@
 // Each part is the command that does only that (a6g connect mongo, a6g connect app, a6g watchdog install), so there's
 // one way each is done. Whether this machine starts projects for the web app is asked here, at its own terminal: nothing
 // on the web app can say it.
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { appSettings } from "../app.ts";
-import { inTheWay, type MachineNeed, NEEDS, type NeedId } from "../fleet.ts";
+import { commandFor, inTheWay, type MachineNeed, type NeedId } from "../fleet.ts";
 import { MACHINE_NAME, machineName, savedMachineName } from "../machine.ts";
 import { guardedFolder } from "../orders.ts";
 import { platform } from "../platform/index.ts";
+import { gitHere } from "../readiness.ts";
 import { operatorOnly } from "../session.ts";
 import { hasUri } from "../tasks/mongoUri.ts";
 import { die, parseArgs, text } from "../util.ts";
@@ -28,9 +30,9 @@ const MARK: Record<MachineNeed["level"], string> = { ready: "ok  ", look: "look"
 // The list, as it's shown at the end and by --check: each need, and under one that isn't ready, what puts it right.
 export function shown(needs: readonly MachineNeed[]): string {
   return needs
-    .map(({ id, level, says }) => {
-      const command = level === "ready" ? null : NEEDS[id].command;
-      return `  ${MARK[level]}  ${says}${command ? `\n          ${command}` : ""}`;
+    .map((need) => {
+      const command = commandFor(need);
+      return `  ${MARK[need.level]}  ${need.says}${command ? `\n          ${command}` : ""}`;
     })
     .join("\n");
 }
@@ -98,6 +100,20 @@ export async function setup(argv: string[]): Promise<number> {
       const code = await connect(["app", ...named(), "--projects", makeFolder(typed), ...(url === undefined ? [] : ["--url", url])]);
       if (code) return code;
     } else if (!typed) missing.push("the folder it may start projects in (--projects <dir>)");
+  }
+  // Who its commits are by, when git is here and doesn't know.
+  const git = gitHere();
+  if (git.found && !git.some && !(git.name && git.email)) {
+    if (terminal) {
+      console.info("\ngit needs to know who commits here. The team's commits carry it, and so does what it pushes to GitHub.");
+      for (const [key, words, has] of [
+        ["user.name", "Your name", git.name],
+        ["user.email", "Your email address", git.email],
+      ] as const) {
+        const given = has ? "" : await ask(`${words}: `);
+        if (given) spawnSync("git", ["config", "--global", key, given], { stdio: "inherit", timeout: 10_000 });
+      }
+    } else missing.push('who git commits as (git config --global user.name "…", and user.email)');
   }
   // Linked without a folder: it reports its teams, and starts nothing.
   if (!appSettings() && terminal) {

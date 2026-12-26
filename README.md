@@ -838,7 +838,10 @@ there (a fixed list of tools; it writes what it assumed into the brief), proves 
 and starts it. One at a time. `a6g projects` shows each ask and where it stands, and its log is
 `~/.a6g/orders/<team>.log`. One that stopped says why on the app, and `a6g projects start <team>` carries it on from
 where it stopped: a draft you've changed is kept, a setup that passes its check isn't done again, and a team that's
-registered already is only started. When the setup agent can't finish without you, `a6g init <repository> --name <team>`
+registered already is only started. One under way can be stopped, from its card on the app (with a code) or with
+`a6g projects stop <team>`: what the start was running is ended, the setup agent and the environment its check brought up
+among it, nothing is registered, and what's on the disk stays, with where said. Once the team is being registered it's too
+late for that: stop the team instead. When the setup agent can't finish without you, `a6g init <repository> --name <team>`
 first opens its interview on the same draft. The link itself still only reports: nothing the app answers is acted on.
 
 **From GitHub, and the team's rules.** A Mac signed in to GitHub (`gh auth login`) says so in its report, as which

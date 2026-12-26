@@ -1,7 +1,7 @@
 // Whether a linked Mac can be asked to start a project, and if not, why: what Start a project says beside each of the
 // person's Macs, so one that can't be chosen is still there to see, with the way to change that. Worked out from its
 // last report. Pure: the page, the form and the unit tests read it.
-import { type MachineHealth, type MachineTeam, outOfRange } from "../../lib/fleet.ts";
+import { type MachineTeam, outOfRange } from "../../lib/fleet.ts";
 import { type InTheWay, waysOf } from "../server/machine-health.ts";
 
 // "ready": it starts projects and reports. "quiet": it starts them, but isn't reporting now: an ask waits for it.
@@ -14,7 +14,7 @@ export interface Reporting {
   projects: object | null;
   canStart: boolean;
   at: string | null;
-  health?: Pick<MachineHealth, "needs"> | null;
+  health?: Parameters<typeof waysOf>[0];
 }
 export function macStanding(machine: Reporting, up: boolean): MacStanding {
   if (machine.projects) return waysOf(machine.health ?? null).asks.length ? "cut-off" : up ? "ready" : "quiet";

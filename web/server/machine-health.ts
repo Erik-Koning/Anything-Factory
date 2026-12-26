@@ -3,32 +3,54 @@
 // machine has stopped looking after its teams, which is emailed (notifier.ts): gone quiet, or T3 Code not answering
 // there, for QUIET_MIN minutes. A machine that's well has no problems, and the page says nothing more of it. Pure: the
 // page and the notifier read it, and the unit tests prove it.
-import { inTheWay, type MachineHealth, type MachineTeam, type NeedId, NEEDS, ONLINE_MIN, outOfRange } from "../../lib/fleet.ts";
+import {
+  commandFor,
+  inTheWay,
+  type MachineHealth,
+  type MachineNeed,
+  type MachineTeam,
+  type NeedId,
+  type NeedFix,
+  ONLINE_MIN,
+  outOfRange,
+} from "../../lib/fleet.ts";
 
 // How long a machine that runs a team may say nothing (or say T3 Code doesn't answer) before its person is emailed:
 // six of its reports missed, so a restart or a moment off the network isn't news. The page marks one "not reporting"
 // after ONLINE_MIN.
 export const QUIET_MIN = 30;
 // What's in the way of a project asked of a machine, as its last report said (lib/fleet.ts MachineNeed), each with what's
-// run there to put it right: of its seeing an ask at all, or of a start once it has. Nothing from a factory version that
-// doesn't say.
+// run there to put it right: of its seeing an ask at all, or of a start once it has. A factory from before 0.10.0 sends no
+// such list, but does say how its watchdog, T3 Code and Claude Code are.
+type Told = Pick<MachineHealth, "needs"> & Partial<Pick<MachineHealth, "watchdog" | "t3" | "claude">>;
+function stopsOf(health: Told | null): MachineNeed[] {
+  if (!health || health.needs) return inTheWay(health?.needs);
+  const stop = (id: NeedId, wrong: boolean, says: string, fix?: NeedFix): MachineNeed[] =>
+    wrong ? [{ id, level: "stop", says, ...(fix ? { fix } : {}) }] : [];
+  return [
+    ...stop("watchdog", health.watchdog?.installed === false, "Its watchdog isn't installed, which takes up what's asked and looks after the teams"),
+    ...stop("t3", health.t3?.version === null, "T3 Code (t3), which runs the members, isn't installed, or isn't on the PATH", "install"),
+    ...stop("t3", Boolean(health.t3?.version && health.t3.down), "T3 Code is installed, but its server doesn't answer"),
+    ...stop("claude", health.claude?.version === null, "Claude Code (claude) isn't installed, or isn't on the PATH", "install"),
+  ];
+}
 const SEEN_BY: readonly NeedId[] = ["database", "watchdog"];
 export interface InTheWay {
   said: string;
   command: string | null;
 }
-export function waysOf(health: Pick<MachineHealth, "needs"> | null): { asks: InTheWay[]; starts: InTheWay[] } {
-  const stops = inTheWay(health?.needs);
+export function waysOf(health: Told | null): { asks: InTheWay[]; starts: InTheWay[] } {
+  const stops = stopsOf(health);
   const said = (seen: boolean): InTheWay[] =>
-    stops.filter((need) => SEEN_BY.includes(need.id) === seen).map((need) => ({ said: `${need.says}.`, command: NEEDS[need.id].command }));
+    stops.filter((need) => SEEN_BY.includes(need.id) === seen).map((need) => ({ said: `${need.says}.`, command: commandFor(need) }));
   return { asks: said(true), starts: said(false) };
 }
 
 // Those of them that `problems` (problemsOf) don't say already: the watchdog's, T3 Code's and Claude Code's own faults are
 // the machine's, whatever is asked of it.
-export function unsaidOf(health: Pick<MachineHealth, "needs"> | null, problems: readonly Problem[]): InTheWay[] {
+export function unsaidOf(health: Told | null, problems: readonly Problem[]): InTheWay[] {
   const said = new Set(problems.map(({ key }) => key.replace(/-.*/, "")));
-  return inTheWay(health?.needs).flatMap(({ id, says }) => (said.has(id) ? [] : [{ said: `${says}.`, command: NEEDS[id].command }]));
+  return stopsOf(health).flatMap((need) => (said.has(need.id) ? [] : [{ said: `${need.says}.`, command: commandFor(need) }]));
 }
 
 // The command that updates the factory on a Mac, as the Machines page gives it.

@@ -108,7 +108,7 @@ test("what a machine offers to start goes with each report: only its own person'
   };
   await report(
     mine.token,
-    { name: "studio", factory: "0.9.1", teams: [], projects, health: { ...health, needs: [cutOff] } },
+    { name: "studio", factory: "0.10.0", teams: [], projects, health: { ...health, needs: [cutOff] } },
     new Date(now.getTime() + 30_000)
   );
   assert.deepEqual(startingMachines(await linkedMachines(), mine.userId), []);

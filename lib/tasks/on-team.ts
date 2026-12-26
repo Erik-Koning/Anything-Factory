@@ -57,6 +57,13 @@ export const nameHolder = (machines: readonly TeamMachine[], me: Named, now: num
 // The names other machines of the team have now: one this machine had before means the other there.
 export const namesOfOthers = (machines: readonly TeamMachine[], me: Pick<Named, "machine">): string[] => others(machines, me).map((m) => m.name);
 
+// The record of the machine called `name`: the one that has the name now, before one that had it.
+const called = (name: string, machines: readonly TeamMachine[]): TeamMachine | null =>
+  machines.find((m) => m.name === name) ?? machines.find((m) => m.formerly.includes(name)) ?? null;
+// Whether two names are one machine's, as far as the records say.
+export const oneMachine = (a: string, b: string, machines: readonly TeamMachine[]): boolean =>
+  a === b || (called(a, machines) !== null && called(a, machines) === called(b, machines));
+
 // Which machine leads a team, and what says so.
 export interface TeamLead {
   name: string;
@@ -70,11 +77,10 @@ export interface TeamLead {
 // Null when nothing says: a team that names no lead, with none on record. Where several are on record as the lead, it's
 // the one that has been longest, before any that's quiet.
 export function whoLeads(tasks: { lead: string | null }, machines: readonly TeamMachine[], lease: Lease | null = null, now = Date.now()): TeamLead | null {
-  const called = (name: string): TeamMachine | null => machines.find((m) => m.name === name) ?? machines.find((m) => m.formerly.includes(name)) ?? null;
   const held = lease && !lease.ended ? lease.machine : null;
   const named = held ?? tasks.lead;
   if (named) {
-    const record = called(named);
+    const record = called(named, machines);
     return { name: record?.name ?? named, machine: record?.machine ?? null, by: held ? "lease" : "team.json", record };
   }
   const [first] = machines

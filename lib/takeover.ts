@@ -51,7 +51,7 @@ import { trustAsNew, trustTaken } from "./signed-asks.ts";
 import { agreementOf, type Control, holdOf, type HoldState, limitsOf } from "./tasks/controls.ts";
 import type { Lease, Turn } from "./tasks/lead.ts";
 import { branchRef, fetchRemote, gitSaid, refreshCheckout, remoteOf, type Rules, strangeRules } from "./tasks/machines.ts";
-import { whoLeads } from "./tasks/on-team.ts";
+import { oneMachine, type TeamMachine, whoLeads } from "./tasks/on-team.ts";
 import { closeMerged } from "./tasks/ops.ts";
 import { signatureMark } from "./tasks/signed.ts";
 import { OPERATOR } from "./tasks/model.ts";
@@ -699,10 +699,12 @@ type Settled = Pick<Team, "name" | "tasks">;
 export async function leaseInTheWay(team: Settled, run: string): Promise<string | null> {
   if (team.tasks.store !== "mongo" || leased(team.tasks)) return null;
   let lease: Lease | null;
+  let machines: TeamMachine[];
   try {
     const store = await openStore(team, run);
     try {
       lease = inForce(await store.lead?.read());
+      machines = (lease && (await store.machines?.all())) || [];
     } finally {
       await store.close();
     }
@@ -717,7 +719,8 @@ export async function leaseInTheWay(team: Settled, run: string): Promise<string 
   const has = `${isThisMachine(lease.machine, team.name) ? "this machine" : lease.machine} has its lease (${lease.number}), from when team.json named machines to stand by`;
   if (isThisMachine(lease.machine, team.name) && (lead === null || isThisMachine(lead, team.name)))
     return isReady(lease, leaseCopy(run)) ? null : `${has}, and hasn't finished taking over: a6g status ${team.name} says what it waits for`;
-  if (lease.machine === lead) return `${has}: a6g register there first, which lets it go, then a6g register --worker here`;
+  if (lead !== null && oneMachine(lease.machine, lead, machines))
+    return `${has}: a6g register there first, which lets it go, then a6g register --worker here`;
   return `${has}, and tasks.lead is ${lead ?? "nobody"}, so there would be two leads. Name ${lease.machine} in tasks.lead, or put tasks.standby back and run a6g start ${team.name} --take-over on ${lead ?? "the machine that's to lead"}; then a6g register on the one that leads, which lets the lease go, and a6g register --worker on the other`;
 }
 // Then, once it's registered: the lease goes, and its number stays for the next. Resolves to what to say, or null.

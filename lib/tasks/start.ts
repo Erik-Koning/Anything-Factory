@@ -22,6 +22,9 @@ export const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$
 // A branch the team starts from: git's own characters, no ".." and nothing that reads as an option.
 export const BRANCH_NAME = /^(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,100}(?<![./])$/;
 
+// Text as one word of a shell command: quoted when a shell would split it or read more into it.
+export const shellWord = (text: string): string => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
+
 export const START_LIMITS = { title: 80, goal: 4000, use: 8 } as const;
 // An ask no machine has picked up for this long is dropped.
 export const START_EXPIRES_HOURS = 24;
@@ -82,6 +85,8 @@ export interface StartProgress {
   command?: string | null;
   // What the step did that the operator should know, in a sentence: the repository cloned or forked, the team waiting.
   note?: string | null;
+  // One that failed because it was called off (controls.ts stopStartControl), and not by a fault of its own.
+  calledOff?: boolean;
 }
 
 // The settings an ask from before 0.8.2 doesn't carry: a machine that reads them says so in its report
@@ -89,6 +94,12 @@ export interface StartProgress {
 export const NEWER_ASK = ["trusted", "base", "mode", "approval", "push", "level", "hold"] as const;
 export const newerAsk = (ask: StartAsk): boolean =>
   "github" in ask.repo || ("create" in ask.repo && ask.repo.publish !== undefined) || NEWER_ASK.some((key) => ask[key] !== undefined);
+
+// What a machine of this version acts on besides, each named in its report (lib/fleet.ts MachineProjects `reads`): "stop",
+// an ask to call a start off (controls.ts stopStartControl). The app sends what a machine doesn't name to no machine.
+export const READS = ["stop"] as const;
+export type Reads = (typeof READS)[number];
+export const readsOf = (projects: { reads?: readonly string[] } | null | undefined, name: Reads): boolean => projects?.reads?.includes(name) === true;
 
 // Each step, as the Teams page says it while it's under way.
 export const STEP_WORDS: Record<StartStep | "waiting", string> = {
@@ -227,3 +238,32 @@ export const repoOf = (ask: Pick<StartAsk, "repo">): { name: string; create: boo
     : "github" in ask.repo
       ? { name: githubRepoOf(ask.repo.github)?.name ?? ask.repo.github, create: true }
       : { name: ask.repo.create, create: true };
+
+// Whether a word of a command is one whole path, written as the factory writes it (lib/orders.ts pathWord), whose last
+// part is `name`.
+function namesFolder(word: string, name: string): boolean {
+  const home = word.startsWith("~/");
+  const rest = home ? word.slice(2) : word;
+  const path = rest.startsWith("'") ? rest.slice(1, -1).replaceAll("'\\''", "'") : rest;
+  const parts = path.split("/");
+  return shellWord(path) === rest && !UNSHOWN.test(path) && (home || path.startsWith("/")) && parts.at(-1) === name && !parts.includes("..");
+}
+
+// The command a machine gave to carry the start of `team` on, or null when it isn't one the factory gives
+// (lib/commands/projects.ts, lib/orders.ts and lib/calling-off.ts, and 0.9.0's, which stopped short of the start). It's
+// shown to be pasted at a terminal, and it comes from the task database, which other machines write too: whatever isn't
+// one of these is nobody's to run.
+export function startCommand(command: string | null | undefined, team: string, ask: StartAsk): string | null {
+  if (!command || !START_TEAM.test(team) || "problem" in startFrom(ask)) return null;
+  const { name } = repoOf(ask);
+  const on = `a6g projects start ${team}`;
+  if (command === on || command === `a6g setup; ${on}`) return command;
+  // The others hold a folder, between how they begin and how they end.
+  const engine = / --docker [A-Za-z0-9][\w.+-]* && /.exec(command)?.[0] ?? " && ";
+  const holds = (begins: string, folder: string, ends: string[]): boolean =>
+    command.startsWith(begins) && ends.some((end) => command.endsWith(end) && namesFolder(command.slice(begins.length, -end.length), folder));
+  const given =
+    holds("a6g init ", name, [` --name ${team} && ${on}`, ` --name ${team}`]) ||
+    holds("a6g register ", `${name}-a6g`, [`${engine}${on}`, `${engine}a6g start ${team}`]);
+  return given ? command : null;
+}

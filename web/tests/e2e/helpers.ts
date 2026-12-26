@@ -99,11 +99,23 @@ export async function signInByLink(page: Page, email: string): Promise<void> {
   await page.goto(await nextLink(email, seen));
 }
 
+// Forgets the tries at an authenticator's code: each file signs the admin in afresh, often within a minute of the last,
+// and the app counts five of those from one address (server/auth.ts), whoever makes them.
+async function forgetTries(): Promise<void> {
+  const own = await new MongoClient(state().mongoUri).connect();
+  await own
+    .db(state().authDatabase)
+    .collection("rateLimit")
+    .deleteMany({ key: /two-factor/ });
+  await own.close();
+}
+
 let lastCode = "";
 // An admin signs in with the password and then the authenticator's code (a fresh one each time), or a backup code.
 // From an address they haven't confirmed, they land on the confirmation page instead of Teams (`confirm`).
 export async function signInAsAdmin(page: Page, { backupCode, confirm = false }: { backupCode?: string; confirm?: boolean } = {}): Promise<void> {
   const { admin } = state();
+  await forgetTries();
   await page.goto("/sign-in");
   await signInWith(page, "Password");
   const form = page.getByRole("group", { name: "With your password" });

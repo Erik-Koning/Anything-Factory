@@ -34,6 +34,7 @@ import { operatorOnly } from "../session.ts";
 import * as t3 from "../t3.ts";
 import { mongoStore } from "../tasks/mongo.ts";
 import { hasUri, readUri } from "../tasks/mongoUri.ts";
+import { shellWord } from "../tasks/start.ts";
 import type { Store } from "../tasks/store.ts";
 import { die, git, gitOk, hash, parseArgs, readJson, text as optionText, which, writeJson } from "../util.ts";
 
@@ -55,19 +56,18 @@ export function teamName(folder: string): string {
 }
 
 // Why a team's name is taken in a store, or null when it's free: its published settings (on the web app, or taken off
-// it: the name stays), a task, or a control other than an ask to start it from the web app and its machine's word on
-// it (lib/tasks/start.ts), which come before the team. While that ask stands, so does what its start recorded for the
+// it: the name stays), a task, or a control other than an ask to start it from the web app or to call that off, and its
+// machine's word on it (lib/tasks/start.ts), which come before the team. While that ask stands, so does what its start recorded for the
 // team it was making (its budget, its wait), and the next ask for the name puts its own in their place.
 export async function nameTaken(store: Pick<Store, "team" | "tasks" | "controls">): Promise<string | null> {
   if (await store.team()) return "a team by that name has published its settings there";
   if ((await store.tasks.all()).length) return "tasks are filed under it";
   const controls = await store.controls.all();
   const asked = controls[0]?.kind === "start" && controls.findLast((c) => c.kind === "start")?.start;
-  if (!asked && controls.some((c) => c.kind !== "start" && c.kind !== "starting")) return "a team's controls are recorded under it";
+  if (!asked && controls.some((c) => c.kind !== "start" && c.kind !== "starting" && c.kind !== "stop-start"))
+    return "a team's controls are recorded under it";
   return null;
 }
-
-const shellWord = (text: string): string => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 
 export async function init(argv: string[]): Promise<number> {
   operatorOnly("init");

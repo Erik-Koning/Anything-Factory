@@ -3,16 +3,20 @@
 // whose operator said at its terminal that it starts projects, to make a team. The ask is a control under the new
 // team's name (lib/tasks/start.ts); the machine picks it up when it next looks, each minute, and says each step. Each ask takes a
 // code from the admin's authenticator, like a pause.
-import { revalidatePath } from "next/cache";
+import { refresh, revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import type { ActionResult } from "../../components/action-result.ts";
 import { carriesOn, theMac } from "../../components/start-choices.ts";
+import { macStanding, whyOff } from "../../components/mac-standing.ts";
 import { withNotice } from "../../components/ui.tsx";
+import { online } from "../../../lib/fleet.ts";
 import { isLevel, type Level } from "../../../lib/tasks/agreement.ts";
-import { BRANCH_NAME, githubRepoOf, newerAsk, REPO_NAME, START_TEAM, type StartAsk, startFrom } from "../../../lib/tasks/start.ts";
-import { type Limits, Refused, stakeholderOf, startFromWeb, teamDoc } from "../../server/factory.ts";
-import { linkedMachines } from "../../server/machines.ts";
+import { BRANCH_NAME, githubRepoOf, newerAsk, readsOf, REPO_NAME, START_TEAM, type StartAsk, startFrom } from "../../../lib/tasks/start.ts";
+import { type Limits, Refused, stakeholderOf, startFromWeb, stopStartFromWeb, teamDoc } from "../../server/factory.ts";
+import { waysOf } from "../../server/machine-health.ts";
+import { linkedMachines, type Machine } from "../../server/machines.ts";
 import { takeRequestAllowance } from "../../server/people.ts";
-import { OPEN_STARTS, startFor, startingMachines, startOpen, starts, STARTS_A_DAY } from "../../server/starts.ts";
+import { noStop, OPEN_STARTS, startFor, startingMachines, startOpen, starts, STARTS_A_DAY } from "../../server/starts.ts";
 import { checkCode } from "../../server/step-up.ts";
 import { allowed, authHeaders, getViewer, NotAllowed, record } from "../../server/viewer.ts";
 
@@ -20,6 +24,13 @@ const text = (form: FormData, key: string): string => {
   const value = form.get(key);
   return typeof value === "string" ? value : "";
 };
+
+// Why the Mac chosen can't be asked: it could when the form was opened, and has reported since.
+function notNow(machine: Machine | undefined): string {
+  const standing = machine ? macStanding(machine, online(machine)) : "ready";
+  if (!machine || standing === "ready" || standing === "quiet") return "Choose a Mac of yours that starts projects.";
+  return `${machine.name} can't be asked now. ${whyOff({ standing, factory: machine.factory, way: waysOf(machine.health).asks })}`;
+}
 
 function reasonOf(error: unknown): string {
   if (error instanceof NotAllowed || error instanceof Refused) return error.message;
@@ -90,9 +101,11 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
   let said = "";
   try {
     viewer = await allowed("projects:start");
-    const own = startingMachines(await linkedMachines(), viewer.userId);
+    const { userId } = viewer;
+    const linked = (await linkedMachines()).filter((m) => m.userId === userId);
+    const own = startingMachines(linked, userId);
     const machine = own.find((m) => m.id === fields.machine);
-    if (!machine?.projects) return again("Choose a Mac of yours that starts projects.");
+    if (!machine?.projects) return again(notNow(linked.find((m) => m.id === fields.machine)));
     if (!START_TEAM.test(fields.name)) return again("The short name is lowercase letters, digits and dashes, starting with a letter, up to 31.");
     if ((await teamDoc(fields.name)) || machine.teams.some((team) => team.name === fields.name))
       return again(`There's a team named ${fields.name} already. Give this one another short name.`);
@@ -220,8 +233,8 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
 }
 
 // Withdraws an ask its machine hasn't picked up, or clears one that's over (stopped, refused, dropped or lost) from the
-// Teams page. One under way can't be: the team is paused once it's registered. A machine that turns out to be at one
-// cleared as lost stops at its next step (lib/commands/projects.ts).
+// Teams page. One under way is stopped instead (stopStartAction). A machine that turns out to be at one cleared as lost
+// ends it (lib/orders.ts takeOrders).
 export async function withdrawStartAction(form: FormData): Promise<void> {
   const team = text(form, "team");
   if (!START_TEAM.test(team)) redirect("/");
@@ -232,7 +245,7 @@ export async function withdrawStartAction(form: FormData): Promise<void> {
     const start = await startFor(team);
     if (!start) throw new Refused("That one is gone already.");
     if (startOpen(start) && start.step !== "waiting")
-      throw new Refused(`${start.ask.machineName} is setting it up already. Pause the team once it's registered, or stop it on that Mac.`);
+      throw new Refused(`${start.ask.machineName} is setting it up already: stop it from its card, with a code.`);
     const from = (await stakeholderOf(team, viewer, "operator")).id;
     const control = await startFromWeb(team, null, from);
     const waiting = start.step === "waiting";
@@ -250,4 +263,45 @@ export async function withdrawStartAction(form: FormData): Promise<void> {
   }
   revalidatePath("/", "layout");
   redirect(withNotice("/", notice));
+}
+
+// Asks the Mac that's setting a project up to stop, with a code: the Mac ends what it runs for it and registers nothing
+// (lib/calling-off.ts). `of` names the ask the person saw. One that hasn't begun is withdrawn, and one whose team is being
+// registered is a team by now, stopped as one.
+export async function stopStartAction(form: FormData): Promise<ActionResult> {
+  const team = text(form, "team");
+  if (!START_TEAM.test(team)) return { error: "There's no such start." };
+  let result: ActionResult;
+  let viewer = null;
+  try {
+    viewer = await allowed("projects:start");
+    const start = await startFor(team);
+    if (!start) throw new Refused("That one is gone already.");
+    const { title, machineName } = start.ask;
+    if (start.control.id !== text(form, "of")) throw new Refused(`${title} was asked again since you opened this page: look at how it stands first.`);
+    if (start.step === "waiting") throw new Refused(`${machineName} hasn't begun: withdraw it instead.`);
+    if (!startOpen(start)) throw new Refused(`The start of ${title} isn't under way any more.`);
+    if (start.stopping) throw new Refused(`${machineName} was asked to stop already. It looks every minute.`);
+    const machine = (await linkedMachines()).find((m) => m.id === start.ask.machine);
+    const why = noStop(start, { reads: readsOf(machine?.projects, "stop"), published: (await teamDoc(team)) !== null });
+    if (why) throw new Refused(why);
+    const wrong = await checkCode(viewer.userId, text(form, "code").replace(/\s+/g, ""), await authHeaders());
+    if (wrong) throw new Refused(wrong);
+    const from = (await stakeholderOf(team, viewer, "operator")).id;
+    const control = await stopStartFromWeb(team, start.control.id, from);
+    result = { ok: `Asked ${machineName} to stop starting ${title}. It looks every minute, and its card says what's left there.` };
+    await record(viewer, {
+      action: "project.stopped",
+      outcome: "ok",
+      team,
+      target: `${control.id} ${title}`,
+      detail: `on ${machineName}, at ${start.step}`,
+    });
+  } catch (error) {
+    result = { error: reasonOf(error) };
+    await record(viewer ?? (await getViewer()), { action: "project.stopped", outcome: "refused", team, target: null, detail: result.error });
+  }
+  revalidatePath("/", "layout");
+  refresh();
+  return result;
 }
