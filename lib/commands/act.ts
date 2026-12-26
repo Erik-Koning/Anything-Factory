@@ -272,6 +272,8 @@ async function allowCommit(entry: RegistryEntry, control: Asked): Promise<Result
       // Moved on since: the planner is told all the same, at its next chance.
       queueNote(entry.run, `The operator allowed a commit from the web app (#${allow.task}): ${words}`);
       told = `#${allow.task} had moved on, so the planner is told directly`;
+    } finally {
+      await store.close();
     }
   }
   return { outcome: "done", said: `Allowed ${allow.branch} at ${short} to ${may}; ${told}.` };

@@ -48,6 +48,8 @@
   - Claude being out of reach, or refusing a login, no longer counts as a failed try at a task. Starts on that subscription
     wait, one at a time finds out whether it answers again, and you hear when it lasts a quarter of an hour and when it's over.
   - You're told when every turn the planner takes fails, with what the error said.
+  - Allowing a commit from the web app ends when it's done. Its job used to stay on the Mac for good, on a team whose tasks are
+    in MongoDB.
   - Several members started in one minute no longer count on the same spare room, and a start that waits for this Mac, a
     subscription or the budget isn't handed to the planner as if it had failed.
   - `a6g env` says so when another program is on the app's port, where members used to test yesterday's app.
