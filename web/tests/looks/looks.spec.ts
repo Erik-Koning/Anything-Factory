@@ -219,7 +219,8 @@ async function standStill(): Promise<void> {
   const stuck = {
     why: "#7 waits for the budget: $3.10 is left under the daily $40.00, the work under way needs about $9.00, and #7 (M, about $6.00) doesn't fit.",
     since: ago(47),
-    do: "Raise it with a6g budget shop, or on the team's Settings page.",
+    by: "budget",
+    task: "7",
   };
   await graph.collection<{ _id: string }>("teams").updateOne({ _id: "shop" }, { $set: { "status.stuck": stuck, "status.at": ago(1) } });
 }

@@ -1,7 +1,7 @@
 // Work that's ready and that nobody starts says why: one line, for a6g status, the board and the overview, with what the
-// operator can do about it. Whatever holds a start lets go by itself or tells somebody once, so a team can stand still for
-// an hour with each part of it sure that all is well. This looks at the whole: is work ready, has nobody been started for a
-// while, and what's the worst of what holds it?
+// operator can do about it (lib/tasks/stuck.ts). Whatever holds a start lets go by itself or tells somebody once,
+// so a team can stand still for an hour with each part of it sure that all is well. This looks at the whole: is work ready,
+// has nobody been started for a while, and what's the worst of what holds it?
 //
 // The judgment is whyStuck, and knows nothing but what it's given. stuckNow gives it what this machine knows: what the
 // dispatcher's last look said of each start (lib/dispatcher.ts), and for the rest, and for a team whose planner starts its
@@ -16,7 +16,7 @@ import { laneRefusal } from "./lanes.ts";
 import { LIGHT_ROLES, machineBusy } from "./load.ts";
 import { machineName } from "./machine.ts";
 import { runningByInstance } from "./members.ts";
-import { outageWaits, signInAgain } from "./outages.ts";
+import { endedLogin, outageWaits } from "./outages.ts";
 import type { RegistryEntry } from "./paths.ts";
 import { ideasHeld } from "./release.ts";
 import { readSteering, startWait } from "./steer.ts";
@@ -25,18 +25,15 @@ import { holdOf } from "./tasks/controls.ts";
 import { CLAIMS, claimRefusal, conflictOf, isHeld, sentBack, type Task } from "./tasks/model.ts";
 import { measurePace } from "./tasks/ops.ts";
 import { openStore } from "./tasks/store.ts";
-import type { Stuck } from "./tasks/teams.ts";
+import { STUCK_BY, type Stuck, type StuckBy } from "./tasks/stuck.ts";
 
 export const STUCK_MIN = 15;
 
-// What holds a start, the worst first: what may last for hours, or never pass by itself, before what passes with the work
-// that's under way.
-const WORST = ["outage", "subscription", "budget", "tries", "failed", "drain", "restart", "load", "planner", "places"] as const;
-export type Reason = (typeof WORST)[number];
 export interface Held {
-  by: Reason;
+  by: StuckBy;
   why: string;
-  do?: string;
+  // For a login that has ended: the subscription's name, or null for this machine's own.
+  signIn?: string | null;
 }
 // Something a member could be started for now, were it not for what holds it.
 export interface Ready {
@@ -50,19 +47,20 @@ export interface Ready {
 }
 
 // Why nobody has been started for a quarter of an hour though work is ready, or null when somebody has, or none is.
-export function whyStuck({ team, ready, lastStart, now }: { team: string; ready: Ready[]; lastStart: string | null; now: number }): Stuck | null {
+export function whyStuck({ ready, lastStart, now }: { ready: Ready[]; lastStart: string | null; now: number }): Stuck | null {
   const long = (at: string): boolean => now - Date.parse(at) >= STUCK_MIN * 60_000;
   if (lastStart && !long(lastStart)) return null;
   const waits = ready.flatMap((r) => (r.held && long(r.since) ? [{ ...r, held: r.held }] : [])).sort((a, b) => a.since.localeCompare(b.since));
-  const by = WORST.find((reason) => waits.some((r) => r.held.by === reason));
+  const by = STUCK_BY.find((reason) => waits.some((r) => r.held.by === reason));
   const first = waits.find((r) => r.held.by === by);
   if (!by || !first) return null;
   const held = waits.filter((r) => r.held.by === by && r.held.why === first.held.why);
-  const todo = first.held.do ?? TODO[by]?.(team, first);
   return {
     why: `${named(held)} ${held.length === 1 ? "waits" : "wait"}${words(first)}.`,
     since: lastStart && lastStart > first.since ? lastStart : first.since,
-    ...(todo ? { do: todo } : {}),
+    by,
+    task: first.task,
+    ...(first.held.signIn === undefined ? {} : { signIn: first.held.signIn }),
   };
 }
 const named = (held: Ready[]): string => {
@@ -78,23 +76,10 @@ const words = ({ role, held }: Ready & { held: Held }): string => {
   if (held.by === "planner") return ` for the planner, who starts the ${role}s here and hasn't started one for it`;
   return `: ${why}`;
 };
-// What the operator can do, where there's something; the rest passes by itself.
-const TODO: Partial<Record<Reason, (team: string, first: Ready) => string>> = {
-  subscription: (team) =>
-    `a6g subscriptions shows how much of each is used, and a6g subscriptions use ${team} <name>,<name> lets the team run on another when one closes.`,
-  budget: (team) => `Raise it with a6g budget ${team}, or on the team's Settings page.`,
-  tries: (_team, { task }) =>
-    task
-      ? `See what came of it with a6g task show ${task}, then leave a note that helps the next one: a6g task note ${task} "…".`
-      : "The planner has been told, and decides what becomes of it.",
-  failed: () => "a6g doctor says what's wrong on this team's Mac.",
-  drain: () => "a6g drain off, from the team's checkout, lets members start again.",
-  planner: (team) => `Read its thread in T3 Code to see why, or give it a fresh one: a6g rotate ${team}.`,
-};
 
 // The same for a team as it stands, on the machine that leads it; null, too, where that can't be told from here.
 export async function stuckNow(entry: RegistryEntry, now = Date.now()): Promise<Stuck | null> {
-  const { run, home, name } = entry;
+  const { run, home } = entry;
   if (entry.worker || !entry.tasks || ["paused", "complete", "idle"].some((flag) => existsSync(join(run, flag)))) return null;
   const team = loadTeam(home, { strict: false });
   const map = loadHandoffs(home, team);
@@ -135,14 +120,12 @@ export async function stuckNow(entry: RegistryEntry, now = Date.now()): Promise<
     const claude = (role: string): Held | null => {
       const wait = startWait(run, role, team.roles[role]?.model ?? entry.model);
       if (!wait) return null;
-      const again = wait.by === "outage" ? signInAgain(run, role, subscriptions) : null;
-      return { by: wait.by, why: wait.why, ...(again ? { do: again } : {}) };
+      return { by: wait.by, why: wait.why, ...(wait.by === "outage" ? endedLogin(run, role, subscriptions) : {}) };
     };
     // The planner can't start anyone while it's held itself.
     const planner = (): Held => {
       const out = outageWaits(run, subscriptions)["planner"];
-      const again = out ? signInAgain(run, "planner", subscriptions) : null;
-      return claude("planner") ?? (out ? { by: "outage", why: out.why, ...(again ? { do: again } : {}) } : { by: "planner", why: "" });
+      return claude("planner") ?? (out ? { by: "outage", why: out.why, ...endedLogin(run, "planner", subscriptions) } : { by: "planner", why: "" });
     };
     const load = (role: string): Held | null => {
       const busy = LIGHT_ROLES.includes(role) ? null : machineBusy();
@@ -165,9 +148,7 @@ export async function stuckNow(entry: RegistryEntry, now = Date.now()): Promise<
         claude(role) ??
         (lies && lies.by !== "places" && lies.by !== "load" ? said(lies) : null) ??
         (!inBudget && !full && pace?.why ? ({ by: "budget", why: pace.why.replace(/ \(a6g task pace\)\.$/, "") } as const) : null) ??
-        (mine && trouble
-          ? { by: "failed" as const, why: `code couldn't look at what's due: ${trouble}`, do: `a6g dispatch ${name} shows where it stands.` }
-          : null) ??
+        (mine && trouble ? ({ by: "dispatcher", why: `code couldn't look at what's due: ${trouble}` } as const) : null) ??
         load(role) ??
         full ??
         (mine ? said(lies) : planner());
@@ -179,7 +160,7 @@ export async function stuckNow(entry: RegistryEntry, now = Date.now()): Promise<
       .map((w): Ready => ({ task: w.task, title: w.title, role: w.role, since: w.since, held: claude(w.role) ?? said(w) }));
     // A builder on another machine is known by its claim alone.
     const claimed = all.flatMap((t) => t.history.findLast((e) => e.to === "building")?.at ?? []);
-    return whyStuck({ team: name, ready: [...claims, ...others], lastStart: [lastStart, ...claimed].sort().at(-1) || null, now });
+    return whyStuck({ ready: [...claims, ...others], lastStart: [lastStart, ...claimed].sort().at(-1) || null, now });
   } finally {
     await store.close();
   }

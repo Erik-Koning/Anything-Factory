@@ -57,6 +57,7 @@ import { runner } from "../runner.ts";
 import { countsNow } from "../members.ts";
 import { releaseTroubles, stillUp } from "../release/standing.ts";
 import { stuckNow } from "../stuck.ts";
+import { stuckAdvice } from "../tasks/stuck.ts";
 import * as t3 from "../t3.ts";
 import { die, git, localTime, type Options, parseArgs, readJson, writeJson } from "../util.ts";
 import { acquireSlot } from "../lock.ts";
@@ -1042,7 +1043,7 @@ export async function status(argv: string[]): Promise<number> {
     const stuck = await stuckNow(entry).catch(() => null);
     if (stuck)
       console.info(
-        `   stuck: nothing has started since ${localTime(new Date(stuck.since))}, though work is ready. ${stuck.why}${stuck.do ? ` ${stuck.do}` : ""}`
+        `   stuck: nothing has started since ${localTime(new Date(stuck.since))}, though work is ready. ${[stuck.why, stuckAdvice(stuck, name)].filter(Boolean).join(" ")}`
       );
     const health = entry.health ?? [];
     if (health.length) {

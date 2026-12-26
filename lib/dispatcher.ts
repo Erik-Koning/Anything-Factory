@@ -59,7 +59,7 @@ import { entryOf, FACTORY_ROOT, readRegistry, type RegistryEntry, stateDir } fro
 import { runner } from "./runner.ts";
 import { UNBOXED } from "./sandbox/boxed.ts";
 import { modelNow, readSteering, startWait } from "./steer.ts";
-import type { Reason } from "./stuck.ts";
+import type { StuckBy } from "./tasks/stuck.ts";
 import { holdOf } from "./tasks/controls.ts";
 import { overturnedOpen } from "./tasks/decisions.ts";
 import { branchRef, isLead, leadName } from "./tasks/machines.ts";
@@ -128,7 +128,7 @@ export interface DispatchState {
     why: string;
     heldTill?: string | undefined;
     role?: string | null;
-    by?: Reason | undefined;
+    by?: StuckBy | undefined;
   }[];
   // The tasks held out of its hands, why and how each is given back, and what of each is due by hand.
   held?: { task: string; words: string; due: string[] }[];
@@ -415,7 +415,7 @@ function landedSince(home: string): { branch: string; sha: string; at: string }[
 // `failed`: it was tried and T3 Code didn't say it worked, which is counted (lib/dispatch.ts FAILS); a refusal isn't.
 // `held`: it waits on something that passes by itself, and that the planner can't start a member past either.
 // `by`: which kind of thing it waits on, for whoever says why nothing starts (lib/stuck.ts).
-type Not = { why: string; failed?: true; held?: true; by?: Reason };
+type Not = { why: string; failed?: true; held?: true; by?: StuckBy };
 type Did = { done: true; said: string } | ({ done: false } & Not);
 
 // Why no member of a role can start now, or null: the same refusals the guard gives the planner (lib/guard.ts).
@@ -648,7 +648,7 @@ export async function dispatchOnce(
     const found = owed(input).filter((due) => !only || only.includes(due.action));
     const { dues, held } = heldForYou(world, found);
     const steps = next(input, dues);
-    const waits = (due: Due, why: string, by?: Reason): DispatchState["waiting"][number] => ({
+    const waits = (due: Due, why: string, by?: StuckBy): DispatchState["waiting"][number] => ({
       ...{ key: due.key, title: due.title, task: due.task?.id ?? null, since: due.since, why },
       ...(due.role ? { role: due.role } : {}),
       ...(by ? { by } : {}),

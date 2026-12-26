@@ -26,6 +26,8 @@ const ALLOWED = new Set([
   "lib/tasks/principles.ts",
   "lib/tasks/spend.ts",
   "lib/tasks/start.ts",
+  // Why ready work starts nobody, and what to do about it: pure.
+  "lib/tasks/stuck.ts",
   "lib/tasks/direction.ts",
   "lib/tasks/sealed.ts",
   "lib/fleet.ts",

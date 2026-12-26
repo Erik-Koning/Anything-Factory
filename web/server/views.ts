@@ -5,7 +5,8 @@ import { ONLINE_MIN } from "../../lib/fleet.ts";
 import type { UsageDay } from "../../lib/tasks/spend.ts";
 import { mapAskWords, type MapView } from "../../lib/tasks/map.ts";
 import { checkAskWords } from "../../lib/tasks/your-checks.ts";
-import type { ReleasesState, Stuck, TeamState } from "../../lib/tasks/teams.ts";
+import { type StuckView, stuckView } from "../../lib/tasks/stuck.ts";
+import type { ReleasesState, TeamState } from "../../lib/tasks/teams.ts";
 
 // How many tasks are where, in words a contributor reads (journeys aren't counted: they group tasks).
 export const PROGRESS: { label: string; statuses: Status[] }[] = [
@@ -223,10 +224,10 @@ export function quietSince(team: { status: { at: string } | null; publishedAt?: 
   return now - Date.parse(from) >= ONLINE_MIN * 60_000 ? { last } : null;
 }
 
-// Why its ready work starts nobody, as its lead last said (lib/stuck.ts): not once it's paused or has nothing to do, nor
-// when its Mac has gone quiet, whose last word on it is old.
-export const stuckShown = (team: { status: TeamState | null }, now = Date.now()): Stuck | null =>
-  team.status?.state === "active" && !quietSince(team, now) ? (team.status.stuck ?? null) : null;
+// Why its ready work starts nobody, as its lead last said (lib/tasks/stuck.ts): not once it's paused or has nothing to do,
+// nor when its Mac has gone quiet, whose last word on it is old.
+export const stuckShown = (team: { name: string; status: TeamState | null }, now = Date.now()): StuckView | null =>
+  team.status?.state === "active" && !quietSince(team, now) ? stuckView(team.status.stuck, team.name) : null;
 
 // The control that took the team off the site, while it's off: a report from its lead after that means a Mac runs it
 // again (one that was asleep, or a lead moved to another Mac), and a team a Mac runs is never hidden. A team deleted
