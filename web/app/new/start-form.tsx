@@ -3,9 +3,12 @@ import { type ReactNode, useActionState, useEffect, useRef, useState } from "rea
 import { BRANCH_NAME, githubRepoOf, REPO_NAME, slugOf, START_LIMITS, START_TEAM } from "../../../lib/tasks/start.ts";
 import { Command } from "../../components/command.tsx";
 import { OFF_WORDS, type OtherMac, whyOff } from "../../components/mac-standing.ts";
-import { LinkMacSteps, MacSteps } from "../../components/mac-steps.tsx";
+import { LinkMacSteps, MacSteps, UpdateFactory } from "../../components/mac-steps.tsx";
 import { Refresh } from "../../components/refresh.tsx";
+import { carriesOn, type Earlier } from "../../components/start-choices.ts";
 import { SubscriptionOrder } from "../../components/subscription-order.tsx";
+import type { SubscriptionOption } from "../../components/subscription-words.ts";
+import type { InTheWay } from "../../server/machine-health.ts";
 import { startProjectAction, type StartFormState } from "./actions.ts";
 
 // A Mac of the person's own that starts projects, as its last report said.
@@ -15,7 +18,11 @@ export interface StartMachine {
   up: boolean;
   dir: string;
   repos: string[];
-  subscriptions: { name: string; percent: number | null }[];
+  subscriptions: SubscriptionOption[];
+  // What a budget in percent of a subscription's week comes to there, or that it stops nothing yet.
+  percentMeans: string;
+  // What a start on it would stop at now, and what to run on it.
+  trouble: InTheWay[];
   // The teams it runs already, by name: a new one can't take one of theirs.
   teams: string[];
   // Whether its factory reads the newer choices (GitHub, the team's rules, waiting once set up), and the GitHub account
@@ -56,15 +63,15 @@ function MacChoice({
   machines,
   others,
   machine,
-  lost,
+  away,
   baseURL,
   onChoose,
 }: {
   machines: StartMachine[];
   others: OtherMac[];
   machine: StartMachine;
-  // The Mac that was wanted, by name, when it can't be asked and the form is set to another.
-  lost: string | null;
+  // The Mac this was for, when it couldn't be asked and the form was set to another.
+  away: { id: string; name: string } | null;
   baseURL: string;
   onChoose: (id: string) => void;
 }) {
@@ -75,13 +82,27 @@ function MacChoice({
   };
   return (
     <>
-      {lost ? (
-        <p className="notice attention" role="status">
-          {lost} can&apos;t be asked to start projects now, so this is set to {machine.name}.
-        </p>
+      {away ? (
+        <div className="notice attention" role="status">
+          {machines.some((m) => m.id === away.id) ? (
+            <>
+              <p>
+                {away.name} can be asked to start projects now. This is still set to {machine.name}.
+              </p>
+              <button type="button" className="quiet s" onClick={() => onChoose(away.id)}>
+                Use {away.name}
+              </button>
+            </>
+          ) : (
+            <p>
+              {away.name} can&apos;t be asked to start projects now, so this is set to {machine.name}. What&apos;s {away.name}&apos;s own isn&apos;t
+              carried over: choose the repository on {machine.name} and the subscriptions again.
+            </p>
+          )}
+        </div>
       ) : null}
       <fieldset className={`choices macs${machines.length > 1 ? " pair" : ""}`} id="start-machine">
-        <legend>{machines.length > 1 ? `${machines.length} of your Macs can start it` : "One of your Macs can start it"}</legend>
+        <legend>{machines.length > 1 ? `${machines.length} of your Macs can be asked` : "One of your Macs can be asked"}</legend>
         {machines.map((m) => (
           <Choice
             key={m.id}
@@ -93,6 +114,7 @@ function MacChoice({
               <span className="mac-name">
                 <b className="code">{m.name}</b>
                 <span className={`chip ${m.up ? "ok" : "caution"}`}>{m.up ? "reporting" : "not reporting"}</span>
+                {m.trouble.length ? <span className="chip caution">would stop now</span> : null}
                 {m.newer ? null : <span className="chip caution">older factory</span>}
               </span>
             }
@@ -120,6 +142,22 @@ function MacChoice({
           running.
         </p>
       )}
+      {machine.trouble.length ? (
+        <div className="notice would-stop" role="status">
+          <p>
+            A start on {machine.name} would stop now{machine.trouble.length > 1 ? `, for ${machine.trouble.length} reasons. Put them` : ". Put it"} right
+            on it first:
+          </p>
+          <ul className="plain reasons">
+            {machine.trouble.map(({ said, command }) => (
+              <li key={said}>
+                {said}
+                {command ? <Command>{command}</Command> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {others.length ? (
         <fieldset className="choices macs-off">
           <legend>
@@ -155,6 +193,7 @@ function MacChoice({
       <details className="more" onToggle={look}>
         <summary>Use a Mac that isn&apos;t listed</summary>
         <LinkMacSteps baseURL={baseURL} />
+        <UpdateFactory />
         <p className="hint">Only Macs linked to your own account are here. One linked to someone else&apos;s starts projects for them alone.</p>
       </details>
       {looking ? <Refresh every={20} forMinutes={20} /> : null}
@@ -173,6 +212,7 @@ export function StartForm({
   wanted,
   baseURL,
   taken,
+  earlier,
   initial,
 }: {
   machines: StartMachine[];
@@ -182,12 +222,20 @@ export function StartForm({
   wanted: { id: string; name: string } | null;
   baseURL: string;
   taken: string[];
+  // Their asks that are over, whose repositories one under the same name takes up again.
+  earlier: Earlier[];
   initial: StartFormState;
 }) {
   const [state, action, pending] = useActionState(startProjectAction, initial);
-  const [machineId, setMachineId] = useState(state.machine || machines[0]?.id || "");
-  const asked = machines.find((m) => m.id === machineId);
-  const machine = asked ?? machines[0];
+  // What was chosen of a Mac's own (a repository in its folder, its subscriptions), for that Mac alone.
+  const ownOf = (id: string | undefined) => (id === state.machine ? { existing: state.existing, use: state.use } : { existing: "", use: [] });
+  // The Mac shown stays the one shown, whatever a refresh of the page brings: another is only ever chosen.
+  const [shown, setShown] = useState(() => {
+    const first = machines.find((m) => m.id === state.machine) ?? machines[0];
+    return { id: first?.id ?? "", name: first?.name ?? "" };
+  });
+  const [away, setAway] = useState(wanted && wanted.id !== shown.id ? wanted : null);
+  const machine = machines.find((m) => m.id === shown.id);
   const [repo, setRepo] = useState<StartFormState["repo"]>(state.repo);
   const [title, setTitle] = useState(state.title);
   const [name, setName] = useState(state.name);
@@ -195,7 +243,7 @@ export function StartForm({
   // Typed in by hand: it no longer follows the title.
   const [ownName, setOwnName] = useState(state.name !== "" && state.name !== slugOf(state.title));
   const [ownCreate, setOwnCreate] = useState(state.create !== "" && state.create !== state.name);
-  const [existing, setExisting] = useState(state.existing);
+  const [existing, setExisting] = useState(() => ownOf(shown.id).existing);
   const [github, setGithub] = useState(state.github);
   const [base, setBase] = useState(state.base);
   const [trusted, setTrusted] = useState(state.trusted);
@@ -212,23 +260,27 @@ export function StartForm({
   const [length, setLength] = useState(state.goal.length);
   const [unit, setUnit] = useState(state.unit);
   const [amounts, setAmounts] = useState({ daily: state.daily, weekly: state.weekly, total: state.total });
-  const [use, setUse] = useState(state.use);
+  const [use, setUse] = useState<string[]>(() => ownOf(shown.id).use);
   const alert = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (state.error) alert.current?.focus();
   }, [state]);
-  if (!machine) return null;
-
-  // What was picked from the last Mac's own (its subscriptions, and the word that someone's code may run on it) isn't
-  // carried to another.
-  const choose = (id: string) => {
-    setMachineId(id);
-    setUse(state.use);
+  // What was picked from the last Mac's own (its repository, its subscriptions, and the word that someone's code may run on
+  // it) isn't carried to another. `from` is the Mac this leaves because it can't be asked any more: said, never swapped
+  // for another without a word.
+  const choose = (id: string, from: { id: string; name: string } | null = null) => {
+    setShown({ id, name: machines.find((m) => m.id === id)?.name ?? "" });
+    setAway(from);
+    setExisting(ownOf(id).existing);
+    setUse(ownOf(id).use);
     setTrusted(false);
   };
-  // It was asked for by name, and can't be asked: said, never swapped for another without a word.
-  const lost =
-    asked || !machineId ? null : (others.find((mac) => mac.id === machineId)?.name ?? (wanted?.id === machineId ? wanted.name : "The Mac you chose"));
+  if (!machine) {
+    // The one shown can't be asked any more, as of this refresh.
+    if (machines[0]) choose(machines[0].id, shown);
+    return null;
+  }
+
   const typedTitle = (value: string) => {
     setTitle(value);
     const slug = slugOf(value);
@@ -253,10 +305,14 @@ export function StartForm({
   const fork = named && theirs && login ? `${login}/${named.name}` : null;
   const nameTaken = name !== "" && (taken.includes(name) || machine.teams.includes(name));
   const nameWrong = name !== "" && !START_TEAM.test(name);
-  const createTaken = makes && create !== "" && machine.repos.includes(create);
+  // What an ask before this one had under the same name is this one's to carry on with.
+  const carries = (from: Earlier["repo"]): boolean => carriesOn(earlier, name, machine.id, from);
+  const createTaken = makes && create !== "" && machine.repos.includes(create) && !carries({ create });
   const createWrong = makes && create !== "" && !REPO_NAME.test(create);
-  const githubThere = named !== null && machine.repos.includes(named.name);
-  const folder = makes ? create : source === "existing" ? (machine.repos.includes(existing) ? existing : (machine.repos[0] ?? "")) : (named?.name ?? "");
+  const githubThere = named !== null && machine.repos.includes(named.name) && !carries({ github: named.full });
+  // Those to choose from: what the Mac offers, and the one an ask under this name had, which it stopped offering.
+  const repos = existing && !machine.repos.includes(existing) && carries({ existing }) ? [existing, ...machine.repos] : machine.repos;
+  const folder = makes ? create : source === "existing" ? (repos.includes(existing) ? existing : "") : (named?.name ?? "");
   const canBase = machine.newer && (source === "existing" || source === "github");
   const baseWrong = canBase && base !== "" && !BRANCH_NAME.test(base);
   const onGithub = source === "github" || source === "new-github";
@@ -294,6 +350,7 @@ export function StartForm({
   const ready = missing.length === 0;
   const known = machine.subscriptions.map((sub) => sub.name);
   const chosen = use.filter((sub) => known.includes(sub));
+  const gone = ownOf(machine.id).use.filter((sub) => !known.includes(sub));
   const limits = PERIODS.flatMap(([key, , words]) => {
     const value = amounts[key].trim().replace(/^\$/, "").replace(/%$/, "");
     return value && Number(value) > 0 ? [`${sign === "$" ? "$" : ""}${value}${sign === "%" ? "%" : ""} ${words}`] : [];
@@ -323,7 +380,7 @@ export function StartForm({
           </span>
           Which Mac runs it
         </h2>
-        <MacChoice machines={machines} others={others} machine={machine} lost={lost} baseURL={baseURL} onChoose={choose} />
+        <MacChoice machines={machines} others={others} machine={machine} away={away} baseURL={baseURL} onChoose={choose} />
         {machine.newer ? null : (
           <div className="older stack">
             <p className="hint">
@@ -469,12 +526,12 @@ export function StartForm({
             value="existing"
             checked={source === "existing"}
             onChange={() => setRepo("existing")}
-            disabled={!machine.repos.length}
+            disabled={!repos.length}
             label="One already on this Mac"
             hint={
-              machine.repos.length ? (
+              repos.length ? (
                 <>
-                  {machine.repos.length} in <code>{machine.dir}</code> with no team yet. The team works in a checkout of its own, beside it.
+                  {machine.repos.length || "None"} in <code>{machine.dir}</code> with no team yet. The team works in a checkout of its own, beside it.
                 </>
               ) : (
                 <>
@@ -576,11 +633,14 @@ export function StartForm({
                 <select
                   id="start-folder"
                   name="existing"
+                  required
                   value={folder}
                   onChange={(event) => setExisting(event.target.value)}
                   aria-describedby="folder-hint"
+                  aria-invalid={existing !== "" && !folder}
                 >
-                  {machine.repos.map((r) => (
+                  <option value="">Choose a repository</option>
+                  {repos.map((r) => (
                     <option key={r} value={r}>
                       {r}
                     </option>
@@ -588,17 +648,20 @@ export function StartForm({
                 </select>
               </>
             )}
-            {createTaken || createWrong ? (
+            {createTaken || createWrong || (source === "existing" && existing && !folder) ? (
               <p id="folder-hint" className="hint wrong">
-                {createTaken
-                  ? `${machine.name} has a repository named ${create} already: choose it instead, or name this one differently.`
-                  : "Letters, digits, dots, dashes and underscores."}
+                {source === "existing"
+                  ? `${machine.name} doesn't offer ${existing} any more: it has a team by now, or it's gone from ${machine.dir}. Choose another.`
+                  : createTaken
+                    ? `${machine.name} has a repository named ${create} already: choose it instead, or name this one differently.`
+                    : "Letters, digits, dots, dashes and underscores."}
               </p>
             ) : (
               <p id="folder-hint" className="hint paths">
                 {folder ? (
                   <>
                     {makes ? "Makes" : "Uses"} {path(folder)}
+                    {makes && carries({ create }) ? ", or carries on with what the start before this one made there" : null}
                     {source === "new-github" && login ? (
                       <>
                         {" "}
@@ -606,6 +669,10 @@ export function StartForm({
                       </>
                     ) : null}
                     ; the team works in {path(`${folder}-a6g`)}.
+                  </>
+                ) : source === "existing" ? (
+                  <>
+                    One of those in <code>{machine.dir}</code>.
                   </>
                 ) : (
                   <>
@@ -815,6 +882,11 @@ export function StartForm({
               <span>Percent of a subscription's week</span>
             </label>
           </div>
+          <p className="hint">
+            {unit === "subscription"
+              ? `Percent of a subscription's week: ${machine.percentMeans}.`
+              : "Dollars, API-equivalent: what the tokens would cost on the Claude API."}
+          </p>
           <div className="inline amounts">
             {PERIODS.map(([key, label]) => (
               <label key={key} htmlFor={`start-${key}`}>
@@ -848,10 +920,16 @@ export function StartForm({
           <SubscriptionOrder
             key={machine.id}
             options={machine.subscriptions}
-            initial={state.use}
+            initial={ownOf(machine.id).use}
             empty={`it runs on ${machine.name}'s own login`}
             onChange={setUse}
           />
+          {gone.length ? (
+            <p className="hint">
+              {gone.join(" and ")} {gone.length === 1 ? "isn't" : "aren't"} on {machine.name} any more, so {gone.length === 1 ? "it's" : "they're"} off the
+              list.
+            </p>
+          ) : null}
         </fieldset>
       </section>
 
@@ -956,7 +1034,7 @@ export function StartForm({
           <dd>{chosen.length ? chosen.join(", then ") : `${machine.name}'s own login`}</dd>
         </dl>
         <p className="small">
-          {machine.name} picks this up within five minutes and {waitsForMe ? "sets it up, then waits for you" : "runs it from then on"}.
+          {machine.name} picks this up within a minute and {waitsForMe ? "sets it up, then waits for you" : "runs it from then on"}.
         </p>
         <div>
           <h3 className="small">It won&apos;t</h3>

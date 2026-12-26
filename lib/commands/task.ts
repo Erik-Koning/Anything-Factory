@@ -13,8 +13,9 @@ import { kick, pausedNow, tell } from "../dispatcher.ts";
 import { loadHandoffs } from "../handoffs.ts";
 import { laneRefusal, renameFiles } from "../lanes.ts";
 import { queueNote } from "../holds.ts";
-import { machineName } from "../machine.ts";
+import { machineName, machineNames } from "../machine.ts";
 import { boardDir, readRegistry } from "../paths.ts";
+import { platform } from "../platform/index.ts";
 import { secretDestination } from "../policies.ts";
 import { leakRefusal, leaksInWorktree } from "../secrets.ts";
 import { asOperator, teamSession } from "../session.ts";
@@ -1416,7 +1417,7 @@ const claim: Handler = async ({ home, team, run, store, who }, [id], options) =>
     const all = await store.tasks.all();
     // The operator's pause in force, read each time: one asked for a moment ago stops this claim too.
     const hold = holdOf(await store.controls.all());
-    const held = all.find((t) => t.status === "building" && heldHere(t.claim, worktree, machineName()));
+    const held = all.find((t) => t.status === "building" && heldHere(t.claim, worktree, machineNames()));
     if (held) throw new Refused(`this worktree holds task ${held.id} already; submit it (a6g task submit ${held.id}) or release it first`);
     // The graph's marks as the team's settings are now, so a setting turned off, or a role gone, holds nothing.
     if ((await inStep(store, team, all)).length) continue;
@@ -1469,7 +1470,7 @@ const claim: Handler = async ({ home, team, run, store, who }, [id], options) =>
           "approved",
           "release",
           who,
-          { all, machine: mine.machine, worktree },
+          { all, machines: [mine.machine], worktree },
           { by: `${who}@${mine.machine}`, why: `#${clash.id} is being built on the same files` }
         )
       );
@@ -1521,7 +1522,7 @@ const release: Handler = async ({ team, run, store, who }, [id], options) => {
   const blocked = optionText(options["blocked"]);
   const to: Status = blocked ? "blocked" : "approved";
   // The claimant hands it back; the planner may free one whose member is gone (the move table).
-  const ctx = { all: [], machine: machineName(), worktree: toplevelOrNull() };
+  const ctx = { all: [], machines: machineNames(), worktree: toplevelOrNull() };
   const task = await getTask(store, id);
   const refusal = moveRefusal(task, to, "release", who, ctx);
   if (refusal) throw new Refused(refusal);
@@ -1552,7 +1553,7 @@ const SECURITY_FILES_KEPT = 50;
 const submit: Handler = async ({ team, run, store, who }, [id]) => {
   if (!claims(team, who)) throw new Refused(`builders, testers and the scaffolder submit what they built; you're the ${who}`);
   const worktree = toplevel();
-  const ctx = { all: [], machine: machineName(), worktree };
+  const ctx = { all: [], machines: machineNames(), worktree };
   const task = await getTask(store, id);
   const refusal = moveRefusal(task, "review", "submit", who, ctx);
   if (refusal) throw new Refused(refusal);
@@ -1713,20 +1714,25 @@ const importTasks: Handler = async ({ home, run, team, store, who }) => {
 
 // The operator's: the whole graph into the other store (lib/tasks/migrate.ts). The file store moved from is marked,
 // so it's never written again; team.json, which commands never edit, is the operator's to change after.
-const migrateTasks: Handler = async ({ team, run, store, who }, _positional, options) => {
+const migrateTasks: Handler = async ({ team, run, store: open, who }, _positional, options) => {
   if (who !== OPERATOR) throw new Refused("moving the task graph is the operator's");
   const to = oneOf(optionText(options["to"]), ["mongo", "files"] as const, "--to");
   if (!to) throw new Refused("which store? --to mongo or --to files");
+  const { countsOf, markMoved, migrate, movedMark, movedTo } = await import("../tasks/migrate.ts");
+  const { fileStore } = await import("../tasks/files.ts");
+  // team.json may name MongoDB before the tasks are there: they're in the files still, as long as those aren't marked.
+  let store = open;
+  if (to === "mongo" && open.kind === "mongo" && !movedTo(run)) {
+    const files = fileStore(run, team.name);
+    if (Object.values(await countsOf(files)).some((n) => n > 0)) store = files;
+  }
   if (to === store.kind) throw new Refused(`this team's task graph is in ${to} already (team.json tasks.store)`);
-  // Nothing may write to the graph between the copy and the switch: the team waits, paused.
-  if (!existsSync(join(run, "paused"))) throw new Refused(`pause the team first (a6g pause ${team.name}), so nothing changes the graph while it moves`);
-  const { countsOf, markMoved, migrate, movedMark } = await import("../tasks/migrate.ts");
+  const uri = to === "mongo" ? (await import("../tasks/mongoUri.ts")).readUri() : null;
+  if (to === "mongo" && !uri) throw new Refused(`${platform.here} isn't connected to MongoDB: run a6g connect mongo, then this again`);
   const target =
     to === "mongo"
-      ? await (
-          await import("../tasks/mongo.ts")
-        ).mongoStore({ name: team.name, tasks: { ...team.tasks, store: "mongo" } }, (await import("../tasks/mongoUri.ts")).readUri())
-      : (await import("../tasks/files.ts")).fileStore(run, team.name);
+      ? await (await import("../tasks/mongo.ts")).mongoStore({ name: team.name, tasks: { ...team.tasks, store: "mongo" } }, uri)
+      : fileStore(run, team.name);
   const said = (counts: Record<string, number>) =>
     Object.entries(counts)
       .map(([name, n]) => `${n} ${name}`)
@@ -1736,17 +1742,20 @@ const migrateTasks: Handler = async ({ team, run, store, who }, _positional, opt
       console.info(`would copy ${said(await countsOf(store))} from ${store.kind} to ${to}; ${to} has ${said(await countsOf(target))} of this team's now`);
       return 0;
     }
+    // Nothing may write to the graph between the copy and the switch: the team waits, paused.
+    if (!existsSync(join(run, "paused"))) throw new Refused(`pause the team first (a6g pause ${team.name}), so nothing changes the graph while it moves`);
     const copied = await migrate(store, target);
     // What this machine counted the team using (lib/usage.ts), so its budget and charts carry on from the same totals.
-    const { countedDays } = await import("../usage.ts");
+    const { countedDays, toPublish } = await import("../usage.ts");
+    const { subscriptionsHere } = await import("../subscriptions.ts");
     const days = countedDays(run, team.name, machineName());
-    await target.usage.publish(days);
+    await target.usage.publish(toPublish(days, subscriptionsHere()));
     if (store.kind === "files") markMoved(run, to);
     else rmSync(movedMark(run), { force: true });
     console.info(
       [
         `copied ${said(copied)} from ${store.kind} to ${to}, and ${days.length} days of usage.`,
-        `Now set team.json "tasks": {"store": "${to}"${to === "mongo" && team.tasks.lead ? `, "lead": "${team.tasks.lead}"` : ""}} and run a6g register again${to === "mongo" ? " on each machine" : ""}.`,
+        `Now set team.json "tasks": {"store": "${to}"${to === "mongo" && team.tasks.lead ? `, "lead": "${team.tasks.lead}"` : ""}}, commit it, and run a6g register again, then a6g resume ${team.name}.`,
         store.kind === "files" ? "The file store is marked moved: commands refuse it from now on." : "",
       ]
         .filter(Boolean)

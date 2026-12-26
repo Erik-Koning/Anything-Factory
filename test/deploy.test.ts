@@ -90,10 +90,11 @@ function lead(serve: string, there: Record<string, string> = {}) {
 const USED = { ".a6g/versions/7.1.0/VERSION": "", ".a6g/current/bin/a6g.ts": "", ".local/bin/a6g": "", ".a6g/.lead-installed-7.1.0": "" };
 
 test("the lead's loop installs, keeps the server and the watchdog going, and ends when the server does or it's told to", async () => {
-  const falls = lead("/bin/sleep 0.4", { ".a6g/versions/7.0.0/VERSION": "" });
+  // Its server goes once the watchdog has run twice, however long that takes a busy computer.
+  const falls = lead(`until [ "$(grep -c 'watchdog run' "$HOME/../log")" -ge 2 ]; do /bin/sleep 0.05; done`, { ".a6g/versions/7.0.0/VERSION": "" });
   assert.equal(await falls.ended, 1, "the cluster starts it again");
   assert.match(falls.log(), new RegExp(`^install --key ${falls.dir}/release\\.pub --from ${falls.dir}\n`));
-  assert.ok((falls.log().match(/a6g watchdog run scheduled=1/g) ?? []).length > 1, "a run that fails doesn't end it");
+  assert.ok((falls.log().match(/a6g watchdog run scheduled=1/g) ?? []).length >= 2, "a run that fails doesn't end it");
   // One the volume has already isn't installed again, so what the operator made current stays so.
   assert.equal(await falls.start().ended, 1);
   assert.equal(falls.log().match(/install/g)?.length, 1);

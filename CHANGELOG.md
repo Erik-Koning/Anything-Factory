@@ -11,6 +11,56 @@
   - **Start one** on a Mac's card opens the form with that Mac chosen. When the Mac you wanted can't be asked, the form says
     which one it's set to instead.
   - Changing the Mac no longer carries over the last one's repository, subscriptions, or your word that you trust the code.
+- **One command makes a Mac ready: `a6g setup`.** It goes through the thirteen things a Mac needs to start projects, asks
+  only for what's missing, and ends by saying how the Mac stands. `a6g setup --check` only says it, and changes nothing.
+  The Mac's report to the site carries the same list.
+- **A start checks first.** Before it makes or clones anything, the Mac goes through all a project needs of it: T3 Code
+  and Claude Code, a subscription that's open, git, GitHub where the team is to open pull requests, room on its disk. It says
+  everything that's in the way at once, with one command that puts right what it can and carries on. A project that runs
+  on Docker has it started when it isn't running. The form says the same beforehand, from the Mac's last report.
+- **One command to set a Mac up, and what each one lacks.** Start a project and Machines say `a6g setup` where they gave
+  three or four commands in turn (a Mac on an older factory is still given those). A Mac's card says when a start on it
+  would stop now, why, and what to run.
+- **A start that stops can be carried on, with all you chose.** One command, `a6g projects start <team>`, goes on from
+  where it stopped, also when the team was registered already; its budget, its working agreement, its subscriptions and
+  "wait for me" used to be lost on the way. Asking again keeps the repository the first try had. A start whose Mac has
+  said nothing for 90 minutes is over, and its name is free again.
+- **A Mac that couldn't do it is shown that way.** One that can't see an ask, or couldn't carry it out, says so with the
+  command that puts it right. Turning a Mac on for projects installs the watchdog that picks them up, and linking one asks
+  what to call it before its database is connected.
+- **Linking a Mac again keeps its place on the site,** with what it was asked. Unlinking one withdraws what it hadn't begun.
+- **Budgets on the site say what they do.** The form shows the limits on single subscriptions, and no longer drops them
+  without a word when the unit changes or the budget is cleared. Start a project says that a percent budget holds nothing until
+  the subscription's week has been measured.
+- **Teams lists every step that brings a team's tasks to the site.** Two were missing.
+- **A secret that couldn't be saved can be sent again at once,** and the site names the database permission it lacks.
+- **A Mac keeps its place under a new name.** Its claimed tasks, its lead and what it used stay with it when you rename it.
+  They used to be lost, and the day's spend was counted twice.
+- **A team knows which Macs run it.** A second lead, or a second Mac with the same name, is refused with what to do instead;
+  `a6g register --force` goes on when the other Mac is gone for good. A team that named no lead used to be led by every Mac it
+  was registered on.
+- **Budgets hold on every Mac.** One that only builds starts nobody once the team's budget is spent, also while the lead is
+  off. Two Claude accounts with the same name on two Macs aren't counted as one any more.
+- **A Mac that takes the lead keeps the subscriptions you chose on it,** or finds the old lead's by account, and says which.
+- **When Claude turns a request away at a subscription's limit, the team moves on or waits at once,** instead of
+  failing on it until the next reading. When a subscription's usage can't be read, you're told why after an hour and again
+  when it's back, and your limits hold by an estimate meanwhile.
+- **`a6g task migrate` asks for the MongoDB connection before it asks for a pause,** and carries on a copy that was cut short.
+- **`a6g clean <team>` says which finished worktrees can go.** Each is a whole checkout with its own packages and build
+  output. It lists those that hold nothing, and says what each of the rest does: files nobody committed, commits no branch
+  has, a task or a program still at it. Alone it changes nothing; `--remove` removes the first kind, looking at each again
+  just before.
+- **Opus and Sonnet are 5.6.** A role set to `opus` or `sonnet` runs on the newer model, at the same price. A team that
+  named one of them in full already had it counted at nothing in its budget; it's counted now.
+- **The guard refuses less of what's harmless, and one thing more.** `pnpm exec playwright test -g '…'` isn't a global
+  install, `wrangler d1 … --local` isn't a deploy, `curl http://localhost:$PORT/…` doesn't leave this machine, and a member
+  may close the preview it opened. Cloudflare's own `cf`, which deploys and sets secrets, is held to the deploy rule.
+- **The site's type and layouts are on one scale.** Seven sizes of type where there were 27, and four widths at which a page
+  changes where there were 20. `docs/design.md` says what the look is for, and a test keeps to it.
+- **For whoever runs the site: `npm run deploy -- <stage>` looks first.** It says everything that would stop the deploy
+  before it starts one, and asks the site after. Production without an address for its alarm is refused: a deploy without
+  one used to take the uptime alarm away without a word. `docs/releasing.md` is the one procedure, backups included.
+- **CI leaves nothing out.** It used to skip every test that drives a browser or a container, and never built the web app.
 
 ## 0.9.0: The complete factory, and whole journeys
 

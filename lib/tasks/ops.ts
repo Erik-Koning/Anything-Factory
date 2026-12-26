@@ -50,7 +50,7 @@ import { instancesOf, loadTeam, type Team } from "../config.ts";
 import { loadHandoffs } from "../handoffs.ts";
 import { laneRefusal } from "../lanes.ts";
 import { readLimits } from "../holds.ts";
-import { machineName } from "../machine.ts";
+import { machineNames } from "../machine.ts";
 import { builtWith } from "./group.ts";
 import { awaitsPrototype, handedIn, operatorPicks, pickAnswer, type Prototype, readyToPick } from "./prototype.ts";
 import { type Pace, pace } from "../pace.ts";
@@ -329,18 +329,19 @@ export async function renewClaims(openStore: () => Promise<Store>, run: string, 
   const now = new Date();
   utimesSync(mark, now, now);
   const store = await openStore();
-  const machine = machineName();
+  const machines = machineNames();
   let renewed = 0;
   try {
     for (const id of ids) {
       const task = await store.tasks.get(id);
       const claim = task?.claim;
-      if (!task || !claim || task.status !== "building" || !heldHere(claim, worktree, machine)) continue;
+      if (!task || !claim || task.status !== "building" || !heldHere(claim, worktree, machines)) continue;
       const written = await store.tasks.replace({ ...task, claim: { ...claim, until: new Date(Date.now() + leaseMin * 60_000).toISOString() } });
       // Changed meanwhile (released, expired, submitted): the next heartbeat looks again.
       if (written) renewed++;
     }
-    if (!renewed && !(await store.tasks.all()).some((t) => t.status === "building" && heldHere(t.claim, worktree, machine))) rmSync(mark, { force: true });
+    if (!renewed && !(await store.tasks.all()).some((t) => t.status === "building" && heldHere(t.claim, worktree, machines)))
+      rmSync(mark, { force: true });
   } finally {
     await store.close();
   }

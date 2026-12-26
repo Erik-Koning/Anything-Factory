@@ -1,11 +1,11 @@
 import { tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { budgetCheck } from "../lib/budget.ts";
 import { readLimits } from "../lib/holds.ts";
-import { parseUsageReport, type SubscriptionState, withReading } from "../lib/subscriptions.ts";
+import { gate, parseUsageReport, type SubscriptionState, whyUnread, withGuess, withReading } from "../lib/subscriptions.ts";
 import { type Limits, holdOf } from "../lib/tasks/controls.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { newTask, type Task } from "../lib/tasks/model.ts";
@@ -120,6 +120,68 @@ const spend = (fields: Partial<Spend> = {}): Spend => ({
   ...fields,
 });
 const graph: Task[] = [{ ...newTask({ team: "app", title: "a", kind: "feature", status: "building", by: "planner" }), id: "7", version: 1 }];
+
+describe("a subscription whose usage can't be read", () => {
+  test("why, in a line: a time-out, no Claude Code, how it ended and what it printed, and never a token", () => {
+    const ran = (fields: Partial<Parameters<typeof whyUnread>[0]>) => whyUnread({ status: 0, stdout: "", stderr: "", ...fields });
+    const error = (code: string) => Object.assign(new Error(code), { code });
+    assert.equal(ran({ status: null, error: error("ETIMEDOUT") }), "claude -p /usage didn't answer within 90 seconds");
+    assert.equal(ran({ status: null, error: error("ENOENT") }), "there's no claude on the PATH");
+    assert.equal(ran({ status: 1 }), "claude -p /usage ended with exit status 1, and printed nothing");
+    assert.equal(
+      ran({ status: 1, stdout: `${report(null)}\n${JSON.stringify({ type: "result", is_error: true, result: "Not signed in · Please run /login" })}` }),
+      'claude -p /usage ended with exit status 1, and printed "Not signed in · Please run /login"'
+    );
+    assert.equal(ran({ stdout: report(null) }), "claude -p /usage gave no usage report, and printed nothing");
+    const key = `sk-ant-api03-${"Ab3dE5fG7h".repeat(9)}-AA`;
+    for (const stderr of [`invalid key ${key}`, `Authorization: Bearer ${"q7W2e9R4t1".repeat(4)}`, `token=${"q7W2e9R4".repeat(2)}`]) {
+      const why = ran({ status: 1, stderr });
+      assert.doesNotMatch(why, /Ab3dE5|q7W2e9/, why);
+      assert.match(why, /exit status 1/);
+    }
+    assert.ok(ran({ status: 1, stderr: "x y ".repeat(500) }).length < 300);
+  });
+
+  const RESET = "2026-11-08T16:00:00.000Z";
+  const state: SubscriptionState = {
+    readings: { work: { account: "work", at: "2026-11-08T12:00:00.000Z", percent: 80, resetsAt: RESET, scoped: [], spent: 400 } },
+    estimates: [{ at: "2026-11-08T12:00:00.000Z", account: "work", dollars: 500 }],
+    week: 500,
+  };
+  const names = ["work", "spare"];
+  const now = new Date("2026-11-10T16:00:00.000Z");
+  const hours = { "2026-11-08T12": 300, "2026-11-08T17": 100, "2026-11-10T09": 160 };
+
+  test("after its week reset, what the factory counted since is what it's held to: an estimate, and only where you set a limit", () => {
+    const guessed = withGuess(state, "work", hours, now);
+    assert.deepEqual(guessed.guesses?.["work"], { at: now.toISOString(), percent: 52, resetsAt: "2026-11-15T16:00:00.000Z" });
+    const at = (weekly: number | null, of = guessed) => gate("work", of, weekly === null ? {} : { work: { weekly } }, names, now);
+    assert.deepEqual(at(50), {
+      ...{ open: false, exhausted: false, room: false, kind: "limit", until: "2026-11-15T16:00:00.000Z" },
+      why: "work is at about 52% of its week, by what was used on this Mac since its usage could last be read, and its limit is 50%",
+    });
+    assert.equal(at(50, state).open, true, "without it, nothing would hold it");
+    assert.deepEqual([at(60).open, at(60).room, at(55).room], [true, true, false]);
+    assert.equal(at(null).open, true, "no limit of yours: open until Claude says otherwise");
+    assert.equal(gate("spare", guessed, { all: { weekly: 50 } }, names, now).kind, "all");
+    // Its week over too, it says nothing; a reading takes its place.
+    assert.equal(gate("work", guessed, { work: { weekly: 50 } }, names, new Date("2026-11-15T16:00:01.000Z")).open, true);
+    const read = withReading(guessed, "work", { percent: 10, resetsAt: "2026-11-15T16:00:00.000Z", scoped: [] }, hours, now);
+    assert.equal(read.guesses?.["work"], undefined);
+    // Two weeks on, only this one's counts.
+    assert.equal(withGuess(state, "work", hours, new Date("2026-11-17T16:00:00.000Z")).guesses?.["work"]?.percent, 0);
+  });
+
+  test("within the week it was last read in, it's that reading and what was used since", () => {
+    const later = new Date("2026-11-08T15:00:00.000Z");
+    const guessed = withGuess(state, "work", { "2026-11-05T12": 400, "2026-11-08T13": 25 }, later);
+    assert.deepEqual(guessed.guesses?.["work"], { at: later.toISOString(), percent: 85, resetsAt: RESET });
+    assert.equal(gate("work", guessed, { work: { weekly: 85 } }, names, later).open, false);
+    assert.equal(gate("work", guessed, { work: { weekly: 90 } }, names, later).open, true);
+    // Nobody knows what its week comes to: nothing to go by.
+    assert.equal(withGuess({ ...state, estimates: [], week: null }, "work", hours, later).guesses, undefined);
+  });
+});
 
 describe("budgets in shares of a subscription", () => {
   test("a share is that much of a subscription's week in dollars; over 100% is more than one subscription's worth", () => {
@@ -290,6 +352,66 @@ describe("a6g budget in percent, a6g subscriptions, and the watchdog", () => {
         { mode: 0o755 }
       );
       assert.doesNotMatch((await w.a6g("subscriptions", "check")).out, /sign-in ends/);
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("one that can't be read says why, is held to an estimate, and is told of once after an hour and once when it's back", async () => {
+    const { w } = await world();
+    try {
+      const dir = join(w.a6gHome, "logins", "work");
+      assert.equal((await w.a6g("subscriptions", "add", "work")).code, 0);
+      assert.equal((await w.a6g("subscriptions", "limit", "work", "--weekly", "50%")).code, 0);
+      const file = join(w.a6gHome, "subscriptions", "state.json");
+      const state = () => JSON.parse(readFileSync(file, "utf8")) as SubscriptionState;
+      const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+      // Read three hours ago; its week, about $10, reset two hours ago, and $5.25 was used on it since.
+      const reading = { account: "work", at: ago(3), percent: 80, resetsAt: ago(2), scoped: [], spent: 8 };
+      write(join(w.a6gHome, "subscriptions"), {
+        "state.json": { readings: { work: reading }, estimates: [{ at: ago(3), account: "work", dollars: 10 }], week: 10 },
+      });
+      write(join(dir, "projects", "-somewhere"), {
+        "s.jsonl": `${JSON.stringify({ type: "assistant", timestamp: ago(0.1), message: { id: "m", model: "claude-opus-5-5", usage: { input_tokens: 1_312_500 } } })}\n`,
+      });
+      // This Mac's own login beside it, never read: one on an API key has no usage to report.
+      mkdirSync(join(w.root, "home", ".claude"), { recursive: true });
+      const bin = tmp("a6g-claude-");
+      w.env["PATH"] = `${bin}:${w.env["PATH"]}`;
+      const claude = (usage: string) =>
+        writeFileSync(join(bin, "claude"), `#!/bin/sh\nif [ "$1" = auth ]; then echo '{"loggedIn": true}'; exit 0; fi\n${usage}\n`, { mode: 0o755 });
+      claude("echo 'the service is unavailable' >&2; exit 3");
+      const checked = await w.a6g("subscriptions", "check");
+      assert.match(
+        checked.out,
+        /couldn't read the work subscription's usage: claude -p \/usage ended with exit status 3, and printed "the service is unavailable"/
+      );
+      assert.match(
+        checked.out,
+        /closed: work is at about 53% of its week, by what was used on .* since its usage could last be read, and its limit is 50%/
+      );
+      assert.match(checked.out, /work \(.*\): .*stale: last read .*, and not since \(claude -p \/usage ended with exit status 3/);
+
+      const told = (what: RegExp) => w.calls().filter((call) => call.startsWith("osascript") && what.test(call)).length;
+      const pass = async () => {
+        rmSync(join(w.a6gHome, ".stamp-subscriptions"), { force: true });
+        rmSync(join(w.a6gHome, ".stamp-full-run"), { force: true });
+        assert.equal((await w.a6g("watchdog", "run")).code, 0);
+      };
+      await pass();
+      assert.equal(told(/usage/), 0, "one that failed for a moment isn't news");
+      const unread = Object.entries(state().unread ?? {}).map(([name, note]) => [name, { ...note, since: ago(1.1) }]);
+      assert.deepEqual(unread.map(([name]) => name).sort(), ["default", "work"]);
+      write(join(w.a6gHome, "subscriptions"), { "state.json": { ...state(), unread: Object.fromEntries(unread) } });
+      await pass();
+      await pass();
+      assert.equal(told(/The work subscription's usage couldn't be read for over an hour/), 1, w.calls().join("\n"));
+      assert.equal(told(/default/), 0);
+      claude(`cat <<'EOF'\n${report(12)}\nEOF`);
+      await pass();
+      await pass();
+      assert.equal(told(/The work subscription's usage is read again: 12% of its week is used/), 1, w.calls().join("\n"));
+      assert.deepEqual([state().unread, state().guesses], [undefined, undefined]);
     } finally {
       await w.close();
     }

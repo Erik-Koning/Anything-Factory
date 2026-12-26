@@ -6,9 +6,17 @@ const PORT = Number(process.env.E2E_PORT ?? 3100);
 export const ORIGIN_SECRET = process.env.E2E_ORIGIN_SECRET ?? "e2e-origin-secret-only-for-the-tests-0123456789";
 export const DEFAULT_IP = "198.51.100.7";
 
+// The files that start from nothing of their own, so CI can run each beside the rest. Every other one is part of the
+// story, a new one too: none can be left out of every group.
+export const ALONE = ["map", "organisations"];
+const group = process.env.E2E_GROUP;
+if (group && group !== "story" && !ALONE.includes(group)) throw new Error(`E2E_GROUP is story, ${ALONE.join(" or ")}, not ${group}`);
+const alone = (name: string): string => `**/${name}.spec.ts`;
+
 // npm run test:e2e builds the app, then runs these against a local MongoDB (tests/e2e/global-setup.ts).
 export default defineConfig({
   testDir: "tests/e2e",
+  ...(group === "story" ? { testIgnore: ALONE.map(alone) } : group ? { testMatch: alone(group) } : {}),
   globalSetup: "./tests/e2e/global-setup.ts",
   // One story, in order: the admin invites the contributor who then signs in, and so on.
   workers: 1,

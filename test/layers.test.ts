@@ -1,5 +1,6 @@
 // Which layer decides a setting (lib/layers.ts), and a team held to what its organisation locks: its own file may only be
 // stricter, wherever the factory reads it (lib/config.ts, lib/handoffs.ts, lib/budget.ts, lib/steer.ts).
+import "./helpers.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -99,7 +100,7 @@ describe("which layer decides", () => {
   });
 
   test("a role's model is held to the models allowed; a family's name allows all of it", () => {
-    assert.ok(modelAllowed(["opus"], "claude-opus-5-1") && modelAllowed(["claude-opus-5-5"], "opus") && !modelAllowed(["claude-opus-5-1"], "opus"));
+    assert.ok(modelAllowed(["opus"], "claude-opus-5-1") && modelAllowed(["claude-opus-5-6"], "opus") && !modelAllowed(["claude-opus-5-1"], "opus"));
     const out = inForce([factory, acme({ models: ["sonnet", "opus"] }), team({ model: "opus", "roles.planner.model": "fable" })]);
     assert.equal(out["model"]?.value, "opus");
     assert.match(String(out["roles.planner.model"]?.value), /^claude-sonnet-/);

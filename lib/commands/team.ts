@@ -60,11 +60,12 @@ import * as t3 from "../t3.ts";
 import { die, git, localTime, type Options, parseArgs, readJson, writeJson } from "../util.ts";
 import { acquireSlot } from "../lock.ts";
 import { answers, applyTeamControls, ensureWatchdog, keptWorktrees, mergedWorktrees, reportTeamState, watchOnce } from "./watchdog.ts";
-import { machineName } from "../machine.ts";
+import { isThisMachine, machineId, machineName } from "../machine.ts";
+import { inTheWay, inTheWayWords, keepRecord, takeOffRecord } from "../on-team.ts";
 import { holdLead, mayLead } from "../lead.ts";
 import { bringForward, dataUnfitFor, noteUpgrade, settingsLostIn, upgradeDone, upgradeRecord, wentBack } from "../upgrade.ts";
 import { describeBackup } from "./backup.ts";
-import { describeLead, leaseInTheWay, letLeaseGo, releaseLead, takeOver } from "../takeover.ts";
+import { describeLead, leaseInTheWay, letLeaseGo, releaseLead, subscriptionsAtRegister, takeOver } from "../takeover.ts";
 import { isLead, leadName, multiMachine, remoteOf } from "../tasks/machines.ts";
 import { noteTrail } from "../trail.ts";
 import { underHome } from "../orders.ts";
@@ -153,17 +154,61 @@ export async function register(argv: string[]): Promise<number> {
   const { positional, options } = parseArgs(argv, { booleans: ["force", "worker"] });
   const home = homeFrom(positional[0]);
   const team = loadTeam(home);
-  const run = readRegistry(team.name)?.run ?? defaultRunDir(team.name);
+  const before = readRegistry(team.name);
+  const run = before?.run ?? defaultRunDir(team.name);
   const held = await leaseInTheWay(team, run);
   if (held) die(`${team.name} isn't registered here with .a6g/team.json as it is now, which names nobody to stand by: ${held}`);
+  const gone = await clearTheWay(team, run, { worker: Boolean(options["worker"]), force: Boolean(options["force"]) });
   await bringForward(team, run, (text) => console.info(`  ${text}`));
+  if (!options["worker"] && isLead(team) && (!before || before.worker)) await bringSubscriptions(team, run, gone);
   const code = registerTeam(home, { force: Boolean(options["force"]), worker: Boolean(options["worker"]), engine: engineOption(options["docker"]) });
   if (code === 0 && !readRegistry(loadTeam(home).name)?.worker) await fileAtRegister(home);
   if (code === 0) {
     await dropLease(team, run);
+    await goOnRecord(team, run);
     await publishTeam(home);
   }
   return code;
+}
+// Another machine of the team that has this one's name, or leads it already (lib/on-team.ts): said with what to do about
+// it, before anything changes here. With --force the operator says that machine is gone, and its record goes. Resolves to
+// that machine's name, or null.
+async function clearTheWay(team: Team, run: string, { worker, force }: { worker: boolean; force: boolean }): Promise<string | null> {
+  // One that asks to be a worker of a team that names no lead yet: the steps are the same.
+  const found = await inTheWay(team, run, worker && team.tasks.lead !== null ? "worker" : "lead");
+  if (!found) return null;
+  if (!force) die(`${team.name} isn't registered here: ${inTheWayWords(found)}`);
+  await takeOffRecord(team, run, found.machine);
+  console.warn(
+    `  note: ${found.why}. As you said --force, ${found.machine.name} is taken off ${team.name}'s list of machines. If it still runs, it puts itself back within five minutes: a6g unregister ${team.name} there`
+  );
+  return found.machine.name;
+}
+// Which subscriptions the team runs on here, where another machine led it (lib/takeover.ts).
+async function bringSubscriptions(team: Team, run: string, from: string | null): Promise<void> {
+  try {
+    const said = await subscriptionsAtRegister(team, run, from);
+    if (said) console.info(`  ${said}`);
+  } catch (error) {
+    console.warn(
+      `  note: couldn't read which subscriptions the team ran on before (${(error as Error).message.split("\n")[0]}): a6g subscriptions says which it runs on here`
+    );
+  }
+}
+async function goOnRecord(team: Team, run: string): Promise<void> {
+  if (team.board.type !== "tasks") return;
+  try {
+    const store = await openStore(team, run);
+    try {
+      await keepRecord(store, team.name, readRegistry(team.name)?.worker ? "worker" : "lead");
+    } finally {
+      await store.close();
+    }
+  } catch (error) {
+    console.warn(
+      `  note: couldn't say in the team's store that this machine runs it (${(error as Error).message.split("\n")[0]}); its watchdog tries again within five minutes`
+    );
+  }
 }
 // A team that names nobody to stand by any more has no use for its lease. One that can't be let go now stays in force,
 // and this machine goes on holding it, until a6g register is run again.
@@ -275,7 +320,7 @@ function registerTeam(
 
   // One that may lead and doesn't now stands by (lib/takeover.ts): it's a worker until it leads, with every role ready
   // for when it does. With --worker it builds meanwhile.
-  const may = mayLead(team.tasks).includes(machineName());
+  const may = mayLead(team.tasks).some((m) => isThisMachine(m, team.name));
   const standsBy = !isLead(team) && may ? (worker ? "builds" : "waits") : null;
   if (standsBy) worker = true;
   // A worker machine of a team on several machines runs builders only: the lead runs the rest, the team's environment
@@ -404,9 +449,8 @@ function registerTeam(
     mode: team.mode,
     ...(worker ? { worker: true } : {}),
     ...(meanwhile ? { standsBy: meanwhile } : {}),
-    ...(worker || meanwhile
-      ? { branch: team.branch, limits: Object.fromEntries((meanwhile ? ["builder"] : roles).map((role) => [role, team.roles[role]?.limit ?? 0])) }
-      : {}),
+    ...(worker || meanwhile ? { limits: Object.fromEntries((meanwhile ? ["builder"] : roles).map((role) => [role, team.roles[role]?.limit ?? 0])) } : {}),
+    branch: team.branch,
     startPrompt:
       team.startPrompt ??
       'Start the team, or pick it up where your log leaves off: read the documents your rules list, then work through "Each time you wake".',
@@ -439,7 +483,7 @@ function registerTeam(
   return 0;
 }
 
-// Each model and the roles on it, in a line: "claude-fable-5-2 for the planner and scaffolder; claude-opus-5-5 for …".
+// Each model and the roles on it, in a line: "claude-fable-5-2 for the planner and scaffolder; claude-opus-5-6 for …".
 export function describeModels(models: Record<string, string>): string {
   const on = new Map<string, string[]>();
   for (const [role, model] of Object.entries(models)) on.set(model, [...(on.get(model) ?? []), role]);
@@ -496,12 +540,27 @@ export async function unregister(argv: string[]): Promise<number> {
         ...kept.map((kind) => `    a6g disconnect ${kind} --team ${name}   (${KINDS[kind].title})`),
       ].join("\n")
     );
-  // Its lead takes it off the web app too: its tasks and history stay there, and a6g register puts it back.
+  // This machine is no longer one of the team's (lib/on-team.ts). Its lead takes it off the web app too: its tasks and
+  // history stay there, and a6g register puts it back.
+  if (entry.tasks?.store === "mongo" && entry.worker)
+    try {
+      const store = await openStore({ name, tasks: entry.tasks }, entry.run);
+      try {
+        await store.machines?.remove(machineId());
+      } finally {
+        await store.close();
+      }
+    } catch (error) {
+      console.warn(
+        `  couldn't take this machine off ${name}'s list of machines (${(error as Error).message.split("\n")[0]}): the others there go on counting it as one`
+      );
+    }
   if (entry.tasks?.store === "mongo" && !entry.worker)
     try {
       const store = await openStore({ name, tasks: entry.tasks }, entry.run);
       try {
         await releaseLead(entry, store);
+        await store.machines?.remove(machineId());
         await takeOffApp(store, name, `unregistered on ${machineName()}`);
         console.info(`  ${name} is off the web app (a6g register puts it back)`);
       } finally {
@@ -527,6 +586,8 @@ export async function start(argv: string[]): Promise<number> {
   operatorOnly("start");
   const { positional, options } = parseArgs(argv, { booleans: ["take-over"] });
   let entry = entryFor(positional[0] ?? die("usage: a6g start <team> [--take-over]"));
+  const other = entry.tasks && (await inTheWay({ name: entry.name, tasks: entry.tasks }, entry.run, entry.worker ? "worker" : "lead"));
+  if (other) die(`${entry.name} isn't started here: ${inTheWayWords(other)}`);
   if (options["take-over"]) {
     ensureWatchdog();
     const release = await acquireSlot([join(entry.run, ".watch.lock")], { waitMin: 1, holder: "a6g" });
@@ -1009,7 +1070,7 @@ export async function status(argv: string[]): Promise<number> {
     const kept = keptWorktrees(entry.run);
     if (kept.length)
       console.info(
-        `   kept ${kept.length} finished worktrees that may hold work (nothing deletes them; look, then git worktree remove): ${kept.join("; ")}`
+        `   kept ${kept.length} finished worktrees that may hold work (nothing deletes them; a6g clean ${entry.name} says what each holds): ${kept.join("; ")}`
       );
     const merged = mergedWorktrees(entry);
     if (merged) console.info(`   ${merged}`);

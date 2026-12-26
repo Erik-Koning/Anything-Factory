@@ -271,7 +271,7 @@ export async function findings({ checkouts = true }: { checkouts?: boolean } = {
       };
       const keptWork = (): void => {
         const kept = keptWorktrees(entry.run);
-        if (kept.length) warn(`${name}: ${kept.length} finished worktrees are kept because they may hold work (a6g status ${name} lists them)`);
+        if (kept.length) warn(`${name}: ${kept.length} finished worktrees are kept because they may hold work (a6g clean ${name} says what each holds)`);
       };
       // The watchdog's run: what the registry and the run folder say, and no more.
       if (!checkouts) {

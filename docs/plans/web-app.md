@@ -156,7 +156,8 @@ operator deploys it; teams never do (Article 7).
       recording who added it; the board; a page per task; switching teams; unit and end-to-end tests
 - [x] Phase 5c (2026-11-01): authenticators for everyone, new IP addresses confirmed by email, the audit log, the CDN's
       secret; the deployment written (Lightsail behind CloudFront, by SST) and type-checked, the image's server run
-- [ ] Phase 6: deploy (`sst deploy`, Atlas user), and an end-to-end run with a team on Mongo
+- [x] Phase 6: deploy (`sst deploy`, Atlas user), and an end-to-end run with a team on Mongo (deployed since 0.8.0;
+      [releasing.md](../releasing.md) has the steps now)
 
 ## Out of scope
 

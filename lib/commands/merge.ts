@@ -50,7 +50,7 @@ import { type GateBox, openGate } from "../sandbox/gate.ts";
 import { leakRefusal, leaksInRange } from "../secrets.ts";
 import { inTeam, teamSession } from "../session.ts";
 import { holdLead, type LeadHold } from "../lead.ts";
-import { machineName } from "../machine.ts";
+import { isThisMachine, machineName } from "../machine.ts";
 import { keptCopy } from "../organisation.ts";
 import { isTest, securityFiles } from "../blast.ts";
 import { branchRef, integrationDiverged, isLead, leadName, pushIntegration, remoteHolds, remoteOf } from "../tasks/machines.ts";
@@ -254,7 +254,7 @@ const stillLeads = async (lead: LeadHold | null): Promise<string | null> => (awa
 
 // Why this machine merges nothing: another leads, or it holds the lead itself and hasn't finished taking over.
 const notHere = (team: Parameters<typeof leadName>[0]): string =>
-  leadName(team) === machineName()
+  isThisMachine(leadName(team), team.name)
     ? `${machineName()} hasn't finished taking the team over, so it merges nothing yet: a6g status says why`
     : `merges happen on the team's lead machine, ${leadName(team)}`;
 

@@ -21,6 +21,6 @@ a6g subscriptions use my-app default,acme                                    # o
 - **Google Cloud** uses the sign-in this machine has (`gcloud auth application-default login`). Members in containers
   ([sandbox.md](sandbox.md)) can't have it, so a team with the sandbox on needs another route.
 - **Models** are asked for by Anthropic's own ids, which Claude Code turns into the provider's. On Microsoft Foundry, name
-  each deployment as its model (`claude-opus-5-5`). Your account needs access to every model the team's roles are on.
+  each deployment as its model (`claude-opus-5-6`). Your account needs access to every model the team's roles are on.
 - A role on a model the team may not run there moves to the next subscription in its list, or waits. A session that
   starts with no model named is refused where you listed some, since Claude Code would pick one itself.

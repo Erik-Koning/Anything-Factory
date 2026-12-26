@@ -228,7 +228,8 @@ questions or from blocked. It leaves 30 verdicts given twice or after the branch
 wasn't in review, which the planner made by hand. `test/replay.test.ts` holds this, and names the other hand-offs with why a
 history can't show each. And CI is green on both systems.
 
-**Left:** CI has never run, since nothing is pushed. The trial.
+**Left:** the trial. (CI has run on every push since 0.9.0; until 0.9.1 it left out the tests that drive a browser or a
+container.)
 
 ### 1. Code does the routine
 

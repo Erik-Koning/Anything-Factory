@@ -18,6 +18,7 @@ import {
   refreshCheckout,
 } from "../lib/tasks/machines.ts";
 import { newTask, type Task, withEvent } from "../lib/tasks/model.ts";
+import { budgetControl } from "../lib/tasks/controls.ts";
 import { decide } from "../lib/tasks/decide.ts";
 import { keyHash } from "../lib/tasks/requests.ts";
 import { repoOfRemote, settingsOf } from "../lib/tasks/teams.ts";
@@ -27,8 +28,10 @@ import { machineReport } from "../lib/commands/watchdog.ts";
 import { markMoved, migrate } from "../lib/tasks/migrate.ts";
 import { openStore, update } from "../lib/tasks/store.ts";
 import { storeOver } from "../lib/tasks/mongo.ts";
+import { encodePath } from "../lib/usage.ts";
 import { letGo } from "../lib/takeover.ts";
 import { fakeMongo } from "./fake-mongo.ts";
+import { sharedMongo } from "./shared-mongo.ts";
 
 const team = (overrides: RawTeam = {}) =>
   baseTeam({ roles: { planner: {}, builder: { limit: 2 }, reviewer: { limit: 1 }, approver: { limit: 1 } }, ...overrides });
@@ -222,11 +225,79 @@ describe("moving a task graph to Mongo", () => {
     await assert.rejects(openStore({ name: "fixture", tasks: { store: "files", database: "a6g", lead: null } }, run), /moved to mongo/);
   });
 
-  test("is the operator's, from the store team.json names", async () => {
+  test("is the operator's, from the store the tasks are in, and says first what it needs", async () => {
     const { as } = setup();
     assert.match((await a6g(["task", "migrate", "--to", "mongo"], as("planner"))).out, /operator's/);
     assert.match((await a6g(["task", "migrate", "--to", "files"], as(null))).out, /in files already/);
-    assert.match((await a6g(["task", "migrate", "--to", "mongo"], as(null))).out, /pause the team first/);
+    // What it can't do without comes first: asked for a pause, the operator would stop the team for nothing.
+    const out = (await a6g(["task", "migrate", "--to", "mongo"], as(null))).out;
+    assert.match(out, /isn't connected to MongoDB: run a6g connect mongo, then this again/);
+    assert.doesNotMatch(out, /pause|are in Mongo/);
+  });
+
+  test("one that stopped half way carries on, and one whose documents changed since is refused by name", async () => {
+    const title = (id: string, title: string) => ({
+      id,
+      fields: newTask({ team: "fixture", title, kind: "feature", status: "approved", by: "planner" }),
+    });
+    const files = fileStore(tmp("a6g-run-"), "fixture");
+    for (const { id, fields } of [title("7", "seven"), title("8", "eight")]) await files.tasks.createAs(id, fields);
+    // Written to since it was made, which a copy doesn't count.
+    await update(files.tasks, "7", (t) => ({ ...t, title: "seven, again" }));
+    await files.stakeholders.create({ team: "fixture", name: "Dana", email: "d@example.com", role: "customer", createdAt: "x" });
+    const half = async (id: string) => {
+      const mongo = storeOver(fakeMongo(), { name: "fixture", tasks: { store: "mongo", database: "a6g", lead: null } });
+      const { id: _id, version: _version, ...fields } = (await files.tasks.get(id)) as Task;
+      await mongo.tasks.createAs(id, fields);
+      return mongo;
+    };
+    const mongo = await half("7");
+    assert.deepEqual(await migrate(files, mongo), { tasks: 2, requests: 0, stakeholders: 1, cycles: 0, controls: 0, decisions: 0 });
+    assert.deepEqual(
+      (await mongo.tasks.all()).map((t) => [t.id, t.title]),
+      [
+        ["7", "seven, again"],
+        ["8", "eight"],
+      ]
+    );
+    const changed = await half("7");
+    await update(changed.tasks, "7", (t) => ({ ...t, title: "another" }));
+    await assert.rejects(migrate(files, changed), /already has this team's tasks \(1\), and tasks 7 isn't as it is here; nothing was copied/);
+    assert.equal((await changed.tasks.all()).length, 1);
+  });
+
+  test("asks for the pause once it's connected, copies again after a copy cut short, and goes by where the tasks are", async () => {
+    const db = await sharedMongo();
+    try {
+      const { home, run, as, store } = setup();
+      const keychain = fakeKeychain();
+      write(keychain, { "a6g-mongo": Buffer.from("mongodb://db.example.net/").toString("base64url") });
+      const env = { ...db.env("studio"), PATH: `${keychain}:${process.env.PATH}` };
+      const move = (...more: string[]) => a6g(["task", "migrate", "--to", "mongo", ...more], as(null, home, env));
+      await store().tasks.create(newTask({ team: "fixture", title: "one", kind: "feature", status: "approved", by: "planner" }));
+      await store().stakeholders.create({ team: "fixture", name: "Dana", email: "d@example.com", role: "customer", createdAt: "x" });
+      const looked = await move("--dry-run");
+      assert.match(looked.out, /would copy 1 tasks/, "a look changes nothing, so it needs no pause");
+      assert.match((await move()).out, /pause the team first \(a6g pause fixture\)/);
+      write(run, { paused: "" });
+      db.gate = ({ op, collection }) => {
+        if (op === "insertOne" && collection === "stakeholders") throw new Error("the connection was lost");
+      };
+      assert.match((await move()).out, /the connection was lost/);
+      db.gate = () => {};
+      // team.json named the new store before the tasks were there.
+      const file = join(home, ".a6g", "team.json");
+      write(join(home, ".a6g"), { "team.json": { ...JSON.parse(readFileSync(file, "utf8")), tasks: { store: "mongo" } } });
+      const moved = await move();
+      assert.equal(moved.code, 0, moved.out);
+      assert.match(moved.out, /copied 1 tasks, 0 requests, 1 stakeholders/);
+      assert.match(moved.out, /a6g register again, then a6g resume fixture/);
+      const there = storeOver(db.client, { name: "fixture", tasks: { store: "mongo", database: "a6g", lead: null } });
+      assert.equal((await there.tasks.all())[0]?.title, "one");
+      assert.match((await move()).out, /is in mongo already/);
+    } finally {
+      await db.close();
+    }
   });
 });
 
@@ -732,6 +803,45 @@ describe("the watchdog and the task graph", () => {
       write(w.run, { "outages.json": { team: "fixture", on: {}, over: {} } });
       await w.a6g("watchdog", "run", "fixture");
       assert.equal(starts().length, 1, "one, for the task it may build");
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("a worker starts nobody once the team's budget is spent, says so once, and leaves the pause to the lead", async () => {
+    const { w, store } = await world({ worker: true, limits: { builder: 2 }, branch: "a6g/next" });
+    try {
+      await store.tasks.createAs("1", newTask({ team: "fixture", title: "t", kind: "feature", status: "approved", by: "planner" }));
+      const transcripts = join(w.root, "home", ".claude", "projects", encodePath(w.home));
+      const now = new Date().toISOString();
+      write(transcripts, {
+        "b.jsonl": `${[
+          { type: "agent-setting", agentSetting: "a6g:builder" },
+          {
+            ...{ type: "assistant", timestamp: now, gitBranch: "a6g/b9-x", requestId: "r1" },
+            message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 1_000_000, output_tokens: 100_000 } },
+          },
+        ]
+          .map((line) => JSON.stringify(line))
+          .join("\n")}\n`,
+      });
+      const limits = { daily: 2, weekly: null, total: null, since: "2026-10-01T00:00:00.000Z", autoResume: true };
+      await store.controls.create(budgetControl("fixture", "operator", limits));
+      const starts = () => w.calls().filter((c) => c.startsWith("t3 thread start")).length;
+      const said = () =>
+        (readFileSync(join(w.run, "watchdog.log"), "utf8").match(/starts nobody here: \$6\.00 of the \$2\.00 a day budget is spent/g) ?? []).length;
+      for (const _ of [1, 2]) assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
+      assert.deepEqual([starts(), said()], [0, 1], readFileSync(join(w.run, "watchdog.log"), "utf8"));
+      assert.deepEqual(
+        (await store.controls.all()).map((c) => c.kind),
+        ["budget"],
+        "no pause of its own"
+      );
+      assert.equal(existsSync(join(w.run, "paused")), false);
+      // More to spend: it builds again.
+      await store.controls.create(budgetControl("fixture", "operator", { ...limits, daily: 50 }));
+      await w.a6g("watchdog", "run", "fixture");
+      assert.equal(starts(), 1);
     } finally {
       await w.close();
     }

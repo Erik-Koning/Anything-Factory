@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { accountClosures } from "../lib/budget.ts";
 import { costOf, modelKey } from "../lib/prices.ts";
+import { loginHash } from "../lib/subscriptions.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { newTask, type Task } from "../lib/tasks/model.ts";
-import { dayOf, spendByWork, spendOf, type UsageDay, weekOf } from "../lib/tasks/spend.ts";
+import { byLogin, dayOf, type Spend, spendByWork, spendOf, type UsageDay, weekOf } from "../lib/tasks/spend.ts";
 import { collectUsage, countedDays, encodePath, READ, transcriptDirs } from "../lib/usage.ts";
 
 const close = (actual: number | null, expected: number) => assert.ok(actual !== null && Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
@@ -316,7 +318,96 @@ describe("what a team spent", () => {
   });
 });
 
+const EMPTY_ROW = {
+  ...{ role: "builder", model: "claude-opus-5-5", task: null, requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
+  unpriced: 0,
+};
+describe("one team's subscriptions on several machines", () => {
+  const on = (machine: string, account: string, cost: number, subscriptions?: UsageDay["subscriptions"], day = "2026-11-04"): UsageDay => ({
+    ...{ team: "app", day, machine, id: `id-${machine}`, updatedAt: `${day}T10:00:00.000Z` },
+    rows: [{ ...EMPTY_ROW, account, cost }],
+    ...(subscriptions ? { subscriptions } : {}),
+  });
+  const now = new Date("2026-11-04T15:00:00");
+  // As the machine called studio adds them up, with its own login unlisted, and one it named work.
+  const here = { default: { login: "aa", week: 1000 }, work: { login: "bb", week: 500 } };
+  const seen = (...days: UsageDay[]) => {
+    const { days: apart, weeks } = byLogin(days, here, (day) => day.machine === "studio");
+    const { accounts = {}, week } = spendOf(apart, now);
+    return { week, accounts: Object.fromEntries(Object.entries(accounts).map(([name, a]) => [name, a.week])), weeks };
+  };
+
+  test("two logins with one name are two, each measured by the week of the machine that has it", () => {
+    assert.deepEqual(seen(on("studio", "default", 40), on("mini", "default", 30, { default: { login: "cc", week: 200 } })), {
+      week: 70,
+      accounts: { default: 40, "default (mini)": 30 },
+      weeks: { "default (mini)": 200 },
+    });
+  });
+
+  test("one login under two names is one, and one only another machine has keeps its name and that machine's week", () => {
+    const mini = { office: { login: "bb", week: 90 }, spare: { login: "dd", week: 300 }, unread: { login: "ee", week: null } };
+    assert.deepEqual(seen(on("studio", "work", 5), on("mini", "office", 7, mini), on("mini", "spare", 2, mini), on("mini", "unread", 1, mini)), {
+      week: 15,
+      accounts: { work: 12, spare: 2, unread: 1 },
+      weeks: { spare: 300, unread: null },
+    });
+    // Two machines beside this one, each with a spare of its own.
+    const attic = { spare: { login: "ff", week: 80 } };
+    assert.deepEqual(seen(on("mini", "spare", 2, mini), on("attic", "spare", 3, attic)).accounts, { "spare (mini)": 2, "spare (attic)": 3 });
+  });
+
+  test("a machine that doesn't say goes by its names, as before, and by what it says since for the days before that", () => {
+    assert.deepEqual(seen(on("studio", "default", 1), on("mini", "default", 2)).accounts, { default: 3 });
+    const said = on("mini", "default", 2, { default: { login: "cc", week: 200 } });
+    assert.deepEqual(seen(on("mini", "default", 4, undefined, "2026-11-03"), said, on("studio", "default", 1)).accounts, {
+      default: 1,
+      "default (mini)": 6,
+    });
+  });
+
+  test("a limit on a subscription whose week nobody has measured isn't held to another's", () => {
+    const limits = { unit: "subscription" as const, daily: null, weekly: null, total: null, since: "2026-11-01T00:00:00.000Z", autoResume: true };
+    const spent = { today: 9, week: 9, total: 9 };
+    const spend = { ...spendOf([], now), subscriptionWeek: 10, accounts: { spare: { ...spent, subscriptionWeek: null } } };
+    assert.deepEqual(accountClosures({ ...limits, accounts: { spare: { daily: null, weekly: 50, total: null } } }, spend), {});
+  });
+});
+
 describe("the watchdog counts what a team used", () => {
+  test("a day it publishes says which account each subscription is, and another machine's is kept apart from this one's", async () => {
+    const { fakeWorld } = await import("./fake-t3.ts");
+    const w = await fakeWorld();
+    try {
+      const file = join(w.a6gHome, "teams", "fixture.json");
+      write(join(w.a6gHome, "teams"), {
+        "fixture.json": { ...JSON.parse(readFileSync(file, "utf8")), tasks: { store: "files", database: "a6g", lead: null } },
+      });
+      write(w.run, { "planner-thread": "mcp:planner\n" });
+      write(join(w.root, "home"), { ".claude.json": { oauthAccount: { accountUuid: "account-1" } } });
+      const now = new Date();
+      write(join(w.root, "home", ".claude", "projects", encodePath(w.home)), {
+        "p.jsonl": [
+          agent("a6g:planner"),
+          said("m1", now.toISOString(), "claude-opus-5-5", "a6g/next", { input_tokens: 1_000_000, output_tokens: 100_000 }),
+          "",
+        ].join("\n"),
+      });
+      const store = fileStore(w.run, "fixture");
+      const theirs = { team: "fixture", day: dayOf(now), machine: "mini", id: "id-mini", updatedAt: now.toISOString() };
+      const its = { default: { login: loginHash("account-2"), week: 40 } };
+      await store.usage.publish([{ ...theirs, rows: [{ ...EMPTY_ROW, account: "default", cost: 20 }], subscriptions: its }]);
+      assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
+      const mine = (await store.usage.since("2026-01-01")).find((day) => day.machine !== "mini");
+      assert.deepEqual(mine?.subscriptions, { default: { login: loginHash("account-1"), week: null } });
+      const spend = JSON.parse(readFileSync(join(w.run, "spend.json"), "utf8")) as Spend;
+      assert.deepEqual([spend.today, spend.accounts?.["default"]?.week], [26, 6]);
+      assert.deepEqual(spend.accounts?.["default (mini)"], { today: 20, week: 20, total: 20, subscriptionWeek: 40 });
+    } finally {
+      await w.close();
+    }
+  });
+
   test("a full run publishes this machine's days and keeps what the team spent; a6g status shows it", async () => {
     const { fakeWorld } = await import("./fake-t3.ts");
     const w = await fakeWorld();

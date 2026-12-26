@@ -8,6 +8,10 @@ import { entryOf, FACTORY_ROOT, findHome, PACKAGE, readRegistry, teamFile, VERSI
 const HELP = `Anything Factory ${PACKAGE.version}: provision a software engineering team in any repository, on T3 Code.
 
 Set up and run a team (the operator)
+  a6g setup [--url <url>] [--projects <dir>] [--machine <name>]
+                                      make this machine ready to run projects the web app asks for: its name, the task
+                                      database, your account, the folder, the watchdog; asks only for what's missing
+                                      (--check: only says how it stands)
   a6g doctor                          is this machine ready? (tools, T3 Code's version and contract, watchdog)
   a6g init [<repo>] [options]         detect, make the team's checkout and .a6g/, and interview you to finish it
                                       --name --branch --base --checkout <dir> | --in-place --owner --no-interview
@@ -24,6 +28,8 @@ Set up and run a team (the operator)
   a6g register [<checkout>] [--worker]   T3 project, one instance per role, compiled prompts, the registry (alias: sync);
                                       --worker on a machine other than a Mongo team's lead: builders and testers only
                                       --docker <context>: the Docker engine its containers run on, from then on
+                                      --force: go on though T3 Code isn't ready, or though another machine leads the
+                                      team or has this one's name there, when that one is gone for good
   a6g start <team>                    run the watchdog now (it starts the planner); a paused team stays paused
                                       (--take-over: this machine leads the team from now, tasks.standby)
   a6g status [<team>] --json          what's wrong here, for a program: exit 1 when something is
@@ -117,6 +123,8 @@ Set up and run a team (the operator)
   a6g unregister <team> [--force]     remove its T3 instances and registry entry (keeps its files), and take it off
                                       the web app (a6g register puts it back). Refused while something of it is still up
                                       that only this machine takes down (--force: leave it as it is)
+  a6g clean <team> [--remove] [--json]   the worktrees of finished members: which hold nothing that would be lost, and
+                                      what each of the rest holds; --remove removes the first kind
   a6g act <team> <control>            run an action asked for on the web app (restart the planner or the environment,
                                       upgrade, wake, delete): the watchdog starts each as a job of its own
   a6g watchdog install|remove|run     the one launchd job that looks after every team
@@ -219,8 +227,10 @@ function handOver(): void {
       "self-install",
       "versions",
       "doctor",
+      "setup",
       "watchdog",
       "teams",
+      "clean",
       "subscriptions",
       "projects",
       "init",
@@ -317,10 +327,12 @@ function handOver(): void {
 // Each command resolves to its exit code (or nothing, for 0).
 const COMMANDS: Record<string, () => Promise<number | void>> = {
   doctor: () => import("../lib/commands/doctor.ts").then((m) => m.doctor(args)),
+  setup: () => import("../lib/commands/setup.ts").then((m) => m.setup(args)),
   init: () => import("../lib/commands/init.ts").then((m) => m.init(args)),
   check: () => import("../lib/commands/check.ts").then((m) => m.check(args)),
   register: () => import("../lib/commands/team.ts").then((m) => m.register(args)),
   sync: () => import("../lib/commands/team.ts").then((m) => m.register(args)),
+  clean: () => import("../lib/commands/clean.ts").then((m) => m.clean(args)),
   unregister: () => import("../lib/commands/team.ts").then((m) => m.unregister(args)),
   start: () => import("../lib/commands/team.ts").then((m) => m.start(args)),
   backup: () => import("../lib/commands/backup.ts").then((m) => m.backup(args)),

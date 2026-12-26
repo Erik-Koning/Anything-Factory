@@ -11,6 +11,7 @@ const json = <T = Record<string, string>>(path: string): T => JSON.parse(readFil
 describe("release", () => {
   test("the plugin's version is the package's", () => {
     assert.equal(json("plugin/.claude-plugin/plugin.json").version, json("package.json").version);
+    assert.match(readFileSync(join(ROOT, "deploy/chart/Chart.yaml"), "utf8"), new RegExp(`^appVersion: "${json("package.json").version}"$`, "m"));
     assert.equal(json("plugin/.claude-plugin/plugin.json").name, "a6g", "agents are a6g:<role>");
   });
 

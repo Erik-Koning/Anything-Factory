@@ -8,7 +8,6 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { browserProblem } from "../lib/browser.ts";
@@ -19,7 +18,6 @@ import { update } from "../lib/tasks/store.ts";
 import { readJson } from "../lib/util.ts";
 import { newWalkDir, sawWords, type Walk, walkDir } from "../lib/walk.ts";
 
-process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(userInfo().homedir, "Library", "Caches", "ms-playwright");
 const noBrowser = browserProblem();
 
 // Hidden to the eye, as styled forms hide the browser's own controls.

@@ -6,7 +6,7 @@ export const MARKS: { step: StartStep; label: string; will: string; doing: strin
   {
     step: "picked-up",
     label: "Picked up",
-    will: "Within five minutes the Mac has the ask, checks it can do it, and lets you know by its own email or WhatsApp if you connected one.",
+    will: "Within a minute the Mac has the ask, checks it can do it, and lets you know by its own email or WhatsApp if you connected one.",
     doing: "The Mac has the ask, and is checking it can do it.",
   },
   {

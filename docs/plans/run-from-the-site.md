@@ -164,7 +164,8 @@ run: an ask that meets that stops at "register" and says the command to run.
 
 - Two factory homes on one Mac (the installed one and a lab) share one link in the Keychain, so with both watchdogs
   running the machine's report flips between their teams. Older than this work.
-- A team whose work is marked complete gets a nightly tick only, so a task added from the site waits up to a day.
+- A team whose work is marked complete got a nightly tick only, so a task added from the site waited up to a day. Fixed
+  in 0.8.1 ([teams-on-the-site.md](teams-on-the-site.md)).
 - The ask and its progress stay in the new team's controls for good; its watchdog passes over them.
 
 ## Out of scope

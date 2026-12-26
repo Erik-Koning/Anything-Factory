@@ -24,7 +24,7 @@ const row = (taskId: string | null, hours: Record<number, number>): UsageRow => 
   const cost = Object.values(byHour).reduce((sum, c) => sum + c, 0);
   return {
     role: "builder",
-    model: "claude-opus-5-5",
+    model: "claude-opus-5-6",
     task: taskId,
     requests: 1,
     input: 0,
@@ -229,7 +229,7 @@ describe("the watchdog stops it", () => {
         type: "assistant",
         timestamp: new Date().toISOString(),
         gitBranch: branch,
-        message: { id: `m-${name}`, model: "claude-opus-5-5", usage: { input_tokens: (dollars / 4) * 1e6, output_tokens: 0 } },
+        message: { id: `m-${name}`, model: "claude-opus-5-6", usage: { input_tokens: (dollars / 4) * 1e6, output_tokens: 0 } },
       }),
     ];
     writeFileSync(join(dir, `${name}.jsonl`), `${lines.join("\n")}\n`);

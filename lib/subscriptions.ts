@@ -33,10 +33,11 @@ import { isEmail, type MachineSubscription, REPORT_LIMITS, USAGE_DAYS, USAGE_FIE
 import { fallbackModel, familyOf, MODEL_ALIASES, modelName, modelTitle, newerThan, newerThanShortNames, onShortName, versionOf } from "./models.ts";
 import { A6G_HOME, PACKAGE, readRegistry, teamsDir } from "./paths.ts";
 import { modelKey } from "./prices.ts";
-import { dayOf, OWN_LOGIN, round } from "./tasks/spend.ts";
+import { dayOf, OWN_LOGIN, round, type SubscriptionThere } from "./tasks/spend.ts";
 import { modelBarred, type Route } from "./routes.ts";
+import { keysOut } from "./secrets.ts";
 import { type AccountUsage, allTranscriptDirs, collectHours, emptyTally, type Tally, TALLY_FIELDS } from "./usage.ts";
-import { readJson, writeJson } from "./util.ts";
+import { inShort, readJson, writeJson } from "./util.ts";
 
 export interface Account {
   name: string;
@@ -98,11 +99,23 @@ export interface SubscriptionState {
   // whole: a report that doesn't name the limit yet mustn't put a role back on a model it can't use. One that names
   // it with room to spare, well after the hit, does (overtaken).
   hits?: Record<string, LimitHitNote[]>;
+  // The same of the limit across all models, by subscription: it's closed until then (gate), or until a reading taken
+  // well after the hit shows room.
+  usedUp?: Record<string, UsedUpNote>;
+  // Subscriptions whose usage can't be read now: since when, why, and whether the operator was told.
+  unread?: Record<string, { since: string; why: string; told?: boolean }>;
+  // About how much of its week each of those has used, by this machine's own count (withGuess).
+  guesses?: Record<string, Guess>;
 }
-export interface LimitHitNote {
-  family: string;
+export interface Guess extends Window {
+  at: string;
+}
+export interface UsedUpNote {
   resetsAt: string;
   at: string;
+}
+export interface LimitHitNote extends UsedUpNote {
+  family: string;
 }
 // When a hit that doesn't say when its limit resets is taken to end: Claude says again on the next turn if it hasn't.
 const HIT_UNDATED_MS = 60 * 60_000;
@@ -111,10 +124,14 @@ const HIT_UNDATED_MS = 60 * 60_000;
 // model's limit, with more room than NEAR, taken this long after the hit: a report can lag a refusal, and one that
 // doesn't name the limit says nothing.
 const HIT_OVERTAKEN_AFTER_MS = 15 * 60_000;
+const wellAfter = (hit: UsedUpNote, reading: Reading | undefined): reading is Reading =>
+  !!reading && Date.parse(reading.at) - Date.parse(hit.at) >= HIT_OVERTAKEN_AFTER_MS;
 const overtaken = (hit: LimitHitNote, reading: Reading | undefined): boolean =>
-  !!reading &&
-  Date.parse(reading.at) - Date.parse(hit.at) >= HIT_OVERTAKEN_AFTER_MS &&
-  reading.scoped.some((limit) => familyOf(limit.model) === hit.family && limit.percent < 100 - NEAR);
+  wellAfter(hit, reading) && reading.scoped.some((limit) => familyOf(limit.model) === hit.family && limit.percent < 100 - NEAR);
+// Whether a hit at the limit across all models still closes its subscription. The refusal doesn't say whether it was the
+// week's limit or the five hours', so a reading must show room in both.
+const stillUsedUp = (hit: UsedUpNote | undefined, reading: Reading | undefined, now: Date): hit is UsedUpNote =>
+  !!hit && Date.parse(hit.resetsAt) > now.getTime() && !(wellAfter(hit, reading) && Math.max(reading.percent, reading.session?.percent ?? 0) < 100 - NEAR);
 
 // A subscription's limits, each in percent of its window: the share of it the factory's teams may take.
 export interface SubscriptionLimit {
@@ -204,6 +221,13 @@ export function loginOf(account: Account): { login: string; plan: string | null;
   }
 }
 
+// Which Claude account a subscription is: its own, or the one last read there, or the one its folder is signed in to. Null
+// when none of them says.
+export const accountLogin = (account: Account, state = subscriptionState(), folder = loginOf(account)): string | null =>
+  account.login ?? state.readings[account.name]?.login ?? folder?.login ?? null;
+// The same, as it leaves this machine: a hash, by which one subscription on two machines is known to be one.
+export const loginHash = (login: string): string => createHash("sha256").update(`a6g-login:${login}`).digest("hex").slice(0, 16);
+
 // Whether a subscription's folder is signed in to its own account, from the login there now: yes for one that has none
 // kept yet.
 export const onOwn = (account: Account, login: { login: string } | null): boolean => !account.login || login?.login === account.login;
@@ -282,17 +306,51 @@ export function parseUsageReport(output: string): Pick<Reading, "percent" | "res
   return null;
 }
 
+// Why a run of `claude -p /usage` gave no report, in a line for the log and the operator: with what it printed, less
+// anything that may be a key.
+const USAGE_SECONDS = 90;
+export function whyUnread(run: {
+  status: number | null;
+  stdout: string | null;
+  stderr: string | null;
+  signal?: NodeJS.Signals | null;
+  error?: NodeJS.ErrnoException | undefined;
+}): string {
+  if (run.error?.code === "ETIMEDOUT") return `claude -p /usage didn't answer within ${USAGE_SECONDS} seconds`;
+  if (run.error?.code === "ENOENT") return "there's no claude on the PATH";
+  if (run.error) return `claude -p /usage couldn't be run (${run.error.code ?? inShort(run.error)})`;
+  const lines = (text: string | null): string[] => (text ?? "").split("\n").flatMap((line) => (line.trim() ? [line.trim()] : []));
+  const results = lines(run.stdout).map((line) => {
+    try {
+      const { result } = JSON.parse(line) as { result?: unknown };
+      return typeof result === "string" ? result.trim().replace(/\s+/g, " ") : "";
+    } catch {
+      return line;
+    }
+  });
+  const last = lines(run.stderr).at(-1) ?? results.filter(Boolean).at(-1) ?? "";
+  const words = keysOut(last).replace(/[\w.+=-]{16,}/g, (run) => (/\d/.test(run) && /[a-z]/i.test(run) ? "[left out]" : run));
+  const ended =
+    run.status === 0
+      ? "gave no usage report"
+      : run.status === null
+        ? `was stopped${run.signal ? ` (${run.signal})` : ""}`
+        : `ended with exit status ${run.status}`;
+  return `claude -p /usage ${ended}, and printed ${words ? `"${words.length > 160 ? `${words.slice(0, 160)}…` : words}"` : "nothing"}`;
+}
+
 // Asks the account's Claude Code for its usage report, from a folder of the factory's own (its transcript there costs
-// nothing, and belongs to no team). Null when it can't say.
-export function readUsage(account: Account): Pick<Reading, "percent" | "resetsAt" | "scoped" | "session" | "extra"> | null {
+// nothing, and belongs to no team); or why it couldn't say.
+type UsageReport = Pick<Reading, "percent" | "resetsAt" | "scoped" | "session" | "extra">;
+export function readUsage(account: Account): UsageReport | { why: string } {
   const run = spawnSync("claude", ["-p", "/usage", "--output-format", "stream-json", "--verbose"], {
     cwd: probeDir(),
     env: envFor(account),
     encoding: "utf8",
-    timeout: 90_000,
+    timeout: USAGE_SECONDS * 1000,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  return run.status === 0 ? parseUsageReport(run.stdout) : null;
+  return (run.status === 0 && parseUsageReport(run.stdout)) || { why: whyUnread(run) };
 }
 const probeDir = (): string => {
   const cwd = join(SUBS, "probe");
@@ -329,11 +387,15 @@ export function signInOf(account: Account): SignIn | null {
 // How far ahead an ending sign-in is said.
 const ENDS_WARN_DAYS = 7;
 
-// What the operator must do about a subscription's sign-in, each said to them once (the watchdog sends them).
-export interface SignInAlert {
+// What the operator should know about a subscription, each said to them once (the watchdog sends them): that it must be
+// signed in, that its usage can't be read, or that it's read again.
+export interface SubscriptionAlert {
+  about: "signin" | "unread" | "read";
   key: string;
   text: string;
 }
+// How long its usage can't be read before they hear of it: Claude Code or its service failing for a moment isn't news.
+const UNREAD_MS = 60 * 60_000;
 
 const median = (values: number[]): number | null => {
   if (!values.length) return null;
@@ -361,7 +423,34 @@ export function withReading(
     report.percent >= MIN_PERCENT && spent >= MIN_SPENT
       ? [...kept, { at: reading.at, account, dollars: round(spent / (report.percent / 100)), plan: report.plan ?? null }].slice(-KEEP)
       : kept;
-  return { ...state, readings: { ...state.readings, [account]: reading }, estimates, week: median(estimates.map((e) => e.dollars)) ?? state.week };
+  const week = median(estimates.map((e) => e.dollars)) ?? state.week;
+  return readAgain({ ...state, readings: { ...state.readings, [account]: reading }, estimates, week }, account);
+}
+
+// For a subscription whose usage can't be read: about how much of its week is used, from what this machine's sessions used
+// on it (`hours`, as withReading has them) and what its week comes to. In the week it was last read in that's on top of
+// the reading; once that week has reset, it's all there is. What it used elsewhere isn't in it. Nothing when it was never
+// read, or nobody knows yet what its week comes to.
+export function withGuess(state: SubscriptionState, account: string, hours: Record<string, number>, now = new Date()): SubscriptionState {
+  const reading = state.readings[account];
+  const week = weekFor(state, account);
+  if (!reading || !week) return state;
+  const WEEK = 7 * 86_400_000;
+  let resets = Date.parse(reading.resetsAt);
+  while (resets <= now.getTime()) resets += WEEK;
+  const resetsAt = new Date(resets).toISOString();
+  const began = new Date(resets - WEEK).toISOString().slice(0, 13);
+  const spent = Object.entries(hours).reduce((sum, [hour, dollars]) => (hour >= began ? sum + dollars : sum), 0);
+  const sameWeek = resets === Date.parse(reading.resetsAt);
+  const percent = Math.round(sameWeek ? reading.percent + (Math.max(0, spent - reading.spent) / week) * 100 : (spent / week) * 100);
+  return { ...state, guesses: { ...state.guesses, [account]: { at: now.toISOString(), percent, resetsAt } } };
+}
+// Without what was noted of it while it couldn't be read.
+function readAgain(state: SubscriptionState, account: string): SubscriptionState {
+  const { unread, guesses, ...rest } = state;
+  const { [account]: _unread, ...others } = unread ?? {};
+  const { [account]: _guess, ...guessed } = guesses ?? {};
+  return { ...rest, ...(Object.keys(others).length ? { unread: others } : {}), ...(Object.keys(guessed).length ? { guesses: guessed } : {}) };
 }
 
 // One subscription's week in API-equivalent dollars: the median of its own estimates; else of those of subscriptions
@@ -372,6 +461,17 @@ export function weekFor(state: SubscriptionState, account: string): number | nul
   const plan = state.readings[account]?.plan;
   const same = plan ? median(state.estimates.filter((e) => e.plan === plan).map((e) => e.dollars)) : null;
   return same ?? state.week;
+}
+
+// Every login a team's spend is read from here (loginDirs), as other machines are told of it (lib/tasks/spend.ts byLogin):
+// which Claude account it is, and its week.
+export function subscriptionsHere(state = subscriptionState(), list = accounts()): Record<string, SubscriptionThere> {
+  return Object.fromEntries(
+    Object.keys(loginDirs(list)).map((name) => {
+      const login = accountLogin(list.find((a) => a.name === name) ?? { name, configDir: null }, state);
+      return [name, { login: login && loginHash(login), week: weekFor(state, name) }];
+    })
+  );
 }
 
 // Names here on the same login, read from their folders: each pair counts the same usage twice.
@@ -386,7 +486,7 @@ export function sameLogins(list: Account[], login = loginOf): string[][] {
 
 // Reads every account's usage and folds it in (the watchdog, every quarter hour, or five minutes near a limit), holds
 // each one signed in to another account than its own, and keeps each one's own account. Resolves to lines for its log.
-export function observeSubscriptions(now = new Date(), alerts?: SignInAlert[]): string[] {
+export function observeSubscriptions(now = new Date(), alerts?: SubscriptionAlert[]): string[] {
   let state = subscriptionState();
   const said: string[] = [];
   const out: string[] = [];
@@ -421,7 +521,7 @@ export function observeSubscriptions(now = new Date(), alerts?: SignInAlert[]): 
       out.push(account.name);
       const text = `the ${account.name} subscription is signed out of Claude: its teams don't run on it until it's signed in again (a6g subscriptions signin ${account.name})`;
       said.push(text);
-      alerts?.push({ key: `signed-out-${account.name}-${held[account.name]}`, text });
+      alerts?.push({ about: "signin", key: `signed-out-${account.name}-${held[account.name]}`, text });
       continue;
     }
     // Ending within the week: the operator signs it in again before then.
@@ -435,12 +535,31 @@ export function observeSubscriptions(now = new Date(), alerts?: SignInAlert[]): 
       });
       const text = `the ${account.name} subscription's sign-in ends ${when}, and can't be renewed in place: sign it in again before then (a6g subscriptions signin ${account.name}), or the teams on it stop`;
       said.push(text);
-      alerts?.push({ key: `signin-ends-${account.name}-${signIn.endsAt.slice(0, 10)}`, text });
+      alerts?.push({ about: "signin", key: `signin-ends-${account.name}-${signIn.endsAt.slice(0, 10)}`, text });
     }
     const report = readUsage(account);
-    if (!report) {
-      said.push(`couldn't read the ${account.name} subscription's usage (claude -p /usage gave no usage report)`);
+    const unread = state.unread?.[account.name];
+    if ("why" in report) {
+      const since = unread?.since ?? now.toISOString();
+      const last = state.readings[account.name];
+      // This Mac's own login may never have had a usage to report (it's on an API key), which isn't news.
+      const expected = Boolean(last || account.configDir || account.login);
+      const tell = Boolean(alerts) && expected && !unread?.told && now.getTime() - Date.parse(since) >= UNREAD_MS;
+      said.push(`couldn't read the ${account.name} subscription's usage: ${report.why}`);
+      const note = { since, why: report.why, ...(tell || unread?.told ? { told: true } : {}) };
+      state = withGuess({ ...state, unread: { ...state.unread, [account.name]: note } }, account.name, hours, now);
+      if (tell)
+        alerts?.push({
+          about: "unread",
+          key: `unread-${account.name}-${since}`,
+          text: `the ${account.name} subscription's usage couldn't be read for over an hour: ${report.why}. Until it can, its teams go by ${last ? `its last reading (${last.percent}% of its week, ${when(last.at)}) and what was used on ${platform.here} since` : "no reading at all, so only Claude itself stops them at a limit"}; a6g subscriptions check tries it now`,
+        });
       continue;
+    }
+    if (unread?.told) {
+      const text = `the ${account.name} subscription's usage is read again: ${report.percent}% of its week is used`;
+      said.push(text);
+      alerts?.push({ about: "read", key: `read-${account.name}-${unread.since}`, text });
     }
     const before = state.readings[account.name]?.login;
     if (before && login && before !== login.login)
@@ -448,6 +567,9 @@ export function observeSubscriptions(now = new Date(), alerts?: SignInAlert[]): 
     state = withReading(state, account.name, { ...report, login: login?.login ?? null, plan: login?.plan ?? null }, hours, now);
   }
   for (const names of sameLogins(list)) said.push(`${names.join(" and ")} are the same Claude account: its usage counts once per name`);
+  // One that's held or gone isn't read, which says nothing of whether it could be.
+  for (const name of Object.keys({ ...state.unread, ...state.guesses }))
+    if (held[name] || !list.some((a) => a.name === name)) state = readAgain(state, name);
   const { held: _held, out: _out, ...rest } = state;
   state = Object.keys(held).length ? { ...rest, held, ...(out.length ? { out } : {}) } : rest;
   mkdirSync(SUBS, { recursive: true });
@@ -470,8 +592,9 @@ export const subscriptionWeek = (): number | null => subscriptionState().week;
 // --- Choosing --------------------------------------------------------------------------------------------------
 
 // What a subscription allows now. Closed at the operator's limits for it (or across all of them), and always once its
-// week or five-hour window is used up, until it resets; `room` when it's ROOM points or more under every one of them.
-// A reading of a window that has since reset says nothing, and no reading yet counts as open.
+// week or five-hour window is used up, by a reading or because Claude turned a request away, until it resets; `room` when it's ROOM points or more under every one of them.
+// A reading of a window that has since reset says nothing, and no reading yet counts as open. Where its usage can't be
+// read, the operator's limits on its week go by an estimate (withGuess); without one of theirs, only Claude closes it.
 export interface Gate {
   open: boolean;
   // Used up (100%), not only at the operator's limit.
@@ -495,6 +618,11 @@ export function gate(name: string, state: SubscriptionState, limits: Record<stri
   const reading = state.readings[name];
   const week = reading && live(reading) ? reading : null;
   const session = live(reading?.session) ? reading.session : null;
+  const guessOf = (n: string): Guess | null => {
+    const guess = state.guesses?.[n];
+    return guess && live(guess) && guess.at > (state.readings[n]?.at ?? "") ? guess : null;
+  };
+  const guess = guessOf(name);
   const cap = limits[name] ?? {};
   const weeklyCap = cap.weekly ?? 100;
   const sessionCap = cap.session ?? 100;
@@ -516,12 +644,20 @@ export function gate(name: string, state: SubscriptionState, limits: Record<stri
     );
   if (week && week.percent >= 100) return closed(`${name} has used its week`, week.resetsAt, "used");
   if (session && session.percent >= 100) return closed(`${name} has used its five hours`, session.resetsAt, "used");
+  const hit = state.usedUp?.[name];
+  if (stillUsedUp(hit, reading, now)) return closed(`${name} has used up its limit (Claude turned a request away)`, hit.resetsAt, "used");
   if (week && week.percent >= weeklyCap) return closed(`${name} is at ${week.percent}% of its week, its limit is ${weeklyCap}%`, week.resetsAt, "limit");
   if (session && session.percent >= sessionCap)
     return closed(`${name} is at ${session.percent}% of its five hours, its limit is ${sessionCap}%`, session.resetsAt, "limit");
+  if (guess && cap.weekly && guess.percent >= cap.weekly)
+    return closed(
+      `${name} is at about ${guess.percent}% of its week, by what was used on ${platform.here} since its usage could last be read, and its limit is ${cap.weekly}%`,
+      guess.resetsAt,
+      "limit"
+    );
   const allCap = limits[ALL]?.weekly ?? null;
-  const counted = names.flatMap((n) => {
-    const r = state.readings[n];
+  const counted = names.flatMap((n): Window[] => {
+    const r = guessOf(n) ?? state.readings[n];
     return r && live(r) ? [r] : [];
   });
   const total = counted.reduce((sum, r) => sum + r.percent, 0);
@@ -531,8 +667,11 @@ export function gate(name: string, state: SubscriptionState, limits: Record<stri
       counted.map((r) => r.resetsAt).sort()[0] ?? null,
       "all"
     );
-  if (!week && !session) return OPEN;
-  const room = (week?.percent ?? 0) <= weeklyCap - ROOM && (session?.percent ?? 0) <= sessionCap - ROOM && (allCap === null || total <= allCap - ROOM);
+  if (!week && !session && !guess) return OPEN;
+  const room =
+    (guess?.percent ?? week?.percent ?? 0) <= weeklyCap - ROOM &&
+    (session?.percent ?? 0) <= sessionCap - ROOM &&
+    (allCap === null || total <= allCap - ROOM);
   return { ...OPEN, room };
 }
 
@@ -673,14 +812,16 @@ export function fallbackFor(model: string, subscription: string | null, state: S
   };
 }
 
-// Requests Claude turned away at a model's own limit (lib/usage.ts LimitHit), into the subscriptions' state at once, so
-// the roles on that model move to its fallback on the same watchdog run (fallbackFor, lib/steer.ts). Only a model's
-// own limit: the limit across all models has no fallback on the same subscription. A hit whose reset has passed, one
-// a reading has overtaken, or one older than the newest the state has for that family, adds nothing; spent and
-// overtaken ones are dropped. Resolves to what was new, in words for the watchdog's log.
-export function noteLimitHits(hits: { account: string; family: string; resetsAt: Date | null; at: Date }[], now = new Date()): string[] {
+// Requests Claude turned away at a limit (lib/usage.ts LimitHit), into the subscriptions' state at once, so the roles move
+// on the same watchdog run, and not after the next /usage report: at a model's own limit, those on that model to its
+// fallback (fallbackFor, lib/steer.ts); at the limit across all models (`family` null), all of them to another
+// subscription, or they wait (gate). A hit whose reset has passed, one a reading has overtaken, or one older than the
+// newest the state has for that limit, adds nothing; spent and overtaken ones are dropped. Resolves to what was new, in
+// words for the watchdog's log.
+export function noteLimitHits(hits: { account: string; family: string | null; resetsAt: Date | null; at: Date }[], now = new Date()): string[] {
   if (!hits.length) return [];
   const state = subscriptionState();
+  const usedUp = Object.fromEntries(Object.entries(state.usedUp ?? {}).filter(([account, hit]) => stillUsedUp(hit, state.readings[account], now)));
   const notes: Record<string, LimitHitNote[]> = {};
   for (const [account, list] of Object.entries(state.hits ?? {})) {
     const live = list.filter((h) => Date.parse(h.resetsAt) > now.getTime() && !overtaken(h, state.readings[account]));
@@ -690,6 +831,18 @@ export function noteLimitHits(hits: { account: string; family: string; resetsAt:
   for (const hit of hits) {
     const resetsAt = (hit.resetsAt ?? new Date(hit.at.getTime() + HIT_UNDATED_MS)).toISOString();
     if (Date.parse(resetsAt) <= now.getTime()) continue;
+    if (hit.family === null) {
+      const note = { resetsAt, at: hit.at.toISOString() };
+      if (!stillUsedUp(note, state.readings[hit.account], now)) continue;
+      const known = usedUp[hit.account];
+      if (known && known.resetsAt >= resetsAt) {
+        if (known.at < note.at) usedUp[hit.account] = { ...known, at: note.at };
+        continue;
+      }
+      usedUp[hit.account] = note;
+      said.push(`${owns(hit.account)} limit across all models turned a request away at ${note.at}: nothing more starts on it until ${resetsAt}`);
+      continue;
+    }
     if (overtaken({ family: hit.family, resetsAt, at: hit.at.toISOString() }, state.readings[hit.account])) continue;
     const list = notes[hit.account] ?? [];
     const known = list.find((h) => h.family === hit.family && h.resetsAt >= resetsAt);
@@ -703,9 +856,13 @@ export function noteLimitHits(hits: { account: string; family: string; resetsAt:
       `${owns(hit.account)} ${modelName(MODEL_ALIASES[hit.family] ?? hit.family)} limit turned a request away at ${hit.at.toISOString()}: its roles on it run on ${modelName(fallbackModel(MODEL_ALIASES[hit.family] ?? hit.family) ?? "")} until ${resetsAt}`
     );
   }
-  const { hits: _hits, ...rest } = state;
+  const { hits: _hits, usedUp: _usedUp, ...rest } = state;
   mkdirSync(SUBS, { recursive: true });
-  writeJson(stateFile, Object.keys(notes).length ? { ...rest, hits: notes } : rest);
+  writeJson(stateFile, {
+    ...rest,
+    ...(Object.keys(notes).length ? { hits: notes } : {}),
+    ...(Object.keys(usedUp).length ? { usedUp } : {}),
+  });
   return said;
 }
 
@@ -847,11 +1004,11 @@ export function subscriptionsReport(on: Record<string, MachineSubscription["team
     room -= days.length + hours.length;
     const shut = gate(name, state, limits, names, now);
     const folder = loginOf(account);
-    const login = account.login ?? reading?.login ?? folder?.login ?? null;
+    const login = accountLogin(account, state, folder);
     const week = weekFor(state, name);
     return {
       name,
-      login: login ? createHash("sha256").update(`a6g-login:${login}`).digest("hex").slice(0, 16) : null,
+      login: login ? loginHash(login) : null,
       // Its own account's address; else the folder's while it's still signed in to the login last read: another
       // account's isn't sent as its.
       email: account.login ? (isEmail(account.email) ? account.email : null) : login && folder?.login === login ? folder.email : null,

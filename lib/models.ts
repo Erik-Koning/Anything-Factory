@@ -11,8 +11,8 @@ import { modelKey } from "./prices.ts";
 // factory's releases. Any other value is a model id, taken as written.
 export const MODEL_ALIASES: Record<string, string> = {
   fable: "claude-fable-5-2",
-  opus: "claude-opus-5-5",
-  sonnet: "claude-sonnet-5-5",
+  opus: "claude-opus-5-6",
+  sonnet: "claude-sonnet-5-6",
   haiku: "claude-haiku-5-5",
 };
 
@@ -40,7 +40,7 @@ export function fallbackModel(model: string): string | null {
   return to ? (MODEL_ALIASES[to] ?? null) : null;
 }
 
-// A model as people say it: its family's name for the newest of one ("Opus" for claude-opus-5-5), else its id.
+// A model as people say it: its family's name for the newest of one ("Opus" for claude-opus-5-6), else its id.
 export function modelName(id: string): string {
   const alias = Object.keys(MODEL_ALIASES).find((name) => MODEL_ALIASES[name] === id);
   return alias ? `${alias.charAt(0).toUpperCase()}${alias.slice(1)}` : id;

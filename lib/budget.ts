@@ -117,7 +117,8 @@ function accountShares(
   if (!limits) return out;
   for (const [name, caps] of Object.entries(limits.accounts ?? {})) {
     const spent: AccountSpend = spend.accounts?.[name] ?? { today: 0, week: 0, total: 0 };
-    const week = spent.subscriptionWeek ?? spend.subscriptionWeek;
+    // One that was looked at and isn't known holds it to nothing: another subscription's week says nothing of this one's.
+    const week = spent.subscriptionWeek === undefined ? spend.subscriptionWeek : spent.subscriptionWeek;
     for (const limit of LIMITS) {
       const cap = caps[limit.name];
       if (!cap) continue;
@@ -178,6 +179,21 @@ export function budgetCheck(
   return { warn: [...above.warn, ...own.warn], ...(resumed && kept === own ? { control: null, why: null } : { control: kept.control, why: kept.why }) };
 }
 const emptyMove = (): BudgetMove => ({ warn: [], control: null, why: null });
+
+// For a machine that only builds, before it starts another member: the limit that would have the lead pause the team as
+// things are, with the period it's for, or null. The lead may be off, and what the team may spend holds all the same. The
+// pause itself is the lead's to make, and one the operator resumed past stays lifted here too.
+export function spentOut(
+  team: string,
+  limits: Limits | null,
+  spend: Spend,
+  controls: Control[],
+  all: Task[],
+  caps: readonly Cap[]
+): { period: string; said: string } | null {
+  const { control } = budgetCheck(team, limits, spend, controls, all, false, caps);
+  return control?.kind === "pause" ? { period: (control.trigger ?? "").replace(/:hard$/, ""), said: control.note } : null;
+}
 
 // The limits from above the team, each against what counts for it. A team only the budget paused, one of those by a cap,
 // starts again once every one of them allows it: a cap that's gone, or no longer reached, where it ends by itself; and

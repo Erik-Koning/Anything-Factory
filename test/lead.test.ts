@@ -314,7 +314,7 @@ describe("the parts", () => {
     const task = await store.tasks.create(newTask({ team: "fixture", title: "one", kind: "feature", status: "approved", by: "planner" }));
     const one: Lease = { number: 1, machine: "studio", beat: 1, at: "", since: "2026-12-22T10:00:00.000Z", by: "start", from: null };
     await store.lead?.swap(one, null);
-    const held = fence(store, 1);
+    const held = fence(store, 1, "fixture");
     await update(held.tasks, task.id, (t) => ({ ...t, title: "two" }));
     await store.lead?.swap({ ...one, number: 3 }, one);
     await assert.rejects(
@@ -339,7 +339,7 @@ describe("the parts", () => {
     const controls = made.map((c, i) => ({ ...c, id: `k${i + 1}`, version: 1, at: at(50 - i) }) as Control);
     controls[2]!.sig = "the-signature";
     controls.push({ ...settledControl("fixture", { ...controls[5]!, control: "k6", since: at(40) } as never), id: "k7", version: 1 } as Control);
-    adoptControls({ run }, controls, "paused");
+    adoptControls({ run }, controls, { state: "paused", at: at(0) });
     assert.ok(existsSync(join(run, "paused")), "the pause that had settled on the old lead holds");
     const hold = JSON.parse(readFileSync(join(run, "hold.json"), "utf8"));
     assert.ok(hold.settledAt, "and isn't settled, and reported, again");

@@ -60,6 +60,8 @@ const USAGE =
   "usage: a6g subscriptions [check | add <name> [--config-dir <dir>] | signin <name> [--switch] | remove <name> | use <team> <name>[,<name>…] [--role <role>] [--clear] | limit <name|all> [--weekly <n>%] [--session <n>%] | token <name> [--clear] | add <name> --route api|bedrock|google|foundry [--region <r>] [--project <p>] [--resource <r>] | models <name> <team> <model>[,<model>…] [--clear]]";
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+// The watchdog reads each at least every quarter hour: a reading older than this is no longer how things stand.
+const STALE_MS = 60 * 60_000;
 const money = (n: number): string => `$${Math.round(n).toLocaleString("en-US")}`;
 
 // Which teams' roles run on each subscription now, from each registered team's record (lib/steer.ts).
@@ -140,12 +142,18 @@ function show(): void {
     const signed = login
       ? `signed in${login.plan ? ` to ${login.plan}` : ""}${login.email ? ` as ${login.email}` : ""} (account ${login.login.slice(0, 8)})${onOwn(account, login) ? "" : `, not ${its}, its own`}`
       : `not signed in${its ? ` (its own account: ${its})` : ""}`;
+    const lost = state.unread?.[account.name];
+    const old = r ? lost || Date.now() - Date.parse(r.at) > STALE_MS : false;
+    const stale =
+      r && old
+        ? `; stale: last read ${when(r.at)}${lost ? `, and not since (${lost.why})` : ""}${Date.parse(r.resetsAt) <= Date.now() ? `, and its week has reset since` : ""}`
+        : "";
     const g = gate(account.name, state, limits, names);
     const week = weekFor(state, account.name);
     console.info(
       r
-        ? `  ${account.name} (${where}): ${r.percent}% of this week used, resets ${when(r.resetsAt)}${r.session ? `; ${r.session.percent}% of five hours, resets ${when(r.session.resetsAt)}` : ""}${r.scoped.map((s) => `; ${s.model}'s own limit ${s.percent}%`).join("")}; ${platform.here} used ${money(r.spent)} API-equivalent since the week began (read ${when(r.at)})`
-        : `  ${account.name} (${where}): not read yet`
+        ? `  ${account.name} (${where}): ${r.percent}% of this week used, resets ${when(r.resetsAt)}${r.session ? `; ${r.session.percent}% of five hours, resets ${when(r.session.resetsAt)}` : ""}${r.scoped.map((s) => `; ${s.model}'s own limit ${s.percent}%`).join("")}; ${platform.here} used ${money(r.spent)} API-equivalent since the week began (read ${when(r.at)})${stale}`
+        : `  ${account.name} (${where}): not read yet${lost ? ` (${lost.why})` : ""}`
     );
     console.info(
       `      ${signed}; ${limitWords(limits[account.name])}; ${g.open ? "open" : `closed: ${g.why}${g.until ? `, until ${when(g.until)}` : ""}`}${week ? `; its week is about ${money(week)} API-equivalent` : ""}`

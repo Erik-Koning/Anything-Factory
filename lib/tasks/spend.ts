@@ -34,8 +34,85 @@ export interface UsageDay {
   team: string;
   day: string;
   machine: string;
+  // The machine's id, which a rename doesn't change, and the names it had before (lib/machine.ts); missing in days
+  // published before 0.9.1.
+  id?: string;
+  formerly?: string[];
+  // Which Claude account each subscription in its rows is, and that one's week; missing in days published before 0.9.1.
+  subscriptions?: Record<string, SubscriptionThere>;
   rows: UsageRow[];
   updatedAt: string;
+}
+// A subscription as one machine has it: its account, as the hash its report has (lib/fleet.ts), null when it can't tell;
+// and one week of it in API-equivalent dollars as that machine measured it, null before it has.
+export interface SubscriptionThere {
+  login: string | null;
+  week: number | null;
+}
+
+// A machine that was renamed publishes a day under its new name, and that replaces what it published of the same day under
+// an earlier one. Another machine may have that name by now, so its days are told apart by their id.
+export const replacesDay = (now: UsageDay, was: Pick<UsageDay, "machine" | "id" | "updatedAt">): boolean =>
+  Boolean(now.formerly?.includes(was.machine)) && (was.id === undefined || (was.id === now.id && was.updatedAt < now.updatedAt));
+// For whoever adds days up: each once, also while the one that was replaced is still there (a machine that stopped
+// between writing the new one and taking the old one away).
+export function daysOnce(days: UsageDay[]): UsageDay[] {
+  const renamed = new Map<string, UsageDay[]>();
+  const key = (day: UsageDay): string => `${day.team}:${day.day}`;
+  for (const day of days) if (day.formerly?.length) renamed.set(key(day), [...(renamed.get(key(day)) ?? []), day]);
+  return renamed.size ? days.filter((day) => !renamed.get(key(day))?.some((now) => replacesDay(now, day))) : days;
+}
+
+// Every machine's days as this one adds them up. A subscription's name is its machine's own, and two may call different
+// accounts the same ("default", each one's own login) or one account differently. So by account: another machine's rows on
+// an account that's here too (`here`) go by the name it has here; those on one that isn't keep theirs, with the machine's
+// beside it where that name is another account's, and are measured by that machine's week (`weeks`), never by this one's.
+// What a machine never said the account of goes by its name.
+export function byLogin(
+  days: UsageDay[],
+  here: Record<string, SubscriptionThere>,
+  isMine: (day: UsageDay) => boolean
+): { days: UsageDay[]; weeks: Record<string, number | null> } {
+  const from = (day: UsageDay): string => day.id ?? day.machine;
+  const theirs = days.filter((day) => day.subscriptions && !isMine(day)).sort((a, b) => (a.updatedAt < b.updatedAt ? -1 : 1));
+  // What each machine said last, for its days from before it said so; and each account's latest week and machines.
+  const last = new Map<string, Record<string, SubscriptionThere>>();
+  const accounts = new Map<string, { week: number | null; names: Map<string, string> }>();
+  for (const day of theirs) {
+    last.set(from(day), { ...last.get(from(day)), ...day.subscriptions });
+    for (const [name, { login, week }] of Object.entries(day.subscriptions ?? {})) {
+      if (!login) continue;
+      const account = accounts.get(login) ?? { week: null, names: new Map<string, string>() };
+      account.names.set(`${name} ${from(day)}`, day.machine);
+      accounts.set(login, { ...account, week: week ?? account.week });
+    }
+  }
+  const weeks: Record<string, number | null> = {};
+  const names = new Map<string, string>();
+  for (const [login, { week, names: called }] of accounts) {
+    const known = Object.entries(here).find(([, mine]) => mine.login === login)?.[0];
+    const [key = "", machine = ""] = [...called].sort(([a], [b]) => (a < b ? -1 : 1))[0] ?? [];
+    const name = key.split(" ")[0] ?? "";
+    const others = [...accounts].some(([other, { names: its }]) => other !== login && [...its.keys()].some((k) => k.split(" ")[0] === name));
+    // One here that doesn't say its account may be this one: it goes by its name.
+    const label = known ?? (here[name]?.login || (others && !here[name]) ? `${name} (${machine})` : name);
+    names.set(login, label);
+    if (!Object.hasOwn(here, label)) weeks[label] = week;
+  }
+  return {
+    days: days.map((day) => {
+      if (isMine(day)) return day;
+      const said = { ...last.get(from(day)), ...day.subscriptions };
+      return {
+        ...day,
+        rows: day.rows.map((row) => {
+          const login = said[row.account ?? OWN_LOGIN]?.login;
+          return login ? { ...row, account: names.get(login) ?? row.account ?? OWN_LOGIN } : row;
+        }),
+      };
+    }),
+    weeks,
+  };
 }
 
 // A calendar day on the clock that counted it, YYYY-MM-DD.

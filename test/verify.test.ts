@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { browserProblem } from "../lib/browser.ts";
@@ -30,7 +29,6 @@ import {
 } from "../lib/verify.ts";
 import { readJson, writeJson } from "../lib/util.ts";
 
-process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(userInfo().homedir, "Library", "Caches", "ms-playwright");
 const noBrowser = browserProblem();
 const roles = { planner: {}, builder: {}, reviewer: {}, scaffolder: {} };
 // A team with nothing the check files a gap for.

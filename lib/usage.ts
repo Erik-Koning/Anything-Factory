@@ -14,10 +14,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { commandsMove, type Context, fromPrompt, promptText, type Reason, toolTask } from "./attribution.ts";
 import { roleOfAgent } from "./config.ts";
+import { formerNames, machineId } from "./machine.ts";
 import { familyOf } from "./models.ts";
 import { type CostParts, costParts, modelKey, type Tokens } from "./prices.ts";
 import { ticketOf } from "./tasks/model.ts";
-import { dayOf, round, type UsageDay, type UsageRow } from "./tasks/spend.ts";
+import { dayOf, OWN_LOGIN, round, type SubscriptionThere, type UsageDay, type UsageRow } from "./tasks/spend.ts";
 import { readJson, writeFileAtomic } from "./util.ts";
 
 export interface Cursor {
@@ -140,6 +141,10 @@ export function limitHitOf(line: Line, session: string): LimitHit | null {
   const words = said(line.message?.content);
   const named = /hit your (\w+) limit/i.exec(words)?.[1] ?? null;
   const family = named ? familyOf(named) : null;
+  // Claude turns requests away for a moment too, when it's busy: that's no limit of the subscription's.
+  const used =
+    line.apiError === "usage_limit_reached" || line.quotaLimits?.status === "rejected" || /(hit|reached) your .*limit|limit reached/i.test(words);
+  if (!used) return null;
   const reset = line.quotaLimits?.resetsAt;
   return { at, family, resetsAt: typeof reset === "number" && reset > 0 ? new Date(reset * 1000) : null, session };
 }
@@ -468,6 +473,19 @@ export function countedDays(run: string, team: string, machine: string, now = ne
     .sort()
     .map((day) => ({ team, day, machine, rows: state.days[day] ?? [], updatedAt: now.toISOString() }));
 }
+
+// This machine's days as it publishes them: with its id and the names it had, so a day it published before it was renamed
+// is replaced and never counted twice (tasks/spend.ts replacesDay); and with which account each subscription is, so none
+// is taken for another machine's of the same name (byLogin).
+export const toPublish = (days: UsageDay[], subscriptions: Record<string, SubscriptionThere>): UsageDay[] => {
+  const id = machineId();
+  return days.map((day) => {
+    const formerly = formerNames(day.team);
+    const on = new Set(day.rows.map((row) => row.account ?? OWN_LOGIN));
+    const its = Object.entries(subscriptions).filter(([name]) => on.has(name));
+    return { ...day, id, ...(formerly.length ? { formerly } : {}), ...(its.length ? { subscriptions: Object.fromEntries(its) } : {}) };
+  });
+};
 
 // How much of a transcript is read at once, and the longest line read at all: a transcript can be hundreds of
 // megabytes (more than a string may hold), and a line past LONGEST (a tool's result, never a request) is passed over.

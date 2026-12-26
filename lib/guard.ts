@@ -797,11 +797,12 @@ function ownedCommands(team: Team): [RegExp, string[], string][] {
 
 // Judges one tool call; throws a Refusal to refuse it.
 // T3 Code's own tools (mcp__t3-code__…), by who may call them. T3 adds tools often, so one not named here is refused
-// until the factory knows it. Everyone may look: the preview browser, devices, rendered HTML. The planner also runs
+// until the factory knows it. Everyone may look: the preview browser (its own previews listed and closed too), devices,
+// rendered HTML. The planner also runs
 // its members (only through delegate_task, which holds the team's limits) and follows its pull request. Nobody starts
 // threads around the limits, schedules work, changes projects, environments or threads' settings, answers a member's
 // pending request, or asks the operator for a secret.
-const T3_LOOK = /^(preview_\w+|device_(?:list|open|screenshot|close)|html_(?:render|preview))$/;
+const T3_LOOK = /^(preview_\w+|t3_preview_(?:list|close)|device_(?:list|open|screenshot|close)|html_(?:render|preview))$/;
 const T3_PLANNER = new Set([
   "delegate_task",
   "task_status",

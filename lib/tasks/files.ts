@@ -2,10 +2,10 @@
 // document each, where the launchd watchdog can read them and only the factory's commands write them (the guard
 // refuses agents the run folder). Creating and replacing hold the collection's lock, so ids are never given twice and
 // a replace sees the version it checks.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { acquireSlot } from "../lock.ts";
-import type { UsageDay } from "./spend.ts";
+import { daysOnce, replacesDay, type UsageDay } from "./spend.ts";
 import { ownOrganisation } from "../organisation.ts";
 import { defaultRunDir, readRegistry } from "../paths.ts";
 import { readJson, writeFileAtomic, writeJson } from "../util.ts";
@@ -173,10 +173,12 @@ export function fileTrail(run: string, chain: string): TrailStore {
 const usedIn = (run: string, from: string): UsageDay[] => {
   const dir = join(run, "usage-days");
   return existsSync(dir)
-    ? readdirSync(dir)
-        .filter((name) => name.endsWith(".json") && name.slice(0, 10) >= from)
-        .sort()
-        .flatMap((name) => readJson<UsageDay>(join(dir, name)) ?? [])
+    ? daysOnce(
+        readdirSync(dir)
+          .filter((name) => name.endsWith(".json") && name.slice(0, 10) >= from)
+          .sort()
+          .flatMap((name) => readJson<UsageDay>(join(dir, name)) ?? [])
+      )
     : [];
 };
 
@@ -199,10 +201,17 @@ export function fileStore(run: string, team: string): Store {
         return true;
       },
     },
-    // usage-days/<day>.<machine>.json, replaced whole.
+    // usage-days/<day>.<machine>.json, replaced whole; the one under a name this machine had before goes.
     usage: {
       publish: async (days) => {
-        for (const day of days) writeJson(join(run, "usage-days", `${day.day}.${day.machine}.json`), day);
+        const file = (day: UsageDay, machine: string): string => join(run, "usage-days", `${day.day}.${machine}.json`);
+        for (const day of days) {
+          writeJson(file(day, day.machine), day);
+          for (const name of day.formerly ?? []) {
+            const was = readJson<UsageDay | null>(file(day, name), null);
+            if (was && replacesDay(day, was)) rmSync(file(day, name), { force: true });
+          }
+        }
       },
       since: async (from) => usedIn(run, from),
       // Each team's own run folder on this machine: a group's budget in the operator's own file is for those alone

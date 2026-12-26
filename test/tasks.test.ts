@@ -184,7 +184,7 @@ describe("the task model", () => {
             by: "tester",
             claim: { role: "builder", machine: "m", worktree: "/w", at: "x", until: new Date(0).toISOString() },
           });
-          const ctx = { all: [t], approval, machine: "m", worktree: "/w", now: Date.now() };
+          const ctx = { all: [t], approval, machines: ["m"], worktree: "/w", now: Date.now() };
           for (const via of VIAS)
             for (const actor of ACTORS)
               for (const to of STATUSES)

@@ -4,7 +4,7 @@
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { leaseCopy } from "../lead.ts";
-import { machineName } from "../machine.ts";
+import { isThisMachine, sameMachine } from "../machine.ts";
 import { readJson, writeJson } from "../util.ts";
 import { listOf, readKeyOf, type Settings, settingOf, workOf } from "./connections.ts";
 import { releases } from "../release/record.ts";
@@ -70,9 +70,11 @@ export async function deliver(
 
 // When this machine took the lead from another, or null: what happened before is the other's to have sent, and sending it
 // again from here would be weeks of old news on a machine that has stood by for weeks.
-function tookOver(dir: string): string | null {
+function tookOver({ dir, team }: Pick<Run, "dir" | "team">): string | null {
   const lease = leaseCopy(dir)?.lease;
-  return lease && !lease.ended && lease.machine === machineName() && lease.from !== null && lease.from !== lease.machine ? lease.since : null;
+  return lease && !lease.ended && isThisMachine(lease.machine, team) && lease.from !== null && !sameMachine(lease.from, lease.machine, team)
+    ? lease.since
+    : null;
 }
 
 export async function runWebhooks(run: Run, settings: Settings): Promise<void> {
@@ -80,7 +82,7 @@ export async function runWebhooks(run: Run, settings: Settings): Promise<void> {
   const secret = readKeyOf(run.team, "webhooks");
   if (!secret) throw new Error("its secret isn't in the machine's secret store any more: connect it again");
   const only = listOf(settings, "only");
-  const led = tookOver(run.dir);
+  const led = tookOver(run);
   const start = led !== null && led > settings.connectedAt ? led : settings.connectedAt;
   const from = new Date(run.now - OVERLAP_MS).toISOString();
   const since = from > start ? from : start;

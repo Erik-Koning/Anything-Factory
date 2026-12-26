@@ -10,7 +10,7 @@
 // database: sealing to a key such a Mac reports would hand that member the secret.
 import { sealedDigest } from "../../lib/tasks/signed.ts";
 import { machinesRunning, online } from "../../lib/fleet.ts";
-import type { Control } from "../../lib/tasks/controls.ts";
+import { actedControl, type Control } from "../../lib/tasks/controls.ts";
 import type { Approval, Task } from "../../lib/tasks/model.ts";
 import {
   CLOCK_SKEW_MINUTES,
@@ -24,6 +24,7 @@ import {
   shownKeyId,
 } from "../../lib/tasks/sealed.ts";
 import { runsTeam, type Viewer } from "./access.ts";
+import { notGranted } from "./db.ts";
 import { Refused, storeFor } from "./factory.ts";
 import { linkedMachines, type Machine, ownersOf } from "./machines.ts";
 
@@ -185,15 +186,28 @@ export async function setSecretFromWeb(
     }),
     ...(approvals.length ? { approvals } : {}),
   });
-  await store.sealed.put({
-    control: control.id,
-    team,
-    task: task.id,
-    destination: ask.destination,
-    machine: lead.machine,
-    at: ask.at,
-    sealed,
-    expires: new Date(now + SEALED_MINUTES * 60_000).toISOString(),
-  });
+  try {
+    await store.sealed.put({
+      control: control.id,
+      team,
+      task: task.id,
+      destination: ask.destination,
+      machine: lead.machine,
+      at: ask.at,
+      sealed,
+      expires: new Date(now + SEALED_MINUTES * 60_000).toISOString(),
+    });
+  } catch (error) {
+    // Its value is kept under the ask's own number, so the ask was written first: with no value to come it's called off,
+    // or the page would wait an hour for a Mac that has nothing to store, and take no other meanwhile.
+    console.error("secrets: a sealed value wasn't kept:", (error as Error).message);
+    const why = notGranted(error)
+      ? "This site's database user may not keep it, so nothing was sent to the team's Mac. Give that user insert on sealed (web/README.md, Atlas), then set the secret again."
+      : "It couldn't be kept in the database, so nothing was sent to the team's Mac. Set the secret again.";
+    await store.controls
+      .create({ ...actedControl(team, lead.machine, { of: control.id, outcome: "failed", said: why }), by: `web:${ask.from}` })
+      .catch((undone: unknown) => console.error("secrets: its ask wasn't called off:", (undone as Error).message));
+    throw new Refused(why);
+  }
   return { control, lead, task };
 }

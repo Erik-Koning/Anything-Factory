@@ -392,9 +392,27 @@ export const usageOf = (team: string, from: string): Promise<UsageDay[]> => stor
 export const usageOfTeams = async (teams: readonly string[], from: string): Promise<UsageDay[]> =>
   teams[0] ? ((await storeFor(teams[0]).usage.of?.(teams, from)) ?? []) : [];
 
+// What a budget in `unit` does to the team's limits on single subscriptions: `names` of those it has, whether they stay, and
+// why it's refused, when it would take them away and nobody has said so. Pure.
+export function accountsAfter(
+  current: Limits | null,
+  unit: "usd" | "subscription",
+  drop: boolean
+): { names: string; stay: boolean; refusal: string | null } {
+  const each = Object.keys(current?.accounts ?? {});
+  const names = each.length > 1 ? `${each.slice(0, -1).join(", ")} and ${each.at(-1)}` : (each[0] ?? "");
+  const stay = each.length > 0 && (current?.unit ?? "usd") === unit;
+  const refusal =
+    !each.length || stay || drop
+      ? null
+      : `Nothing changed: the team's limits on ${names} are in ${unit === "usd" ? "percent of a subscription's week" : "dollars"}, as its budget was, and would go. To change what the budget is in, tick that they may.`;
+  return { names, stay, refusal };
+}
+
 // A budget from the web, by an admin's stakeholder id: each limit in dollars, or null for none (all null clears it). The
 // total keeps counting from when the budget began, unless `restart`. The team's limits on one subscription (a6g budget
-// --account, which the form doesn't show) stay while the unit does, and go with a cleared budget.
+// --account) stay, whatever becomes of its own, but they're counted in the budget's unit: a change of that takes them
+// away, and only when `dropAccounts` says so.
 export async function budgetFromWeb(
   team: string,
   ask: {
@@ -407,6 +425,7 @@ export async function budgetFromWeb(
     // When spending that goes nowhere is stopped (lib/loops.ts): each one given, a limit or null for off; those not
     // given are the factory's.
     loops?: { task?: number | null; team?: number | null };
+    dropAccounts?: boolean;
     from: string;
     yes?: Yes;
   }
@@ -415,9 +434,11 @@ export async function budgetFromWeb(
   const current = limitsOf(await store.controls.all());
   const { daily, weekly, total } = ask;
   const loops = ask.loops && Object.keys(ask.loops).length ? ask.loops : null;
-  const kept = current?.accounts && Object.keys(current.accounts).length && (current.unit ?? "usd") === ask.unit ? current.accounts : null;
+  const { stay, refusal } = accountsAfter(current, ask.unit, ask.dropAccounts === true);
+  if (refusal) throw new Refused(refusal);
+  const kept = stay ? current?.accounts : null;
   const limits: Limits | null =
-    daily === null && weekly === null && total === null && !loops
+    daily === null && weekly === null && total === null && !loops && !kept
       ? null
       : {
           daily,

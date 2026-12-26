@@ -75,10 +75,20 @@ test("the app imports only the factory's shareable task code", () => {
   assert.deepEqual(outside, []);
 });
 
+// npm run deploy: it starts sst and the AWS CLI, on the computer of whoever deploys. No part of the app may load it.
+const DEPLOY = "scripts/deploy.ts";
+
 test("nothing in the app starts a process or opens the CLI's store", () => {
-  const found = sources(WEB).filter((file) => /child_process|openStore\(|openTeamStore|readUri\(/.test(readFileSync(file, "utf8")));
+  const files = sources(WEB).map((file) => ({ name: relative(WEB, file), text: readFileSync(file, "utf8") }));
+  const found = files.filter(({ text }) => /child_process|openStore\(|openTeamStore|readUri\(/.test(text));
   assert.deepEqual(
-    found.map((f) => relative(WEB, f)),
+    found.map(({ name }) => name).filter((name) => name !== DEPLOY),
     []
+  );
+  const loads = files.filter(({ text }) => /(?:from|import)\s*\(?\s*["'][^"']*\/deploy(?:\.ts)?["']/.test(text));
+  assert.deepEqual(
+    loads.map(({ name }) => name),
+    [],
+    `${DEPLOY} is a command of its own: nothing loads it`
   );
 });

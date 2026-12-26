@@ -1,10 +1,11 @@
 "use server";
 // Starting a project from the web app (docs/plans/run-from-the-site.md): an admin asks one of their own machines, one
 // whose operator said at its terminal that it starts projects, to make a team. The ask is a control under the new
-// team's name (lib/tasks/start.ts); the machine picks it up at its next full run and says each step. Each ask takes a
+// team's name (lib/tasks/start.ts); the machine picks it up when it next looks, each minute, and says each step. Each ask takes a
 // code from the admin's authenticator, like a pause.
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { carriesOn, theMac } from "../../components/start-choices.ts";
 import { withNotice } from "../../components/ui.tsx";
 import { isLevel, type Level } from "../../../lib/tasks/agreement.ts";
 import { BRANCH_NAME, githubRepoOf, newerAsk, REPO_NAME, START_TEAM, type StartAsk, startFrom } from "../../../lib/tasks/start.ts";
@@ -89,7 +90,8 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
   let said = "";
   try {
     viewer = await allowed("projects:start");
-    const machine = startingMachines(await linkedMachines(), viewer.userId).find((m) => m.id === fields.machine);
+    const own = startingMachines(await linkedMachines(), viewer.userId);
+    const machine = own.find((m) => m.id === fields.machine);
     if (!machine?.projects) return again("Choose a Mac of yours that starts projects.");
     if (!START_TEAM.test(fields.name)) return again("The short name is lowercase letters, digits and dashes, starting with a letter, up to 31.");
     if ((await teamDoc(fields.name)) || machine.teams.some((team) => team.name === fields.name))
@@ -105,17 +107,34 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
     const named = fields.repo === "github" ? githubRepoOf(fields.github) : null;
     if (fields.repo === "github" && !named) return again("Name the GitHub repository as owner/name, like octocat/hello-world, or paste its address.");
     const repoName = named ? named.name : fields.repo === "existing" ? fields.existing : fields.create;
-    if (fields.repo === "existing" && !machine.projects.repos.includes(repoName)) return again(`Choose a repository from ${machine.name}'s folder.`);
+    const repo: StartAsk["repo"] = named
+      ? { github: named.full }
+      : fields.repo === "existing"
+        ? { existing: repoName }
+        : fields.repo === "new-github"
+          ? { create: repoName, publish: fields.publish }
+          : { create: repoName };
+    // Asked again after one stopped, it may name the same repository: its Mac carries on with what it made for that name.
+    const carries =
+      before !== null &&
+      carriesOn(
+        [{ team: before.team, machine: theMac(own, before.ask.machine, before.ask.machineName)?.id ?? "", repo: before.ask.repo }],
+        fields.name,
+        machine.id,
+        repo
+      );
+    if (fields.repo === "existing" && !machine.projects.repos.includes(repoName) && !carries)
+      return again(repoName ? `${machine.name} doesn't offer ${repoName} now: choose a repository from its folder.` : "Choose the repository.");
     if (fields.repo !== "existing" && !REPO_NAME.test(repoName))
       return again(
         named
           ? `${named.full} can't be a folder's name on ${machine.name}: letters, digits, dots, dashes and underscores.`
           : "Name the new repository's folder: letters, digits, dots, dashes and underscores, like shop-redesign."
       );
-    if (fields.repo !== "existing" && machine.projects.repos.includes(repoName))
+    if (fields.repo !== "existing" && machine.projects.repos.includes(repoName) && !carries)
       return again(
         named
-          ? `${machine.name} has ${repoName} in its folder already: choose it under "One that's there already".`
+          ? `${machine.name} has ${repoName} in its folder already: choose it under "One already on this Mac".`
           : `${machine.name} has a repository named ${repoName} already. Choose it from the list, or give the new one another name.`
       );
     // Someone else's code runs on the Mac as the team sets it up: only with the tick.
@@ -143,13 +162,6 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
       daily === null && weekly === null && total === null
         ? null
         : { daily, weekly, total, unit: fields.unit, autoResume: fields.autoResume, since: new Date().toISOString() };
-    const repo: StartAsk["repo"] = named
-      ? { github: named.full }
-      : fields.repo === "existing"
-        ? { existing: repoName }
-        : fields.repo === "new-github"
-          ? { create: repoName, publish: fields.publish }
-          : { create: repoName };
     const ask = startFrom({
       machine: machine.id,
       machineName: machine.name,
@@ -207,8 +219,9 @@ export async function startProjectAction(_previous: StartFormState, form: FormDa
   redirect(withNotice("/", { ok: said }));
 }
 
-// Withdraws an ask its machine hasn't picked up, or clears one that ended (stopped, refused, or dropped) from the Teams
-// page. One under way can't be: the team is paused once it's registered.
+// Withdraws an ask its machine hasn't picked up, or clears one that's over (stopped, refused, dropped or lost) from the
+// Teams page. One under way can't be: the team is paused once it's registered. A machine that turns out to be at one
+// cleared as lost stops at its next step (lib/commands/projects.ts).
 export async function withdrawStartAction(form: FormData): Promise<void> {
   const team = text(form, "team");
   if (!START_TEAM.test(team)) redirect("/");

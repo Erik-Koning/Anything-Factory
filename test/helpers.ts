@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RawTeam } from "../lib/config.ts";
@@ -18,6 +18,12 @@ process.env.T3CODE_HOME = tmp("a6g-t3-");
 process.env.HOME = tmp("a6g-user-");
 // No test downloads a browser: self-install skips the factory's Chromium (lib/browser.ts).
 process.env.A6G_SKIP_BROWSER = "1";
+// The one the page checks drive is in Playwright's own cache, in the home of whoever runs the tests, if it's there at all.
+process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(
+  userInfo().homedir,
+  ...(process.platform === "darwin" ? ["Library", "Caches"] : [".cache"]),
+  "ms-playwright"
+);
 // Nor does a watchdog run start a6g doctor in the background for the web app (lib/machine-health.ts), unless a test
 // says so.
 process.env.A6G_SKIP_DOCTOR = "1";
@@ -262,7 +268,7 @@ export function atTerminal(
     for (const stream of [child.stdout, child.stderr])
       stream.on("data", (chunk: Buffer) => {
         out += chunk;
-        if (!asked && /Type .+ to go ahead/.test(out)) {
+        if (!asked && /Type .+ to go ahead|call this machine\?/.test(out)) {
           asked = true;
           void Promise.resolve(typeof typed === "string" ? typed : typed()).then((answer) => child.stdin.write(`${answer}\n`));
         }

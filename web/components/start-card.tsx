@@ -1,6 +1,6 @@
 // An ask to start a team (lib/tasks/start.ts), on the Teams page: what was asked, of which Mac, how far it has got,
-// and, when it stopped, why, what to do about it and the command to run. Withdrawn while it waits; asked again or
-// cleared once it has ended.
+// and, when it stopped or its Mac went quiet, why, what to do about it and the command to run. Withdrawn while it waits;
+// asked again or cleared once it's over.
 import Link from "next/link";
 import { withdrawStartAction } from "../app/new/actions.ts";
 import { GITHUB_REPO, repoOf, STEP_WORDS } from "../../lib/tasks/start.ts";
@@ -30,9 +30,10 @@ function NoteText({ text }: { text: string }) {
   );
 }
 
-export function StartCard({ start, up }: { start: Start; up: boolean | null }) {
-  const { ask, step, team } = start;
-  const ended = step === "failed" || step === "refused" || step === "expired";
+// `published`: the team has its own row by now, though its start hasn't ended.
+export function StartCard({ start, up, published }: { start: Start; up: boolean; published: boolean }) {
+  const { ask, step, team, lost } = start;
+  const ended = step === "failed" || step === "refused" || step === "expired" || lost !== null;
   const { name: folder, create } = repoOf(ask);
   // Set up and paused, as asked: its last mark waits for the operator instead of saying it started.
   const waits = step === "started" && ask.hold === true;
@@ -50,11 +51,12 @@ export function StartCard({ start, up }: { start: Start; up: boolean | null }) {
             ? "done"
             : index > at
               ? "todo"
-              : step === "failed"
+              : step === "failed" || lost
                 ? "stopped"
                 : "now";
-  const chip =
-    step === "waiting"
+  const chip = lost
+    ? { text: lost === "unlinked" ? "Mac not linked" : "gone quiet", tone: "warn" }
+    : step === "waiting"
       ? { text: "waiting for the Mac", tone: "caution" }
       : step === "expired"
         ? { text: "not picked up", tone: "warn" }
@@ -126,11 +128,26 @@ export function StartCard({ start, up }: { start: Start; up: boolean | null }) {
           {SIGN[mark(at)]} Step {at + 1} of {MARKS.length}: {waits ? "Waiting for you" : current.label}
         </p>
       ) : null}
-      {step === "waiting" ? (
+      {lost === "unlinked" ? (
+        <>
+          <p className="notice error">
+            {ask.machineName} isn&apos;t linked to the site any more, so {step === "waiting" ? "it won't see this" : "it can't be asked how far it got"}.
+          </p>
+          <p className="small">Link it again to ask it, or ask another Mac. On {ask.machineName}:</p>
+          <Command>a6g connect app</Command>
+        </>
+      ) : lost ? (
+        <>
+          <p className="notice error">
+            {ask.machineName} last said anything of it <Ago at={start.at} />, and no step takes that long.
+          </p>
+          <p className="small">Check it&apos;s on and awake: if it&apos;s still at it, it goes on by itself. If it isn&apos;t, on {ask.machineName}:</p>
+          <Command>{`a6g projects start ${team}`}</Command>
+        </>
+      ) : step === "waiting" ? (
         <p className="small">
           Asked <Ago at={start.asked} />. {ask.machineName} looks every minute.
           {up === false ? ` It isn't reporting now, so nothing starts until it's on with its watchdog running.` : ""}
-          {up === null ? ` It isn't linked to your account any more, so it won't see this.` : ""}
         </p>
       ) : step === "expired" ? (
         <>
@@ -181,7 +198,7 @@ export function StartCard({ start, up }: { start: Start; up: boolean | null }) {
       ) : null}
       {step === "waiting" || ended ? (
         <div className="start-actions">
-          {ended ? (
+          {ended && !published ? (
             <Link className="button s" href={`/new?again=${team}`}>
               Ask again
             </Link>
@@ -193,10 +210,12 @@ export function StartCard({ start, up }: { start: Start; up: boolean | null }) {
             </SubmitButton>
           </form>
           {/* The ways out, and how they differ. */}
-          {ended ? (
+          {ended && published ? (
+            <span className="hint">The team is registered, and its row is below. Clear only removes this card.</span>
+          ) : ended ? (
             <span className="hint">
-              {start.command && step === "failed" ? "Or ask again" : "Ask again"} to have {ask.machineName} start over, with the form as you left it. Clear
-              only removes this card.
+              {start.command && step === "failed" ? "Or ask again" : "Ask again"} {lost === "unlinked" ? "" : `to have ${ask.machineName} start over, `}
+              with the form as you left it. Clear only removes this card.
             </span>
           ) : null}
         </div>

@@ -1,6 +1,7 @@
 // Starting a project from a GitHub repository, and the settings an ask may carry (docs/plans/start-from-github.md):
 // the ask's checks, the machine's GitHub account, what it refuses, each way the repository step goes, and init's rules
-// from the form. gh and the factory's own commands are stand-ins; git runs for real.
+// from the form; and a start that stopped, carried on with a6g projects start, whoever finished what. gh and the
+// factory's own commands are stand-ins; git runs for real.
 import { a6g, gitRepo, machine, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -8,9 +9,10 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { carryOut, type Sh } from "../lib/commands/projects.ts";
-import { parseReport } from "../lib/fleet.ts";
-import { githubAccount, refusalOf } from "../lib/orders.ts";
-import { agreementOf, holdOf, startControl, startOf } from "../lib/tasks/controls.ts";
+import { type MachineNeed, parseReport } from "../lib/fleet.ts";
+import { githubAccount, keepOrderPid, refusalOf, takeOrders } from "../lib/orders.ts";
+import { teamUses } from "../lib/subscriptions.ts";
+import { agreementOf, budgetControl, holdOf, limitsOf, startControl, startOf } from "../lib/tasks/controls.ts";
 import { storeOver } from "../lib/tasks/mongo.ts";
 import { githubRepoOf, newerAsk, type StartAsk, startFrom } from "../lib/tasks/start.ts";
 import { fakeMongo } from "./fake-mongo.ts";
@@ -149,7 +151,18 @@ describe("a machine takes an ask from GitHub", () => {
   // chosen unless a test says which.
   function world(
     repos: Record<string, { push: boolean; now?: string }>,
-    { cloneFails = 0, registerFails = 0, registerSays = "T3 Code isn't answering" } = {}
+    {
+      cloneFails = 0,
+      registerFails = 0,
+      registerSays = "T3 Code isn't answering",
+      factory = () => null,
+    }: {
+      cloneFails?: number;
+      registerFails?: number;
+      registerSays?: string;
+      // What one of the factory's own commands does and says, when a test cares; null leaves it to the rest.
+      factory?: (command: string, cwd: string) => { code: number; out: string } | null;
+    } = {}
   ) {
     const s = setting();
     const ran: string[] = [];
@@ -159,7 +172,8 @@ describe("a machine takes an ask from GitHub", () => {
     let fails = cloneFails;
     let registers = registerFails;
     let waited = 0;
-    const store = storeOver(fakeMongo(), { name: "hello", tasks: { store: "mongo", database: "a6g", lead: null } });
+    const client = fakeMongo();
+    const store = storeOver(client, { name: "hello", tasks: { store: "mongo", database: "a6g", lead: null } });
     // When each of the factory's commands ran.
     const ranAt: Record<string, string> = {};
     const sh: Sh = (command, args, { cwd }) => {
@@ -200,11 +214,14 @@ describe("a machine takes an ask from GitHub", () => {
       ran.push(line);
       ranAt[line.split(" ")[0] ?? ""] = new Date().toISOString();
       hostOf[line.split(" ")[0] ?? ""] = process.env.DOCKER_HOST;
+      const done = factory(line.split(" ")[0] ?? "", cwd);
+      if (done) return done;
       if (line.startsWith("register") && registers-- > 0) return { code: 1, out: registerSays };
       return { code: 0, out: "" };
     };
     return {
       s,
+      client,
       store,
       ran,
       gh,
@@ -222,6 +239,9 @@ describe("a machine takes an ask from GitHub", () => {
         github: me,
         wait: () => void waited++,
         engine: () => null,
+        // This machine has all it needs, unless a test says otherwise; and no test starts a Docker here.
+        needs: async (): Promise<MachineNeed[]> => [],
+        docker: { answers: () => true, start: () => assert.fail("no Docker is started") },
       },
     };
   }
@@ -393,8 +413,88 @@ describe("a machine takes an ask from GitHub", () => {
         assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, setup }), true);
       }
       assert.deepEqual(ran, [two, null]);
+
+      // Its first choice has used its week: the setup runs on the next one that's open, as the team's roles will.
+      const resetsAt = new Date(Date.now() + 86_400_000).toISOString();
+      const used = (name: string) => ({ account: name, at: new Date().toISOString(), percent: 100, resetsAt, scoped: [], spent: 0 });
+      const readings = (...names: string[]) =>
+        write(join(A6G_HOME, "subscriptions"), {
+          "state.json": { readings: Object.fromEntries(names.map((name) => [name, used(name)])), estimates: [], week: null },
+        });
+      readings("two");
+      const next = world({ "octocat/hello": { push: true } });
+      await next.store.controls.create(startControl("hello", "web:s1", ask({ use: ["two", "default"] })));
+      let on: string | null | undefined;
+      const setup = (_repo: string, _checkout: string, { configDir }: { configDir: string | null }) => ((on = configDir), { code: 0, out: "done" });
+      assert.equal(await carryOut("hello", await state(next.store), { ...next.deps, setup }), true);
+      assert.equal(on, null, "the default one's own folder");
+
+      // None is: it says why and until when, rather than starting an agent that can't work.
+      readings("two", "default");
+      const none = world({ "octocat/hello": { push: true } });
+      await none.store.controls.create(startControl("hello", "web:s1", ask({ use: ["two", "default"] })));
+      assert.equal(await carryOut("hello", await state(none.store), { ...none.deps, setup: () => assert.fail("nothing to run the setup on") }), false);
+      const stopped = await state(none.store);
+      assert.equal(stopped.problem, "No subscription it may use is open.");
+      assert.match(stopped.said ?? "", /two has used its week \(until .* UTC\); default has used its week/);
+      assert.deepEqual([stopped.stoppedAt, stopped.command], ["picked-up", "a6g projects start hello"]);
+      assert.deepEqual([none.ran, none.gh], [[], []], "before anything is spent");
     } finally {
       rmSync(join(A6G_HOME, "subscriptions.json"), { force: true });
+      rmSync(join(A6G_HOME, "subscriptions", "state.json"), { force: true });
+    }
+  });
+
+  test("everything in the way is said at once, before anything is spent; put right, the start goes on", async () => {
+    const need = (id: MachineNeed["id"], level: MachineNeed["level"], says: string): MachineNeed => ({ id, level, says });
+    const w = world({ "octocat/hello": { push: true } });
+    await w.store.controls.create(startControl("hello", "web:s1", ask({ push: "pull-request" })));
+    let needs = [
+      need("t3", "stop", "T3 Code 0.1.9 is installed, but its server doesn't answer"),
+      need("git", "stop", "git has no email address to commit with"),
+      need("github", "look", "GitHub isn't signed in"),
+      // Nothing this start needs: it was asked already, and nothing runs on Docker as far as is known.
+      need("watchdog", "stop", "Its watchdog isn't installed"),
+      need("docker", "look", "Docker isn't running"),
+    ];
+    const deps = { ...w.deps, needs: async () => needs };
+    assert.equal(await carryOut("hello", await state(w.store), deps), false);
+    let stopped = await state(w.store);
+    assert.deepEqual([stopped.step, stopped.stoppedAt], ["failed", "picked-up"]);
+    assert.equal(stopped.problem, "3 things are in the way on studio.");
+    assert.equal(
+      stopped.said,
+      "T3 Code 0.1.9 is installed, but its server doesn't answer; git has no email address to commit with; GitHub isn't signed in, where the team is to open its pull requests"
+    );
+    assert.equal(stopped.command, "a6g setup && a6g projects start hello");
+    assert.deepEqual([w.ran, w.gh], [[], []], "nothing was cloned or run");
+    // One left: it's the problem itself.
+    needs = needs.slice(0, 1);
+    assert.equal(await carryOut("hello", await state(w.store), deps), false);
+    stopped = await state(w.store);
+    assert.deepEqual([stopped.problem, stopped.said], ["T3 Code 0.1.9 is installed, but its server doesn't answer.", null]);
+    // A machine that can't tell how it stands holds nothing up.
+    assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, needs: async () => undefined }), true);
+  });
+
+  test("a project whose rules say it runs on Docker has it started, and stops before its setup when it won't come up", async () => {
+    // What a6g init drafts: a team that runs on Docker.
+    const factory = (command: string, cwd: string) => {
+      if (command === "init") write(`${cwd}-a6g`, { ".a6g/team.json": JSON.stringify({ name: "hello", environment: { needsDocker: true } }) });
+      return null;
+    };
+    for (const comesUp of [true, false]) {
+      const w = world({ "octocat/hello": { push: true } }, { factory });
+      await w.store.controls.create(startControl("hello", "web:s1", ask()));
+      let asked = 0;
+      const docker = { answers: () => comesUp && w.waited() >= 2, start: () => (asked++, "Docker isn't running; starting Docker") };
+      const setup = comesUp ? w.deps.setup : () => assert.fail("no setup without it");
+      assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, docker, setup }), comesUp);
+      assert.equal(asked, 1);
+      if (comesUp) continue;
+      const stopped = await state(w.store);
+      assert.deepEqual([stopped.stoppedAt, stopped.problem], ["draft", "The project needs Docker, which isn't running on studio."]);
+      assert.equal(stopped.command, "a6g projects start hello");
     }
   });
 
@@ -423,11 +523,225 @@ describe("a machine takes an ask from GitHub", () => {
       assert.equal(await carryOut("hello", await state(several.store), several.deps), false);
       const stopped = await state(several.store);
       assert.equal(stopped.stoppedAt, "register");
-      assert.equal(stopped.fix, "Say which Docker engine is the team's (colima or rancher-desktop). To register it on colima, on studio:");
-      assert.match(stopped.command ?? "", /^a6g register \S*hello-a6g --docker colima && a6g start hello$/);
+      assert.equal(stopped.fix, "Say which Docker engine is the team's (colima or rancher-desktop). To carry on with it on colima, on studio:");
+      assert.match(stopped.command ?? "", /^a6g register \S*hello-a6g --docker colima && a6g projects start hello$/);
     } finally {
       if (before === undefined) delete process.env.DOCKER_HOST;
       else process.env.DOCKER_HOST = before;
+    }
+  });
+
+  // A draft as init leaves it, in the checkout the ask names.
+  const draft = (dir: string) =>
+    write(join(dir, "hello-a6g", ".a6g"), {
+      "team.json": { name: "hello", branch: "a6g/next" },
+      "brief.md": "# Hello\n\n## What should exist when the team is done\n\nMake it say hello in French too.\n",
+    });
+  // The team registered on this machine, as a6g register leaves it.
+  const registerHere = (dir: string) =>
+    write(join(A6G_HOME, "teams"), {
+      "hello.json": { name: "hello", title: "Hello", home: join(dir, "hello-a6g"), run: join(A6G_HOME, "runs", "hello") },
+    });
+  const forget = () => {
+    rmSync(join(A6G_HOME, "teams", "hello.json"), { force: true });
+    rmSync(join(A6G_HOME, "runs", "hello"), { recursive: true, force: true });
+  };
+  const limits = { daily: 20, weekly: null, total: 100, unit: "usd" as const, since: "2026-01-01T00:00:00.000Z", autoResume: false };
+
+  test("what the ask chose is recorded before the setup, so a team finished by hand has it too, and once only", async () => {
+    let passes = false;
+    const w = world(
+      { "octocat/hello": { push: true } },
+      {
+        factory: (command) => {
+          if (command === "init") draft(w.s.dir);
+          return command === "check" ? { code: passes ? 0 : 1, out: "" } : null;
+        },
+      }
+    );
+    await w.store.controls.create(startControl("hello", "web:s1", ask({ limits, use: ["default"], level: "hands-off", hold: true })));
+    assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, setup: () => ({ code: 1, out: "stopped" }) }), false);
+    const recorded = await w.store.controls.all();
+    assert.deepEqual([limitsOf(recorded)?.daily, limitsOf(recorded)?.total], [20, 100]);
+    assert.notEqual(limitsOf(recorded)?.since, limits.since, "the total counts from the start, not from the form");
+    assert.equal(agreementOf(recorded).agreement.level, "hands-off");
+    assert.equal(holdOf(recorded)?.scope, "now", "it waits for the operator, whoever starts it");
+    assert.deepEqual(teamUses()["hello"], { "*": ["default"] });
+
+    // The operator changes the budget meanwhile: carrying on leaves it as they have it, and records nothing twice.
+    await w.store.controls.create(budgetControl("hello", "web:s1", { ...limits, daily: 5 }));
+    passes = true;
+    assert.equal(await carryOut("hello", await state(w.store), w.deps), true);
+    const after = await w.store.controls.all();
+    assert.equal(limitsOf(after)?.daily, 5);
+    assert.deepEqual(
+      ["budget", "agreement", "pause"].map((kind) => after.filter((c) => c.kind === kind).length),
+      [2, 1, 1]
+    );
+  });
+
+  test("an ask made again records its own choices in place of the first one's", async () => {
+    const w = world({ "octocat/hello": { push: true } });
+    await w.store.controls.create(startControl("hello", "web:s1", ask({ limits, use: ["default"], level: "hands-off", hold: true })));
+    assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, setup: () => ({ code: 1, out: "stopped" }) }), false);
+    await w.store.controls.create(startControl("hello", "web:s1", ask()));
+    assert.equal(await carryOut("hello", await state(w.store), w.deps), true);
+    const all = await w.store.controls.all();
+    assert.equal(limitsOf(all), null, "no budget, as this ask says");
+    assert.equal(agreementOf(all).agreement.level, "balanced");
+    assert.equal(holdOf(all), null);
+    assert.equal(teamUses()["hello"], undefined, "this Mac's own login, as this ask says");
+  });
+
+  test("every stop is carried on by a6g projects start: what was finished by hand is checked, kept as it is, and started", async () => {
+    let passes = false;
+    const w = world(
+      { "octocat/hello": { push: true } },
+      {
+        factory: (command) => {
+          if (command === "init") draft(w.s.dir);
+          return command === "check" ? { code: passes ? 0 : 1, out: "the gate has no key" } : null;
+        },
+      }
+    );
+    await w.store.controls.create(startControl("hello", "web:s1", ask()));
+    const asking = { ...w.deps, setup: () => ({ code: 0, out: "Needs the operator: a key scoped for the team" }) };
+    assert.equal(await carryOut("hello", await state(w.store), asking), false);
+    const stopped = await state(w.store);
+    assert.deepEqual([stopped.stoppedAt, stopped.said], ["setup", "a key scoped for the team"]);
+    // The interview, then the rest of the start, in one line to paste.
+    assert.match(stopped.command ?? "", /^a6g init \S*hello --name hello && a6g projects start hello$/);
+
+    // The operator finishes it in the interview, with words of their own.
+    const brief = join(w.s.dir, "hello-a6g", ".a6g", "brief.md");
+    const theirs = "# Hello\n\n## What should exist when the team is done\n\nHello in French, and in Dutch.\n";
+    write(join(w.s.dir, "hello-a6g", ".a6g"), { "brief.md": theirs });
+    passes = true;
+    w.ran.length = 0;
+    let setups = 0;
+    assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, setup: () => (setups++, { code: 0, out: "" }) }), true);
+    assert.equal(setups, 0, "the setup agent isn't run over what they finished");
+    assert.deepEqual(
+      w.ran.map((line) => line.split(" ")[0]),
+      ["check", "register", "start"]
+    );
+    assert.equal(readFileSync(brief, "utf8"), theirs);
+    assert.equal((await state(w.store)).step, "started");
+  });
+
+  test("carried on with the setup still unfinished, the setup agent goes on with it", async () => {
+    let checks = 0;
+    const w = world(
+      { "octocat/hello": { push: true } },
+      {
+        factory: (command) => {
+          if (command === "init") draft(w.s.dir);
+          return command === "check" ? { code: ++checks === 1 ? 1 : 0, out: "nothing is committed" } : null;
+        },
+      }
+    );
+    await w.store.controls.create(startControl("hello", "web:s1", ask()));
+    assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, setup: () => ({ code: 1, out: "it ran out of time" }) }), false);
+    assert.equal((await state(w.store)).command, "a6g projects start hello", "the same agent goes on: nothing needs a person");
+    let setups = 0;
+    assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, setup: () => (setups++, { code: 0, out: "" }) }), true);
+    assert.equal(setups, 1);
+    assert.deepEqual((await steps(w.store)).slice(-6), ["draft", "check", "setup", "check", "register", "started"]);
+  });
+
+  test("a team registered by hand is finished by the same ask from the same Mac; any other ask for its name is refused", async () => {
+    try {
+      const w = world(
+        { "octocat/hello": { push: true } },
+        { registerFails: 1, factory: (command) => (command === "init" ? (draft(w.s.dir), null) : null) }
+      );
+      await w.store.controls.create(startControl("hello", "web:s1", ask({ limits })));
+      assert.equal(await carryOut("hello", await state(w.store), w.deps), false);
+      const stopped = await state(w.store);
+      assert.deepEqual([stopped.stoppedAt, stopped.command], ["register", "a6g projects start hello"]);
+      registerHere(w.s.dir);
+      w.ran.length = 0;
+      // All that's left is to start it: what only a setup needs is no matter now, and T3 Code is.
+      const need = (id: MachineNeed["id"]) => async (): Promise<MachineNeed[]> => [{ id, level: "stop", says: `${id} is in the way` }];
+      assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, needs: need("t3") }), false);
+      assert.deepEqual([(await state(w.store)).problem, w.ran], ["t3 is in the way.", []]);
+      assert.equal(
+        await carryOut("hello", await state(w.store), { ...w.deps, needs: need("git") }),
+        true,
+        "carried on, though the name is registered: it's its own"
+      );
+      assert.deepEqual(
+        w.ran.map((line) => line.split(" ")[0]),
+        ["register", "start"]
+      );
+      assert.equal(limitsOf(await w.store.controls.all())?.daily, 20);
+
+      await w.store.controls.create(startControl("hello", "web:s1", ask()));
+      assert.equal(await carryOut("hello", await state(w.store), w.deps), false);
+      assert.match((await state(w.store)).problem ?? "", /already runs a team named hello/);
+    } finally {
+      forget();
+    }
+  });
+
+  test("a start whose ask was cleared, or asked again, stops at its next step, and says no more of it", async () => {
+    for (const next of [null, ask({ title: "Hello again" })]) {
+      const w = world({ "octocat/hello": { push: true } });
+      await w.store.controls.create(startControl("hello", "web:s1", ask()));
+      const first = await state(w.store);
+      // Cleared, or asked again, while the setup agent works: the app lets it be once this machine has been quiet for long.
+      const { controls } = w.store;
+      const create: typeof controls.create = async (control) => {
+        const made = await controls.create(control);
+        if (control.starting?.step === "setup") await controls.create(startControl("hello", "web:s1", next));
+        return made;
+      };
+      const store = { ...w.store, controls: { ...controls, create } };
+      assert.equal(await carryOut("hello", first, { ...w.deps, store }), false);
+      assert.deepEqual(
+        w.ran.map((line) => line.split(" ")[0]),
+        ["init"],
+        "nothing registered or started"
+      );
+      assert.deepEqual(await steps(w.store), ["repository", "draft", "setup"]);
+      assert.equal(startOf(await w.store.controls.all())?.step, next ? "waiting" : undefined);
+    }
+  });
+
+  test("an ask made again waits for the try before it to stop", async () => {
+    const w = world({ "octocat/hello": { push: true } });
+    await w.store.controls.create(startControl("hello", "web:s1", ask({ repo: { create: "hello" } })));
+    const launched: string[] = [];
+    const look = () => takeOrders({ client: w.client, log: () => {}, launch: (team) => void launched.push(team) });
+    keepOrderPid("hello", process.pid);
+    await look();
+    assert.deepEqual(launched, [], "another try is still at it");
+    rmSync(join(A6G_HOME, "orders", "hello.pid"));
+    await look();
+    assert.deepEqual(launched, ["hello"]);
+  });
+
+  test("a start that stopped, and whose team its operator then started by hand, is said to have started", async () => {
+    try {
+      const w = world({ "octocat/hello": { push: true } }, { factory: (command) => (command === "init" ? (draft(w.s.dir), null) : null) });
+      await w.store.controls.create(startControl("hello", "web:s1", ask()));
+      assert.equal(await carryOut("hello", await state(w.store), { ...w.deps, setup: () => ({ code: 1, out: "stopped" }) }), false);
+      const client = w.client;
+      const look = () => takeOrders({ client, log: () => {}, launch: () => assert.fail("nothing to launch") });
+      await look();
+      assert.equal((await state(w.store)).step, "failed");
+      // Registered, and not started: it hasn't ended yet.
+      registerHere(w.s.dir);
+      await look();
+      assert.equal((await state(w.store)).step, "failed");
+      write(join(A6G_HOME, "runs", "hello"), { "planner-thread": "thread-1\n" });
+      await look();
+      assert.equal((await state(w.store)).step, "started");
+      const said = (await steps(w.store)).length;
+      await look();
+      assert.equal((await steps(w.store)).length, said, "said once");
+    } finally {
+      forget();
     }
   });
 });

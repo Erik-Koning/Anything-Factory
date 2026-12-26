@@ -20,9 +20,9 @@
 // Keychain, and is kept only after a test message goes through (or, for WhatsApp, while Meta reviews the template).
 // The heartbeat (lib/heartbeat.ts) is kept only after a test ping goes through. The web app's link (lib/app.ts) is
 // made by signing in to the app in a browser and approving this machine there.
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   APP_FILE,
   appSettings,
@@ -42,7 +42,8 @@ import {
 } from "../app.ts";
 import { IDLE_DAYS } from "../fleet.ts";
 import { guardedFolder } from "../orders.ts";
-import { MACHINE_NAME, machineName, saveMachineName, savedMachineName } from "../machine.ts";
+import { MACHINE_NAME, machineName, saveMachineName, savedMachineName, teamsHere } from "../machine.ts";
+import { type InTheWay, nameInTheWay } from "../on-team.ts";
 import { driver, MONGO_URI, shownUri } from "../tasks/mongo.ts";
 import { forgetUri, hasUri, readUri, storeUri } from "../tasks/mongoUri.ts";
 import { hostname } from "node:os";
@@ -62,10 +63,11 @@ import {
 } from "../email.ts";
 import { recordSend } from "../channels.ts";
 import { forgetHeartbeat, HEARTBEAT_FILE, heartbeatSettings, heartbeatUrl, hostOf, lastPing, ping, saveHeartbeat } from "../heartbeat.ts";
-import { readRegistry, teamFile } from "../paths.ts";
+import { A6G_HOME, entryOf, readRegistry, teamFile } from "../paths.ts";
 import { platform } from "../platform/index.ts";
 import { operatorOnly } from "../session.ts";
 import { connectionJobs, connectionsStatus, connectKind, disconnectKind, isConnection, KIND_IDS } from "./connections.ts";
+import { ensureWatchdog, watchdogInstalled } from "./watchdog.ts";
 import { die, localTime, parseArgs, readJson, text } from "../util.ts";
 import {
   businessNumber,
@@ -81,7 +83,7 @@ import {
   whatsappSettings,
 } from "../whatsapp.ts";
 import { teamNames } from "./team.ts";
-import { machineReport } from "./watchdog.ts";
+import { machineNeeds, machineReport } from "./watchdog.ts";
 import { keychainVault, keyIdOf, machineSealKey } from "../seal-key.ts";
 import { shownKeyId } from "../tasks/sealed.ts";
 
@@ -108,7 +110,7 @@ function ownerOfTeams(): string | undefined {
   return owners.size === 1 ? [...owners][0] : undefined;
 }
 
-async function ask(question: string): Promise<string> {
+export async function ask(question: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     return (await rl.question(question)).trim();
@@ -399,6 +401,40 @@ function mongoStatus(): void {
   );
 }
 
+// Whether this machine may take `name`: not while another machine of a team it runs has it (lib/on-team.ts), which is said.
+async function mayBeCalled(name: string): Promise<boolean> {
+  for (const team of teamsHere()) {
+    const { tasks, run } = readRegistry(team) ?? {};
+    if (!tasks || !run) continue;
+    let found: InTheWay | null = null;
+    try {
+      found = await nameInTheWay({ name: team, tasks }, run, name);
+    } catch (error) {
+      console.warn(`a6g: couldn't check that no other machine of ${team} is called ${name} (${(error as Error).message.split("\n")[0]})`);
+    }
+    if (!found) continue;
+    console.error(`a6g: this machine is still ${machineName()}: ${found.why}. Choose another name for it.`);
+    return false;
+  }
+  return true;
+}
+// Gives this machine `name`, if it may have it, and where it ran teams under another says what becomes of what they have
+// under that one. False when it keeps the name it has.
+export async function nameMachine(name: string): Promise<boolean> {
+  if (!(await mayBeCalled(name))) return false;
+  takeName(name);
+  return true;
+}
+function takeName(name: string): void {
+  const before = machineName();
+  const teams = teamsHere();
+  saveMachineName(name);
+  if (before === name || !teams.length) return;
+  console.info(`a6g: this machine is ${name} now, and was ${before}. It runs ${teams.join(", ")}, and their work carries on: what ${teams.length === 1 ? "it has" : "they have"}
+  under ${before} (tasks claimed, the lead, what was used) is still this machine's, and a team.json that names ${before}
+  still means this one. Give the name ${before} to no other machine that runs ${teams.length === 1 ? "it" : "them"}.`);
+}
+
 // a6g connect mongo: the connection string, typed at a prompt or piped in (never an argument, which other processes
 // can read), kept in the Keychain once a connection goes through; and this machine's name in the task graph.
 async function connectMongo(argv: string[]): Promise<number> {
@@ -407,7 +443,7 @@ async function connectMongo(argv: string[]): Promise<number> {
   if (machine !== undefined && !MACHINE_NAME.test(machine)) die("--machine: lowercase letters, digits and dashes, such as studio");
   // Already connected, and nothing piped in: --machine only renames this machine.
   if (machine && hasUri() && process.stdin.isTTY) {
-    saveMachineName(machine);
+    if (!(await nameMachine(machine))) return 1;
     console.info(`a6g: this machine is ${machine} in the task graph`);
     return 0;
   }
@@ -426,11 +462,11 @@ async function connectMongo(argv: string[]): Promise<number> {
   }
   if (!storeUri(uri)) die(`couldn't keep the connection string in the ${platform.vault}`);
   // The name is kept either way, so a network that changes the host's name doesn't change which machine this is.
-  saveMachineName(machine ?? machineName());
+  const named = await nameMachine(machine ?? machineName());
   console.info(
     `a6g: connected to ${shownUri(uri)} as the machine ${machineName()}. A team whose team.json says "tasks": {"store": "mongo"} keeps its task graph there.`
   );
-  return 0;
+  return named ? 0 : 1;
 }
 
 function appStatus(): void {
@@ -461,12 +497,13 @@ function projectsFolder(given: string): string {
   const path = resolve(given.replace(/^~(?=\/|$)/, homedir()));
   let real: string;
   try {
-    real = realpathSync(path);
+    real = realpathSync.native(path);
     if (!statSync(real).isDirectory()) throw new Error("not a folder");
   } catch {
     die(`--projects: ${path} isn't a folder; make it first, or name the one your projects are in`);
   }
-  if (real === "/" || real === realpathSync(homedir())) die("--projects: name a folder for projects (like ~/code), not the whole home folder or the disk");
+  if (real === "/" || real === realpathSync.native(homedir()))
+    die("--projects: name a folder for projects (like ~/code), not the whole home folder or the disk");
   // The watchdog picks the asks up, and macOS doesn't let a background job read these without asking.
   const guarded = guardedFolder(real);
   if (guarded) die(`--projects: the watchdog can't read ~/${guarded} (macOS asks first for a background job); name a folder outside it, like ~/code`);
@@ -485,6 +522,11 @@ function keepProjects(dir: string | null): number {
   on it and starts it; this machine's report now names the repositories in the folder. You hear of each one here
   (a6g connect email), and a6g projects shows them. a6g connect app --no-projects stops it.`);
   if (!hasUri()) console.warn("a6g: a project from the web app keeps its tasks in MongoDB, and this machine isn't connected to it yet: a6g connect mongo");
+  // Nothing but the watchdog sees the asks, and a machine that has started no team yet has none.
+  if (!watchdogInstalled() && !existsSync(entryOf(join(A6G_HOME, "current"))))
+    console.warn(`a6g: nothing here looks for its asks yet: the watchdog does, each minute, and it runs the installed factory, which this
+  machine doesn't have. In your Anything Factory checkout: node bin/a6g.ts self-install, then a6g watchdog install`);
+  else ensureWatchdog();
   return 0;
 }
 
@@ -517,7 +559,7 @@ function takeSigned(on: boolean): number {
 async function reportNow(): Promise<number> {
   const link = readAppLink();
   if (!link) die("this machine isn't linked to the web app: a6g connect app");
-  const sent = await sendReport(link, machineReport());
+  const sent = await sendReport(link, machineReport(await machineNeeds()));
   if (!sent.ok) {
     console.error(`a6g: the web app didn't take the report: ${sent.problem}`);
     if (sent.unlinked) console.error("  It no longer knows this machine (unlinked there, or quiet too long): a6g connect app links it again.");
@@ -550,11 +592,14 @@ async function connectApp(argv: string[]): Promise<number> {
   const base = appUrl(given);
   if (!base) die(`--url: the web app's address, https://… (or http://localhost:<port> for one on ${platform.here}), not ${given}`);
   let name = text(options["machine"]);
-  // The host's name often names its owner, and every member of a team sees a machine's name: asked, the first time.
-  if (name === undefined && !savedMachineName() && process.stdin.isTTY)
+  // The host's name often names its owner, and every member of a team sees a machine's name: asked, the first time it's
+  // linked, also when a command before it (a6g connect mongo) kept the host's.
+  if (name === undefined && (!savedMachineName() || !appSettings()) && process.stdin.isTTY)
     name = (await ask(`What should the web app call this machine? (team members see it) [${machineName()}]: `)) || machineName();
   name ??= machineName();
   if (!MACHINE_NAME.test(name)) die("--machine: lowercase letters, digits and dashes, such as studio");
+  // Before the link, which is made under it.
+  if (!(await mayBeCalled(name))) return 1;
 
   const started = await startLink(base, name, previous?.url === base ? previous.token : null);
   if ("problem" in started) {
@@ -589,19 +634,28 @@ Approve it only if you started this, here, just now. The code works for ${minute
     console.error(`a6g: ${outcome.problem}. Nothing was saved.`);
     return 1;
   }
+  // The app gave this machine another place than it had, for another person's account or on another app: the one it had is
+  // ended first, with the token only this machine holds, and what it let that one ask of it isn't the new one's.
+  const before = appSettings();
+  const moved = previous && (previous.url !== base || before?.machine.id !== outcome.token.machine.id) ? previous : null;
+  const left = moved ? await unlinkSelf(moved) : null;
   if (!saveLink(base, outcome.token))
     die(`the app linked this machine, but its token couldn't be kept in the ${platform.vault}; unlink it from the web app's Machines page`, 1);
   // Kept either way, like a6g connect mongo's, so a network that changes the host's name doesn't change which machine this is.
-  saveMachineName(name);
-  // A link to another app ends there too.
-  if (previous && previous.url !== base) await unlinkSelf(previous);
+  takeName(name);
+  const watched = watchdogInstalled() || projects ? "" : " once it's installed (a6g start does it, or a6g watchdog install)";
   console.info(`a6g: ${name} is linked to ${outcome.token.account || "your account"} on ${base}.
-  The watchdog reports it and its teams there every five minutes; a machine that reports nothing for ${IDLE_DAYS} days is
-  unlinked. Unlink it from the app's Machines page, or with a6g disconnect app. Its token is in the ${platform.vault}, and
-  ${APP_FILE} says what it's linked to.`);
+  The watchdog reports it and its teams there every five minutes${watched}; a machine that reports nothing
+  for ${IDLE_DAYS} days is unlinked. Unlink it from the app's Machines page, or with a6g disconnect app. Its token is in the
+  ${platform.vault}, and ${APP_FILE} says what it's linked to.`);
+  if (moved && left)
+    console.warn(`a6g: its link before this one couldn't be ended (${left}): whoever it was linked to unlinks it, from Machines on ${moved.url}`);
   if (projects !== undefined) keepProjects(projects);
+  else if (before?.projects && !appSettings()?.projects)
+    console.info(`  It started projects for the account it was linked to, in ${before.projects.dir}, and starts no projects for the web app now:
+  a6g connect app --projects ${before.projects.dir} turns that on for this one.`);
   const linked = readAppLink();
-  const sent = linked ? await sendReport(linked, machineReport()) : null;
+  const sent = linked ? await sendReport(linked, machineReport(await machineNeeds())) : null;
   if (sent && !sent.ok) console.error(`a6g: its first report didn't go through: ${sent.problem}. The watchdog tries again in five minutes.`);
   // Made with that report on a Mac that leads a team the app shows (lib/seal-key.ts): the web app shows the same id.
   const key = machineSealKey(keychainVault, { make: false });

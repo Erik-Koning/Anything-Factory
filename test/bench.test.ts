@@ -7,7 +7,6 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { userInfo } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, test } from "node:test";
 import {
@@ -34,8 +33,6 @@ import { loadTeam, type RawTeam } from "../lib/config.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { newTask, type Task } from "../lib/tasks/model.ts";
 
-// HOME is an empty folder in the tests; the browser's cache is in the real one.
-if (process.platform === "darwin") process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(userInfo().homedir, "Library", "Caches", "ms-playwright");
 const noBrowser = browserProblem();
 
 const SHA = "a".repeat(40);

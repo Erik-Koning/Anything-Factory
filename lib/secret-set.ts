@@ -287,12 +287,15 @@ export async function applySecrets(
   { start = startJob, now = Date.now() }: { start?: (entry: RegistryEntry, control: Control) => void; now?: number } = {}
 ): Promise<string[]> {
   const done = applied(entry.run);
-  const said = new Set(controls.flatMap((c) => (c.kind === "acted" && c.acted ? [c.acted.of] : [])));
+  const words = controls.flatMap((c) => (c.kind === "acted" && c.acted ? [c.acted] : []));
+  const said = new Set(words.map((word) => word.of));
+  // The app calls one off itself when it couldn't keep its sealed value (web/server/secrets.ts).
+  const calledOff = new Set(words.filter((word) => word.outcome === "failed").map((word) => word.of));
   const say = (control: Control, outcome: ActedOutcome, text: string) =>
     store.controls.create(actedControl(entry.name, machine, { of: control.id, outcome, said: text }));
   const log: string[] = [];
   for (const control of controls) {
-    if (control.kind !== "secret" || !control.secret || done(control.id)) continue;
+    if (control.kind !== "secret" || !control.secret || done(control.id) || calledOff.has(control.id)) continue;
     const what = `${whoAsked(control.by)} set a secret for #${control.secret.task} (${control.id})`;
     const minutes = Math.round((now - Date.parse(control.at)) / 60_000);
     // The web app writes the ask, then its sealed value: one read in between waits for the next minute.

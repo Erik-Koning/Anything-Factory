@@ -10,7 +10,8 @@ import type { Doc, Task } from "./model.ts";
 import { type Organisation, organisationFrom, organisationOf } from "./organisation.ts";
 import type { SealedSecret, SealedStore } from "./sealed.ts";
 import type { Collection, Store } from "./store.ts";
-import type { UsageDay } from "./spend.ts";
+import type { MachinesStore, TeamMachine } from "./on-team.ts";
+import { daysOnce, replacesDay, type UsageDay } from "./spend.ts";
 import type { TeamDoc } from "./teams.ts";
 import { chained, type TrailEntry, type TrailHead, type TrailStore } from "./trail.ts";
 
@@ -277,6 +278,23 @@ function leadOver(db: ReturnType<MongoClientLike["db"]>, team: string): LeadStor
   };
 }
 
+// The machines the team runs on (on-team.ts): one document per team and machine in "machines", each written by its own.
+function machinesOver(db: ReturnType<MongoClientLike["db"]>, team: string): MachinesStore {
+  const docs = db.collection("machines");
+  const key = (machine: string): string => `${team}:${machine}`;
+  return {
+    // A database user from before there were any may not read them: that's none, and nothing is refused for it.
+    all: async () =>
+      ((await docs.find({ team }).toArray().catch(noneWhenRefused)) ?? []).map(({ _id: _ignored, ...doc }) => doc as unknown as TeamMachine),
+    put: async (machine) => {
+      await docs.updateOne({ _id: key(machine.machine) }, { $set: machine }, { upsert: true });
+    },
+    remove: async (machine) => {
+      await docs.deleteOne({ _id: key(machine) });
+    },
+  };
+}
+
 // Every organisation there is (organisation.ts), one document each by its short name. A database user from before there
 // were any may not read the collection: that's none, as it was, since setting one up starts with the grant.
 export const organisationsIn = async (db: ReturnType<MongoClientLike["db"]>): Promise<Organisation[]> => standing((await organisationDocs(db)) ?? []);
@@ -294,8 +312,10 @@ export async function organisationDocs(db: ReturnType<MongoClientLike["db"]>): P
   }
 }
 const UNAUTHORIZED = 13;
+// Whether the database said no: its user may not do that.
+export const notAllowed = (error: unknown): boolean => (error as { code?: number })?.code === UNAUTHORIZED;
 const noneWhenRefused = (error: unknown): null => {
-  if ((error as { code?: number })?.code === UNAUTHORIZED) return null;
+  if (notAllowed(error)) return null;
   throw error;
 };
 
@@ -349,28 +369,42 @@ export function storeOver(client: MongoClientLike, team: Pick<Team, "name" | "ta
     organisationDocs: () => organisationDocs(db),
     data: dataOver(db, team.name),
     lead: leadOver(db, team.name),
-    // One document per team, day and machine in "usage", replaced whole: publishing again never counts twice.
+    machines: machinesOver(db, team.name),
+    // One document per team, day and machine in "usage", replaced whole: publishing again never counts twice. A machine
+    // that was renamed takes the one under its earlier name away once the new one is there (daysOnce covers the moment
+    // between).
     usage: {
       publish: async (days) => {
-        for (const day of days) await db.collection("usage").updateOne({ _id: `${team.name}:${day.day}:${day.machine}` }, { $set: day }, { upsert: true });
+        const usage = db.collection("usage");
+        for (const day of days) {
+          await usage.updateOne({ _id: `${team.name}:${day.day}:${day.machine}` }, { $set: day }, { upsert: true });
+          for (const name of day.formerly ?? []) {
+            const _id = `${team.name}:${day.day}:${name}`;
+            const was = (await usage.findOne({ _id })) as UsageDay | null;
+            if (was && replacesDay(day, was)) await usage.deleteOne({ _id });
+          }
+        }
       },
       since: async (from) =>
-        (
-          await db
-            .collection("usage")
-            .find({ team: team.name, day: { $gte: from } })
-            .toArray()
+        daysOnce(
+          (
+            await db
+              .collection("usage")
+              .find({ team: team.name, day: { $gte: from } })
+              .toArray()
+          ).map(({ _id: _ignored, ...doc }) => doc as unknown as UsageDay)
         )
-          .map(({ _id: _ignored, ...doc }) => doc as unknown as UsageDay)
           .filter((day) => day.day >= from)
           .sort((a, b) => a.day.localeCompare(b.day) || a.machine.localeCompare(b.machine)),
       of: async (teams, from) =>
-        (
-          await db
-            .collection("usage")
-            .find({ team: { $in: [...teams] }, day: { $gte: from } })
-            .toArray()
-        ).map(({ _id: _ignored, ...doc }) => doc as unknown as UsageDay),
+        daysOnce(
+          (
+            await db
+              .collection("usage")
+              .find({ team: { $in: [...teams] }, day: { $gte: from } })
+              .toArray()
+          ).map(({ _id: _ignored, ...doc }) => doc as unknown as UsageDay)
+        ),
     },
     // One document per team in "teams", by its name: the settings the lead publishes and the state it reports.
     publish: async (settings) => {

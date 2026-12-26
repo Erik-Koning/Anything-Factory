@@ -35,7 +35,8 @@ everything, we hold nothing.
 - Which country it's in.
 - **How long**: the audit log is 400 days. Tasks have no limit, and taking a team off keeps them. That has to change, or be
   said.
-- How a person sees, corrects or deletes what's held about them. There's no button for it.
+- How a person sees, corrects or deletes what's held about them. An organisation's admin has a page for it (Organisation →
+  Data); someone in none has to ask whoever runs the site.
 - How soon a buyer is told of a breach.
 
 ## Also asked for
