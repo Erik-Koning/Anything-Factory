@@ -778,7 +778,9 @@ so from then on the team pushes at each submit and merge; the Mac asked waits fo
 `<projects>/<repository>-a6g`, registers it with `--worker` and starts building. A lead that can't (the team has no `push`,
 or its checkout has changes that aren't committed) changes nothing and says why. A Mac that leaves starts nobody more, waits
 for those at work or stops them, hands back what they had claimed, and unregisters; its checkout stays. The lead can't
-leave: make another Mac the lead first, which `tasks.standby` has to name, or stop the team. `a6g projects` shows each ask,
+leave: make another Mac the lead first, or stop the team. To make one the lead, `tasks.standby` has to name it: where it
+doesn't yet, the lead puts it there, commits that and pushes it, and the Mac takes the rules in before it takes over. If the
+lead isn't there to do that, the page says what to put in the rules by hand. `a6g projects` shows each ask,
 and `a6g projects join|leave|lead <team>` carries on one that stopped; its log is `~/.a6g/orders/<team>.mac.log`.
 
 You ask for all of it on the team's page, under **Macs** on its Overview, each time with a code from your authenticator.
@@ -787,6 +789,15 @@ heard from, and what the team spent on it today and this week. Behind ⋯ on tha
 the team spends there, making it the lead, and taking it off the team; one that can't be done from there says why, and what
 to run instead. **Put another Mac on it** lists every Mac you've linked, one that can't be asked with what to do about it, and
 says what the team does differently from then on before you agree. How far a Mac has got shows on the Overview, step by step.
+
+An ask that hasn't changed anything on its Mac yet can be withdrawn there, and one that stopped can be cleared; unlinking a
+Mac withdraws what it was asked and hadn't done. Whoever asked is emailed when a Mac can't do it, or stops halfway. A Mac
+that's gone for good can't be asked to leave: once nobody has heard from it for a day, **take it off the team's list** there,
+or with `a6g unregister <team> --machine <name>` on another of the team's Macs. If it's on again after all, it puts itself
+back. Deleting a team on the site asks its other Macs to leave too, and names any that only its own terminal can take off.
+
+Bring every Mac of a team to the same version before you use any of this: a factory older than 0.10.0 passes over what it's
+asked and over a limit of its own, and `a6g budget` run on one drops the limits of single Macs.
 
 On a team on several machines:
 

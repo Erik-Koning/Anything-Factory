@@ -62,10 +62,15 @@
   - **Put another Mac on it.** One of your own that starts projects clones the team's code from GitHub, registers and
     builds beside the others. The first time, the lead puts its own name in the team's rules and pushes that; the page says
     what the team does differently from then on, before you agree.
-  - **Take one off it,** once those at work there have finished or at once, **or make another the lead.**
+  - **Take one off it,** once those at work there have finished or at once, **or make another the lead.** Where the team's
+    rules don't let that Mac lead yet, the lead puts it in them and pushes that first.
+  - **Take back what you asked,** until the Mac has begun to change anything, and clear what stopped. You're emailed when a Mac
+    can't do it or stops halfway. Unlinking a Mac, or deleting the team, withdraws what was still asked.
+  - **Take a Mac that's gone for good off the list,** here or with `a6g unregister <team> --machine <name>`.
   - **Give each Mac its own subscriptions, and a limit of its own.** At the limit that Mac starts nobody more until the next
     day or week, and the others go on. At a terminal it's `a6g budget <team> --machine <name>`.
-  - Each Mac needs this version, and carries out only what's signed and addressed to it. One that's asked says each step.
+  - Each Mac needs this version, and carries out only what's signed and addressed to it, once. One that's asked says each
+    step. Update every Mac of a team before you give one a limit: `a6g budget` on an older one drops it.
 - **A team knows which Macs run it.** A second lead, or a second Mac with the same name, is refused with what to do instead;
   `a6g register --force` goes on when the other Mac is gone for good. A team that named no lead used to be led by every Mac it
   was registered on. When no Mac answers to the name in `tasks.lead`, `a6g status` and `a6g doctor` say so, with what to do.
