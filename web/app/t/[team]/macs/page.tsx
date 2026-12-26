@@ -44,7 +44,7 @@ export default async function AnotherMacPage({ params, searchParams }: { params:
       </p>
       <Notice searchParams={searchParams} />
       {"why" in from ? (
-        <section className="panel how" aria-labelledby="not-yet">
+        <section className="panel" aria-labelledby="not-yet">
           <h2 id="not-yet">Not yet</h2>
           <p>{from.why}</p>
           {from.command ? <Command>{from.command}</Command> : null}
