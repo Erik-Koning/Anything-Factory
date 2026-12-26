@@ -3,10 +3,13 @@
 import { baseTeam, write } from "./helpers.ts";
 import { fakeWorld } from "./fake-t3.ts";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { cpus } from "node:os";
 import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { machineBusy, MEMBER_LOAD } from "../lib/load.ts";
+import { DB } from "../lib/t3.ts";
 
 describe("a machine too busy to start members", () => {
   const ticks = (w: { calls: () => string[] }) => w.calls().filter((c) => /thread send mcp:planner tick/.test(c));
@@ -67,6 +70,39 @@ describe("a machine too busy to start members", () => {
       await w.close();
     }
   });
+});
+
+// The load average takes a minute to show a member, so several started in one minute would each see room for one.
+test("a member started just now counts as the load it hasn't shown yet, whichever team's it is", () => {
+  execFileSync("sqlite3", [DB], { input: readFileSync(join(import.meta.dirname, "fake-t3", "schema.sql"), "utf8") });
+  let n = 0;
+  const started = (instance: string, min: number): void => {
+    const at = new Date(Date.now() - min * 60_000).toISOString();
+    execFileSync("sqlite3", [
+      DB,
+      `insert into orchestration_v2_projection_threads (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json, provider_instance_id) values ('t${++n}', 'p', 'x', 'claudeAgent', 'full-access', 'default', '${at}', '${at}', '{}', '${instance}')`,
+    ]);
+  };
+  const before = process.env.A6G_MACHINE_LOAD;
+  delete process.env.A6G_MACHINE_LOAD;
+  try {
+    const at = (load: number): string | null => machineBusy({ load, cores: 8 });
+    assert.equal(at(16), null, "twice its cores is as much as it takes");
+    assert.equal(at(17), "its load is 17 on 8 cores");
+    // One from a while ago shows in the load; a councillor brings none; and what a person started isn't the factory's.
+    started("a6g-shop-builder", 10);
+    started("a6g-shop-councillor", 0);
+    started("claudeAgent", 0);
+    assert.equal(at(16), null);
+    started("a6g-shop-builder", 0);
+    assert.equal(at(16 - MEMBER_LOAD), null, "there's room for what it will bring");
+    assert.equal(at(16), "its load is 16 on 8 cores, and what 1 member started in the last 2 minutes brings doesn't show in it yet");
+    started("a6g-other-tester", 1);
+    assert.match(at(16 - MEMBER_LOAD) ?? "", /its load is 12 on 8 cores, and what 2 members started in the last 2 minutes bring/);
+    assert.equal(at(16 - 2 * MEMBER_LOAD), null);
+  } finally {
+    process.env.A6G_MACHINE_LOAD = before;
+  }
 });
 
 // Where code does the routine and the team's map asks for quiet ticks, the planner is ticked for what waits for it.

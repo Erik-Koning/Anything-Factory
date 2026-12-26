@@ -180,6 +180,13 @@ export function startedByInstance(ids: string[]): Record<string, number> | null 
   return Object.fromEntries(ids.map((id) => [id, rows.find((row) => row.instance === id)?.n ?? 0]));
 }
 
+// How many threads were started on any team's instances, but for those of the roles in `but`, in the last sinceMin
+// minutes, whoever started them. null when the database can't be read.
+export const startedLately = (sinceMin: number, but: readonly string[]): number | null =>
+  query<{ n: number }>(
+    `select count(*) as n from orchestration_v2_projection_threads where provider_instance_id like 'a6g-%' and created_at >= ${ago(sinceMin)}${but.map((role) => ` and provider_instance_id not like '%-${q(role)}'`).join("")}`
+  )?.[0]?.n ?? null;
+
 // The latest member on these instances that has finished: when it started and when it ended (ISO). null when there's
 // none, or the database can't be read.
 export function lastFinished(ids: string[]): { started: string; ended: string } | null {
