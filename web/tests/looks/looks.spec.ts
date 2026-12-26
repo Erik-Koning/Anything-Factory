@@ -49,6 +49,8 @@ const PAGES = [
 // These again, as <page>.macs.<size>.<light or dark>.png, once there's more to them: several Macs, each in another state,
 // and projects being started on them.
 const WITH_MACS = ["/", "/new", "/machines"];
+// And these, as <page>.stuck.…, while the team's ready work starts nobody.
+const WHEN_STUCK = ["/t/shop", "/t/shop/board"];
 // A phone is one to the page too: a finger for a pointer, and nothing to hover with.
 // (A picture of a whole long page still leaves out what shows only without a pointer, such as Discard… beside Answer: the
 // page has it, the capture doesn't.)
@@ -210,6 +212,19 @@ async function moreMacs(): Promise<void> {
   ]);
 }
 
+// The shop's lead says that its approved task waits for the budget, which takes the most words.
+async function standStill(): Promise<void> {
+  const { graph } = await databases();
+  const ago = (min: number): string => new Date(Date.now() - min * 60_000).toISOString();
+  const stuck = {
+    why: "#7 waits for the budget: $3.10 is left under the daily $40.00, the work under way needs about $9.00, and #7 (M, about $6.00) doesn't fit.",
+    since: ago(47),
+    by: "budget",
+    task: "7",
+  };
+  await graph.collection<{ _id: string }>("teams").updateOne({ _id: "shop" }, { $set: { "status.stuck": stuck, "status.at": ago(1) } });
+}
+
 test("each page, looked at", async ({ browser }) => {
   mkdirSync(OUT, { recursive: true });
   const first = await newPage(browser);
@@ -225,6 +240,11 @@ test("each page, looked at", async ({ browser }) => {
     await moreMacs();
     await closeDatabases();
     await all([WITH_MACS, true, "macs"]);
+  }
+  if (WHEN_STUCK.some(wanted)) {
+    await standStill();
+    await closeDatabases();
+    await all([WHEN_STUCK, true, "stuck"]);
   }
   console.info(`pictures of ${state().baseURL} in ${OUT}`);
   expect(wrong).toEqual([]);

@@ -17,6 +17,7 @@ import type { RegistryEntry } from "./paths.ts";
 import { runner } from "./runner.ts";
 import { accounts, limitNow, loginDirs, noteLimitHits } from "./subscriptions.ts";
 import * as t3 from "./t3.ts";
+import { signInAdvice } from "./tasks/stuck.ts";
 import { type LimitHit, limitHitOf, transcriptDirsByAccount } from "./usage.ts";
 import { localTime, readJson, writeJson } from "./util.ts";
 
@@ -292,6 +293,15 @@ export const outageWaits = (run: string, roles: Record<string, string | null> | 
     })
   );
 
+// The login that ended, as whoever says what to do about it names it (lib/tasks/stuck.ts signInAdvice): a subscription of
+// this machine's list, or null for its own login.
+const loginOf = (name: string): string | null => (accounts().some((a) => a.name === name && !a.route) ? name : null);
+// The same for the outage a role is held for; nothing for one that isn't a login's.
+export function endedLogin(run: string, role: string, roles: Record<string, string | null> | undefined): { signIn?: string | null } {
+  const name = accountOf(role, roles);
+  return read(run).on[name]?.kind === "login" ? { signIn: loginOf(name) } : {};
+}
+
 // What the operator is told, once each by its key: an outage that has lasted, and the end of one that did.
 export function outageNews(run: string, now = Date.now()): { key: string; text: string }[] {
   const { on, over } = read(run);
@@ -301,13 +311,8 @@ export function outageNews(run: string, now = Date.now()): { key: string; text: 
     ...Object.entries(on)
       .filter(([, { since }]) => lasted(since, now))
       .map(([name, outage]) => {
-        const own = accounts().find((a) => a.name === name && !a.route);
         const todo =
-          outage.kind !== "login"
-            ? "There's nothing to do in the team: it goes on by itself once Claude answers."
-            : own
-              ? `Sign it in again: a6g subscriptions signin ${name}.`
-              : "Sign it in again: claude auth login.";
+          outage.kind === "login" ? signInAdvice(loginOf(name)) : "There's nothing to do in the team: it goes on by itself once Claude answers.";
         return {
           key: `outage-${keyOf(name, outage.since)}`,
           text: `${describe(name, outage)}, so the team starts nobody on it but one member at a time, to see whether it answers again. A member that ended on this isn't counted against its task. ${todo}`,

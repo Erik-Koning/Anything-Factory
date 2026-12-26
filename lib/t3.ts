@@ -194,6 +194,15 @@ export const startedSince = (ids: string[], since: string): number | null =>
     `select count(*) as n from orchestration_v2_projection_threads where created_at >= '${q(since)}' and provider_instance_id in (${ids.map((id) => `'${q(id)}'`).join(",")})`
   )?.[0]?.n ?? null;
 
+// When a thread was last started on any of these instances, whoever started it: "" for never, null when the database can't
+// be read.
+export const lastStartOn = (ids: string[]): string | null => {
+  const rows = query<{ at: string | null }>(
+    `select max(created_at) as at from orchestration_v2_projection_threads where provider_instance_id in (${ids.map((id) => `'${q(id)}'`).join(",")})`
+  );
+  return rows && (rows[0]?.at ?? "");
+};
+
 // The latest member on these instances that has finished: when it started and when it ended (ISO). null when there's
 // none, or the database can't be read.
 export function lastFinished(ids: string[]): { started: string; ended: string } | null {
