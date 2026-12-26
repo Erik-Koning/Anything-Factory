@@ -381,7 +381,8 @@ export function storeOver(client: MongoClientLike, team: Pick<Team, "name" | "ta
           for (const name of day.formerly ?? []) {
             const _id = `${team.name}:${day.day}:${name}`;
             const was = (await usage.findOne({ _id })) as UsageDay | null;
-            if (was && replacesDay(day, was)) await usage.deleteOne({ _id });
+            // Left there by a database user who may not remove, it isn't counted either (daysOnce).
+            if (was && replacesDay(day, was)) await usage.deleteOne({ _id }).catch(noneWhenRefused);
           }
         }
       },
