@@ -4,6 +4,8 @@
 // other's claims, and two leads would both merge.
 //
 // Nothing here stops a team: a store that can't be read, or a machine whose factory writes no record, says nothing.
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { formerNames, machineId, machineName, namesTaken } from "./machine.ts";
 import { PACKAGE, type RegistryEntry } from "./paths.ts";
 import type { Team } from "./config.ts";
@@ -11,6 +13,7 @@ import { notAllowed } from "./tasks/mongo.ts";
 import {
   isQuiet,
   joinSteps,
+  leadUnanswered,
   ledAlreadyWords,
   nameHolder,
   namesOfOthers,
@@ -40,6 +43,16 @@ export async function keepRecord(store: Store, team: string, part: Part, now = n
   await store.machines.put(mine);
   return [...all.filter((m) => m !== was), mine];
 }
+
+// That no machine on record answers to the team's tasks.lead, as this machine last read the records: kept in the run
+// folder for a6g status and a6g doctor, which reads no store.
+const leadFile = (run: string): string => join(run, "lead-unanswered");
+export async function noteLead(store: Store, team: Shared, run: string, machines: TeamMachine[] | null): Promise<void> {
+  const says = machines && leadUnanswered(team.name, team.tasks, machines, (await store.lead?.read()) ?? null);
+  if (says) writeFileSync(leadFile(run), `${says}\n`);
+  else rmSync(leadFile(run), { force: true });
+}
+export const leadTrouble = (run: string): string | null => (existsSync(leadFile(run)) ? readFileSync(leadFile(run), "utf8").trim() || null : null);
 
 // Which machine leads a team, and what says so (its lease, team.json or the record), as its store has it now; null when
 // nothing does.
@@ -116,7 +129,9 @@ export async function sayOnTeam(entry: RegistryEntry, { log, alert, once }: Says
   const part: Part = entry.worker ? "worker" : "lead";
   try {
     await withStore(team, entry.run, async (store) => {
-      if (!(await keepRecord(store, entry.name, part))) return;
+      const all = await keepRecord(store, entry.name, part);
+      if (!all) return;
+      await noteLead(store, team, entry.run, all);
       const found = await against(store, team, part);
       if (!found || isQuiet(found.machine, Date.now()) || !once("on-team", 24 * 60)) return;
       log(`${found.why}. ${found.steps.join(" ")}`);

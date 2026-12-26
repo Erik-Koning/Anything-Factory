@@ -83,6 +83,26 @@ export function whoLeads(tasks: { lead: string | null }, machines: readonly Team
   return first ? { name: first.name, machine: first.machine, by: "record", record: first } : null;
 }
 
+// What's said of a team whose tasks.lead is a name that no machine on record has or had: its lead was renamed by a factory
+// that kept no former names (before 0.9.1), or has none that writes a record. Null when one answers to it, when a lease
+// says who leads, and for a store with no records.
+export function leadUnanswered(
+  team: string,
+  tasks: { lead: string | null },
+  machines: readonly TeamMachine[],
+  lease: Lease | null = null,
+  now = Date.now()
+): string | null {
+  const lead = whoLeads(tasks, machines, lease, now);
+  if (!machines.length || lead?.by !== "team.json" || lead.record) return null;
+  const names = machines.map((m) => m.name).sort();
+  const on = names.length === 1 ? `only ${names[0]} is on it` : `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are on it`;
+  return (
+    `team.json names ${lead.name} as ${team}'s lead (tasks.lead), and no machine on record answers to that name (${on}), so the team may have no lead. ` +
+    `If ${lead.name} is called something else now, put that name there, commit it, and run a6g register on each machine. If not, it has an older factory: a6g upgrade ${team} there.`
+  );
+}
+
 // --- Why a machine can't join as it asks, in words -------------------------------------------------------------------
 
 // Another machine of the team has this one's name. `again`: the command that goes on once that's settled.

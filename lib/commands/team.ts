@@ -61,7 +61,7 @@ import { die, git, localTime, type Options, parseArgs, readJson, writeJson } fro
 import { acquireSlot } from "../lock.ts";
 import { answers, applyTeamControls, ensureWatchdog, keptWorktrees, mergedWorktrees, reportTeamState, watchOnce } from "./watchdog.ts";
 import { isThisMachine, machineId, machineName } from "../machine.ts";
-import { inTheWay, inTheWayWords, keepRecord, takeOffRecord } from "../on-team.ts";
+import { inTheWay, inTheWayWords, keepRecord, leadTrouble, noteLead, takeOffRecord } from "../on-team.ts";
 import { holdLead, mayLead } from "../lead.ts";
 import { bringForward, dataUnfitFor, noteUpgrade, settingsLostIn, upgradeDone, upgradeRecord, wentBack } from "../upgrade.ts";
 import { describeBackup } from "./backup.ts";
@@ -200,7 +200,7 @@ async function goOnRecord(team: Team, run: string): Promise<void> {
   try {
     const store = await openStore(team, run);
     try {
-      await keepRecord(store, team.name, readRegistry(team.name)?.worker ? "worker" : "lead");
+      await noteLead(store, team, run, await keepRecord(store, team.name, readRegistry(team.name)?.worker ? "worker" : "lead"));
     } finally {
       await store.close();
     }
@@ -1022,6 +1022,8 @@ export async function status(argv: string[]): Promise<number> {
     );
     const leads = await describeLead(entry);
     if (leads) console.info(`   ${leads}`);
+    const unanswered = leadTrouble(entry.run);
+    if (unanswered) console.info(`   ${unanswered}`);
     console.info(
       `   planner ${planner ?? "none"}${thread ? ` (${[thread.status, thread.model ? `on ${thread.model}` : null].filter(Boolean).join(", ")})` : ""}`
     );
