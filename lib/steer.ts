@@ -24,6 +24,7 @@
 import { platform } from "./platform/index.ts";
 import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { accountClosures } from "./budget.ts";
 import { restartAsked } from "./actions.ts";
 import { type ClaudeCode, claudeCodeHere, tooOldFor, tooOldWords } from "./claude-code.ts";
@@ -38,6 +39,7 @@ import {
   barredOn,
   routeFolders,
   accountAt,
+  accountLogin,
   accounts,
   type Choice,
   chooseFor,
@@ -47,11 +49,13 @@ import {
   fallbackFor,
   gate,
   listFor,
+  loginHash,
   nextReset,
   owns,
   setTeamUses,
   subscriptionLimits,
   subscriptionState,
+  type TeamUse,
   teamUses,
   untilWords,
 } from "./subscriptions.ts";
@@ -450,8 +454,65 @@ export function applySubscriptionControls(entry: SteerEntry, controls: Control[]
   return said;
 }
 
+// --- When the lead changes ---------------------------------------------------------------------------------------------
+
+// Which subscriptions a team runs on is each machine's own, since each has its own logins. So a machine that takes the
+// lead keeps what was chosen for the team on it, and one where nothing was runs it on what the lead before it had, where
+// it's signed in to the same accounts.
+
+type Here = { name: string; login: string | null };
+// The lists of the lead before (`there`), in this machine's names: by account, or by name where either doesn't say which
+// account it is. What isn't here is left out, and named.
+export function sameHere(there: Pick<TeamSubscriptions, "available" | "use">, here: Here[]): { use: TeamUse; missing: string[] } {
+  const missing = new Set<string>();
+  const find = (name: string): string[] => {
+    const login = there.available.find((a) => a.name === name)?.login;
+    const same = (login && here.find((a) => a.login === login)) || here.find((a) => a.name === name && !(login && a.login));
+    if (!same) missing.add(name);
+    return same ? [same.name] : [];
+  };
+  const lists = Object.entries(there.use).map(([role, names]): [string, string[]] => [role, [...new Set(names.flatMap(find))]]);
+  return { use: Object.fromEntries(lists.filter(([, names]) => names.length)), missing: [...missing] };
+}
+const hereNow = (): Here[] => {
+  const state = subscriptionState();
+  return accounts().map((account) => {
+    const login = accountLogin(account, state);
+    return { name: account.name, login: login && loginHash(login) };
+  });
+};
+const useWords = (use: TeamUse): string =>
+  Object.entries(use)
+    .map(([role, names]) => `${role === "*" ? "" : `the ${role} on `}${names.join(", then ")}`)
+    .join("; ");
+const listed = (use: TeamUse | undefined): use is TeamUse => Object.values(use ?? {}).some((names) => names.length > 0);
+
+// What a machine that may take the lead wouldn't have of the subscriptions the team runs on now.
+export const subscriptionsMissing = (team: string, there: TeamSubscriptions | null | undefined): string[] =>
+  there && !listed(teamUses()[team]) ? sameHere(there, hereNow()).missing : [];
+
+// This machine takes the lead from `from` (null: nobody can say which that was, and it may have been this one). Resolves to
+// what the operator should know of it, or null.
+export function adoptSubscriptions(team: string, from: string | null, there: TeamSubscriptions | null | undefined): string | null {
+  const uses = teamUses();
+  const own = uses[team];
+  const change = `a6g subscriptions use ${team} <name>`;
+  if (listed(own)) {
+    if (!there || !from || isDeepStrictEqual(own, there.use)) return null;
+    return `Its members run on the subscriptions chosen on ${platform.here} (${useWords(own)}), not on ${from}'s (${listed(there.use) ? useWords(there.use) : "its own login"}): ${change} changes them.`;
+  }
+  if (!there || !listed(there.use)) return null;
+  const { use, missing } = sameHere(there, hereNow());
+  const before = from ?? "the lead before";
+  if (!listed(use))
+    return `${before} ran it on ${useWords(there.use)}, which ${platform.here} doesn't have, so its members run on ${platform.here}'s own login: ${change} chooses another.`;
+  setTeamUses({ ...uses, [team]: use });
+  const without = missing.length ? ` It ran on ${missing.join(", ")} too, which ${platform.here} doesn't have.` : "";
+  return `Its members run on ${useWords(use)} here, as on ${before}.${without}`;
+}
+
 // The subscriptions on this machine and which the team runs on, as its lead reports them to the web app
-// (lib/tasks/teams.ts): names and readings, never a login or a folder.
+// (lib/tasks/teams.ts): names and readings, and which account each is as a hash, never a login or a folder.
 export function subscriptionsView(entry: Pick<RegistryEntry, "name" | "run">, now = new Date()): TeamSubscriptions {
   const list = accounts();
   const names = list.map((a) => a.name);
@@ -464,11 +525,13 @@ export function subscriptionsView(entry: Pick<RegistryEntry, "name" | "run">, no
   const closedFor = accountClosures(readLimits(entry.run), spend);
   const steering = readSteering(entry.run);
   return {
-    available: names.map((name) => {
+    available: list.map((account) => {
+      const { name } = account;
+      const login = accountLogin(account, state);
       const reading = state.readings[name];
       const live = reading && Date.parse(reading.resetsAt) > now.getTime() ? reading : null;
       const shut = closedFor[name] ?? gate(name, state, limits, names, now).why;
-      return { name, percent: live ? live.percent : null, resetsAt: live ? live.resetsAt : null, closed: shut ?? null };
+      return { name, login: login && loginHash(login), percent: live ? live.percent : null, resetsAt: live ? live.resetsAt : null, closed: shut ?? null };
     }),
     use: teamUses()[entry.name] ?? {},
     roles: steering?.roles ?? {},

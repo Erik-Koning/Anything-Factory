@@ -185,6 +185,11 @@ window, and where the teams stop; and what each used over the last day, week, 30
 and tokens, by subscription and by model, every session on the Mac counted. A team's spend is counted on the subscription each request ran on, and
 a budget in percent counts each against that subscription's own week.
 
+When Claude turns a request away at a subscription's limit, that subscription closes at once, whatever its last reading
+said, until the limit resets or a later reading shows room. When its usage can't be read, `a6g subscriptions` says why
+and since when; after an hour you're told, and again when it's back. Meanwhile your limits on its week go by an estimate:
+its last reading and what this machine used on it since, or, once its week has reset, what it used since then.
+
 Claude can also be out of reach: its API down or overloaded, or a login it refuses. A member that ends on that isn't
 counted as a try at its task. Two of them within ten minutes hold every start on that subscription, and one start tries it
 again after five minutes, then ten, then every twenty, until Claude answers. The board and `a6g status` say so while it
@@ -761,6 +766,12 @@ what it used.
 On a team on several machines:
 
 - **Limits are per machine:** each worker runs up to the role's `limit` of its own.
+- **The budget is the team's:** every machine's use counts against it, and a worker starts nobody once it's spent. The
+  pause is the lead's to make.
+- **Subscriptions are each machine's own,** and so is which of them the team runs on there. Two machines may have
+  different accounts under one name, or one account under two: spend is counted by account, each against its own week.
+  A machine that takes the lead keeps what you chose for the team on it; where you chose nothing, it runs the team on the
+  old lead's subscriptions it has too, else on its own login, and says which.
 - **A heartbeat per machine:** run `a6g connect heartbeat` on each with a check of its own, or a worker's pings hide
   the lead stopping.
 - **The pull request** (`push.pullRequest`) moves with every merge, since the lead pushes the integration branch;
@@ -768,8 +779,10 @@ On a team on several machines:
 - **Builders on a worker** use their own previews: the team's shared environment runs on the lead (only the planner
   starts it).
 - **After changing `tasks` in `team.json`,** run `a6g register` again on each machine, as for `contact`.
-- **A team that started on one machine** moves its graph with `a6g task migrate --to mongo` (`--dry-run` first): every
-  task, request, stakeholder and cycle keeps its id, and the file store is marked so nothing writes to it again.
+- **A team that started on one machine** connects it (`a6g connect mongo`), pauses, and moves its graph with `a6g task
+migrate --to mongo` in its checkout (`--dry-run` first; one that was cut short carries on when it's run again); then
+  set `tasks` in `team.json`, commit it, and run `a6g register` and `a6g resume`. Every task, request, stakeholder and
+  cycle keeps its id, and the file store is marked so nothing writes to it again.
 
 **Which machine runs what.** `a6g teams` lists the teams registered on this Mac. To see every Mac and what it runs on
 the web app, link each one to your account there with `a6g connect app` (the first time, it asks what to call the

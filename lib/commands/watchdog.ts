@@ -33,7 +33,7 @@ import { HEARTBEAT_FILE, heartbeatSettings, hostOf, ping } from "../heartbeat.ts
 import { doctorDue, machineHealth, noteT3, startDoctor } from "../machine-health.ts";
 import { machineFacts, needsOf } from "../readiness.ts";
 import { sweepTeamEnvs } from "../branch-env.ts";
-import { budgetCheck, budgetedGroups, capsFor, capsNow } from "../budget.ts";
+import { budgetCheck, budgetedGroups, capsFor, capsNow, spentOut } from "../budget.ts";
 import { findLoops, HELD, lastStep, loopLimitsOf, stopWords, type TaskLoop, teamStopWords, type TeamLoop } from "../loops.ts";
 import {
   applyControls,
@@ -72,7 +72,7 @@ import { platform } from "../platform/index.ts";
 import { operatorOnly } from "../session.ts";
 import { type MachineNeed, type MachineReport, type MachineSubscription, type MachineTeam, ONLINE_MIN, REPORT_LIMITS } from "../fleet.ts";
 import { plain } from "../untrusted.ts";
-import { machineName } from "../machine.ts";
+import { isThisMachine, machineId, machineName } from "../machine.ts";
 import {
   type Control,
   describeHold,
@@ -86,11 +86,11 @@ import {
   warningControl,
 } from "../tasks/controls.ts";
 import { claimedUnnamed, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, waitsOnlyOnOperator, withEvent } from "../tasks/model.ts";
-import { blendedWeek, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
+import { blendedWeek, byLogin, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
 import { noteOutages, outageNews, outageOf, plannerTurns, talksSince } from "../outages.ts";
 import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
 import {
-  type SignInAlert,
+  type SubscriptionAlert,
   accounts,
   describeWait,
   loginDirs,
@@ -100,6 +100,7 @@ import {
   observeSubscriptions,
   paidByUse,
   subscriptionLimits,
+  subscriptionsHere,
   subscriptionsReport,
   subscriptionState,
   weekFor,
@@ -376,19 +377,26 @@ export { answers };
 // What keeps roles off their family's newest model (lib/subscriptions.ts modelNotices), each said once: those new at a
 // reading go in one message, on this Mac and through each connected channel, and a6g doctor keeps listing them until
 // they're put right. Resolves to what to log.
-// A subscription signed out, or whose sign-in ends within the week: the operator hears once, here and through each
-// channel, since its teams stop until it's signed in again.
-async function tellSignInAlerts(reach: Channel[], alerts: SignInAlert[]): Promise<string[]> {
+// What the operator should know of a subscription, once, here and through each channel: that it's signed out, or its
+// sign-in ends within the week, since its teams stop until it's signed in again; that its usage couldn't be read for an
+// hour; and that it's read again.
+const SUBSCRIPTION_NEWS: Record<SubscriptionAlert["about"], { subject: string; many: (n: number) => string }> = {
+  signin: { subject: "A subscription needs signing in", many: (n) => `${n} subscriptions need signing in: a6g subscriptions lists them` },
+  unread: { subject: "A subscription's usage can't be read", many: (n) => `The usage of ${n} subscriptions can't be read: a6g subscriptions says why` },
+  read: { subject: "A subscription's usage is read again", many: (n) => `The usage of ${n} subscriptions is read again` },
+};
+async function tellOfSubscriptions(reach: Channel[], every: SubscriptionAlert[], about: SubscriptionAlert["about"]): Promise<string[]> {
+  const alerts = every.filter((alert) => alert.about === about);
   const mark = (key: string) => join(A6G_HOME, `.stamp-signin-${hash(key)}`);
   const fresh = alerts.filter((alert) => !existsSync(mark(alert.key)));
   if (!fresh.length) return [];
   const text = fresh.map((alert) => `${alert.text.charAt(0).toUpperCase()}${alert.text.slice(1)}.`).join("\n\n");
-  notify("Anything Factory", fresh.length === 1 ? text : `${fresh.length} subscriptions need signing in: a6g subscriptions lists them`);
+  notify("Anything Factory", fresh.length === 1 ? text : SUBSCRIPTION_NEWS[about].many(fresh.length));
   const said = await alertChannels(
     reach,
     A6G_HOME,
-    `signin-${hash(...fresh.map((alert) => alert.key))}`,
-    "[Anything Factory] A subscription needs signing in",
+    `${about}-${hash(...fresh.map((alert) => alert.key))}`,
+    `[Anything Factory] ${SUBSCRIPTION_NEWS[about].subject}`,
     text
   );
   for (const alert of fresh) writeFileSync(mark(alert.key), "");
@@ -483,9 +491,9 @@ export async function watchOnce(only?: string, before?: (entry: RegistryEntry) =
   if (!only && minutesSince(subscriptionsRead) >= (near ? 5 : 15)) {
     writeFileSync(subscriptionsRead, "");
     try {
-      const alerts: SignInAlert[] = [];
+      const alerts: SubscriptionAlert[] = [];
       for (const line of observeSubscriptions(new Date(), alerts)) glog(line);
-      for (const line of await tellSignInAlerts(reach, alerts)) glog(line);
+      for (const about of ["signin", "unread", "read"] as const) for (const line of await tellOfSubscriptions(reach, alerts, about)) glog(line);
     } catch (error) {
       glog(`couldn't read the subscriptions' usage: ${(error as Error).message.split("\n")[0]}`);
     }
@@ -1477,10 +1485,9 @@ async function applyControlsOnce(): Promise<void> {
 async function trackUsage(entry: RegistryEntry, problem: (text: string) => void, log: (text: string) => void = () => {}): Promise<Spend | null> {
   try {
     const worktrees = t3.worktreesDir(entry.home);
-    // Requests Claude turned away at a model's own limit, as the transcripts say: noted at once, so the roles on that
-    // model move to its fallback in this run's steering (lib/steer.ts), not after the next /usage report.
+    // Requests Claude turned away at a limit, as the transcripts say: noted at once, so the roles move to the model's
+    // fallback, or to another subscription, in this run's steering (lib/steer.ts), not after the next /usage report.
     const hits: Parameters<typeof noteLimitHits>[0] = [];
-    const across = new Map<string, Date | null>();
     // Every subscription's transcripts, each request counted for the one it ran on (lib/subscriptions.ts).
     const days = collectUsage({
       run: entry.run,
@@ -1490,21 +1497,17 @@ async function trackUsage(entry: RegistryEntry, problem: (text: string) => void,
       home: entry.home,
       worktrees,
       limited: (account, hit) => {
-        if (!account) return;
-        if (hit.family) hits.push({ account, family: hit.family, resetsAt: hit.resetsAt, at: hit.at });
-        else across.set(account, hit.resetsAt);
+        if (account) hits.push({ account, family: hit.family, resetsAt: hit.resetsAt, at: hit.at });
       },
     });
     for (const line of noteLimitHits(hits)) log(line);
-    for (const [account, resetsAt] of across)
-      log(
-        `Claude turned a request away at ${account}'s limit across all models${resetsAt ? ` (it resets ${resetsAt.toISOString()})` : ""}: no model on it is left to fall back to`
-      );
     // What it spent is kept in the task graph's store: a team without one only had its limits read.
     if (!entry.tasks) return null;
     const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
     try {
-      if (days.length) await store.usage.publish(toPublish(days));
+      const subs = subscriptionState();
+      const here = subscriptionsHere(subs);
+      if (days.length) await store.usage.publish(toPublish(days, here));
       // A worker applies none of the operator's controls, but keeps the team's budget for its limits on each
       // subscription (lib/steer.ts); only the lead holds the team to it.
       if (entry.worker) {
@@ -1514,12 +1517,16 @@ async function trackUsage(entry: RegistryEntry, problem: (text: string) => void,
       const now = new Date();
       const limits = readLimits(entry.run);
       const from = limits ? [dayOf(new Date(limits.since)), weekOf(now)].sort()[0] : "0000-00-00";
-      const subs = subscriptionState();
-      const counted = spendOf(await store.usage.since(from ?? "0000-00-00"), now, limits?.since ?? null);
+      const id = machineId();
+      const every = byLogin(await store.usage.since(from ?? "0000-00-00"), here, (day) =>
+        day.id === undefined ? isThisMachine(day.machine, entry.name) : day.id === id
+      );
+      const counted = spendOf(every.days, now, limits?.since ?? null);
       // Each subscription's week in dollars, and the team's: a budget in shares counts each subscription's spend
-      // against that one's week.
+      // against that one's week. One that isn't here has the week of a machine that has it.
+      const weekThere = (name: string): number | null => (Object.hasOwn(every.weeks, name) ? (every.weeks[name] ?? null) : weekFor(subs, name));
       const accountsSpent = Object.fromEntries(
-        Object.entries(counted.accounts ?? {}).map(([name, spent]) => [name, { ...spent, subscriptionWeek: weekFor(subs, name) }])
+        Object.entries(counted.accounts ?? {}).map(([name, spent]) => [name, { ...spent, subscriptionWeek: weekThere(name) }])
       );
       const weeks = Object.fromEntries(Object.entries(accountsSpent).map(([name, spent]) => [name, spent.subscriptionWeek]));
       const spend = {
@@ -1852,11 +1859,27 @@ async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void
   const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
   let all: Awaited<ReturnType<typeof store.tasks.all>>;
   let hold: ReturnType<typeof holdOf> = null;
+  let spent: ReturnType<typeof spentOut> = null;
   try {
     all = await store.tasks.all();
-    hold = holdOf(await store.controls.all());
+    const controls = await store.controls.all();
+    hold = holdOf(controls);
+    // What the team has spent, as this run counted it just now (trackUsage): the lead that would pause it may be off.
+    const spend = readJson<Spend | null>(join(entry.run, "spend.json"), null);
+    if (spend) {
+      const caps = await capsNow(store, keptOrganisation(entry.name, entry.run), entry.name, spend);
+      spent = spentOut(entry.name, readLimits(entry.run), spend, controls, all, caps);
+    }
   } finally {
     await store.close();
+  }
+  if (spent) {
+    const mark = join(entry.run, `.worker-${spent.period.replace(/[^\w-]/g, "-")}`);
+    if (!existsSync(mark))
+      log(
+        `starts nobody here: ${spent.said}. The pause is the lead's to make; builders start here again once there's room in the budget, or you resume the team past it`
+      );
+    return writeFileSync(mark, "");
   }
   const skip = (() => {
     try {

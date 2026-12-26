@@ -8,6 +8,7 @@ import { fakeMongo } from "./fake-mongo.ts";
 import { type Machine, type Pair, pair, raw } from "./pair.ts";
 import { isThisMachine, MACHINE_FILE, machineNames, namesTaken } from "../lib/machine.ts";
 import { PACKAGE } from "../lib/paths.ts";
+import { subscriptionsControl } from "../lib/tasks/controls.ts";
 import type { Lease } from "../lib/tasks/lead.ts";
 import { type MongoClientLike, storeOver } from "../lib/tasks/mongo.ts";
 import { heardWords, nameHolder, type TeamMachine, whoLeads } from "../lib/tasks/on-team.ts";
@@ -154,6 +155,15 @@ describe("a team that names no lead", { timeout: 600_000 }, () => {
   test(
     "one whose lead is gone for good is led from another with --force, which says so",
     withPair(async (p) => {
+      // Each with its own subscriptions: one account of studio's is mini's too, by another name.
+      const login = (m: Machine, name: string, id: string) => ({ name, login: id, email: null, configDir: join(m.root, "logins", name) });
+      write(p.studio.a6gHome, { "subscriptions.json": [login(p.studio, "work", "account-1"), login(p.studio, "spare", "account-2")] });
+      write(p.mini.a6gHome, { "subscriptions.json": [login(p.mini, "office", "account-1"), login(p.mini, "spare", "account-9")] });
+      await p.store.controls.create(subscriptionsControl("fixture", "cli", { role: null, use: ["spare"] }));
+      await watch(p.studio);
+      await p.studio.a6g("subscriptions", "use", "fixture", "work");
+      await watch(p.studio);
+      await p.store.machines?.remove(JSON.parse(readFileSync(join(p.studio.a6gHome, "machine.json"), "utf8")).id);
       await p.store.machines?.put({ ...on(1, "studio"), team: "fixture", seen: new Date(Date.now() - 3 * 86_400_000).toISOString() });
       await p.mini.a6g("unregister", "fixture");
       assert.match((await p.mini.a6g("register")).out, /studio leads fixture already \(not heard from for 3 days\)/);
@@ -161,8 +171,12 @@ describe("a team that names no lead", { timeout: 600_000 }, () => {
       assert.equal(forced.code, 0, forced.out);
       assert.match(forced.out, /studio is taken off fixture's list of machines/);
       assert.deepEqual(await records(p), ["mini lead"]);
+      // It has the lead now, as after a take-over: on the subscriptions studio last had it on, not on what was asked before.
+      assert.match(forced.out, /Its members run on office here, as on studio\./);
       const started = await p.mini.a6g("start", "fixture");
       assert.equal(started.code, 0, started.out);
+      await watch(p.mini);
+      assert.deepEqual(JSON.parse(readFileSync(join(p.mini.a6gHome, "subscriptions/use.json"), "utf8")), { fixture: { "*": ["office"] } });
     })
   );
 

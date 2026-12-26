@@ -163,7 +163,7 @@ describe("what a machine counted before it was renamed", () => {
     const run = tmp("a6g-run-");
     write(run, { "usage.json": { version: 2, cursors: {}, days: { "2026-11-02": [] } } });
     saveMachineName("attic");
-    const [sent] = usage.toPublish(usage.countedDays(run, "shop", "attic"));
+    const [sent] = usage.toPublish(usage.countedDays(run, "shop", "attic"), {});
     assert.equal(sent?.id, JSON.parse(readFileSync(MACHINE_FILE, "utf8")).id);
     assert.deepEqual([sent?.machine, sent?.formerly], ["attic", ["studio"]]);
   });
