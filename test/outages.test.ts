@@ -7,7 +7,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fakeWorld } from "./fake-t3.ts";
-import { endedOn, noteOutages, outageNews, outageRefusal, type Talk, talksSince } from "../lib/outages.ts";
+import { A6G_HOME } from "../lib/paths.ts";
+import { ERRORS, noteOutages, noTry, outageNews, outageRefusal, type Talk, talksSince } from "../lib/outages.ts";
+import { waitRefusal } from "../lib/steer.ts";
 import { encodePath } from "../lib/usage.ts";
 
 const T = Date.parse("2026-11-29T12:00:00.000Z");
@@ -24,7 +26,7 @@ const talk = (over: Partial<Talk> = {}): Talk => ({
   turns: [],
   ...over,
 });
-const cutOff = (min: number, kind: "down" | "login" | "limit" = "down"): Talk => talk({ failed: { at: at(min), kind, why: UNREACHED } });
+const cutOff = (min: number, kind: "down" | "busy" | "login" | "limit" = "down"): Talk => talk({ failed: { at: at(min), kind, why: UNREACHED } });
 
 describe("Claude out of reach", () => {
   const entry = () => ({ name: "fixture", home: tmp("a6g-checkout-"), run: tmp("a6g-run-") });
@@ -41,6 +43,60 @@ describe("Claude out of reach", () => {
     look(e, 0, cutOff(-9), cutOff(-1));
     assert.match(refused(e.run, 0) ?? "", /^Claude can't be reached on default since .*Can't reach the API server.*one start tries it again at/);
     assert.equal(outageRefusal(e.run, "builder", { builder: "work" }, T), null, "another subscription's members start");
+  });
+
+  test("a request turned away for a moment holds it as an outage does, and says what it is", () => {
+    const e = entry();
+    look(e, 0, cutOff(-2, "busy"), cutOff(-1, "busy"));
+    assert.match(refused(e.run, 0) ?? "", /^Claude turns requests away on default since .*one start tries it again at/);
+    assert.match(outageNews(e.run, T + 15 * 60_000)[0]?.text ?? "", /turns requests away on default .*goes on by itself/);
+  });
+
+  // The rule that keeps a member from being started again without end. Each look starts one when nothing holds it, and it
+  // ends on the same words, until the tries are used up.
+  test("an end that isn't a try always holds the next start, whatever Claude Code calls it", () => {
+    const OPUS = "claude-opus-5-6";
+    const limits = ["You've hit your limit · resets 3pm", "You've hit your Opus limit · resets 3pm", "You've hit your Haiku limit · resets 3pm"];
+    const ends = [
+      ...[...Object.keys(ERRORS), "invalid_request", "a_name_added_later", undefined].map((error) => ({ error, text: "API Error: it says no" })),
+      ...limits.map((text) => ({ error: "rate_limit", text })),
+    ];
+    const went: Record<string, string> = {};
+    for (const { error, text } of ends) {
+      const e = entry();
+      write(A6G_HOME, { "subscriptions/state.json": { readings: {}, estimates: [], week: null } });
+      const members: Parameters<typeof noTry>[0][] = [];
+      let tries = 0;
+      for (let n = 0; n < 8 && tries < 2; n++) {
+        if (waitRefusal(e.run, "builder", OPUS)) continue;
+        const now = new Date().toISOString();
+        const line = (type: string, more: object) => JSON.stringify({ type, timestamp: now, cwd: e.home, ...more });
+        write(join(homedir(), ".claude/projects", encodePath(e.home)), {
+          [`s${n}.jsonl`]: `${[
+            JSON.stringify({ type: "agent-setting", agentSetting: "a6g:builder" }),
+            line("user", { message: { content: `Claim task ${n} and build it: a6g task claim ${n}` } }),
+            line("assistant", {
+              isApiErrorMessage: true,
+              ...(error ? { error } : {}),
+              message: { model: "<synthetic>", content: [{ type: "text", text }] },
+            }),
+          ].join("\n")}\n`,
+        });
+        members.push({ role: "builder", task: String(n), at: now, model: OPUS });
+        const talks = talksSince(e, 0);
+        noteOutages(e, talks);
+        tries = members.filter((m) => noTry(m, talks, e.run, OPUS) === null).length;
+      }
+      assert.ok(members.length <= 2, `${error}, "${text}": ${members.length} started, ${tries} of them tries`);
+      went[`${error}${text.startsWith("You") ? `: ${text.split(" ")[3]}` : ""}`] = tries
+        ? "tries"
+        : (waitRefusal(e.run, "builder", OPUS) ?? "nothing holds it");
+    }
+    assert.match(went["rate_limit"] ?? "", /turns requests away/);
+    assert.match(went["rate_limit: limit"] ?? "", /default has used up its limit/);
+    assert.match(went["rate_limit: Opus"] ?? "", /default's Opus limit is used up \(until/);
+    // A limit of a model that isn't the one it runs on closes nothing to it.
+    assert.deepEqual([went["rate_limit: Haiku"], went["a_name_added_later"], went["undefined"], went["invalid_request"]], Array(4).fill("tries"));
   });
 
   test("one start tries it after five minutes, then ten, then twenty; an answer frees it", () => {
@@ -103,7 +159,15 @@ describe("Claude out of reach", () => {
       "d.jsonl": session("reviewer", 1, 0, error(1, "authentication_failed")),
     });
     const talks = talksSince(e, 0);
-    const of = (role: string, task: string, min = 0) => endedOn({ role, task, at: at(min) }, talks);
+    // A lone one holds nothing, so it was a try; with another within ten minutes, both are the outage's.
+    noteOutages(
+      e,
+      talks.filter((t) => t.role === "builder"),
+      T + 4 * 60_000
+    );
+    assert.equal(noTry({ role: "builder", task: "1", at: at(0) }, talks, e.run, "m"), null);
+    noteOutages(e, talks, T + 4 * 60_000);
+    const of = (role: string, task: string, min = 0) => noTry({ role, task, at: at(min) }, talks, e.run, "m");
     assert.equal(of("builder", "1"), UNREACHED);
     assert.equal(of("builder", "1", 10), null, "one started since has no session yet");
     assert.equal(of("builder", "2"), null, "it answered after");

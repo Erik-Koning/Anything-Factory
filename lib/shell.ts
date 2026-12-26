@@ -28,6 +28,7 @@ export const SUBSTITUTED = "$(…)";
 // run, or just text: its > may be prose.
 // fed: the text it's given to read: its here-strings and here-documents, and what an echo or printf piped into it
 // prints. Data to most commands; to a program that runs code (runsCode), maybe the code.
+// loose: its words with a variable or a substitution out of quotes, which a space in the value makes several words.
 export interface ShellCommand {
   words: string[];
   redirects: string[];
@@ -35,6 +36,12 @@ export interface ShellCommand {
   cwd: string;
   inCode: boolean;
   fed: string[];
+  loose: string[];
+}
+// A whole command line: what was written, and the commands read from it, for a rule that needs more than one of them.
+export interface ShellLine {
+  source: string;
+  commands: ShellCommand[];
 }
 
 // While a command is read: the here-strings it's fed, and the command its output is piped to.
@@ -58,7 +65,50 @@ interface Place {
 export function parseShell(source: string, cwd = process.cwd()): ShellCommand[] {
   const out: Reading[] = [];
   read(source, resolve(cwd), 0, out, false);
-  return out.map(({ words, redirects, reads, cwd: dir, inCode, fed }) => ({ words, redirects, reads, cwd: dir, inCode, fed }));
+  return out.map(({ words, redirects, reads, cwd: dir, inCode, fed, loose }) => ({ words, redirects, reads, cwd: dir, inCode, fed, loose }));
+}
+
+// What a line gives a variable by the time a command in it uses it: "digits" and nothing else, "nothing" (it has what it
+// came with), or "anything". The last whenever that isn't sure: the line names it other than to use it, to export it or
+// to give it digits, or it has something that may set a variable without saying which (source, eval, read "$name").
+export function givenIn(name: string, { source, commands }: ShellLine): "digits" | "nothing" | "anything" {
+  const named = new RegExp(`(?<!\\w)${name}(?!\\w)`);
+  const used = new RegExp(`\\$(?:${name}(?!\\w)|\\{${name}\\})`, "g");
+  const digits = new RegExp(`^${name}=\\d+$`);
+  const left = source
+    .replace(used, " ")
+    .replace(new RegExp(`(?<=^|[\\s;&|("'])${name}=(?:\\d+|"\\d+"|'\\d+')(?=$|[\\s;&|)])`, "g"), " ")
+    .replace(new RegExp(`\\bfor\\s+${name}\\s+in(?:\\s+\\d+)+(?=\\s*[;\\n])`, "g"), " ")
+    .replace(new RegExp(`\\bexport\\s+${name}(?=\\s*(?:$|[;&|)\\n]))`, "g"), " ");
+  // ${x:=…} sets a variable too, and $'\x50' writes a letter as a number.
+  if (named.test(left) || /\$\{[^}]*=|\$'/.test(source)) return "anything";
+  let given = false;
+  for (const { words } of commands) {
+    const [first = "", second = "", third = ""] = words;
+    const loop = first === "for" && second === name && third === "in" && words.slice(3).every((word) => /^\d+$/.test(word));
+    // As the shell reads the words, their quotes gone.
+    if (!loop && words.some((word, i) => named.test(word.replace(used, " ")) && !digits.test(word) && !(word === name && first === "export" && i > 0)))
+      return "anything";
+    const at = words.findIndex((word) => !/^\w+=/.test(word) && !/^(?:builtin|command|noglob|nocorrect)$/.test(word));
+    const [does = "", ...args] = at < 0 ? [] : words.slice(at);
+    if (setsUnnamed(does, args)) return "anything";
+    // One before a command (PORT=3000 curl …) is that command's own: the shell has filled the line in by then.
+    given ||= loop || ((at < 0 || /^(?:export|declare|typeset|local|readonly)$/.test(does)) && words.some((word) => digits.test(word)));
+  }
+  return given ? "digits" : "nothing";
+}
+// Whether a command may set a variable of the shell's that it doesn't name in plain letters.
+const UNREAD = /[$`{*?[]/;
+function setsUnnamed(does: string, args: string[]): boolean {
+  if (/^(?:source|\.|eval|trap|alias|autoload|enable|emulate|zmodload)$/.test(does)) return true;
+  // The command itself comes from a variable, by more than a folder in its path.
+  if (UNREAD.test(does) && !does.includes("/") && does !== "[" && does !== "[[" && !does.startsWith("((")) return true;
+  if (/^(?:for|select)$/.test(does)) return UNREAD.test(args[0] ?? "");
+  if (/^(?:printf|print)$/.test(does)) return /^(?:-v|\$)/.test(args[0] ?? "") && args.some((arg) => UNREAD.test(arg));
+  return (
+    /^(?:read|readarray|mapfile|getopts|vared|set|export|declare|typeset|local|readonly|integer|float|private|zparseopts|zstyle|zformat)$/.test(does) &&
+    args.some((arg) => UNREAD.test(arg))
+  );
 }
 
 const isDir = (path: string): boolean => {
@@ -76,12 +126,13 @@ function read(text: string, start: string, depth: number, out: Reading[], inCode
   const here = (): string => place().dir;
   // Folders earlier commands make (mkdir, git worktree add), which a later cd finds though they don't exist yet.
   const made = new Set<string>();
-  const fresh = (): Reading => ({ words: [], redirects: [], reads: [], cwd: start, inCode, fed: [], stdin: [], next: null });
+  const fresh = (): Reading => ({ words: [], redirects: [], reads: [], cwd: start, inCode, fed: [], loose: [], stdin: [], next: null });
   const inner = (script: string, dir = here(), code = inCode) => read(script, dir, depth + 1, out, code);
   let command = fresh();
   let piped: Reading | null = null;
   let word = "";
   let quoted = false;
+  let loose = false;
   let pending: "out" | "in" | "string" | null = null; // after > or >>, after <, after <<<
   let docs: { mark: string; literal: boolean; command: Reading }[] = [];
 
@@ -92,11 +143,15 @@ function read(text: string, start: string, depth: number, out: Reading[], inCode
       else if (pending === "string") {
         command.stdin.push(word);
         command.fed.push(word);
-      } else command.words.push(word);
+      } else {
+        command.words.push(word);
+        if (loose) command.loose.push(word);
+      }
       pending = null;
     }
     word = "";
     quoted = false;
+    loose = false;
   };
 
   // cd, pushd and popd move the commands after them. A cd that fails leaves the shell where it was, so one to a folder
@@ -237,6 +292,7 @@ function read(text: string, start: string, depth: number, out: Reading[], inCode
   for (let i = 0; i < text.length; i++) {
     const c = text[i] as string;
     const next = text[i + 1];
+    if (c === "`" || (c === "$" && /[\w({@*]/.test(next ?? ""))) loose = true;
     if (c === "'") {
       const end = text.indexOf("'", i + 1);
       word += text.slice(i + 1, end < 0 ? text.length : end);
