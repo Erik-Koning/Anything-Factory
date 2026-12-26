@@ -789,6 +789,13 @@ second one, never yours replaced. `a6g connect app --test` reports now; `--url` 
 than `https://app.anythingfactory.dev` (https, or http://localhost for one on this Mac), which the Mac keeps until
 it's linked elsewhere, and `--machine` the Mac's name.
 
+**One command for a Mac that's to start projects: `a6g setup`.** It goes through what the Mac needs: the factory itself,
+Claude Code, T3 Code, a name, the task database, your account on the app, the folder, the watchdog, and whether a
+subscription is open, git knows who commits, GitHub is signed in, Docker runs and the disk has room. It asks only for
+what's missing, changes nothing that's right already, and can be run again whenever. `a6g setup --check` only says how the
+Mac stands, with the command for each thing in the way, and so does the Mac's own report to the app. What it sets is
+said next.
+
 **Starting a project from the web app.** A linked Mac starts nothing the app asks for until you say so at its own
 terminal: `a6g connect app --projects ~/code` names the one folder it may start projects in (never Documents, Desktop
 or Downloads, which the watchdog can't read), and `--no-projects` takes it back. From then on its report names the
