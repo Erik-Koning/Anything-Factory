@@ -17,6 +17,7 @@ import {
   orderPaths,
   orderRunning,
   type ProjectsSetting,
+  registeredBy,
   settleOrder,
   START_MARK,
   startMark,
@@ -105,11 +106,28 @@ function gateCopiesGone(checkout: string, team: string): void {
     if (basename(path).startsWith(`a6g-gate-${team}-`)) git("worktree", "remove", "--force", path);
 }
 
+// Ends what's under way of the start that the ask `control` made, and takes down what it brought up in `checkout` (null:
+// it hadn't got that far). Resolves to how much of it is left: the programs that wouldn't end, and what its environment
+// said when it didn't come down.
+async function endAll(
+  team: string,
+  control: string,
+  checkout: string | null,
+  { engine, endMs }: Pick<CallOffDeps, "engine" | "endMs">
+): Promise<{ running: number; up: string | null }> {
+  const running = await endOrder(team, control, endMs);
+  if (!checkout || !existsSync(checkout)) return { running, up: null };
+  useEngine(engine(checkout));
+  const up = environmentDown(checkout);
+  gateCopiesGone(checkout, team);
+  return { running, up };
+}
+
 export interface CallOffDeps {
   store: Store;
   setting: ProjectsSetting;
   // The Docker engine the start's containers went on.
-  engine: () => Pin | null;
+  engine: (checkout: string) => Pin | null;
   // A line of what a command said, for the web app.
   tail: (out: string) => string;
   endMs?: number;
@@ -121,15 +139,9 @@ export async function callOff(team: string, state: StartState, deps: CallOffDeps
   if (!mayStop(team, state) || !settleOrder(team, of, "stop")) return false;
   const here = machineName();
   const { repo, checkout } = orderPaths(state.ask, deps.setting.dir);
-  const running = await endOrder(team, of, deps.endMs);
   const at: StartStep = startUnderWay(state) ? (state.step as StartStep) : (state.stoppedAt ?? "picked-up");
-  let still: string | null = null;
   // Its setup agent runs the check too, to prove what it wrote.
-  if ((at === "setup" || at === "check") && existsSync(checkout)) {
-    useEngine(deps.engine());
-    still = environmentDown(checkout);
-    gateCopiesGone(checkout, team);
-  }
+  const { running, up } = await endAll(team, of, at === "setup" || at === "check" ? checkout : null, deps);
   const made = [
     ...(repoOf(state.ask).create && orderMade(team)?.repo === repo && existsSync(repo) ? [`the repository, ${underHome(repo)}`] : []),
     ...(existsSync(checkout) ? [`the team's checkout, ${underHome(checkout)}`] : []),
@@ -137,7 +149,7 @@ export async function callOff(team: string, state: StartState, deps: CallOffDeps
   const problem = [
     "Stopped, as asked, and nothing is registered.",
     made.length ? `What it had made is still on ${here}: ${made.join(", and ")}.` : `It had made nothing on ${here} yet.`,
-    ...(still ? [`Its environment didn't come down, so some of it may still be up.`] : []),
+    ...(up ? [`Its environment didn't come down, so some of it may still be up.`] : []),
     ...(running ? [`${running === 1 ? "One program" : `${running} programs`} it started wouldn't end.`] : []),
   ].join(" ");
   await deps.store.controls.create(
@@ -147,11 +159,23 @@ export async function callOff(team: string, state: StartState, deps: CallOffDeps
       stoppedAt: at,
       calledOff: true,
       problem,
-      ...(still ? { said: deps.tail(still) } : {}),
+      ...(up ? { said: deps.tail(up) } : {}),
       fix: `To carry on from where it stopped, on ${here}:`,
       command: `a6g projects start ${team}`,
     })
   );
   console.info(`a6g: ${team}: ${problem}`);
+  return true;
+}
+
+// Ends a start whose ask was cleared on the web app, or made again, while it was at it: there's nobody to say it to.
+// Resolves to whether it did: false when its team is registered.
+export async function endCleared(team: string, control: string, deps: Pick<CallOffDeps, "engine" | "endMs">): Promise<boolean> {
+  if (registeredBy(control, team) || !settleOrder(team, control, "stop")) return false;
+  const made = orderMade(team);
+  const { running, up } = await endAll(team, control, made?.control === control ? (made.checkout ?? null) : null, deps);
+  console.info(
+    `a6g: ${team}: ended a start whose ask was cleared on the web app, or made again${running ? `; ${running} of its programs wouldn't end` : ""}${up ? "; its environment didn't come down" : ""}`
+  );
   return true;
 }

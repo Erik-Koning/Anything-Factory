@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { appSettings } from "../app.ts";
 import { channels } from "../channels.ts";
 import { loadTeam } from "../config.ts";
-import { callOff } from "../calling-off.ts";
+import { callOff, endCleared } from "../calling-off.ts";
 import { detect, draftOperator } from "../detect.ts";
 import { answers, contexts, forStart, type Pin, pinOf, running, startEngine, useEngine } from "../docker.ts";
 import { inTheWay, type MachineNeed, type NeedId } from "../fleet.ts";
@@ -40,6 +40,7 @@ import {
   mayStop,
   orderCalledOff,
   orderMade,
+  orderOwner,
   offeredRepos,
   orderLog,
   orderPaths,
@@ -722,7 +723,7 @@ async function start(team: string): Promise<number> {
     // The watchdog wrote this process's own id before starting it; anyone else's is another try, still at it.
     if (orderRunning(team) && orderProcess(team) !== process.pid) die(`${team} is being set up right now (its log: ${underHome(orderLog(team))})`);
     if (stopRunning(team)) die(`${team} is being called off right now (its log: ${underHome(orderLog(team))})`);
-    keepOrderPid(team, process.pid);
+    keepOrderPid(team, process.pid, ask.state.control.id);
     process.env[START_MARK] = startMark(team, ask.state.control.id);
     const ok = await carryOut(team, ask.state, { store: ask.store, setting });
     const { step } = startOf(await ask.store.controls.all()) ?? {};
@@ -737,8 +738,19 @@ async function start(team: string): Promise<number> {
 async function stop(team: string): Promise<number> {
   const setting = projectsSetting() ?? die("this machine starts no projects for the web app: a6g connect app --projects <dir> lets it");
   const client = await graph();
+  const engine = (checkout: string): Pin | null => engineForStart(team, checkout);
+  const once = (): void => {
+    if (stopRunning(team) && stopProcess(team) !== process.pid) die(`${team} is being called off already (its log: ${underHome(orderLog(team))})`);
+    keepStopPid(team, process.pid);
+  };
   try {
     const ask = (await asksFor(client, ORDERS_DATABASE, setting.machine.id)).find((a) => a.team === team);
+    const at = orderRunning(team) ? (orderOwner(team)?.control ?? null) : null;
+    if (at && at !== ask?.state.control.id) {
+      once();
+      if (await endCleared(team, at, { engine })) return 0;
+      die(`${team} is registered, so it isn't a start any more: a6g pause ${team} stops the team`);
+    }
     if (!ask) die(`the web app hasn't asked this machine to start a team named ${team} (a6g projects lists what it asked)`);
     const { state, store } = ask;
     if (state.step === "waiting") die(`nothing has begun on ${team} yet: withdraw it on the web app's Teams page`);
@@ -746,12 +758,10 @@ async function stop(team: string): Promise<number> {
     if (state.step === "started" || (startUnderWay(state) && !mayStop(team, state))) die(registered);
     if (!startUnderWay(state) && !orderRunning(team))
       die(`the start of ${team} isn't under way: it ${state.calledOff ? "was called off" : `stopped (${state.problem ?? state.step})`}`);
-    if (stopRunning(team) && stopProcess(team) !== process.pid) die(`${team} is being called off already (its log: ${underHome(orderLog(team))})`);
-    keepStopPid(team, process.pid);
+    once();
     // Said on the web app too, where the card then says that it's stopping.
     if (!state.stopping && startUnderWay(state)) await store.controls.create(stopStartControl(team, "operator", state.control.id));
-    if (!(await callOff(team, state, { store, setting, engine: () => engineForStart(team, orderPaths(state.ask, setting.dir).checkout), tail })))
-      die(registered);
+    if (!(await callOff(team, state, { store, setting, engine, tail }))) die(registered);
     return 0;
   } finally {
     await client.close();

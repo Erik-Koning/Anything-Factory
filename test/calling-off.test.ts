@@ -107,7 +107,7 @@ async function underWay(team: string): Promise<{ pids: number[]; other: number }
   }
   const pids = [order.pid, ...["stubborn", "stray"].map((name) => Number(readFileSync(file(name), "utf8")))];
   ours.push(...pids);
-  keepOrderPid(team, order.pid);
+  keepOrderPid(team, order.pid, "k1");
   return { pids, other: other.pid };
 }
 
@@ -195,6 +195,37 @@ test("the watchdog calls one off that's under way, once; one being registered go
   assert.deepEqual(stops, ["shop-two", "shop-two"]);
   assert.equal((await stateIn(next)).step, "register");
   keepOrderPid("wiki", GONE);
+});
+
+test("one that was cleared, or asked again, keeps its place while its process lives, and is ended", async () => {
+  setting();
+  const client = fakeMongo();
+  const [launched, stops]: [string[], string[]] = [[], []];
+  const run = () => takeOrders({ client, log: () => {}, launch: (team) => void launched.push(team), stop: (team) => void stops.push(team) });
+  const first = storeOf(client, "first");
+  await first.controls.create(startControl("first", "web:s1", ask({ repo: { create: "first" } })));
+  await first.controls.create(step("first", "setup"));
+  keepOrderPid("first", process.pid, "k1");
+  const second = storeOf(client, "second");
+  await second.controls.create(startControl("second", "web:s1", ask({ repo: { create: "second" } })));
+  await run();
+  assert.deepEqual([launched, stops], [[], []]);
+  // Cleared on the web app, as one that was thought lost: nothing of it is listed there any more, and it's still at it.
+  await first.controls.create(startControl("first", "web:s1", null));
+  await run();
+  assert.deepEqual([launched, stops], [[], ["first"]]);
+  // Asked again: the new one waits for the old one to end too.
+  await first.controls.create(startControl("first", "web:s1", ask({ repo: { create: "first" } })));
+  await run();
+  assert.deepEqual([launched, stops], [[], ["first", "first"]]);
+  // One that an earlier version began doesn't say whose it is: it isn't ended, and keeps its place all the same.
+  keepOrderPid("first", process.pid);
+  await run();
+  assert.deepEqual([launched, stops], [[], ["first", "first"]]);
+  keepOrderPid("first", GONE);
+  await run();
+  assert.equal(launched.length, 1, "then one of those that wait");
+  keepOrderPid("second", GONE);
 });
 
 test("everything the start began ends with it, what let go of it too, and nobody else's", { timeout: 60_000 }, async () => {
@@ -332,8 +363,20 @@ test("a6g projects stop, from the watchdog and at the terminal, in a process of 
     assert.match(said.out, /Stopped, as asked, and nothing is registered/);
     assert.deepEqual(pids.map(alive), [false, false, false]);
     assert.equal((await store.controls.all()).findLast((c) => c.kind === "stop-start")?.by, "operator");
+    // Cleared while it was at it, as one that was thought lost: the watchdog ends that too, and there's nobody to tell.
+    await store.controls.create(step("shop-two", "draft"));
+    const cleared = await underWay("shop-two");
+    await store.controls.create(startControl("shop-two", "web:s1", null));
+    const count = (await store.controls.all()).length;
+    await takeOrders({ client: db.client, log: () => {} });
+    for (const until = Date.now() + 60_000; cleared.pids.some(alive) && Date.now() < until;) await wait(100);
+    assert.deepEqual(cleared.pids.map(alive), [false, false, false]);
+    assert.equal((await store.controls.all()).length, count);
+
     // Being registered, it's a team by now, or nearly.
-    await store.controls.create(step("shop-two", "register"));
+    await store.controls.create(startControl("shop-two", "web:s1", ask()));
+    const { id } = (await stateIn(store)).control;
+    await store.controls.create(step("shop-two", "register", { of: id }));
     const late = await a6g(["projects", "stop", "shop-two"]);
     assert.notEqual(late.code, 0);
     assert.match(late.out, /isn't a start any more: a6g pause shop-two stops the team/);
