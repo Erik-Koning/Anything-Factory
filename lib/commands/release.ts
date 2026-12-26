@@ -98,7 +98,7 @@ import { withoutSecrets } from "../secrets.ts";
 import { holdLead, leased } from "../lead.ts";
 import { elsewhereWords, liveElsewhere, type LiveRelease, mayBeElsewhere } from "../release-elsewhere.ts";
 import { asOperator, atTerminal, inTeam, underMember } from "../session.ts";
-import { machineName } from "../machine.ts";
+import { isThisMachine, machineName } from "../machine.ts";
 import type { StepJob } from "../steps.ts";
 import { branchRef, isLead, leadName } from "../tasks/machines.ts";
 import type { Store } from "../tasks/store.ts";
@@ -213,7 +213,7 @@ async function mayRelease(at: Here, does = "puts a release live"): Promise<strin
   const named = leadName(at.team);
   const lead = isLead(at.team)
     ? await holdLead(at.team, () => openTeamStore(at.team, at.run, at.home))
-    : named === machineName()
+    : isThisMachine(named)
       ? `${named} hasn't finished taking the team over (a6g status says why)`
       : `${named} leads the team`;
   return typeof lead === "string" ? `${lead}: only the machine that leads ${does}` : null;

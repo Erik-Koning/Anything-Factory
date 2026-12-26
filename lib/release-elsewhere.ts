@@ -7,7 +7,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { leased, mayLead } from "./lead.ts";
-import { machineName } from "./machine.ts";
+import { isThisMachine, machineName } from "./machine.ts";
 import type { RegistryEntry } from "./paths.ts";
 import { readLive, releases, thereNow } from "./release/record.ts";
 import type { Store } from "./tasks/store.ts";
@@ -39,7 +39,7 @@ export const releasedSince = (entry: Pick<RegistryEntry, "home" | "tasks">, sinc
   leased(entry.tasks) && Date.parse(ownRelease(entry.home)?.at ?? "") > since;
 // Where nothing says which one is live, on a team whose lead may change: another may have stopped before it could say.
 export function mayBeElsewhere(tasks: RegistryEntry["tasks"]): string {
-  const others = mayLead(tasks).filter((machine) => machine !== machineName());
+  const others = mayLead(tasks).filter((machine) => !isThisMachine(machine));
   return others.length ? `; ${others.join(" or ")} may have put one live as the lead, and a6g release there says` : "";
 }
 // The same as any machine finds it: what this one knows, or what the lead reports, whichever is newer. Null where this
@@ -59,11 +59,11 @@ export async function liveElsewhere(entry: Pick<RegistryEntry, "home" | "run" | 
       // Out of reach: what's known here is all there is.
     }
   const now = reported && (!known || reported.at > known.at) ? reported : known;
-  return now && now.machine !== machineName() ? now : null;
+  return now && !isThisMachine(now.machine) ? now : null;
 }
 // The machine that takes over, from the report of the one before.
 export function keepElsewhere(run: string, there: LiveRelease | null | undefined): LiveRelease | null {
-  if (there && there.machine !== machineName()) writeJson(file(run), there);
+  if (there && !isThisMachine(there.machine)) writeJson(file(run), there);
   else if (there) rmSync(file(run), { force: true });
   return keptElsewhere(run);
 }

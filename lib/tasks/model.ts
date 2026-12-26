@@ -80,9 +80,10 @@ export interface Bet {
   until: string;
   outcome?: { result: BetOutcome; said: string; by: string; at: string };
 }
-// Whether `claim` is held from this worktree on this machine (two machines can have a worktree at the same path).
-export const heldHere = (claim: Claim | null, worktree: string | null, machine: string): boolean =>
-  claim !== null && claim.worktree === worktree && claim.machine === machine;
+// Whether `claim` is held from this worktree on this machine (two machines can have a worktree at the same path), by any of
+// the names it answers to: a claim made before it was renamed is still its own (lib/machine.ts machineNames).
+export const heldHere = (claim: Claim | null, worktree: string | null, machines: readonly string[]): boolean =>
+  claim !== null && claim.worktree === worktree && machines.includes(claim.machine);
 export interface Claim {
   role: string;
   machine: string;
@@ -539,8 +540,8 @@ export interface MoveContext {
   // The whole graph: dependencies, journeys and other claims.
   all: Task[];
   approval?: ApprovalRules;
-  // Where the member making a claim, a release or a submit works.
-  machine?: string;
+  // Where the member making a claim, a release or a submit works: the names its machine answers to, and its worktree.
+  machines?: readonly string[];
   worktree?: string | null;
   // A changes verdict's or a merge's branch, and the commit a merge merged.
   branch?: string;
@@ -713,8 +714,8 @@ const settles: Check = (t, to, _actor, { all }) => {
 };
 // A finished journey opens again when work its panel hasn't seen merges under it: it's walked again, whole.
 const reopens: Check = (t, _to, _actor, { all }) => (outdated(t, all) ? null : `journey ${t.id} is done, and nothing merged since its panel passed it`);
-const holder: Check = (t, _to, _actor, { machine = "", worktree = null }) =>
-  heldHere(t.claim, worktree, machine)
+const holder: Check = (t, _to, _actor, { machines = [], worktree = null }) =>
+  heldHere(t.claim, worktree, machines)
     ? null
     : `task ${t.id} isn't claimed from this worktree (${t.claim ? `the ${t.claim.role} on ${t.claim.machine} holds it` : "nobody holds it"})`;
 // The claimant hands it back; the planner (or the operator) may free one whose member is gone.

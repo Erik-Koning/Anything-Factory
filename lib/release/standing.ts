@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { branchEnvs } from "../branch-env.ts";
 import { loadTeam } from "../config.ts";
 import { sameProcess } from "../lock.ts";
-import { machineName } from "../machine.ts";
+import { isThisMachine } from "../machine.ts";
 import type { RegistryEntry } from "../paths.ts";
 import { ownRelease, releaseNow } from "../release-elsewhere.ts";
 import type { Task } from "../tasks/model.ts";
@@ -61,10 +61,10 @@ export async function releaseTroubles(entry: Entry, now = Date.now()): Promise<T
     if (entry.worker) return found;
     const [there, live] = [thereNow(releases(entry.home)), releaseNow(entry) ?? ownRelease(entry.home)];
     if (live && wentWrong(live.state)) {
-      const why = there?.id === live.id && live.machine === machineName() && there?.why ? `: ${there.why}` : "";
+      const why = there?.id === live.id && isThisMachine(live.machine) && there?.why ? `: ${there.why}` : "";
       add(
         "release",
-        `${live.id ? `release ${live.id}` : "what's live"} ${stateWords({ state: live.state as ReleaseState })}${live.machine === machineName() ? "" : ` (${live.machine} put it live)`}${why}`,
+        `${live.id ? `release ${live.id}` : "what's live"} ${stateWords({ state: live.state as ReleaseState })}${isThisMachine(live.machine) ? "" : ` (${live.machine} put it live)`}${why}`,
         live.at
       );
     }

@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { commandsMove, type Context, fromPrompt, promptText, type Reason, toolTask } from "./attribution.ts";
 import { roleOfAgent } from "./config.ts";
+import { formerNames, machineId } from "./machine.ts";
 import { familyOf } from "./models.ts";
 import { type CostParts, costParts, modelKey, type Tokens } from "./prices.ts";
 import { ticketOf } from "./tasks/model.ts";
@@ -468,6 +469,13 @@ export function countedDays(run: string, team: string, machine: string, now = ne
     .sort()
     .map((day) => ({ team, day, machine, rows: state.days[day] ?? [], updatedAt: now.toISOString() }));
 }
+
+// This machine's days as it publishes them: with its id and the names it had, so a day it published before it was renamed
+// is replaced and never counted twice (tasks/spend.ts replacesDay).
+export const toPublish = (days: UsageDay[]): UsageDay[] => {
+  const [id, formerly] = [machineId(), formerNames()];
+  return days.map((day) => ({ ...day, id, ...(formerly.length ? { formerly } : {}) }));
+};
 
 // How much of a transcript is read at once, and the longest line read at all: a transcript can be hundreds of
 // megabytes (more than a string may hold), and a line past LONGEST (a tool's result, never a request) is passed over.

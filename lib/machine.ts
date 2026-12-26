@@ -57,10 +57,14 @@ export function machineName(): string {
 
 // The names this machine had before, the newest first.
 export const formerNames = (): string[] => saved().formerly;
+// Every name it answers to, the one it has now first: for the pure modules, which can't ask here.
+export const machineNames = (): string[] => [machineName(), ...formerNames()];
 
 // Whether `name`, as a claim, a lease or team.json has it, is this machine: by its name now, or one it had.
 export const isThisMachine = (name: string | null | undefined): boolean =>
   Boolean(name) && (name === machineName() || formerNames().includes(name as string));
+// Whether two names are one machine's, as far as this one can tell: its own names are.
+export const sameMachine = (a: string | null, b: string | null): boolean => a === b || (isThisMachine(a) && isThisMachine(b));
 
 // This machine's id, made the first time it's asked for.
 export function machineId(): string {
@@ -71,11 +75,21 @@ export function machineId(): string {
   return id;
 }
 
+// The teams this machine runs, by the names they're registered under.
+export const teamsHere = (): string[] =>
+  existsSync(teamsDir)
+    ? readdirSync(teamsDir)
+        .filter((file) => file.endsWith(".json"))
+        .map((file) => file.slice(0, -5))
+        .sort()
+    : [];
+
 // Gives this machine a name. The one it had, its host's too, is remembered when it runs teams: their records may hold it.
 export function saveMachineName(name: string): void {
   const now = saved();
   const before = machineName();
-  const runsTeams = existsSync(teamsDir) && readdirSync(teamsDir).some((file) => file.endsWith(".json"));
-  const formerly = [...(before !== name && runsTeams ? [before] : []), ...now.formerly].filter((was, n, all) => was !== name && all.indexOf(was) === n);
+  const formerly = [...(before !== name && teamsHere().length ? [before] : []), ...now.formerly].filter(
+    (was, n, all) => was !== name && all.indexOf(was) === n
+  );
   keep({ ...now, name, formerly });
 }

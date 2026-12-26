@@ -9,7 +9,7 @@ import { troublesOf } from "./connect/trouble.ts";
 import { dispatchTrouble } from "./dispatcher.ts";
 import { type MachineHealth, ONLINE_MIN, outOfRange } from "./fleet.ts";
 import { readHold } from "./holds.ts";
-import { machineName } from "./machine.ts";
+import { isThisMachine } from "./machine.ts";
 import { machineHealth } from "./machine-health.ts";
 import { PACKAGE, type RegistryEntry } from "./paths.ts";
 import { releaseTroubles } from "./release/standing.ts";
@@ -55,7 +55,7 @@ async function leadWrong(entry: RegistryEntry, store: Store): Promise<{ says: st
   const look = await lookAtLead(entry, store);
   if (!look) return null;
   const { lease, silentMin, waits, unable } = look;
-  const who = lease.machine === machineName() ? "this machine" : lease.machine;
+  const who = isThisMachine(lease.machine) ? "this machine" : lease.machine;
   if (waits) return { says: `nobody leads it: ${who} holds the lead (lease ${lease.number}) and can't take over yet: ${waits}`, since: lease.since };
   if (silentMin > ONLINE_MIN)
     return {

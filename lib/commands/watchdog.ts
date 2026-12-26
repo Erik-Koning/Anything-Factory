@@ -104,7 +104,7 @@ import {
   subscriptionState,
   weekFor,
 } from "../subscriptions.ts";
-import { collectUsage, transcriptDirsByAccount } from "../usage.ts";
+import { collectUsage, toPublish, transcriptDirsByAccount } from "../usage.ts";
 import { expireClaims } from "../tasks/ops.ts";
 import { openStore, type Store, update } from "../tasks/store.ts";
 import type { TeamState } from "../tasks/teams.ts";
@@ -1501,7 +1501,7 @@ async function trackUsage(entry: RegistryEntry, problem: (text: string) => void,
     if (!entry.tasks) return null;
     const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
     try {
-      if (days.length) await store.usage.publish(days);
+      if (days.length) await store.usage.publish(toPublish(days));
       // A worker applies none of the operator's controls, but keeps the team's budget for its limits on each
       // subscription (lib/steer.ts); only the lead holds the team to it.
       if (entry.worker) {

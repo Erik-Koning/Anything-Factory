@@ -26,7 +26,7 @@ import { signedOnly } from "../app.ts";
 import { BACKUPS_KEPT, loadTeam } from "../config.ts";
 import { forgetTeam } from "../control-trust.ts";
 import { acquireSlot } from "../lock.ts";
-import { machineName } from "../machine.ts";
+import { isThisMachine, machineName } from "../machine.ts";
 import { underHome } from "../orders.ts";
 import { A6G_HOME, defaultRunDir, entryOf, FACTORY_ROOT, PACKAGE, readRegistry, type RegistryEntry, teamFile } from "../paths.ts";
 import { operatorOnly } from "../session.ts";
@@ -437,7 +437,7 @@ export async function restore(argv: string[]): Promise<number> {
               )} differ${differ.length === 1 ? "s" : ""} from the backup's, and ${differ.length === 1 ? "was" : "were"} left as git has ${differ.length === 1 ? "it" : "them"}.`
           : ""
         : "  Its own files in .a6g/ came from the backup: look them over and commit them.",
-      header.machine === machineName()
+      isThisMachine(header.machine)
         ? ""
         : `  It was made on ${header.machine}. If that machine still runs the team, stop it there first (a6g pause ${name}): two would work on one repository.`,
       trail === "there" ? "  Its audit trail is the one that was there already, which goes on; the backup's was left." : "",

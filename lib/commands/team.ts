@@ -60,7 +60,7 @@ import * as t3 from "../t3.ts";
 import { die, git, localTime, type Options, parseArgs, readJson, writeJson } from "../util.ts";
 import { acquireSlot } from "../lock.ts";
 import { answers, applyTeamControls, ensureWatchdog, keptWorktrees, mergedWorktrees, reportTeamState, watchOnce } from "./watchdog.ts";
-import { machineName } from "../machine.ts";
+import { isThisMachine, machineName } from "../machine.ts";
 import { holdLead, mayLead } from "../lead.ts";
 import { bringForward, dataUnfitFor, noteUpgrade, settingsLostIn, upgradeDone, upgradeRecord, wentBack } from "../upgrade.ts";
 import { describeBackup } from "./backup.ts";
@@ -275,7 +275,7 @@ function registerTeam(
 
   // One that may lead and doesn't now stands by (lib/takeover.ts): it's a worker until it leads, with every role ready
   // for when it does. With --worker it builds meanwhile.
-  const may = mayLead(team.tasks).includes(machineName());
+  const may = mayLead(team.tasks).some(isThisMachine);
   const standsBy = !isLead(team) && may ? (worker ? "builds" : "waits") : null;
   if (standsBy) worker = true;
   // A worker machine of a team on several machines runs builders only: the lead runs the rest, the team's environment
