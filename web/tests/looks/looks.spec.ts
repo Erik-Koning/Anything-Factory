@@ -1,6 +1,6 @@
 // A picture of each page an admin sees, on a phone and on a desk, by day and by night: what docs/design.md asks to be
 // looked at before a page ships. It also says which pages can be scrolled sideways, and which text is cut off without a
-// sign of it, so nobody has to find those by eye.
+// sign of it or squeezed into a narrow column, so nobody has to find those by eye.
 //
 //   npm run looks                      every page, into test-results/looks
 //   LOOKS=/new,/machines npm run looks   only these
@@ -43,6 +43,8 @@ const PAGES = [
   "/t/shop/tasks/2",
 ];
 // A phone is one to the page too: a finger for a pointer, and nothing to hover with.
+// (A picture of a whole long page still leaves out what shows only without a pointer, such as Discard… beside Answer: the
+// page has it, the capture doesn't.)
 const SIZES = {
   phone: { viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 },
   desk: { viewport: { width: 1280, height: 900 } },
@@ -81,7 +83,7 @@ async function look(
         .catch((error: Error) => wrong.push(`${path} on a ${size}, ${scheme}: no picture (${error.message.split("\n")[0]})`));
       if (!response?.ok()) wrong.push(`${path}: ${response?.status()}`);
       if (scheme === "dark") continue;
-      const { sideways, cut } = await page.evaluate(() => ({
+      const { sideways, cut, squeezed } = await page.evaluate(() => ({
         sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         // Text wider than its box, in a box that hides what doesn't fit and shows no "…".
         cut: [...document.querySelectorAll<HTMLElement>("main *")]
@@ -89,13 +91,27 @@ async function look(
             const style = getComputedStyle(el);
             const hides = style.overflowX === "hidden" || style.overflowX === "clip";
             const own = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
-            return own && hides && style.textOverflow !== "ellipsis" && el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 1;
+            // (What only a screen reader is for is a pixel wide, or clipped to nothing.)
+            return own && !el.closest(".sr") && hides && style.textOverflow !== "ellipsis" && el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 1;
           })
           .slice(0, 5)
           .map((el) => `${el.tagName.toLowerCase()}.${el.className}: ${el.textContent?.trim().slice(0, 40)}`),
+        // Words in a column a word wide or less: three lines or more, none as wide as a short word needs.
+        squeezed: [...document.querySelectorAll<HTMLElement>("main *")]
+          .filter((el) => !el.closest(".sr, svg, pre, textarea"))
+          .flatMap((el) => [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim()))
+          .filter((text) => {
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            const lines = [...range.getClientRects()].filter((r) => r.width > 0);
+            return lines.length > 2 && Math.max(...lines.map((r) => r.width)) < 56;
+          })
+          .slice(0, 5)
+          .map((text) => text.textContent?.trim().slice(0, 40)),
       }));
       if (sideways > 0) wrong.push(`${path} on a ${size}: ${sideways}px wider than the window`);
       for (const text of cut) wrong.push(`${path} on a ${size}: cut off, ${text}`);
+      for (const text of squeezed) wrong.push(`${path} on a ${size}: squeezed into a narrow column, ${text}`);
     }
     await context.close();
   }
