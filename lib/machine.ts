@@ -73,6 +73,11 @@ export function formerNames(team?: string): string[] {
 }
 // Every name it answers to, the one it has now first: for the pure modules, which can't ask here.
 export const machineNames = (team?: string): string[] => [machineName(), ...formerNames(team)];
+// The same without a team to ask of: not the names that are another machine's on any team this one runs.
+export const namesAnywhere = (): string[] => {
+  const theirs = new Set(Object.values(saved().taken).flat());
+  return machineNames().filter((name, index) => index === 0 || !theirs.has(name));
+};
 // Notes the names other machines of `team` have now: those this one had before mean the others there.
 export function namesTaken(team: string, names: readonly string[]): void {
   const now = saved();

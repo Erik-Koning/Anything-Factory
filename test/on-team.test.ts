@@ -293,6 +293,29 @@ describe("a team that names no lead", { timeout: 600_000 }, () => {
   );
 
   test(
+    "one that's gone for good is taken off the team's list at another's terminal; one that still runs, or leads, isn't",
+    withPair(async (p) => {
+      await watch(p.studio);
+      await watch(p.mini);
+      const off = (from: Machine, name: string) => from.a6g("unregister", "fixture", "--machine", name);
+      const no = async (from: Machine, name: string, why: RegExp) => {
+        const said = await off(from, name);
+        assert.notEqual(said.code, 0);
+        assert.match(said.out, why);
+      };
+      await no(p.studio, "mini", /mini was heard from 0 minutes ago.*On it: a6g unregister fixture/);
+      await no(p.studio, "attic", /no machine of fixture is called attic \((mini, studio|studio, mini)\)/);
+      await no(p.studio, "studio", /studio is this machine/);
+      const long = new Date(Date.now() - 3 * 86_400_000).toISOString();
+      for (const machine of (await p.store.machines?.all()) ?? []) await p.store.machines?.put({ ...machine, seen: long });
+      await no(p.mini, "studio", /studio leads fixture/);
+      const gone = await off(p.studio, "mini");
+      assert.equal(gone.code, 0, gone.out);
+      assert.deepEqual(await records(p), ["studio lead"]);
+    })
+  );
+
+  test(
     "a database user that may not write the records stops nothing, and it's said once",
     withPair(async (p) => {
       const refuse = (request: { collection: string; op: string }): void => {

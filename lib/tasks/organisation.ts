@@ -298,6 +298,7 @@ export function needOf(control: Pick<Control, "kind" | "by" | "action" | "check"
     case "retire":
     case "restore":
     case "mac":
+    case "mac-withdrawn":
       return web ? { right: "run", one: true } : null;
     case "action":
       if (control.action === "allow") return { right: "allow", one: false };

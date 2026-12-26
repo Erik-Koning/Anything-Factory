@@ -63,9 +63,9 @@ import { die, git, localTime, type Options, parseArgs, readJson, writeJson } fro
 import { acquireSlot } from "../lock.ts";
 import { answers, applyTeamControls, ensureWatchdog, keptWorktrees, mergedWorktrees, reportTeamState, watchOnce } from "./watchdog.ts";
 import { isThisMachine, MACHINE_NAME, machineId, machineName } from "../machine.ts";
-import { byNameNow } from "../tasks/on-team.ts";
+import { byNameNow, isQuiet, noForget, whoLeads } from "../tasks/on-team.ts";
 import { inTheWay, inTheWayWords, keepRecord, leadTrouble, noteLead, takeOffRecord } from "../on-team.ts";
-import { holdLead, mayLead } from "../lead.ts";
+import { holdLead, holdsLead, mayLead } from "../lead.ts";
 import { stopLeaving } from "../leaving.ts";
 import { bringForward, dataUnfitFor, noteUpgrade, settingsLostIn, upgradeDone, upgradeRecord, wentBack } from "../upgrade.ts";
 import { describeBackup } from "./backup.ts";
@@ -522,11 +522,40 @@ export async function putBackOnApp(store: Store, team: string): Promise<boolean>
   return true;
 }
 
+// a6g unregister <team> --machine <name>: another machine of the team that's gone for good goes off its list, as from the
+// web app (lib/tasks/on-team.ts noForget). Nothing happens on that machine.
+async function forgetMachine(entry: RegistryEntry, called: string): Promise<number> {
+  if (!called) die("usage: a6g unregister <team> --machine <name> (one that's gone for good; on a machine that still runs, a6g unregister <team>)");
+  if (called === machineName()) die(`${called} is this machine: a6g unregister ${entry.name} takes it off the team`);
+  if (entry.tasks?.store !== "mongo") die(`${entry.name} runs on this machine alone`);
+  const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
+  try {
+    const now = Date.now();
+    const all = (await store.machines?.all()) ?? [];
+    const named = all.filter((m) => m.name === called);
+    // Another may have its name since, once nobody had heard from it for long enough.
+    const found =
+      named.find((m) => isQuiet(m, now)) ??
+      named[0] ??
+      die(`no machine of ${entry.name} is called ${called} (${all.map((m) => m.name).join(", ") || "none on record"})`);
+    const lead = whoLeads(entry.tasks, all, (await store.lead?.read()) ?? null, now);
+    const refused = noForget(entry.name, found, lead?.machine === found.machine, now);
+    if (refused) die(refused);
+    await store.machines?.remove(found.machine);
+    console.info(`a6g: ${called} is off ${entry.name}. If it's on again after all, it puts itself back within a few minutes`);
+    return 0;
+  } finally {
+    await store.close();
+  }
+}
+
 export async function unregister(argv: string[]): Promise<number> {
   operatorOnly("unregister");
   const { positional, options } = parseArgs(argv, { booleans: ["force"] });
-  const name = positional[0] ?? die("usage: a6g unregister <team> [--force]");
+  const name = positional[0] ?? die("usage: a6g unregister <team> [--force | --machine <name>]");
   const entry = readRegistry(name) ?? die(`no team named ${name}`);
+  const gone = options["machine"];
+  if (gone !== undefined) return forgetMachine(entry, typeof gone === "string" ? gone.trim() : "");
   // What nobody would take down once the team is off this machine.
   const left = stillUp(entry);
   const list = left.map((line) => `  - ${line}`).join("\n");
@@ -551,6 +580,10 @@ export async function unregister(argv: string[]): Promise<number> {
     try {
       const store = await openStore({ name, tasks: entry.tasks }, entry.run);
       try {
+        // One that had taken the lead and wasn't through with it: another can take it, which nobody does by itself.
+        const led = holdsLead(entry);
+        await releaseLead(entry, store);
+        if (led) console.warn(`  this machine had the lead of ${name}, and nobody has it now: a6g start ${name} --take-over on the one that's to lead`);
         await store.machines?.remove(machineId());
       } finally {
         await store.close();
@@ -568,6 +601,11 @@ export async function unregister(argv: string[]): Promise<number> {
         await store.machines?.remove(machineId());
         await takeOffApp(store, name, `unregistered on ${machineName()}`);
         console.info(`  ${name} is off the web app (a6g register puts it back)`);
+        const others = ((await store.machines?.all()) ?? []).map((m) => m.name).sort();
+        if (others.length)
+          console.info(
+            `  ${others.join(", ")} ${others.length === 1 ? "is" : "are"} still on it, and ${others.length === 1 ? "starts" : "start"} nobody more for it. To take it off there too: a6g unregister ${name} on ${others.length === 1 ? "it" : "each"}`
+          );
       } finally {
         await store.close();
       }

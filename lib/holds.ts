@@ -223,8 +223,8 @@ export function applyControls(
     if (control.kind === "acted") continue;
     // The ask that started this team and its machine's word on each step: done with before the team was (start.ts).
     if (control.kind === "start" || control.kind === "starting") continue;
-    // The word on an ask to one Mac about its part in the team: the web app's to read.
-    if (control.kind === "mac-said") continue;
+    // The word on an ask to one Mac about its part in the team, the web app's to read; and one withdrawn, that Mac's.
+    if (control.kind === "mac-said" || control.kind === "mac-withdrawn") continue;
     // Whether the web app lists the team: the app's to read, nothing for the run folder.
     if (control.kind === "retire" || control.kind === "restore") continue;
     // The budget's warning, which the watchdog gave as it recorded it: the web app's to email.

@@ -124,6 +124,7 @@ Set up and run a team (the operator)
   a6g unregister <team> [--force]     remove its T3 instances and registry entry (keeps its files), and take it off
                                       the web app (a6g register puts it back). Refused while something of it is still up
                                       that only this machine takes down (--force: leave it as it is)
+  a6g unregister <team> --machine <name>   take another machine that's gone for good off the team's list
   a6g clean <team> [--remove] [--json]   the worktrees of finished members: which hold nothing that would be lost, and
                                       what each of the rest holds; --remove removes the first kind
   a6g act <team> <control>            run an action asked for on the web app (restart the planner or the environment,

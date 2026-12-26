@@ -2,7 +2,8 @@
 // it, or to lead it. The ask is a control of kind `mac` in the team's own store, signed, and names the Mac by the web
 // app's id for it. That Mac answers with controls of kind `mac-said`, one a step (lib/macs.ts); so does the team's lead,
 // where the team's rules must name it before another Mac can build. Each Mac's newest ask is the one that counts: one
-// made while an earlier one waits, or is being carried out, takes its place.
+// made while an earlier one waits, or is being carried out, takes its place. One can be withdrawn (`mac-withdrawn`) until its
+// Mac is at what can't be left half done, and cleared away once it has stopped.
 //
 // Shared by the CLI and the web app: pure.
 import type { Control } from "./controls.ts";
@@ -40,7 +41,8 @@ export interface MacAsk {
   stop?: "finish" | "now";
 }
 
-// The steps, in order. The lead says the first two, and the Mac the rest; the last three end it.
+// The steps, in order. The lead says the first two, where the team's rules must name it (to join) or the Mac (to lead)
+// first, and the Mac the rest; the last three end it.
 export const MAC_STEPS = ["naming", "named", "picked-up", "waits", "repository", "register", "leaving", "leading", "done", "failed", "refused"] as const;
 export type MacStep = (typeof MAC_STEPS)[number];
 export type MacProgress = Omit<StartProgress, "step" | "stoppedAt"> & { step: MacStep; stoppedAt?: MacStep | null };
@@ -53,10 +55,13 @@ export interface MacState {
   control: Control;
   ask: MacAsk;
   step: MacStep | "waiting" | "expired";
-  // The Mac's own last word on it, whatever the lead has said since: null until it says anything.
+  // The Mac's own last word on it, whatever the lead has said since: null until it says anything. And the lead's.
   own: MacStep | null;
+  lead: MacStep | null;
   // Over without a last word: whoever was at it has said nothing for longer than the step takes.
   lost: boolean;
+  // What withdrew it, unless the Mac had done it first.
+  withdrawn: Control | null;
   stoppedAt: MacStep | null;
   problem: string | null;
   said: string | null;
@@ -68,12 +73,20 @@ export interface MacState {
   at: string;
 }
 export const macEnded = ({ step }: Pick<MacState, "step">): boolean => step === "done" || step === "failed" || step === "refused" || step === "expired";
-export const macOpen = (state: Pick<MacState, "step" | "lost">): boolean => !macEnded(state) && !state.lost;
+export const macOpen = (state: Pick<MacState, "step" | "lost" | "withdrawn">): boolean => !macEnded(state) && !state.lost && !state.withdrawn;
+// Whether it can be withdrawn: not while the Mac registers, takes the lead or stops those at work, which it finishes; and
+// one that's over without being done, to clear it away.
+export const macWithdraws = (state: MacState): boolean =>
+  !state.withdrawn &&
+  state.step !== "done" &&
+  !(macOpen(state) && (state.step === "register" || state.step === "leading" || (state.step === "leaving" && state.ask.stop === "now")));
 
-// How long a step may go without another word. A Mac waits for the lead at most as long as an ask waits for a Mac, and
+// Until when a step may go without another word. A Mac waits for the lead at most as long as an ask waits for a Mac, and
 // for those who finish their work there as long as that takes.
-const silent = (step: MacStep, asked: number, at: number, now: number): boolean =>
-  step !== "leaving" && now - (step === "waits" || step === "named" ? asked + START_EXPIRES_HOURS * 3_600_000 : at) > SILENT_MINUTES * 60_000;
+const silentAfter = (step: MacStep, asked: number, at: number, finishing: boolean): number =>
+  step === "leaving" && finishing
+    ? Infinity
+    : (step === "waits" || step === "named" ? asked + START_EXPIRES_HOURS * 3_600_000 : at) + SILENT_MINUTES * 60_000;
 
 // The command a machine gave to put right what stopped the ask, or null when it isn't one the factory gives
 // (lib/commands/macs.ts, lib/commands/name-lead.ts, lib/macs.ts): as with a start's (start.ts startCommand), it's shown to
@@ -113,7 +126,9 @@ export function macsOf(controls: readonly Control[], now = Date.now()): MacState
         ask: control.mac,
         step,
         own,
-        lost: last !== undefined && step === last.step && !over && silent(last.step, asked, Date.parse(last.at), now),
+        lead: words.findLast(leadsWord)?.step ?? null,
+        withdrawn: last?.step === "done" ? null : (controls.findLast((c) => c.kind === "mac-withdrawn" && c.of === control.id) ?? null),
+        lost: last !== undefined && step === last.step && !over && now > silentAfter(last.step, asked, Date.parse(last.at), control.mac.stop === "finish"),
         stoppedAt: last?.stoppedAt ?? null,
         problem: last?.problem ?? null,
         said: last?.said ?? null,
@@ -129,6 +144,15 @@ export function macsOf(controls: readonly Control[], now = Date.now()): MacState
 export const macOf = (controls: readonly Control[], machine: string, now = Date.now()): MacState | null =>
   macsOf(controls, now).find(({ ask }) => ask.machine === machine) ?? null;
 
+// When an ask was over without being done: as it stopped or was refused, a day after nobody picked it up, or when whoever
+// was at it should have said something. Null for one that isn't over, was done, or was withdrawn.
+export function macOverAt(state: MacState): string | null {
+  if (state.withdrawn || state.step === "done" || macOpen(state)) return null;
+  const asked = Date.parse(state.asked);
+  if (state.step === "expired") return new Date(asked + START_EXPIRES_HOURS * 3_600_000).toISOString();
+  return state.lost ? new Date(silentAfter(state.step as MacStep, asked, Date.parse(state.at), state.ask.stop === "finish")).toISOString() : state.at;
+}
+
 // Each step, as a page and a terminal say it.
 const STEPS: Record<Exclude<MacStep, "done" | "leaving"> | "waiting" | "expired", string> = {
   waiting: "Waiting for the Mac to pick it up",
@@ -143,9 +167,19 @@ const STEPS: Record<Exclude<MacStep, "done" | "leaving"> | "waiting" | "expired"
   refused: "Refused",
   expired: "Never picked up",
 };
+const TO_LEAD: Partial<typeof STEPS> = {
+  naming: "Naming it in the team's rules",
+  named: "The team's rules let it lead",
+  waits: "Waiting to take the lead",
+  register: "Taking in the team's rules",
+};
 const DONE: Record<MacDoes, string> = { join: "Builds for the team", leave: "Off the team", lead: "Leads the team" };
 export const macStepWords = ({ ask, step }: { ask: MacAsk; step: MacState["step"] }): string =>
-  step === "done" ? DONE[ask.do] : step === "leaving" ? `${ask.stop === "now" ? "Stopping" : "Waiting for"} those at work there` : STEPS[step];
+  step === "done"
+    ? DONE[ask.do]
+    : step === "leaving"
+      ? `${ask.stop === "now" ? "Stopping" : "Waiting for"} those at work there`
+      : ((ask.do === "lead" ? TO_LEAD[step] : undefined) ?? STEPS[step]);
 
 // What an ask asks, after who it's asked of: "mini to build for the team".
 export const macAskWords = ({ do: what, name, stop }: MacAsk): string =>

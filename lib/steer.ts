@@ -35,7 +35,7 @@ import { appSettings, signedOnly } from "./app.ts";
 import { applied, firstUse, markApplied, readLimits, whoAsked } from "./holds.ts";
 import { inForce, modelAllowed, organisationLayer } from "./layers.ts";
 import { fallbackModel, familyOf, modelId, modelName } from "./models.ts";
-import { machineName } from "./machine.ts";
+import { machineName, namesAnywhere } from "./machine.ts";
 import { keptOrganisation } from "./organisation.ts";
 import { FACTORY_ROOT, type RegistryEntry } from "./paths.ts";
 import { writeRouteLauncher } from "./routes.ts";
@@ -134,7 +134,11 @@ function spendKept(run: string): Spend | null {
 // has. It goes on with those at work, and starts nobody.
 export const machineLimitWords = (run: string): string[] =>
   Object.entries(machinesSpent(readLimits(run), spendKept(run))).map(([name, spent]) => machineSpentWords(name, spent));
-export const spentHere = (run: string): MachineSpent | null => machinesSpent(readLimits(run), spendKept(run))[machineName()] ?? null;
+// Under the name it had, too, until what it used is counted under its new one.
+export function spentHere(run: string): MachineSpent | null {
+  const over = machinesSpent(readLimits(run), spendKept(run));
+  return namesAnywhere().flatMap((name) => over[name] ?? [])[0] ?? null;
+}
 
 // Why no member of `role` can start now (the guard, the dispatcher, a worker's watchdog), or null: none of its
 // subscriptions is open, Claude turns away or doesn't answer what starts on the one it has, or it's moving to another

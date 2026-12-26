@@ -14,7 +14,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { isThisMachine, machineName, sameMachine } from "./machine.ts";
-import { defaultRunDir, readRegistry } from "./paths.ts";
+import { defaultRunDir, readRegistry, type RegistryEntry } from "./paths.ts";
 import { ROLES, type Team } from "./config.ts";
 import type { Lease } from "./tasks/lead.ts";
 import { type Doc, Refused } from "./tasks/model.ts";
@@ -52,6 +52,12 @@ export function keepCopy(run: string, lease: Lease, ready: boolean, now = new Da
 }
 
 export const dropCopy = (run: string): void => rmSync(copyFile(run), { force: true });
+
+// Whether this machine has the team's lease: also while it's still taking over, when its registry has it as a worker yet.
+export const holdsLead = (entry: Pick<RegistryEntry, "name" | "run">): boolean => {
+  const lease = leaseCopy(entry.run)?.lease;
+  return lease !== undefined && !lease.released && isThisMachine(lease.machine, entry.name);
+};
 
 const runOf = (team: string): string => process.env.A6G_RUN || readRegistry(team)?.run || defaultRunDir(team);
 

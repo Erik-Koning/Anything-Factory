@@ -2,16 +2,16 @@
 // leave it or lead it, what a Mac acts on and what it leaves alone, and each carried out by the watchdogs of two Macs over
 // one store and one remote. GitHub is a stand-in for gh over that remote; git, the factory's commands and the asks'
 // signatures are real.
-import { a6g, fakeKeychain, git, tmp, write } from "./helpers.ts";
+import { a6g, git, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { withLead } from "../lib/commands/name-lead.ts";
+import { withLead, withStandby } from "../lib/commands/name-lead.ts";
 import { applyControls, readLimits } from "../lib/holds.ts";
+import { took } from "../lib/asks-taken.ts";
 import { macRefusal, takeMacAsks } from "../lib/macs.ts";
-import { PACKAGE } from "../lib/paths.ts";
-import { budgetControl, type Control, macControl, macSaidControl, subscriptionsControl } from "../lib/tasks/controls.ts";
+import { budgetControl, type Control, macControl, macSaidControl, macWithdrawnControl, subscriptionsControl } from "../lib/tasks/controls.ts";
 import {
   type MacAsk,
   macAskWords,
@@ -24,19 +24,16 @@ import {
   macsOf,
   macStepWords,
   type MacStep,
+  macWithdraws,
 } from "../lib/tasks/mac.ts";
 import { newTask, type Task } from "../lib/tasks/model.ts";
-import { storeOver } from "../lib/tasks/mongo.ts";
-import { proven, publicKeyText, signingKeyFrom } from "../lib/tasks/signed.ts";
+import { type MongoClientLike, storeOver } from "../lib/tasks/mongo.ts";
+import { proven, publicKeyText } from "../lib/tasks/signed.ts";
 import { fakeMongo } from "./fake-mongo.ts";
-import { type Machine, pair, type Pair, raw } from "./pair.ts";
+import type { Machine, Pair } from "./pair.ts";
+import { APP, ask, at, joins, log, MINI, reach, STUDIO, watch, withPair } from "./two-macs.ts";
 
-const ROOT = join(import.meta.dirname, "..");
 const A6G_HOME = process.env.A6G_HOME ?? "";
-const APP = signingKeyFrom("the web app's auth secret in these tests, 0123456789abcdef");
-const MINI = "m0123456789abcdef01234567";
-const STUDIO = "m76543210fedcba9876543210";
-const joins: MacAsk = { do: "join", machine: MINI, name: "mini", repo: "octocat/fixture", branch: "a6g/next", use: [] };
 const NOW = Date.parse("2026-11-13T12:00:00Z");
 const ago = (hours: number): string => new Date(NOW - hours * 3_600_000).toISOString();
 
@@ -93,6 +90,37 @@ describe("an ask to one Mac about its part in a team", () => {
     assert.equal(macAskWords(at().ask), "mini to leave the team once those at work there have finished");
   });
 
+  test("one that's withdrawn is over, until the Mac says it did it all the same; what's half done can't be", () => {
+    const control = (kind: Omit<Control, "id" | "version">, n: number): Control => ({ ...kind, id: `k${n}`, version: 1 });
+    const stands = (ask: MacAsk, steps: MacStep[], after: MacStep[] = [], of = "k2"): MacState =>
+      macOf(
+        [
+          control(macControl("shop", "web:s1", joins, ago(5)), 1),
+          control(macControl("shop", "web:s1", ask, ago(1)), 2),
+          ...steps.map((step, i) => control(macSaidControl("shop", "mini", { of: "k2", step, problem: null }, ago(0.3)), 3 + i)),
+          control(macWithdrawnControl("shop", "web:s1", of, ago(0.2)), 8),
+          ...after.map((step) => control(macSaidControl("shop", "mini", { of: "k2", step, problem: null }, ago(0.1)), 9)),
+        ],
+        MINI,
+        NOW
+      ) as MacState;
+    const leaves = (stop: "finish" | "now"): MacAsk => ({ do: "leave", machine: MINI, name: "mini", stop });
+    const waits = stands(joins, ["waits"]);
+    assert.deepEqual([waits.control.id, waits.withdrawn?.id, macOpen(waits)], ["k2", "k8", false], "and the one before it doesn't come back");
+    assert.deepEqual(macsOf([control(macControl("shop", "web:s1", joins, ago(1)), 1)], NOW)[0]?.withdrawn, null);
+    const done = stands(joins, ["register"], ["done"]);
+    assert.deepEqual([done.withdrawn, done.step], [null, "done"], "it had got there first");
+    assert.equal(stands(joins, [], [], "k1").withdrawn, null, "that one was replaced already");
+
+    const may = (ask: MacAsk, ...steps: MacStep[]): boolean => macWithdraws(stands(ask, steps, [], "k1"));
+    assert.deepEqual(
+      [may(joins), may(joins, "naming"), may(joins, "waits"), may(joins, "repository"), may(joins, "register")],
+      [true, true, true, true, false]
+    );
+    assert.deepEqual([may(leaves("finish"), "leaving"), may(leaves("now"), "leaving"), may(leaves("now"), "failed")], [true, false, true]);
+    assert.deepEqual([may({ do: "lead", machine: MINI, name: "mini" }, "leading"), may(joins, "done"), macWithdraws(waits)], [false, false, false]);
+  });
+
   test("a command goes to its operator only when it's one the factory gives", () => {
     const shown = (command: string, ask: MacAsk = joins) => macCommand(command, "shop", ask);
     for (const command of [
@@ -127,6 +155,16 @@ describe("an ask to one Mac about its part in a team", () => {
     assert.equal(withLead('{ "tasks": { "store": "mongo", "lead": null } }', "studio"), '{ "tasks": { "store": "mongo", "lead": "studio" } }');
     assert.deepEqual(JSON.parse(withLead('{ "name": "shop" }', "studio")), { name: "shop", tasks: { lead: "studio" } });
   });
+
+  test("and so do the Macs that may lead, after those that may already", () => {
+    const one = '{\n  "name": "shop",\n  "tasks": { "store": "mongo", "lead": "studio" }\n}\n';
+    const two = one.replace('"studio"', '"studio", "standby": ["mini"]');
+    assert.equal(withStandby(one, "mini"), two);
+    assert.equal(withStandby(two, "attic"), two.replace('["mini"]', '["mini", "attic"]'));
+    // Something of the same name elsewhere in the rules isn't what's changed.
+    const elsewhere = '{ "vars": { "standby": ["x"] }, "tasks": { "lead": "studio", "standby": [] } }';
+    assert.deepEqual(JSON.parse(withStandby(elsewhere, "mini")), { vars: { standby: ["x"] }, tasks: { lead: "studio", standby: ["mini"] } });
+  });
 });
 
 describe("what a Mac takes", () => {
@@ -146,11 +184,23 @@ describe("what a Mac takes", () => {
       "orders/github.json": { login: "octocat", at: new Date().toISOString() },
     });
   const world = () => {
-    const client = fakeMongo();
+    const mongo = fakeMongo();
+    // Nothing more can be said in the team's store while it's away.
+    const client: MongoClientLike = {
+      ...mongo,
+      db: (name) => ({
+        ...mongo.db(name),
+        collection: (kind) => {
+          const real = mongo.db(name).collection(kind);
+          return { ...real, insertOne: (doc) => (w.away && kind === "controls" ? Promise.reject(new Error("the store is away")) : real.insertOne(doc)) };
+        },
+      }),
+    };
     const store = storeOver(client, { name: "shop", tasks: { store: "mongo", database: "a6g", lead: null } });
     const launched: string[] = [];
     const log: string[] = [];
-    return {
+    const w = {
+      away: false,
       store,
       launched,
       log,
@@ -159,6 +209,7 @@ describe("what a Mac takes", () => {
         takeMacAsks({ client, log: (text) => log.push(text), launch: (team, { ask }) => launched.push(`${ask.do} ${team}`), now }),
       at: async (now = Date.now()) => macOf(await store.controls.all(), MINI, now),
     };
+    return w;
   };
 
   test("one signed by its web app and addressed to it, once", async () => {
@@ -173,6 +224,55 @@ describe("what a Mac takes", () => {
     await w.take();
     assert.deepEqual([w.launched.length, (await w.at())?.step], [1, "refused"]);
     assert.match((await w.at())?.problem ?? "", /acted on once already/);
+  });
+
+  test("nothing that's over, or that was never taken in time, whatever the team's store says of it", async () => {
+    link();
+    const w = world();
+    const leave: MacAsk = { do: "leave", machine: MINI, name: "mini", stop: "now" };
+    write(A6G_HOME, {
+      "teams/shop.json": { name: "shop", worker: true, home: dir, run: tmp(), tasks: { store: "mongo", database: "a6g", lead: "studio" } },
+    });
+    // What anybody who can write to the store may add.
+    const word = (of: string, step: MacStep) => w.store.controls.create(macSaidControl("shop", "mini", { of, step, problem: null }));
+    const first = await w.ask(leave, 20);
+    await w.take();
+    assert.deepEqual(w.launched.splice(0), ["leave shop"]);
+    took(first, "over");
+    await word(first.id, "leaving");
+    await w.take();
+    assert.deepEqual([w.launched, (await w.at())?.step], [[], "refused"]);
+    // Copied under another number, with a word that it's under way.
+    const { id: _id, version: _version, ...copy } = first;
+    await word((await w.store.controls.create(copy)).id, "leaving");
+    await w.take();
+    assert.deepEqual([w.launched, (await w.at())?.step], [[], "refused"]);
+    // One that stopped is its operator's to carry on, at this Mac.
+    const second = await w.ask(leave, 0.1);
+    await w.take();
+    assert.deepEqual(w.launched.splice(0), ["leave shop"]);
+    took(second, "stopped");
+    await word(second.id, "waits");
+    await w.take();
+    assert.deepEqual([w.launched, (await w.at())?.step], [[], "refused"]);
+    // One nobody took within the day.
+    await word((await w.ask(leave, 24.5)).id, "waits");
+    await w.take();
+    assert.deepEqual(w.launched, []);
+    assert.match((await w.at())?.problem ?? "", /more than a day old/);
+    rmSync(join(A6G_HOME, "teams", "shop.json"));
+  });
+
+  test("and takes it again when it couldn't say that it had", async () => {
+    link();
+    const w = world();
+    await w.ask();
+    w.away = true;
+    await assert.rejects(w.take(), /away/);
+    assert.deepEqual(w.launched, []);
+    w.away = false;
+    await w.take();
+    assert.deepEqual([w.launched, (await w.at())?.step], [["join shop"], "picked-up"]);
   });
 
   test("none that isn't signed, whatever else it takes; nor one changed since", async () => {
@@ -206,6 +306,8 @@ describe("what a Mac takes", () => {
     link();
     const w = world();
     const { id: of } = await w.ask();
+    await w.take();
+    assert.deepEqual(w.launched.splice(0), ["join shop"]);
     const pid = join(A6G_HOME, "orders", "shop.mac.pid");
     write(A6G_HOME, { "orders/shop.mac.pid": "999999\n" });
     const looked = Date.now();
@@ -225,6 +327,42 @@ describe("what a Mac takes", () => {
     const { step, stoppedAt, command } = (await w.at(looked)) ?? {};
     assert.deepEqual([w.launched.length, step, stoppedAt, command], [2, "failed", "repository", "a6g projects join shop"]);
     rmSync(pid, { force: true });
+  });
+
+  test("nothing more of one that's withdrawn, by whoever may; and a Mac that was to leave builds on", async () => {
+    link();
+    const w = world();
+    const run = tmp();
+    const worker = { name: "shop", worker: true, home: dir, run, tasks: { store: "mongo", database: "a6g", lead: "studio" } };
+    write(A6G_HOME, { "teams/shop.json": worker });
+    const leave: MacAsk = { do: "leave", machine: MINI, name: "mini", stop: "finish" };
+    const held = (): boolean => existsSync(join(run, "leaving"));
+    const withdraw = (of: string, signed = true): Promise<Control> => {
+      const made = macWithdrawnControl("shop", "web:s1", of);
+      return w.store.controls.create(signed ? proven(made, APP) : made);
+    };
+    const { id } = await w.ask(leave);
+    await w.take();
+    assert.deepEqual([w.launched, held()], [["leave shop"], true]);
+    await w.store.controls.create(macSaidControl("shop", "mini", { of: id, step: "leaving", problem: "The builder finishes first." }));
+    await withdraw(id, false);
+    await w.take();
+    assert.deepEqual([w.launched.length, held()], [2, true], "anyone who can write to the store could have written that");
+    await withdraw(id);
+    await w.take();
+    assert.deepEqual([w.launched.length, held()], [2, false]);
+    assert.match(w.log.at(-1) ?? "", /isn't leaving shop any more/);
+
+    // One that stopped keeps it from starting anybody, until it's asked for something else.
+    const { id: second } = await w.ask(leave, 0.05);
+    await w.take();
+    await w.store.controls.create(macSaidControl("shop", "mini", { of: second, step: "failed", problem: "T3 Code can't say." }));
+    await w.take();
+    assert.ok(held());
+    await w.ask({ do: "lead", machine: MINI, name: "mini" }, 0.01);
+    await w.take();
+    assert.equal(held(), false);
+    rmSync(join(A6G_HOME, "teams", "shop.json"));
   });
 
   test("and says why not, before anything is made", () => {
@@ -249,116 +387,20 @@ describe("what a Mac takes", () => {
     write(A6G_HOME, {
       "teams/shop.json": { name: "shop", worker: true, home: dir, run: tmp(), tasks: { store: "mongo", database: "a6g", lead: "studio" } },
     });
-    assert.match(why({ do: "lead" }) ?? "", /doesn't stand by to lead shop: its rules name who may \("standby" under "tasks"/);
+    // One the rules don't name as one that may lead waits for them to: the lead sees to that.
+    assert.equal(why({ do: "lead" }), null);
+    // It has the lead, and is still taking over: gone, there would be none.
+    const run = tmp();
+    write(A6G_HOME, { "teams/shop.json": { name: "shop", worker: true, home: dir, run, tasks: { store: "mongo", database: "a6g", lead: "studio" } } });
+    assert.equal(why({ do: "leave", stop: "now" }), null);
+    write(run, { "lease.json": { lease: { number: 2, machine: "mini", beat: 1 }, ready: false, seen: { beat: 1, since: since(1) } } });
+    assert.match(why({ do: "leave", stop: "now" }) ?? "", /mini has the lead of shop, and is still taking over/);
     rmSync(join(A6G_HOME, "teams", "shop.json"));
   });
 });
 
 // Two Macs: studio, which leads a team whose rules name no lead, and mini, which has nothing of it.
 describe("another Mac on a team, asked from the web app", { timeout: 900_000 }, () => {
-  const keychain = fakeKeychain();
-  write(keychain, { "a6g-mongo": Buffer.from("mongodb://db.example.net/").toString("base64url") });
-  // gh, over the pair's own remote.
-  const gh = (p: Pair): string => {
-    const bin = tmp("a6g-gh-");
-    write(bin, {
-      gh: `#!${process.execPath}
-const { spawnSync } = require("node:child_process");
-const git = (...args) => spawnSync("git", args, { encoding: "utf8" });
-const [a, b, c, d] = process.argv.slice(2);
-const file = /^repos\\/octocat\\/fixture\\/contents\\/(.+)\\?ref=(.+)$/.exec(b ?? "");
-if (a === "api" && b === "user") console.log("octocat");
-else if (a === "api" && b === "repos/octocat/fixture") console.log(JSON.stringify({ full_name: "octocat/fixture", permissions: { push: true } }));
-else if (a === "api" && file) {
-  const shown = git("-C", ${JSON.stringify(p.bare)}, "show", decodeURIComponent(file[2]) + ":" + file[1]);
-  if (shown.status !== 0) process.exit(1);
-  console.log(JSON.stringify({ content: Buffer.from(shown.stdout).toString("base64") }));
-} else if (a === "repo" && b === "clone") {
-  const done = git("clone", "-q", "--branch", process.argv[process.argv.indexOf("--branch") + 1], "https://github.com/" + c + ".git", d);
-  process.stderr.write(done.stderr);
-  process.exit(done.status);
-} else process.exit(1);
-`,
-    });
-    chmodSync(join(bin, "gh"), 0o755);
-    return bin;
-  };
-  const setUp = (p: Pair, projects: string, on: "nothing" | "worker" | "standby"): void => {
-    const bin = gh(p);
-    for (const m of [p.studio, p.mini]) {
-      const { worker: _worker, standsBy: _standsBy, ...entry } = m.entry();
-      if (on === "nothing") write(m.a6gHome, { "teams/fixture.json": { ...entry, tasks: { store: "mongo", database: "a6g", lead: null } } });
-      if (on === "worker")
-        write(m.a6gHome, {
-          "teams/fixture.json": {
-            ...entry,
-            tasks: { store: "mongo", database: "a6g", lead: "studio" },
-            limits: { builder: 2 },
-            ...(m === p.mini ? { worker: true } : {}),
-          },
-        });
-      mkdirSync(join(m.a6gHome, "versions"), { recursive: true });
-      symlinkSync(ROOT, join(m.a6gHome, "versions", PACKAGE.version));
-      write(m.a6gHome, {
-        "app.json": {
-          url: "http://127.0.0.1:1",
-          machine: { id: m === p.mini ? MINI : STUDIO, name: m.name },
-          linkedAt: new Date().toISOString(),
-          controlKey: publicKeyText(APP),
-          ...(m === p.mini ? { projects: { dir: projects } } : {}),
-        },
-      });
-      Object.assign(m.env, {
-        PATH: `${bin}:${m.env.PATH}`,
-        GIT_CONFIG_COUNT: "3",
-        GIT_CONFIG_KEY_0: `url.${p.bare}.insteadOf`,
-        GIT_CONFIG_VALUE_0: "https://github.com/octocat/fixture.git",
-        GIT_CONFIG_KEY_1: "user.name",
-        GIT_CONFIG_VALUE_1: "Test",
-        GIT_CONFIG_KEY_2: "user.email",
-        GIT_CONFIG_VALUE_2: "test@example.com",
-      });
-    }
-    write(join(p.mini.root, "home"), { ".claude.json": { oauthAccount: { accountUuid: "acct-one", planDisplayName: "Max 20x" } } });
-    if (on !== "nothing") return;
-    // Mini has nothing of the team yet.
-    rmSync(join(p.mini.a6gHome, "teams", "fixture.json"));
-    rmSync(p.mini.home, { recursive: true });
-  };
-  const withPair =
-    (body: (p: Pair & { projects: string }) => Promise<void>, on: "nothing" | "worker" | "standby" = "nothing", more = {}) =>
-    async (): Promise<void> => {
-      const p = await pair(raw({ ...(on === "standby" ? {} : { tasks: { store: "mongo", ...(on === "worker" ? { lead: "studio" } : {}) } }), ...more }));
-      const projects = tmp("a6g-projects-");
-      try {
-        setUp(p, projects, on);
-        await body({ ...p, projects });
-      } finally {
-        await p.close();
-      }
-    };
-  const watch = async (m: Machine, more: NodeJS.ProcessEnv = {}): Promise<void> => {
-    // Mini has no checkout to run it in until it has joined.
-    const said = await a6g(["watchdog"], { cwd: m.root, env: { ...m.env, ...more } });
-    assert.equal(said.code, 0, said.out);
-  };
-  const ask = (p: Pair, what: MacAsk): Promise<Control> => p.store.controls.create(proven(macControl("fixture", "web:s1", what), APP));
-  const at = async (p: Pair): Promise<MacState> => macOf(await p.store.controls.all(), MINI) as MacState;
-  const log = (m: Machine): string => {
-    const file = join(m.a6gHome, "orders", "fixture.mac.log");
-    return existsSync(file) ? readFileSync(file, "utf8") : "";
-  };
-  // Its own patience: each step is a process or several, on a computer that may be busy.
-  const reach = async (p: Pair, m: Machine, ...steps: MacState["step"][]): Promise<void> => {
-    for (const until = Date.now() + 120_000; Date.now() < until; await new Promise((done) => setTimeout(done, 100)))
-      if (steps.includes((await at(p)).step)) return;
-      else if (macEnded(await at(p))) break;
-    const actions = join(p.studio.run, "actions.log");
-    throw new Error(
-      `not ${steps.join(" or ")}: ${JSON.stringify(await at(p), null, 2)}\n${log(m)}\n${existsSync(actions) ? readFileSync(actions, "utf8") : ""}`
-    );
-  };
-
   test(
     "from nothing to a claimed task: the lead names itself and pushes that, and the Mac asked clones, registers and builds",
     withPair(async (p) => {

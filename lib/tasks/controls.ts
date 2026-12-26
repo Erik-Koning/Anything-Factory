@@ -120,8 +120,8 @@ export interface Control extends Doc {
   // them. `retire` and `restore` take the team off the web app and put it back (retiredOf); only the app reads them. `action` asks the team's lead to do something at once
   // (TEAM_ACTIONS), and `acted` is the lead's word on it. `warning` is the budget's word to the operator (its note).
   // `secret` asks the lead to store a secret the operator sealed to it (sealed.ts); the lead's word on it is an `acted`
-  // too. `mac` asks one Mac to build for the team, leave it or lead it, and `mac-said` is that Mac's word on it, or the
-  // lead's (mac.ts).
+  // too. `mac` asks one Mac to build for the team, leave it or lead it, `mac-said` is that Mac's word on it, or the
+  // lead's, and `mac-withdrawn` takes the ask back (mac.ts).
   kind:
     | "pause"
     | "resume"
@@ -139,7 +139,8 @@ export interface Control extends Doc {
     | "warning"
     | "secret"
     | "mac"
-    | "mac-said";
+    | "mac-said"
+    | "mac-withdrawn";
   // "operator" (the CLI), "web:<stakeholder id>" (an admin on the web app), "budget" (the watchdog, at a limit),
   // "reset" (the watchdog, ending a pause asked to end at the usage limit's reset), or "machine:<name>" (a machine's
   // word on an ask to start a team).
@@ -173,7 +174,8 @@ export interface Control extends Doc {
   // An ask to one Mac about its part in the team, and where it, or the lead, has got with one.
   mac?: MacAsk | null;
   macSaid?: MacProgress | null;
-  // An ask to call a start off: the id of the ask that started it, so it says nothing of another under the same name.
+  // An ask to call a start off, or to withdraw one to a Mac: the id of the ask it's about, so it says nothing of another
+  // under the same name.
   of?: string | null;
   // An action: what the lead is asked to do, and for allow, the commit.
   action?: TeamAction | null;
@@ -451,6 +453,15 @@ export const macSaidControl = (team: string, machine: string, progress: MacProgr
   macSaid: progress,
 });
 
+export const macWithdrawnControl = (team: string, by: string, of: string, at = nowIso()): Omit<Control, "id" | "version"> => ({
+  ...blank,
+  team,
+  kind: "mac-withdrawn",
+  by,
+  at,
+  of,
+});
+
 // The team off the web app from now on (`note`: why, for the record), or back on it. Its tasks and history stay; only
 // what the app lists changes.
 export const retireControl = (team: string, by: string, note = "", at = nowIso()): Omit<Control, "id" | "version"> => ({
@@ -477,6 +488,12 @@ export const retiredOf = (controls: readonly Control[]): Control | null => {
   const last = controls.findLast(offOrOn);
   return last && last.kind !== "restore" ? last : null;
 };
+// That control, while the team is still off: a report from its lead after it means a machine runs it again (one that was
+// asleep, or a lead moved to another machine), and a team a machine runs is never hidden. A team deleted (an ask to
+// unregister it) stays off whatever its lead reports in the minute before it's taken off: a6g register on its Mac puts it
+// back.
+export const offSite = (team: { status: { at: string } | null }, retired: Control | null): Control | null =>
+  retired && (retired.kind === "action" || !(team.status?.at && team.status.at > retired.at)) ? retired : null;
 
 // An ask for the team's lead to do something at once (TEAM_ACTIONS); `note` is the operator's, for the record. An ask
 // to allow a commit says which (`allow`).

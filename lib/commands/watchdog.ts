@@ -19,7 +19,7 @@ import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { answerCheckInByReply, relayAnswers } from "../answers.ts";
 import { applyActions, interruptOnWorker, interruptTasks } from "../actions.ts";
-import { leaves } from "../leaving.ts";
+import { leaves, stopLeaving } from "../leaving.ts";
 import { applyMacAsks, takeMacAsks } from "../macs.ts";
 import { applySecrets } from "../secret-set.ts";
 import { macAskWords } from "../tasks/mac.ts";
@@ -83,9 +83,11 @@ import {
   endsAtReset,
   holdOf,
   limitsOf,
+  offSite,
   pauseControl,
   RESET,
   resumeControl,
+  retiredOf,
   settledControl,
   warningControl,
 } from "../tasks/controls.ts";
@@ -1930,17 +1932,36 @@ async function interruptWorkers(entry: RegistryEntry, log: (text: string) => voi
 
 async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void): Promise<void> {
   if (!entry.tasks || !entry.limits) return;
-  // It's leaving the team (lib/commands/macs.ts): those at work finish, and nobody new starts.
-  if (leaves(entry.run)) return;
+  // It's leaving the team (lib/commands/macs.ts): those at work finish, and nobody new starts. A machine that takes no asks
+  // any more, unlinked from the web app since, isn't told whether that still stands, so it goes on building.
+  const leavingMark = join(entry.run, ".worker-leaving");
+  if (leaves(entry.run) && !projectsSetting()) {
+    stopLeaving(entry.run);
+    log(
+      `isn't leaving ${entry.name} any more: this machine takes no asks from a web app now, so members start here again. To take it off: a6g unregister ${entry.name}`
+    );
+  }
+  if (leaves(entry.run)) {
+    if (!existsSync(leavingMark))
+      log(
+        `starts nobody here: it was asked on the web app to leave ${entry.name}. How that goes is in a6g projects, and on the team's page, where it can be kept on the team`
+      );
+    return writeFileSync(leavingMark, "");
+  }
+  rmSync(leavingMark, { force: true });
   const file = join(entry.run, "worker-threads.json");
   const started = readJson<WorkerThreads>(file, {});
   const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
   let all: Awaited<ReturnType<typeof store.tasks.all>>;
   let hold: ReturnType<typeof holdOf> = null;
   let spent: ReturnType<typeof spentOut> = null;
+  let off = false;
   try {
     all = await store.tasks.all();
     const controls = await store.controls.all();
+    // Taken off its lead (a6g unregister there) or deleted on the web app: nobody would review or merge what's built here.
+    const retired = retiredOf(controls);
+    off = retired !== null && offSite({ status: (await store.team())?.status ?? null }, retired) !== null;
     hold = holdOf(controls);
     // What the team has spent, as this run counted it just now (trackUsage): the lead that would pause it may be off.
     const spend = readJson<Spend | null>(join(entry.run, "spend.json"), null);
@@ -1951,6 +1972,15 @@ async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void
   } finally {
     await store.close();
   }
+  const offMark = join(entry.run, ".worker-off");
+  if (off) {
+    if (!existsSync(offMark))
+      log(
+        `starts nobody here: ${entry.name} was taken off its lead, so nobody would review or merge the work. a6g register on the machine that's to lead it puts it back; a6g unregister ${entry.name} here takes this one off it too`
+      );
+    return writeFileSync(offMark, "");
+  }
+  rmSync(offMark, { force: true });
   if (spent) {
     const mark = join(entry.run, `.worker-${spent.period.replace(/[^\w-]/g, "-")}`);
     if (!existsSync(mark))

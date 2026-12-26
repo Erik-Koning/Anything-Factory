@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { appSettings } from "../app.ts";
 import { channels } from "../channels.ts";
 import { callOff, endCleared } from "../calling-off.ts";
-import { engineByHand, engineForStart, graph, jsonOf, lookForDocker, pause, run, type Sh, Stop, tail } from "../carrying-out.ts";
+import { cloneWhole, engineByHand, engineForStart, graph, jsonOf, lookForDocker, pause, run, type Sh, Stop, tail } from "../carrying-out.ts";
 import { loadTeam } from "../config.ts";
 import { detect, draftOperator } from "../detect.ts";
 import { type Pin, useEngine } from "../docker.ts";
@@ -380,10 +380,11 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
       // A fork is made in the background: a clone right after may not find it yet. Not for longer than a few minutes: past
       // that it's something else, and the app takes a start that says nothing for long to be over (SILENT_MINUTES).
       const giveUp = Date.now() + 300_000;
-      let cloned = gh(deps.setting.dir, ["repo", "clone", source, repo, "--", "--quiet"], 30);
+      const clone = () => cloneWhole(repo, (into) => gh(deps.setting.dir, ["repo", "clone", source, into, "--", "--quiet"], 30));
+      let cloned = clone();
       for (let tries = 0; cloned.code !== 0 && !canPush && tries < 6 && Date.now() < giveUp; tries++) {
         (deps.wait ?? pause)(5_000);
-        cloned = gh(deps.setting.dir, ["repo", "clone", source, repo, "--", "--quiet"], 30);
+        cloned = clone();
       }
       if (cloned.code !== 0) throw new Stop(`gh couldn't clone ${source} into ${underHome(repo)}.`, tail(cloned.out), ...carryOn);
       // gh's commands there go to the fork, never the original (a6g pr names its repository from origin anyway).
@@ -600,12 +601,16 @@ function standing({ team, state }: Ask, dir: string): string {
 }
 
 // The same for an ask about this machine's part in a team.
-const macStanding = (team: string, state: MacState): string =>
-  `  ${team}  ${macAskWords(state.ask)}: ${
+const macStanding = (team: string, state: MacState): string => {
+  const now = orderRunning(macKey(team)) ? " (under way now)" : "";
+  const asked = `  ${team}  ${macAskWords(state.ask)}: `;
+  if (state.withdrawn) return `${asked}withdrawn${now}`;
+  const stands =
     state.step === "failed"
       ? `stopped while ${macStepWords({ ...state, step: state.stoppedAt ?? "failed" }).toLowerCase()}: `
-      : `${macStepWords(state).toLowerCase()}${state.problem ? ": " : ""}`
-  }${[state.problem, state.said ? `(${state.said})` : null, state.fix, state.command].filter(Boolean).join(" ")}${orderRunning(macKey(team)) ? " (under way now)" : ""}`;
+      : `${macStepWords(state).toLowerCase()}${state.problem ? ": " : ""}`;
+  return `${asked}${stands}${[state.problem, state.said ? `(${state.said})` : null, state.fix, state.command].filter(Boolean).join(" ")}${now}`;
+};
 
 async function show(): Promise<number> {
   const linked = appSettings();

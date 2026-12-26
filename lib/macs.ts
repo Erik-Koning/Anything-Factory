@@ -7,14 +7,15 @@
 // One that has to wait, for the team's rules to name a lead or for a member to finish, ends its process and is taken up
 // again by a later minute, so a Mac that sleeps or restarts meanwhile goes on where it was.
 //
-// The team's lead has a part too: another Mac can only build for a team whose rules name its lead, so on an ask to join
-// one whose rules don't, the lead names itself (lib/commands/name-lead.ts).
+// The team's lead has a part too: another Mac can only build for a team whose rules name its lead, and only take the lead
+// of one whose rules say it may. Where they don't, the lead puts that in them (lib/commands/name-lead.ts).
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { startJob } from "./actions.ts";
+import { type Took, took, tookOf } from "./asks-taken.ts";
 import { applied, firstUse, markApplied } from "./holds.ts";
-import { mayLead } from "./lead.ts";
-import { leaving } from "./leaving.ts";
+import { holdsLead, mayLead } from "./lead.ts";
+import { leaves, leaving, stopLeaving } from "./leaving.ts";
 import { isThisMachine, machineName } from "./machine.ts";
 import {
   ASKS_KEPT_DAYS,
@@ -33,14 +34,14 @@ import {
   startsAtWork,
   underHome,
 } from "./orders.ts";
-import { readRegistry, type RegistryEntry } from "./paths.ts";
+import { defaultRunDir, readRegistry, type RegistryEntry } from "./paths.ts";
 import { unproven } from "./signed-asks.ts";
 import { accounts } from "./subscriptions.ts";
 import { type Control, macSaidControl } from "./tasks/controls.ts";
 import { type MacAsk, macAskWords, macEnded, macFrom, macOf, macOpen, type MacProgress, macsOf, type MacState, macStepWords } from "./tasks/mac.ts";
 import { type MongoClientLike, storeOver } from "./tasks/mongo.ts";
 import { signatureMark } from "./tasks/signed.ts";
-import { githubRepoOf, START_TEAM } from "./tasks/start.ts";
+import { githubRepoOf, START_EXPIRES_HOURS, START_TEAM } from "./tasks/start.ts";
 import type { Store } from "./tasks/store.ts";
 
 // How long a Mac that waits for the team's lead goes before it looks again, when the lead has said nothing.
@@ -52,22 +53,27 @@ export interface MacOrder {
   state: MacState;
 }
 
+// A team's controls as a Mac reads its asks from them: without a withdrawal that the web app didn't sign, since whoever can
+// write to the store could keep a Mac on a team, or off it, with one.
+export const asSigned = (controls: readonly Control[]): Control[] => controls.filter((c) => c.kind !== "mac-withdrawn" || unproven(c) === null);
+
 // The newest ask of `machine` (the app's id for it) about each team, with where it stands, by team name.
 export async function macOrders(client: MongoClientLike, database: string, machine: string, now = Date.now()): Promise<MacOrder[]> {
   const rows = await client.db(database).collection("controls").find({ kind: "mac" }).toArray();
+  // However long ago one was made that still keeps this machine from starting anybody (staysOn).
+  const counts = (team: string, at: string): boolean =>
+    now - Date.parse(at) < ASKS_KEPT_DAYS * 86_400_000 || leaves(readRegistry(team)?.run ?? defaultRunDir(team));
   const teams = new Set(
     rows
-      .filter(
-        (row) =>
-          (row["mac"] as { machine?: unknown } | null)?.machine === machine && now - Date.parse(String(row["at"] ?? "")) < ASKS_KEPT_DAYS * 86_400_000
-      )
-      .map((row) => String(row["team"] ?? ""))
-      .filter((team) => START_TEAM.test(team))
+      .filter((row) => (row["mac"] as { machine?: unknown } | null)?.machine === machine)
+      .map((row) => ({ team: String(row["team"] ?? ""), at: String(row["at"] ?? "") }))
+      .filter(({ team, at }) => START_TEAM.test(team) && counts(team, at))
+      .map(({ team }) => team)
   );
   const orders: MacOrder[] = [];
   for (const team of [...teams].sort()) {
     const store = storeOver(client, { name: team, tasks: { store: "mongo", database, lead: null } });
-    const state = macOf(await store.controls.all(), machine, now);
+    const state = macOf(asSigned(await store.controls.all()), machine, now);
     if (state) orders.push({ team, store, state });
   }
   return orders;
@@ -81,6 +87,8 @@ export function macRefusal(ask: MacAsk, team: string, setting: ProjectsSetting, 
   const here = machineName();
   const entry = readRegistry(team);
   const leads = entry !== null && !entry.worker;
+  if (ask.do === "leave" && entry?.worker && holdsLead(entry))
+    return `${here} has the lead of ${team}, and is still taking over, so the team would be without one. Make another Mac its lead first, or stop the team.`;
   if (ask.do === "leave")
     return !entry
       ? `${here} isn't on ${team}.`
@@ -89,10 +97,7 @@ export function macRefusal(ask: MacAsk, team: string, setting: ProjectsSetting, 
         : null;
   if (ask.do === "lead") {
     if (!entry) return `${here} isn't on ${team}: it joins first.`;
-    if (leads) return `${here} leads ${team} already.`;
-    return mayLead(entry.tasks).some((name) => isThisMachine(name, team))
-      ? null
-      : `${here} doesn't stand by to lead ${team}: its rules name who may ("standby" under "tasks" in .a6g/team.json), and ${here} isn't among them.`;
+    return leads ? `${here} leads ${team} already.` : null;
   }
   if (leads) return `${here} leads ${team} already.`;
   const on = githubRepoOf(ask.repo ?? "");
@@ -111,16 +116,19 @@ export function macRefusal(ask: MacAsk, team: string, setting: ProjectsSetting, 
   return null;
 }
 
-// Whether the ask is one this Mac acts on at all: as it should be, signed, and not acted on before. Null, or why not.
-const notTaken = (state: MacState): string | null => {
-  const checked = macFrom(state.ask);
+// Whether the ask is one this Mac acts on at all: as it should be, signed, made within the day, and not acted on before,
+// whatever the team's store says of it. Null, or why not.
+function notTaken({ ask, control }: Pick<MacState, "ask" | "control">, now = Date.now()): string | null {
+  const checked = macFrom(ask);
   if ("problem" in checked) return checked.problem;
-  const forged = unproven(state.control);
+  const forged = unproven(control);
   if (forged) return forged;
-  return state.own === null && !firstUse(ORDERS, signatureMark(state.control.proof ?? ""))
-    ? "That ask was acted on once already: a copy of it isn't."
+  const was = tookOf(control);
+  if (was === "over" || was === "stopped") return "That ask was acted on once already: a copy of it isn't.";
+  return was === null && now - Date.parse(control.at) > START_EXPIRES_HOURS * 3_600_000
+    ? "That ask is more than a day old, and is dropped: ask again."
     : null;
-};
+}
 
 // Whether one that waits is due another look: the lead has said something since, or it's been a while; those who finish
 // their work here are looked at each minute.
@@ -143,6 +151,16 @@ export interface MacDeps {
 }
 const launchMac = (team: string, { ask, control }: MacState): void => launch(ask.do, team, (key, pid) => keepOrderPid(key, pid, control.id), macKey(team));
 
+// Nobody is started here for a team this Mac was asked to leave (lib/leaving.ts), also when leaving stopped halfway: until
+// that ask is withdrawn, or turned down, or another takes its place.
+function staysOn(team: string, state: MacState): boolean {
+  const entry = readRegistry(team);
+  const goes = state.ask.do === "leave" && !state.withdrawn && !["refused", "done", "expired"].includes(state.step);
+  if (goes || !entry || !leaves(entry.run) || orderRunning(macKey(team))) return false;
+  stopLeaving(entry.run);
+  return true;
+}
+
 // The watchdog's part, each minute, beside takeOrders: an ask nobody has picked up is refused in words, or picked up; one
 // that waits is taken up again when it's due; and one whose process is gone without a last word is said to have stopped.
 // Joining takes turns with the starts, since it takes as much of the machine as one.
@@ -154,17 +172,27 @@ export async function takeMacAsks(deps: MacDeps): Promise<void> {
   let busy = startsAtWork() || macsAtWork();
   const start = deps.launch ?? launchMac;
   for (const { team, store, state } of await macOrders(deps.client, deps.database ?? ORDERS_DATABASE, setting.machine.id, now)) {
-    if (!macOpen(state) || orderRunning(macKey(team))) continue;
+    if (staysOn(team, state)) deps.log(`${here} isn't leaving ${team} any more: members start here again`);
     const { ask, own } = state;
+    // A Mac that was off for hours halfway through one is back: it goes on leaving, or says that it stopped. One whose team
+    // never named its lead is over.
+    const back = state.lost && !macEnded(state) && !state.withdrawn && own !== "waits";
+    if (!(macOpen(state) || back) || orderRunning(macKey(team))) continue;
+    const { control } = state;
+    // One this Mac hasn't taken is looked at as a new one, whatever is said of it in the store.
+    const mine: Took | null = tookOf(control);
     const say = (progress: Omit<MacProgress, "of">) => store.controls.create(macSaidControl(team, here, { of: state.control.id, ...progress }));
-    if (own === null) {
+    if (own === null || mine !== "open") {
       if (busy && ask.do === "join") continue;
-      const refusal = notTaken(state) ?? macRefusal(ask, team, setting);
+      const refusal = notTaken(state, now) ?? macRefusal(ask, team, setting);
       if (refusal) {
+        if (mine === null) took(control, "over");
         await say({ step: "refused", problem: refusal });
         deps.log(`refused the web app's ask of ${macAskWords(ask)} (${team}): ${refusal}`);
         continue;
       }
+      // Before it's said, and again should saying so fail: it's this Mac's from here on.
+      took(control, "open");
       // At once: this same run of the watchdog looks for work here next.
       const entry = ask.do === "leave" ? readRegistry(team) : null;
       if (entry) leaving(entry.run);
@@ -174,6 +202,7 @@ export async function takeMacAsks(deps: MacDeps): Promise<void> {
     } else if (own === "waits" || own === "leaving") {
       if ((busy && ask.do === "join") || !due(team, state, now)) continue;
     } else {
+      took(control, "stopped");
       await say({
         step: "failed",
         stoppedAt: own,
@@ -189,8 +218,16 @@ export async function takeMacAsks(deps: MacDeps): Promise<void> {
   }
 }
 
-// The lead's part, among the operator's other asks: an ask that another Mac build for the team starts one job, which sees
-// to it that the team's rules name this machine as its lead where every Mac reads them. Resolves to lines for the log.
+// Whether the lead has something to do before another Mac can do as `ask` says: name itself in the team's rules for one that
+// joins, or name that Mac there as one that may lead. The job looks at the rules themselves, on the remote too.
+const leadsPart = (entry: RegistryEntry, { do: what, name }: MacAsk): boolean =>
+  what === "join" || (what === "lead" && !mayLead(entry.tasks).includes(name) && !isThisMachine(name, entry.name));
+const nameKey = (team: string): string => `${team}.lead`;
+export const keepNaming = (team: string, control: string): void => keepOrderPid(nameKey(team), process.pid, control);
+
+// The lead's part, among the operator's other asks: an ask that another Mac build for the team, or lead it, starts one job,
+// which sees to it that the team's rules say so where every Mac reads them; again for one whose job was cut short.
+// Resolves to lines for the log.
 export function applyMacAsks(
   entry: RegistryEntry,
   controls: readonly Control[],
@@ -198,17 +235,23 @@ export function applyMacAsks(
 ): string[] {
   const done = applied(entry.run);
   const log: string[] = [];
-  for (const { control, ask, step, lost } of macsOf(controls)) {
-    if (done(control.id)) continue;
+  for (const state of macsOf(asSigned(controls))) {
+    const { control, ask } = state;
+    const cutShort = done(control.id) && state.lead === "naming" && !orderRunning(nameKey(entry.name));
+    if (done(control.id) && !cutShort) continue;
     markApplied(entry.run, [control.id]);
-    if (ask.do !== "join" || macEnded({ step }) || lost) continue;
-    const forged = unproven(control);
+    if (!leadsPart(entry, ask) || !macOpen(state)) continue;
+    const forged = unproven(control) ?? (cutShort || firstUse(entry.run, signatureMark(control.proof ?? "")) ? null : "it was acted on once already");
     if (forged) {
       log.push(`left the ask of ${macAskWords(ask)} (${control.id}) alone: ${forged}`);
       continue;
     }
     start(entry, control);
-    log.push(`the web app asked ${macAskWords(ask)} (${control.id}): seeing to it that the team's rules name its lead`);
+    log.push(
+      `the web app asked ${macAskWords(ask)} (${control.id}): ${cutShort ? "going on with" : "seeing to it that"} ${
+        cutShort ? "naming" : "the team's rules name"
+      } ${ask.do === "join" ? "its lead" : `${ask.name} as one that may lead`}${cutShort ? " in the team's rules, which was cut short" : ""}`
+    );
   }
   return log;
 }

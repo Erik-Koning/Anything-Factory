@@ -1,8 +1,9 @@
-import { guard, write } from "./helpers.ts";
+import { guard, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { spentHere } from "../lib/steer.ts";
 import { budgetCheck, budgetedGroups, capsNow, groupCaps, machinesSpent, pausedUntil, resumesWhen } from "../lib/budget.ts";
 import { readHold, readLimits } from "../lib/holds.ts";
 import { budgetControl, type Control, holdOf, type Limits, pauseControl, resumeControl } from "../lib/tasks/controls.ts";
@@ -227,7 +228,12 @@ describe("what a team may spend on one machine", () => {
   test("in shares, against the team's week; with no week known, nothing", () => {
     const shares = limits({ ...none, unit: "subscription", machines: { mini: { daily: null, weekly: 20 } } });
     assert.match(machinesSpent(shares, spent)["mini"]?.said ?? "", /20% of the 20% a week budget \(shares of a subscription's week\) on mini/);
-    assert.deepEqual(machinesSpent(shares, { ...spent, subscriptionWeek: null }), {});
+    const unknown = { ...spent, subscriptionWeek: null };
+    assert.deepEqual(machinesSpent(shares, unknown), {});
+    assert.deepEqual(
+      budgetCheck("app", shares, unknown, [], graph, false).warn.map((w) => w.key),
+      ["budget-unmeasured"]
+    );
   });
 });
 
@@ -246,6 +252,28 @@ function transcript(root: string, home: string, dollars: number) {
   ];
   writeFileSync(join(dir, `t${dollars}.jsonl`), `${lines.join("\n")}\n`);
 }
+
+test("a machine at its limit stays at it when it's given another name, before its use is counted under that one", () => {
+  const run = tmp();
+  const machines = { mini: { today: 12, week: 12 }, studio: { today: 30, week: 30 } };
+  const own = { daily: 10, weekly: null };
+  write(run, {
+    "budget.json": limits({ daily: null, weekly: null, total: null, machines: { mini: own, studio: own } }),
+    "spend.json": spend({ today: 42, week: 42, machines }),
+  });
+  const as = (name: string, formerly: string[], taken = {}) => write(process.env.A6G_HOME ?? "", { "machine.json": { name, formerly, taken } });
+  try {
+    as("mini", []);
+    assert.match(spentHere(run)?.said ?? "", /on mini$/);
+    as("loft", ["mini"]);
+    assert.match(spentHere(run)?.said ?? "", /on mini$/);
+    // The name it had is another machine's now, which has its own limit.
+    as("loft", ["studio"], { app: ["studio"] });
+    assert.equal(spentHere(run), null);
+  } finally {
+    rmSync(join(process.env.A6G_HOME ?? "", "machine.json"), { force: true });
+  }
+});
 
 describe("a6g budget and the watchdog", () => {
   async function world() {

@@ -53,6 +53,14 @@ export function heardWords(machine: Pick<TeamMachine, "seen">, now: number): str
   return isQuiet(machine, now) ? `not heard from for ${long}` : `heard from ${long} ago`;
 }
 
+// Why a machine can't be taken off the team's list from elsewhere, or null: that's for one that's gone for good, since one
+// that still runs puts itself back with its next record.
+export function noForget(team: string, machine: TeamMachine, leads: boolean, now: number): string | null {
+  if (leads) return `${machine.name} leads ${team}, and a team can't do without its lead. Make another machine its lead first.`;
+  if (isQuiet(machine, now)) return null;
+  return `${machine.name} was ${heardWords(machine, now)}, and only one that's been quiet for ${QUIET_HOURS} hours is taken off from elsewhere. On it: a6g unregister ${team}`;
+}
+
 export type Named = Pick<TeamMachine, "machine" | "name">;
 const others = (machines: readonly TeamMachine[], me: Pick<Named, "machine">): TeamMachine[] => machines.filter((m) => m.machine !== me.machine);
 

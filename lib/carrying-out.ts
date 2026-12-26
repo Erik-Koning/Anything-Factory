@@ -2,6 +2,8 @@
 // lib/commands/macs.ts): one step's command and what it said, a step that can't go on, the team's Docker engine, and the
 // database the asks are in.
 import { spawnSync } from "node:child_process";
+import { renameSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { loadTeam } from "./config.ts";
 import { answers, contexts, forStart, type Pin, pinOf, running, startEngine } from "./docker.ts";
 import { START_MARK } from "./orders.ts";
@@ -49,6 +51,17 @@ export class Stop extends Error {
 }
 
 export const pause = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// Clones a repository to `dir` by way of a folder beside it: one that's cut short leaves half a repository behind, which the
+// next try would take for a whole one. `clone` does it, into the folder it's given.
+export function cloneWhole(dir: string, clone: (into: string) => { code: number; out: string }): { code: number; out: string } {
+  const into = join(dirname(dir), `.${basename(dir)}.cloning-a6g`);
+  rmSync(into, { recursive: true, force: true });
+  const cloned = clone(into);
+  if (cloned.code === 0) renameSync(into, dir);
+  else rmSync(into, { recursive: true, force: true });
+  return cloned;
+}
 
 // The JSON object gh printed (gh api), or null.
 export function jsonOf<T>(out: string): T | null {

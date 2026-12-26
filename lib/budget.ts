@@ -283,6 +283,14 @@ function capsCheck(
   return move;
 }
 
+// Said once, however many limits it's of.
+function unmeasuredWarning(move: BudgetMove): void {
+  if (!move.warn.some((w) => w.key === "budget-unmeasured"))
+    move.warn.push({
+      key: "budget-unmeasured",
+      text: "The team's budget is in shares of a subscription, and there's no reading of the subscription yet (a6g subscriptions): it isn't checked until there is.",
+    });
+}
 function ownCheck(team: string, limits: Limits, spend: Spend, controls: Control[], all: Task[], paused: boolean): BudgetMove {
   const move = emptyMove();
   const hold = holdOf(controls);
@@ -315,11 +323,7 @@ function ownCheck(team: string, limits: Limits, spend: Spend, controls: Control[
     const capDollars = limitDollars(cap, limits, spend.subscriptionWeek);
     const week = spend.subscriptionWeek;
     if (capDollars === null) {
-      if (!move.warn.some((w) => w.key === "budget-unmeasured"))
-        move.warn.push({
-          key: "budget-unmeasured",
-          text: "The team's budget is in shares of a subscription, and there's no reading of the subscription yet (a6g subscriptions): it isn't checked until there is.",
-        });
+      unmeasuredWarning(move);
       continue;
     }
     const share = spent / capDollars;
@@ -341,15 +345,16 @@ function ownCheck(team: string, limits: Limits, spend: Spend, controls: Control[
       why ??= `The team has spent ${said}: it pauses once the work under way is merged.`;
     }
   }
+  // A machine's limit in shares is held once there's something to hold it to, as the others are.
+  const unmeasured = Object.entries(limits.machines ?? {}).some(([name, caps]) =>
+    sharesOf(name, caps, machineIn(spend.machines, name)?.[1] ?? {}, limits, spend.subscriptionWeek).some(({ share }) => share === null)
+  );
+  if (unmeasured) unmeasuredWarning(move);
   // The team's budget on one subscription: a warning at four fifths, and at the limit word that the team moves on (the
   // watchdog closes that subscription to it, lib/steer.ts).
   for (const { name, limit, cap, share, said } of accountShares(limits, spend)) {
     if (share === null) {
-      if (!move.warn.some((w) => w.key === "budget-unmeasured"))
-        move.warn.push({
-          key: "budget-unmeasured",
-          text: "The team's budget is in shares of a subscription, and there's no reading of the subscription yet (a6g subscriptions): it isn't checked until there is.",
-        });
+      unmeasuredWarning(move);
       continue;
     }
     if (share < WARN_AT) continue;

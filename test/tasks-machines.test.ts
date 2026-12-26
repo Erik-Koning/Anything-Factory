@@ -18,7 +18,7 @@ import {
   refreshCheckout,
 } from "../lib/tasks/machines.ts";
 import { newTask, type Task, withEvent } from "../lib/tasks/model.ts";
-import { budgetControl } from "../lib/tasks/controls.ts";
+import { budgetControl, restoreControl, retireControl } from "../lib/tasks/controls.ts";
 import { decide } from "../lib/tasks/decide.ts";
 import { keyHash } from "../lib/tasks/requests.ts";
 import { repoOfRemote, settingsOf } from "../lib/tasks/teams.ts";
@@ -829,6 +829,42 @@ describe("the watchdog and the task graph", () => {
       const load = `import os from "node:os"; import { syncBuiltinESMExports } from "node:module"; os.loadavg = () => [2 * os.cpus().length - 1, 0, 0]; syncBuiltinESMExports();`;
       const env = { ...w.env, FAKE_T3_DB: w.db, NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(load)}` };
       assert.equal((await a6g(["watchdog", "run", "fixture"], { cwd: w.root, env: { ...env, A6G_MACHINE_LOAD: undefined } })).code, 0);
+      assert.equal(starts(), 1);
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("a worker that's leaving starts nobody, and says so once; unlinked from the web app since, it goes on building", async () => {
+    const { w, store } = await world({ worker: true, limits: { builder: 1 }, branch: "a6g/next" });
+    try {
+      await store.tasks.createAs("1", newTask({ team: "fixture", title: "t", kind: "feature", status: "approved", by: "planner", files: ["src/a.ts"] }));
+      const starts = () => w.calls().filter((c) => c.startsWith("t3 thread start")).length;
+      const said = (what: RegExp) => readFileSync(join(w.run, "watchdog.log"), "utf8").match(what)?.length ?? 0;
+      const app = { url: "http://127.0.0.1:1", machine: { id: "m0123456789abcdef01234567", name: "mini" }, linkedAt: new Date().toISOString() };
+      write(w.a6gHome, { "app.json": { ...app, projects: { dir: w.root } } });
+      write(w.run, { leaving: "" });
+      for (let run = 0; run < 2; run++) assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
+      assert.deepEqual([starts(), said(/starts nobody here: it was asked on the web app to leave fixture/g)], [0, 1]);
+      rmSync(join(w.a6gHome, "app.json"));
+      assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
+      assert.deepEqual([starts(), said(/isn't leaving fixture any more/g)], [1, 1]);
+    } finally {
+      await w.close();
+    }
+  });
+
+  test("a worker starts nobody for a team that was taken off its lead, says so once, and starts again once a machine leads it", async () => {
+    const { w, store } = await world({ worker: true, limits: { builder: 1 }, branch: "a6g/next" });
+    try {
+      await store.tasks.createAs("1", newTask({ team: "fixture", title: "t", kind: "feature", status: "approved", by: "planner", files: ["src/a.ts"] }));
+      const starts = () => w.calls().filter((c) => c.startsWith("t3 thread start")).length;
+      const said = () => (readFileSync(join(w.run, "watchdog.log"), "utf8").match(/starts nobody here: fixture was taken off its lead/g) ?? []).length;
+      await store.controls.create(retireControl("fixture", "operator", "unregistered on studio"));
+      for (let run = 0; run < 2; run++) assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
+      assert.deepEqual([starts(), said()], [0, 1]);
+      await store.controls.create(restoreControl("fixture", "operator"));
+      assert.equal((await w.a6g("watchdog", "run", "fixture")).code, 0);
       assert.equal(starts(), 1);
     } finally {
       await w.close();
