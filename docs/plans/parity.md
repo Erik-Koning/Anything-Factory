@@ -172,6 +172,7 @@ What came with the complete factory, each off, or unused, until a team asks for 
   `trail` is off unless chosen: `/api/v1/teams/{team}/trail` and the MCP tool `factory_trail`.
 - **`team.json`:** `merge` (`through`, `repo`, `wait`) lands work through GitHub's or GitLab's pull requests, `gate.ci`
   names the checks there that must pass first, and `gate.ciFiles` the files they're made of.
+- **`team.json`:** `gate.timeLimit` is how long a gate may take before it's ended (2 hours unless said; it had no end before).
 - **What a map says that's never so is refused** (`lib/handoffs.ts` idleProblems), and a step that couldn't run gives no
   verdict. `a6g handoffs check` and `a6g check` say when a step's script isn't there.
 - **Every version of a map** is kept as it's first seen (`run/handoffs-history.json`), by the watchdog and the dispatcher,

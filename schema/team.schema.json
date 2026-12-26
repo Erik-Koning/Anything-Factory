@@ -657,6 +657,10 @@
           "type": "integer",
           "minimum": 1
         },
+        "timeLimit": {
+          "$ref": "#/$defs/duration",
+          "description": "How long one gate may take before it's ended, with all it started (default 2h)."
+        },
         "ci": {
           "type": "array",
           "items": {

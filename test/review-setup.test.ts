@@ -151,7 +151,7 @@ describe("team.json that 0.2.0 loaded loads again", { concurrency: true }, () =>
     assert.equal(team({ push: false }).push, null);
     assert.equal(team({ gate: { full: "make check", quick: null } }).gate.quick, "make check", "null is the full gate");
     assert.equal(team({ gate: { full: "make check", quick: "" } }).gate.quick, null, '"" is no quick gate');
-    assert.deepEqual(team({ gate: { full: null } }).gate, { full: null, quick: null, concurrency: 2 });
+    assert.deepEqual(team({ gate: { full: null } }).gate, { full: null, quick: null, concurrency: 2, timeLimitMin: 120 });
     assert.equal(team({ title: "" }).title, "t", '"" is the name');
     assert.equal(team({ finish: "" }).finish, null);
     assert.equal(team({ finish: "", progress: "" }).progress, null);
@@ -247,6 +247,8 @@ describe("the teams on this machine load as they did before this review", () => 
               roles: plannerWrite(team),
               contact: null,
               push: withoutPullRequest(team["push"]),
+              // gate.timeLimit is new in 0.9.1.
+              gate: { ...(team["gate"] as object), timeLimitMin: null },
               // 0.4.0: "files" is the task graph, and the task graph's settings are new.
               board: (team["board"] as { type?: string }).type === "files" ? { type: "tasks" } : team["board"],
               mode: null,
