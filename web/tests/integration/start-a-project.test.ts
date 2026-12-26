@@ -7,7 +7,7 @@ import { startControl, startingControl } from "../../../lib/tasks/controls.ts";
 import type { StartAsk } from "../../../lib/tasks/start.ts";
 import type { StartFormState } from "../../app/new/actions.ts";
 import { percentWords } from "../../components/budget-words.ts";
-import { as, closeSite, type Fields, sendOver, site, type Site, someone, type Someone, wordsOf } from "../site.ts";
+import { as, closeSite, type Fields, send, sendOver, site, type Site, someone, type Someone, wordsOf } from "../site.ts";
 
 let s: Site;
 let op: Someone;
@@ -103,4 +103,74 @@ test("a budget in percent says that it stops nothing before a week's been measur
   });
   assert.match(shown, /Percent of a subscription's week: 60 is three fifths.*stops nothing until/);
   assert.match(shown, /picks this up within a minute/);
+});
+
+test("a start under way is stopped from its card, with a code, by a Mac that reads the ask", async () => {
+  const mac = s.factory.storeFor("tides").controls;
+  const step = async (progress: Partial<Parameters<typeof startingControl>[2]>) =>
+    mac.create(startingControl("tides", "loft", { of: "k1", step: "setup", problem: null, ...progress }));
+  const card = async () => {
+    const { default: Teams } = await import("../../app/page.tsx");
+    const html = await as(op, async () => {
+      const stream = await renderToReadableStream(await Teams({ searchParams: Promise.resolve({}) } as never));
+      await stream.allReady;
+      return new Response(stream).text();
+    });
+    return html.slice(html.indexOf('id="start-tides"')).split('<li class="start-card')[0] ?? "";
+  };
+  const stop = async (fields: Fields = {}) => {
+    const { stopStartAction } = await import("../../app/new/actions.ts");
+    return send(op, stopStartAction, { team: "tides", of: "k1", code: op.code(), ...fields });
+  };
+  const reads = (names: string[]) =>
+    s
+      .authDb()
+      .collection<{ _id: string }>("machines")
+      .updateOne({ _id: LOFT }, { $set: { projects: { ...projects, reads: names } } });
+  const ask: StartAsk = {
+    machine: LOFT,
+    machineName: "loft",
+    title: "Tides",
+    repo: { create: "tides" },
+    goal: "g",
+    technical: true,
+    limits: null,
+    use: [],
+  };
+  await mac.create(startControl("tides", "web:s1", ask));
+  // Nothing has begun: it's withdrawn.
+  assert.match((await stop()).error ?? "", /hasn't begun: withdraw it/);
+  assert.doesNotMatch(wordsOf(await card()), /Stop/);
+
+  await step({});
+  // An older factory would pass the ask over without a word.
+  assert.match(wordsOf(await card()), /loft runs an older factory, which can't stop a start/);
+  assert.match(await card(), /<button[^>]*disabled=""[^>]*>Stop…<\/button>/);
+  assert.match((await stop()).error ?? "", /older factory, which can't stop a start/);
+
+  await reads(["stop"]);
+  // What goes and what stays is said before it's asked.
+  assert.match(wordsOf(await card()), /Stop starting Tides.*No team is registered.*What it has made stays/);
+  assert.match((await stop({ code: "000000" })).error ?? "", /code/i);
+  assert.match((await stop({ of: "k0" })).error ?? "", /asked again since/);
+  assert.equal((await mac.all()).filter((c) => c.kind === "stop-start").length, 0);
+  assert.match((await stop()).ok ?? "", /Asked loft to stop starting Tides/);
+  const asked = (await mac.all()).at(-1);
+  assert.deepEqual([asked?.kind, asked?.of, asked?.by], ["stop-start", "k1", "web:s1"]);
+  assert.ok(asked && "proof" in asked, "signed, for a Mac that takes only what is");
+  assert.match(wordsOf(await card()), /stopping.*Asked to stop.*loft looks every minute/);
+  assert.match((await stop()).error ?? "", /asked to stop already/);
+
+  // The Mac did: said as what was asked for, and no failure.
+  const problem = "Stopped, as asked, and nothing is registered. What it had made is still on loft: the repository, ~/code/tides.";
+  await step({ step: "failed", stoppedAt: "setup", calledOff: true, problem, fix: "To carry on, on loft:", command: "a6g projects start tides" });
+  const over = await card();
+  assert.match(wordsOf(over), /stopped, as asked.*still on loft: the repository, ~\/code\/tides.*a6g projects start tides.*Ask again/);
+  assert.doesNotMatch(over, /notice error/);
+  assert.match((await stop()).error ?? "", /isn't under way/);
+
+  // Carried on at the Mac, and being registered: from there it's a team, and stopped as one.
+  await step({ step: "register" });
+  assert.match(wordsOf(await card()), /being registered, so it's too late to stop the start/);
+  assert.match((await stop()).error ?? "", /being registered.*stop the team/);
 });

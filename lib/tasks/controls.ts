@@ -544,9 +544,10 @@ export interface StartState {
   // Over without a last word, at the step it had reached: its machine has said nothing for SILENT_MINUTES, or isn't linked
   // to the web app any more, which only the app knows (web/server/starts.ts). Null for one that isn't.
   lost: "silent" | "unlinked" | null;
-  // The ask to call it off that its machine hasn't answered yet; and whether it's over because one was carried out.
+  // The ask to call it off that its machine hasn't answered yet; and, for one that's over because one was carried out,
+  // whose ask that was (a control's `by`).
   stopping: Control | null;
-  calledOff: boolean;
+  calledOff: string | null;
   stoppedAt: StartStep | null;
   problem: string | null;
   // For one that stopped: what the command that failed said, what to do about it at the machine, and the command to
@@ -569,14 +570,15 @@ export function startOf(controls: Control[], now = Date.now()): StartState | nul
   // One that ended was the answer to an ask before it; carried on since, it can be called off again.
   const ended = controls.findLastIndex((c) => c.starting?.of === control.id && startEnded(c.starting.step));
   const underWay = said?.starting && !startEnded(said.starting.step);
+  const stops = controls.filter((c) => c.kind === "stop-start" && c.of === control.id);
   const expired = !said && now - Date.parse(control.at) > START_EXPIRES_HOURS * 3_600_000;
   return {
     control,
     ask: control.start,
     step: said?.starting?.step ?? (expired ? "expired" : "waiting"),
     lost: underWay && now - Date.parse(said.at) > SILENT_MINUTES * 60_000 ? "silent" : null,
-    stopping: underWay ? (controls.slice(ended + 1).findLast((c) => c.kind === "stop-start" && c.of === control.id) ?? null) : null,
-    calledOff: said?.starting?.step === "failed" && said.starting.calledOff === true,
+    stopping: underWay ? (stops.findLast((c) => controls.indexOf(c) > ended) ?? null) : null,
+    calledOff: said?.starting?.step === "failed" && said.starting.calledOff === true ? (stops.at(-1)?.by ?? "operator") : null,
     stoppedAt: said?.starting?.stoppedAt ?? null,
     problem: said?.starting?.problem ?? null,
     said: said?.starting?.said ?? null,
