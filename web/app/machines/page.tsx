@@ -149,7 +149,10 @@ function MachineCard({
           <>
             <dt>Subscriptions</dt>
             <dd>
-              {subscriptions.map((s) => `${s.name}${s.weekly ? ` (${Math.round(100 - s.weekly.percent)}% of its week left)` : ""}`).join(", ")} ·{" "}
+              {subscriptions
+                .map((s) => `${s.name}${s.weekly ? ` (${Math.round(100 - s.weekly.percent)}% of its week left${s.unread ? " when last read" : ""})` : ""}`)
+                .join(", ")}{" "}
+              ·{" "}
               <Link className="nowrap" href={`/subscriptions?machine=${encodeURIComponent(machine.name)}`}>
                 Limits and usage
               </Link>

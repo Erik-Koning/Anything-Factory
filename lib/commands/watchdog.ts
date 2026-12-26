@@ -92,7 +92,7 @@ import {
 import { claimedUnnamed, FOUNDATION, journeyDue, nowIso, OPERATOR, type Task, waitsOnlyOnOperator, withEvent } from "../tasks/model.ts";
 import { blendedWeek, byLogin, dayOf, describeSpend, type Spend, spendOf, weekOf } from "../tasks/spend.ts";
 import { noteOutages, outageNews, outageOf, outageRefusal, plannerTurns, talksSince } from "../outages.ts";
-import { applySubscriptionControls, modelNow, readSteering, resetFor, steer, steeringNote, subscriptionsView } from "../steer.ts";
+import { applySubscriptionControls, limitsHere, modelNow, readSteering, resetFor, spentHere, steer, steeringNote, subscriptionsView } from "../steer.ts";
 import {
   type SubscriptionAlert,
   accounts,
@@ -831,6 +831,8 @@ async function watchTeam(registered: RegistryEntry, reach: Channel[], replies: R
   // Where several machines may lead, whether this one does now (lib/takeover.ts). One that only stands by does no more.
   const entry = await keepLead(registered, { log, alert, once: oncePer });
   if (!entry) return sweep();
+  // What was chosen for this machine by itself, before what it says of itself.
+  if (entry.worker) await applyOnWorker(entry, log);
   // That it runs the team, for the other machines there (lib/on-team.ts).
   await sayOnTeam(entry, { log, alert, once: oncePer });
   if (entry.worker && entry.standsBy === "waits") {
@@ -1432,6 +1434,28 @@ export async function applyTeamControls(entry: RegistryEntry, log: (text: string
   return applied.log.length + moved.length + reviews.log.length + acted.length > 0;
 }
 
+// The same on a worker, which takes only what's addressed to it: the subscriptions the team runs on there. Resolves to
+// whether there was any.
+async function applyOnWorker(entry: RegistryEntry, log: (text: string) => void): Promise<boolean> {
+  // Without a link to the web app it has no address to be asked at.
+  if (!entry.tasks || !appSettings()) return false;
+  try {
+    const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
+    let controls: Control[];
+    try {
+      controls = await store.controls.all();
+    } finally {
+      await store.close();
+    }
+    const said = applySubscriptionControls(entry, controls);
+    for (const line of said) log(line);
+    return said.length > 0;
+  } catch {
+    // The full run says when the store can't be reached.
+    return false;
+  }
+}
+
 // A release under way whose job is gone (lib/release/promote.ts), and a rehearsal's backup: on a paused team too, since
 // people are using it, and on a machine that no longer leads, since it's from here that it went live. What goes wrong
 // here keeps nothing else from its turn, the lead's lease first of all.
@@ -1461,7 +1485,7 @@ async function applyControlsOnce(): Promise<void> {
   const names = existsSync(teamsDir) ? readdirSync(teamsDir).filter((f) => f.endsWith(".json")) : [];
   for (const name of names.map((f) => f.replace(/\.json$/, ""))) {
     const registered = readRegistry(name);
-    if (!registered?.tasks || !existsSync(registered.run) || (builds(registered) && !rehearsing(registered.home))) continue;
+    if (!registered?.tasks || !existsSync(registered.run) || (builds(registered) && !rehearsing(registered.home) && !appSettings())) continue;
     const release = await acquireSlot([join(registered.run, ".watch.lock")], { waitMin: 0, holder: "watchdog" });
     if (!release) continue;
     try {
@@ -1472,9 +1496,19 @@ async function applyControlsOnce(): Promise<void> {
       };
       // Before who leads is looked at: a store that can't be reached, or another machine's lead, changes nothing in it.
       mindReleaseHere(registered, log);
-      if (builds(registered)) continue;
+      const onWorker = async (worker: RegistryEntry): Promise<void> => {
+        if (await applyOnWorker(worker, log)) await sayOnTeam(worker, { log, alert, once: () => false });
+      };
+      if (builds(registered)) {
+        await onWorker(registered);
+        continue;
+      }
       const entry = await keepLead(registered, { log, alert, once: () => false });
-      if (!entry?.tasks || entry.worker) continue;
+      if (!entry?.tasks) continue;
+      if (entry.worker) {
+        await onWorker(entry);
+        continue;
+      }
       const asked = await applyTeamControls(entry, log, () => {});
       // Which release people have, at once: the next lead knows of it only from here.
       if (entry.tasks.store === "mongo" && (asked || releasedSince(entry, statSync(FULL_RUN).mtimeMs))) await reportState(entry, entry.run, () => {});
@@ -1530,7 +1564,7 @@ async function trackUsage(entry: RegistryEntry, problem: (text: string) => void,
       // A worker applies none of the operator's controls, but keeps the team's budget for its limits on each
       // subscription (lib/steer.ts); only the lead holds the team to it.
       if (entry.worker) {
-        writeLimits(entry.run, limitsOf(await store.controls.all()));
+        writeLimits(entry.run, limitsHere(limitsOf(await store.controls.all()), (await store.team())?.status?.subscriptions));
         await keepRules(store, entry.run);
       }
       const now = new Date();
@@ -1781,6 +1815,7 @@ function teamState(entry: RegistryEntry, run: string): TeamState {
       : {
           subscriptions: subscriptionsOf(entry),
           untilReset: true,
+          machines: true,
           held: heldSettings(entry.home),
           map: mapOfTeam(entry),
           ...(signedOnly() ? { signedOnly: true } : {}),
@@ -1900,6 +1935,13 @@ async function fillWorkerSlots(entry: RegistryEntry, log: (text: string) => void
       log(
         `starts nobody here: ${spent.said}. The pause is the lead's to make; builders start here again once there's room in the budget, or you resume the team past it`
       );
+    return writeFileSync(mark, "");
+  }
+  // What the team may spend on this machine alone: the others go on.
+  const here = spentHere(entry.run);
+  if (here) {
+    const mark = join(entry.run, `.worker-here-${here.period.replace(/[^\w-]/g, "-")}`);
+    if (!existsSync(mark)) log(`starts nobody here until ${here.until}: ${here.said}`);
     return writeFileSync(mark, "");
   }
   const skip = (() => {

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { formerNames, machineId, machineName, namesTaken } from "./machine.ts";
 import { PACKAGE, type RegistryEntry } from "./paths.ts";
 import type { Team } from "./config.ts";
+import { subscriptionsView } from "./steer.ts";
 import { notAllowed } from "./tasks/mongo.ts";
 import {
   isQuiet,
@@ -39,7 +40,14 @@ const twinHere = (all: readonly TeamMachine[], run: string, now: number): Return
 // Writes this machine's record, and notes which of the names it had are another's there now. Resolves to every machine
 // on record, this one with them; null for a store no other machine shares. A record another machine is writing as this one
 // is left as it is.
-export async function keepRecord(store: Store, team: string, run: string, part: Part, now = new Date()): Promise<TeamMachine[] | null> {
+export async function keepRecord(
+  store: Store,
+  team: string,
+  run: string,
+  part: Part,
+  now = new Date(),
+  subscriptions: TeamMachine["subscriptions"] = undefined
+): Promise<TeamMachine[] | null> {
   if (!store.machines) return null;
   const all = await store.machines.all();
   if (twinHere(all, run, now.getTime())) return all;
@@ -50,6 +58,7 @@ export async function keepRecord(store: Store, team: string, run: string, part: 
   const mine: TeamMachine = {
     ...{ team, machine, name: machineName(), formerly: formerNames(team), part },
     ...{ since: was?.part === part ? was.since : at, seen: at, factory: PACKAGE.version, host: hostname() },
+    ...(subscriptions ? { subscriptions } : {}),
   };
   // Before the record itself: stopped between the two, it doesn't take its own for another's.
   mkdirSync(run, { recursive: true });
@@ -135,7 +144,7 @@ export async function sayOnTeam(entry: RegistryEntry, { log, alert, once }: Says
   const part: Part = entry.worker ? "worker" : "lead";
   try {
     await withStore(team, entry.run, async (store) => {
-      if (!(await keepRecord(store, entry.name, entry.run, part))) return;
+      if (!(await keepRecord(store, entry.name, entry.run, part, new Date(), subscriptionsView(entry)))) return;
       const found = await against(store, team, entry.run, part);
       if (!found || isQuiet(found.machine, Date.now()) || !once("on-team", 24 * 60)) return;
       log(`${found.why}. ${found.steps.join(" ")}`);

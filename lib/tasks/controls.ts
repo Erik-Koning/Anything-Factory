@@ -42,6 +42,9 @@ export interface Limits {
   autoResume: boolean;
   unit?: "usd" | "subscription";
   accounts?: Record<string, AccountLimits>;
+  // What the team may spend on one machine a day and a week, by the machine's name, in the budget's unit: at its limit that
+  // one starts nobody more until the next day or week does, and the team goes on on the others (lib/budget.ts machinesSpent).
+  machines?: Record<string, Pick<AccountLimits, "daily" | "weekly">>;
   // When spending that goes nowhere is stopped (lib/loops.ts): a task, and the team, after so many API-equivalent dollars
   // with nothing moving forward; null turns one off, and one left out is the factory's (LOOP_DEFAULTS). A budget with
   // no limit of its own may carry only these.
@@ -63,12 +66,13 @@ export interface ReviewAsk {
   note: string;
 }
 
-// Which subscriptions a team runs on, on its lead (lib/subscriptions.ts TeamUse): every role's list (`role` null), or
-// one role's own, in order. An empty list clears it: a role's own goes back to the team's, the team's to the lead's own
-// login.
+// Which subscriptions a team runs on, on one machine (lib/subscriptions.ts TeamUse): every role's list (`role` null), or
+// one role's own, in order. An empty list clears it: a role's own goes back to the team's, the team's to the machine's own
+// login. `machine`: the one that's for, by the id the web app linked it under; without one it's the lead's.
 export interface SubscriptionsAsk {
   role: string | null;
   use: string[];
+  machine?: { id: string; name: string };
 }
 
 // What the operator may ask a team's lead to do at once, from the web app; the lead's watchdog runs each as a job of its
@@ -389,14 +393,14 @@ export const reviewControl = (team: string, by: string, review: ReviewAsk, at = 
   review,
 });
 
-// The team's subscriptions from now on (the lead's watchdog writes the list and moves the roles, lib/steer.ts).
+// The team's subscriptions on a machine from now on (its watchdog writes the list and moves the roles, lib/steer.ts).
 export const subscriptionsControl = (team: string, by: string, ask: SubscriptionsAsk, at = nowIso()): Omit<Control, "id" | "version"> => ({
   ...blank,
   team,
   kind: "subscriptions",
   by,
   at,
-  subscriptions: { role: ask.role, use: [...new Set(ask.use)] },
+  subscriptions: { role: ask.role, use: [...new Set(ask.use)], ...(ask.machine ? { machine: ask.machine } : {}) },
 });
 
 // An ask to start the team `team` (start.ts), or null to withdraw the one before it.

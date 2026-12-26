@@ -762,9 +762,9 @@ Each machine keeps a record of itself in the team's database: its name, its part
 that, `a6g register` and `a6g start` refuse a second lead for a team that names none, and a second machine with a name
 that's another's there, and say what to do; so does giving a machine a new name. `a6g register --force` takes the
 record of a machine that's gone for good off, and goes on. Two Macs with one id, as when one was set up from a copy of the
-other's `~/.a6g`, can't be told apart: the second to write hears of it, and starts nothing by hand. Where two lead one team already, both go on and the second
-one's operator hears of it. A machine that's renamed keeps what it had under its earlier name: its claims, its lead and
-what it used.
+other's `~/.a6g`, can't be told apart: the second to write hears of it, and starts nothing by hand. Where two lead one
+team already, both go on and the second one's operator hears of it. A machine that's renamed keeps what it had under its
+earlier name: its claims, its lead and what it used, and any limit of its own.
 
 **From the web app**, a Mac you've linked and that starts projects (`a6g connect app --projects <dir>`) can be asked to build
 for a team, to leave it, or to lead it. It acts only on an ask the web app signed, addressed to it, once. To join, the
@@ -781,10 +781,16 @@ On a team on several machines:
 - **Limits are per machine:** each worker runs up to the role's `limit` of its own.
 - **The budget is the team's:** every machine's use counts against it, and a worker starts nobody once it's spent. The
   pause is the lead's to make.
+- **One machine may have a limit of its own:** `a6g budget my-app --machine mini --daily 10 --weekly 50` is what the team
+  may spend on `mini`, in the budget's unit. There, `mini` starts nobody more until the next day or week, those at work on
+  it finish, and the team goes on on the others. On the lead that goes for its members, not for the planner.
+  `a6g status` says when one has got there, and `--machine mini --clear` takes its limits away.
 - **Subscriptions are each machine's own,** and so is which of them the team runs on there. Two machines may have
   different accounts under one name, or one account under two: spend is counted by account, each against its own week.
   A machine that takes the lead keeps what you chose for the team on it; where you chose nothing, it runs the team on the
-  old lead's subscriptions it has too, else on its own login, and says which.
+  old lead's subscriptions it has too, else on its own login, and says which. `a6g subscriptions use` on a machine sets
+  that machine's, and so does the web app for a machine that's linked to it. The budget's limits on one subscription
+  (`--account`) go by the lead's name for it, and hold the same account on every machine, whatever it's called there.
 - **A heartbeat per machine:** run `a6g connect heartbeat` on each with a check of its own, or a worker's pings hide
   the lead stopping.
 - **The pull request** (`push.pullRequest`) moves with every merge, since the lead pushes the integration branch;

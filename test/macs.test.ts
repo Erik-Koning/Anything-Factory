@@ -8,10 +8,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } f
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { withLead } from "../lib/commands/name-lead.ts";
-import { applyControls } from "../lib/holds.ts";
+import { applyControls, readLimits } from "../lib/holds.ts";
 import { macRefusal, takeMacAsks } from "../lib/macs.ts";
 import { PACKAGE } from "../lib/paths.ts";
-import { type Control, macControl, macSaidControl } from "../lib/tasks/controls.ts";
+import { budgetControl, type Control, macControl, macSaidControl, subscriptionsControl } from "../lib/tasks/controls.ts";
 import {
   type MacAsk,
   macAskWords,
@@ -518,5 +518,60 @@ else if (a === "api" && file) {
       await watch(p.studio);
       assert.match(p.studio.log(), /mini leads the team now \(lease 2\): this machine stands down/);
     }, "standby")
+  );
+
+  test(
+    "each Mac takes the subscriptions chosen for it by itself, and says what the team runs on there",
+    withPair(async (p) => {
+      const second = join(p.mini.root, "claude-two");
+      write(second, { ".claude.json": { oauthAccount: { accountUuid: "acct-two", planDisplayName: "Max 5x" } } });
+      assert.equal((await p.mini.a6g("subscriptions", "add", "two", "--config-dir", second)).code, 0);
+      const choose = (use: string[]) => subscriptionsControl("fixture", "web:s1", { role: null, use, machine: { id: MINI, name: "mini" } });
+      const there = async (name: string) => (await p.store.machines?.all())?.find((m) => m.name === name)?.subscriptions;
+      const uses = (m: Machine): unknown => {
+        const file = join(m.a6gHome, "subscriptions", "use.json");
+        return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+      };
+
+      const asked = await p.store.controls.create(proven(choose(["two"]), APP));
+      for (const m of [p.studio, p.mini]) await watch(m);
+      assert.deepEqual((await there("mini"))?.use, { "*": ["two"] });
+      assert.deepEqual(
+        (await there("mini"))?.available.map((a) => a.name),
+        ["default", "two"]
+      );
+      assert.match(p.mini.log(), new RegExp(`set the team's subscriptions \\(${asked.id}\\): two`));
+      // The lead leaves it to the one it's for, and keeps its own.
+      assert.doesNotMatch(p.studio.log(), /subscriptions/);
+      assert.deepEqual((await there("studio"))?.use, {});
+      assert.deepEqual((await p.store.team())?.status?.machines, true);
+
+      // Asked again between two full runs: within the minute.
+      await p.store.controls.create(proven(choose([]), APP));
+      await watch(p.mini, { A6G_LAUNCHD: "1" });
+      assert.deepEqual((await there("mini"))?.use, {});
+
+      // Once it takes only signed asks, one that isn't signed is left alone, and so is a copy of one that is.
+      write(p.mini.a6gHome, { "signed-asks.json": { since: new Date().toISOString() } });
+      const signed = await p.store.controls.create(proven(choose(["two", "default"]), APP));
+      await p.store.controls.create(choose(["default"]));
+      const { id: _id, version: _version, ...copy } = signed;
+      await p.store.controls.create(copy);
+      await watch(p.mini, { A6G_LAUNCHD: "1" });
+      assert.deepEqual((await there("mini"))?.use, { "*": ["two", "default"] });
+      assert.equal(p.mini.log().match(/left alone k\d+, which sets the team's subscriptions here/g)?.length, 2);
+      // One without a machine is the lead's.
+      await p.store.controls.create(proven(subscriptionsControl("fixture", "web:s1", { role: null, use: ["default"] }), APP));
+      for (const m of [p.studio, p.mini]) await watch(m);
+      assert.deepEqual([(await there("mini"))?.use, uses(p.studio)], [{ "*": ["two", "default"] }, { fixture: { "*": ["default"] } }]);
+
+      // The budget's limit on the lead's login holds the same account here, which goes by another name.
+      write(join(p.studio.root, "home"), { ".claude.json": { oauthAccount: { accountUuid: "acct-two", planDisplayName: "Max 5x" } } });
+      const own = { daily: null, weekly: 10, total: null };
+      const limits = { ...own, weekly: null, since: new Date().toISOString(), autoResume: false, accounts: { default: own } };
+      await p.store.controls.create(proven(budgetControl("fixture", "web:s1", limits), APP));
+      for (const m of [p.studio, p.mini]) await watch(m);
+      assert.deepEqual([readLimits(p.studio.run)?.accounts, readLimits(p.mini.run)?.accounts], [{ default: own }, { two: own }]);
+    }, "worker")
   );
 });

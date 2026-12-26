@@ -77,6 +77,10 @@ export interface TeamState {
   // Its lead ends a pause asked to end at the usage limit's reset (controls.ts Control.until): reported by a factory
   // version that does, so the web app offers it only where it will be read.
   untilReset?: boolean;
+  // Its lead leaves to another machine what's asked of that one (controls.ts), names it as the lead when asked, and holds
+  // each machine to a limit of its own: reported by a factory version that does, so the web app offers those only where
+  // they will be read.
+  machines?: boolean;
   // Who does each hand-off (map.ts), as its lead has it: reported by a factory version that changes it when asked.
   map?: MapView | null;
   // The release its people have now, how that stands, and the machine that put it live (lib/release-elsewhere.ts): said on

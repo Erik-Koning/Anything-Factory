@@ -46,11 +46,12 @@ Set up and run a team (the operator)
                                       --until-reset: it starts again by itself when its usage limit resets;
                                       --interrupt: stop now and interrupt every member at work and the planner's turn
   a6g resume <team> [--note "…"]      start it again; the note goes to the planner
-  a6g budget <team> [--account <sub>] [--daily <$|%>] [--weekly <$|%>] [--total <$|%>] [--auto-resume] [--restart] [--clear]
+  a6g budget <team> [--account <sub> | --machine <name>] [--daily <$|%>] [--weekly <$|%>] [--total <$|%>] [--auto-resume] [--restart] [--clear]
                                       [--loop-task <$|off>] [--loop-team <$|off>]
                                       its spending limits, in API-equivalent $ or % of a subscription's week
                                       (60%; over 100% for more than one): warned at 80%, paused at 100%;
-                                      --account: its limits on one subscription, which it moves off at 100%
+                                      --account: its limits on one subscription, which it moves off at 100%;
+                                      --machine: on one Mac, which starts nobody more once there (a day, a week)
   a6g subscriptions [check | add <name> --config-dir <dir> | remove <name>]
                                       the Claude subscriptions, their usage, and what a subscription's week is in $
   a6g subscriptions use <team> <sub>[,<sub>…] [--role <role>] [--clear]

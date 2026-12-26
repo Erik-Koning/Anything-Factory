@@ -63,6 +63,15 @@ export function daysOnce(days: UsageDay[]): UsageDay[] {
   return renamed.size ? days.filter((day) => !renamed.get(key(day))?.some((now) => replacesDay(now, day))) : days;
 }
 
+// Whose a day is, by its machine's id. One published before there were any is the machine's that had its name: first one
+// that was renamed since, as another may have the name by now.
+export function whose(days: UsageDay[]): (day: UsageDay) => string {
+  const ids = new Map<string, string>();
+  for (const { id, machine } of days) if (id) ids.set(machine, id);
+  for (const { id, formerly = [] } of days) if (id) for (const name of formerly) ids.set(name, id);
+  return (day) => day.id ?? ids.get(day.machine) ?? day.machine;
+}
+
 // Every machine's days as this one adds them up. A subscription's name is its machine's own, and two may call different
 // accounts the same ("default", each one's own login) or one account differently. So by account: another machine's rows on
 // an account that's here too (`here`) go by the name it has here; those on one that isn't keep theirs, with the machine's
@@ -73,12 +82,7 @@ export function byLogin(
   here: Record<string, SubscriptionThere>,
   isMine: (day: UsageDay) => boolean
 ): { days: UsageDay[]; weeks: Record<string, number | null> } {
-  // Whose a day is, by its machine's id. One published before there were any is the machine's that had its name: first one
-  // that was renamed since, as another may have the name by now.
-  const ids = new Map<string, string>();
-  for (const { id, machine } of days) if (id) ids.set(machine, id);
-  for (const { id, formerly = [] } of days) if (id) for (const name of formerly) ids.set(name, id);
-  const from = (day: UsageDay): string => day.id ?? ids.get(day.machine) ?? day.machine;
+  const from = whose(days);
   const theirs = days.filter((day) => day.subscriptions && !isMine(day)).sort((a, b) => (a.updatedAt < b.updatedAt ? -1 : 1));
   // What each machine said last, for its days from before it said so; and each account's latest week and machines.
   const last = new Map<string, Record<string, SubscriptionThere>>();
@@ -149,6 +153,13 @@ export interface Spend {
   subscriptions?: { account: string; percent: number; resetsAt: string }[];
   // The same figures for each subscription the team ran on, with that subscription's week in dollars as last measured.
   accounts?: Record<string, AccountSpend>;
+  // And for each machine it ran on, by the name it has now, with those it had.
+  machines?: Record<string, MachineSpend>;
+}
+export interface MachineSpend {
+  today: number;
+  week: number;
+  formerly?: string[];
 }
 export interface AccountSpend {
   today: number;
@@ -183,7 +194,29 @@ export function spendOf(days: UsageDay[], now: Date, since: string | null = null
   }
   for (const account of Object.values(accounts))
     Object.assign(account, { today: round(account.today), week: round(account.week), total: round(account.total) });
-  return { ...spend, today: round(spend.today), week: round(spend.week), total: round(spend.total), accounts };
+  return { ...spend, today: round(spend.today), week: round(spend.week), total: round(spend.total), accounts, machines: byMachine(days, today, week) };
+}
+
+function byMachine(days: UsageDay[], today: string, week: string): Record<string, MachineSpend> {
+  const from = whose(days);
+  const each = new Map<string, MachineSpend & { name: string; at: string }>();
+  for (const day of days) {
+    const was = each.get(from(day)) ?? { name: day.machine, at: "", today: 0, week: 0 };
+    const cost = day.rows.reduce((sum, row) => sum + row.cost, 0);
+    each.set(from(day), {
+      // The name it has is the one it published under last.
+      ...(day.updatedAt >= was.at ? { name: day.machine, at: day.updatedAt } : { name: was.name, at: was.at }),
+      today: was.today + (day.day === today ? cost : 0),
+      week: was.week + (day.day >= week ? cost : 0),
+      formerly: [...new Set([...(was.formerly ?? []), ...(day.formerly ?? []), was.name, day.machine])],
+    });
+  }
+  return Object.fromEntries(
+    [...each.values()].map(({ name, today: spentToday, week: spentThisWeek, formerly = [] }) => {
+      const had = formerly.filter((other) => other !== name);
+      return [name, { today: round(spentToday), week: round(spentThisWeek), ...(had.length ? { formerly: had } : {}) }];
+    })
+  );
 }
 
 // What a department's teams spent, all together: each team's documents once, on the clock that counted them.
@@ -369,7 +402,17 @@ export function describeSpend(spend: Spend, limits: Limits | null): string {
           })
           .join(", ")}`
       : "";
-  return `Spent${sub && week ? "" : " (API-equivalent)"}: ${parts.join(", ")}${unit}${each}${spend.unpriced ? `; ${spend.unpriced} requests of models with no price` : ""}.`;
+  const capped = Object.entries(limits?.machines ?? {}).map(([name, own]) => {
+    const [now, spent] = machineIn(spend.machines, name) ?? [name, { today: 0, week: 0 }];
+    return `${now} ${[
+      own.daily ? `${figure(spent.today)} today${of(own.daily)}` : "",
+      own.weekly ? `${figure(spent.week)} this week${of(own.weekly)}` : "",
+    ]
+      .filter(Boolean)
+      .join(" and ")}`;
+  });
+  const machines = capped.length ? `; by machine: ${capped.join(", ")}` : "";
+  return `Spent${sub && week ? "" : " (API-equivalent)"}: ${parts.join(", ")}${unit}${each}${machines}${spend.unpriced ? `; ${spend.unpriced} requests of models with no price` : ""}.`;
 }
 
 // `dollars` as a percentage of one subscription's week (`week` dollars), to one decimal below 10%.
@@ -377,6 +420,13 @@ export const percentOf = (dollars: number, week: number): number => {
   const p = (dollars / week) * 100;
   return p < 10 ? Math.round(p * 10) / 10 : Math.round(p);
 };
+
+// The machine called `name` among those a team spent on, with the name it has now: one that has the name before one that
+// had it.
+export function machineIn(machines: Spend["machines"], name: string): [string, MachineSpend] | null {
+  const all = Object.entries(machines ?? {});
+  return all.find(([now]) => now === name) ?? all.find(([, { formerly }]) => formerly?.includes(name)) ?? null;
+}
 
 // A limit in dollars: as set, or a share of a subscription's week; null when that can't be known yet.
 export const limitDollars = (cap: number, limits: Pick<Limits, "unit">, week: number | null | undefined): number | null =>
