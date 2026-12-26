@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0: Several Macs on a team, and projects that start from the site
 
 - **Start a project says which Mac, first.** The web app's form now opens with a choice of Mac. It used to show only the
   Macs that start projects, and no choice at all when there was one, so your others were missing without a word. Now
@@ -105,6 +105,8 @@
 - **A gate ends after two hours.** One that hangs used to hold every merge until somebody noticed. If yours takes longer than
   that, set `gate.timeLimit` in `team.json` before you upgrade, or it can't merge.
 - **CI leaves nothing out.** It used to skip every test that drives a browser or a container, and never built the web app.
+- **Cloned this repository before 26 December 2026? Clone it again.** Its history was written anew, so a `git pull` there can't
+  go on from what it had.
 
 ## 0.9.0: The complete factory, and whole journeys
 
