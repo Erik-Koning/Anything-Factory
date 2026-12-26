@@ -1333,6 +1333,16 @@ a.title:hover,
   text-transform: uppercase;
   white-space: nowrap;
 }
+/* Ways on from here, side by side. */
+.ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+/* Two states side by side are two words, not one. */
+.chip + .chip {
+  margin-left: 6px;
+}
 .chip.ok {
   --tone: var(--ok);
 }
