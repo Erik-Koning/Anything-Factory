@@ -3,10 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { online } from "../../../lib/fleet.ts";
 import { percentWords } from "../../components/budget-words.ts";
-import { Command } from "../../components/command.tsx";
 import { Refresh } from "../../components/refresh.tsx";
 import { keepsTasksHere, macStanding, OFF_WORDS, type OtherMac, whyOff } from "../../components/mac-standing.ts";
-import { LinkMacSteps, MacSteps } from "../../components/mac-steps.tsx";
+import { LinkMacSteps, MacSteps, UpdateFactory } from "../../components/mac-steps.tsx";
 import { type Earlier, theMac } from "../../components/start-choices.ts";
 import { MARKS } from "../../components/start-marks.ts";
 import { Chip, Notice, param, type SearchParams } from "../../components/ui.tsx";
@@ -14,7 +13,7 @@ import { can } from "../../server/access.ts";
 import { config } from "../../server/config.ts";
 import { allTeams } from "../../server/factory.ts";
 import { linkedMachines, machineSubscriptions } from "../../server/machines.ts";
-import { waysOf, UPDATE_FACTORY } from "../../server/machine-health.ts";
+import { waysOf } from "../../server/machine-health.ts";
 import { startFor, startingMachines, startOpen, starts } from "../../server/starts.ts";
 import { requireViewer } from "../../server/viewer.ts";
 import type { StartFormState } from "./actions.ts";
@@ -217,11 +216,7 @@ export default async function StartPage({ searchParams }: { searchParams: Search
           ) : (
             <LinkMacSteps baseURL={config().baseURL} />
           )}
-          <details className="how-update">
-            <summary>a6g doesn&apos;t know one of these?</summary>
-            <p>Its factory is too old. Update it in the folder you installed it from on that Mac (your clone of Anything Factory), and nowhere else:</p>
-            <Command>{UPDATE_FACTORY}</Command>
-          </details>
+          <UpdateFactory />
           <details>
             <summary>Why it&apos;s turned on at the Mac</summary>
             <p className="small">

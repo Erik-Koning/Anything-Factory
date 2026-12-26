@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MachineHealth, MachineTeam } from "../../../lib/fleet.ts";
 import { machineNews, type Mac, type MachineMark } from "../../server/events.ts";
-import { busyTeams, downOf, problemsOf, QUIET_MIN, span } from "../../server/machine-health.ts";
+import { busyTeams, downOf, problemsOf, QUIET_MIN, span, unsaidOf } from "../../server/machine-health.ts";
 import { nowMail } from "../../server/notifications.ts";
 
 const NOW = Date.parse("2026-12-19T12:00:00.000Z");
@@ -44,6 +44,24 @@ test("a machine that's well, or one from a version that says nothing of its heal
   assert.deepEqual(problemsOf(mac({ health: null }), true), []);
   // Not reporting, with nothing that needs it: the chip says so, and that's all.
   assert.deepEqual(problemsOf(mac({ teams: [team({ state: "paused" })], at: ago(120) }), false), []);
+});
+
+test("what a start would stop at is said beside whether it starts projects, less what's said of the machine already", () => {
+  const health: MachineHealth = {
+    ...well,
+    t3: { ...well.t3, down: ago(3) },
+    needs: [
+      { id: "t3", level: "stop", says: "T3 Code 0.1.9 is installed, but its server doesn't answer" },
+      { id: "subscription", level: "stop", says: "No subscription is open: work has used its week" },
+      { id: "docker", level: "look", says: "Docker isn't running" },
+      { id: "git", level: "ready", says: "git commits as Ada" },
+    ],
+  };
+  const unsaid = (machine: Mac) => unsaidOf(machine.health, problemsOf(machine, true)).map(({ said }) => said);
+  assert.deepEqual(unsaid(mac({ health })), ["No subscription is open: work has used its week."]);
+  // No team on it needs T3 Code now, so nothing else says that it's down.
+  assert.deepEqual(unsaid(mac({ health, teams: [] })).length, 2);
+  assert.deepEqual(unsaid(mac()), [], "a factory that doesn't say");
 });
 
 test("a machine that stopped reporting while it runs a team says so first, and what to run once it's on", () => {

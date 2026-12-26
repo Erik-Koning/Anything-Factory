@@ -18,6 +18,9 @@
   and Claude Code, a subscription that's open, git, GitHub where the team is to open pull requests, room on its disk. It says
   everything that's in the way at once, with one command that puts right what it can and carries on. A project that runs
   on Docker has it started when it isn't running. The form says the same beforehand, from the Mac's last report.
+- **One command to set a Mac up, and what each one lacks.** Start a project and Machines say `a6g setup` where they gave
+  three or four commands in turn (a Mac on an older factory is still given those). A Mac's card says when a start on it
+  would stop now, why, and what to run.
 - **`a6g clean <team>` says which finished worktrees can go.** Each is a whole checkout with its own packages and build
   output. It lists those that hold nothing, and says what each of the rest does: files nobody committed, commits no branch
   has, a task or a program still at it. Alone it changes nothing; `--remove` removes the first kind, looking at each again

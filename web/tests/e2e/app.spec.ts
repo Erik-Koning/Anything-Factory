@@ -3533,7 +3533,7 @@ test("the admin chooses which of their Macs starts a project: each linked one is
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/new");
   await page.getByText("Use a Mac that isn't listed").click();
-  await expect(page.getByText(/^mkdir -p ~\/code && a6g connect app --url /)).toBeVisible();
+  await expect(page.getByText(/^a6g setup --url /)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await page.setViewportSize({ width: 1280, height: 720 });
 

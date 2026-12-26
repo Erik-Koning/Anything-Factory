@@ -24,6 +24,13 @@ export function waysOf(health: Pick<MachineHealth, "needs"> | null): { asks: InT
   return { asks: said(true), starts: said(false) };
 }
 
+// Those of them that `problems` (problemsOf) don't say already: the watchdog's, T3 Code's and Claude Code's own faults are
+// the machine's, whatever is asked of it.
+export function unsaidOf(health: Pick<MachineHealth, "needs"> | null, problems: readonly Problem[]): InTheWay[] {
+  const said = new Set(problems.map(({ key }) => key.replace(/-.*/, "")));
+  return inTheWay(health?.needs).flatMap(({ id, says }) => (said.has(id) ? [] : [{ said: `${says}.`, command: NEEDS[id].command }]));
+}
+
 // The command that updates the factory on a Mac, as the Machines page gives it.
 export const UPDATE_FACTORY = "git pull && npm install && node bin/a6g.ts self-install";
 

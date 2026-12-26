@@ -1,7 +1,7 @@
 // Whether a linked Mac can be asked to start a project, and if not, why: what Start a project says beside each of the
 // person's Macs, so one that can't be chosen is still there to see, with the way to change that. Worked out from its
 // last report. Pure: the page, the form and the unit tests read it.
-import type { MachineHealth, MachineTeam } from "../../lib/fleet.ts";
+import { type MachineHealth, type MachineTeam, outOfRange } from "../../lib/fleet.ts";
 import { type InTheWay, waysOf } from "../server/machine-health.ts";
 
 // "ready": it starts projects and reports. "quiet": it starts them, but isn't reporting now: an ask waits for it.
@@ -52,10 +52,14 @@ export const whyOff = ({ standing, factory, way = [] }: Pick<OtherMac, "standing
         ? `Its factory${factory ? ` (${factory})` : ""} is too old to start projects from here.`
         : "It's linked, but it hasn't reported yet, so what it can do isn't known.";
 
-// What's run at the Mac. Each makes the folder first, since a6g refuses one that isn't there; a Mac that's linked already
+// What's run at the Mac: one command, which asks for whatever is missing there, reports, and ends with what's left to do. A
+// factory from before 0.10.0 doesn't have it, and is given the commands it knows, or updated first.
+export const SET_UP = "a6g setup";
+export const linkAndSetUp = (baseURL: string): string => `${SET_UP} --url ${baseURL}`;
+export const hasSetup = (factory: string | null): boolean => factory !== null && outOfRange(factory, ">=0.10.0") === null;
+
+// The commands of an older one. Each makes the folder first, since a6g refuses one that isn't there; a Mac that's linked already
 // then reports at once, where its watchdog would take up to five minutes.
 export const CONNECT_DATABASE = "a6g connect mongo";
 export const REPORT_NOW = "a6g connect app --test";
-export const CONNECT_AND_REPORT = `${CONNECT_DATABASE} && ${REPORT_NOW}`;
 export const TURN_ON = `mkdir -p ~/code && a6g connect app --projects ~/code && ${REPORT_NOW}`;
-export const linkAndTurnOn = (baseURL: string): string => `mkdir -p ~/code && a6g connect app --url ${baseURL} --projects ~/code`;

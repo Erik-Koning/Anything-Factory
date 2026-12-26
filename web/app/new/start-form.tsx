@@ -3,7 +3,7 @@ import { type ReactNode, useActionState, useEffect, useRef, useState } from "rea
 import { BRANCH_NAME, githubRepoOf, REPO_NAME, slugOf, START_LIMITS, START_TEAM } from "../../../lib/tasks/start.ts";
 import { Command } from "../../components/command.tsx";
 import { OFF_WORDS, type OtherMac, whyOff } from "../../components/mac-standing.ts";
-import { LinkMacSteps, MacSteps } from "../../components/mac-steps.tsx";
+import { LinkMacSteps, MacSteps, UpdateFactory } from "../../components/mac-steps.tsx";
 import { Refresh } from "../../components/refresh.tsx";
 import { carriesOn, type Earlier } from "../../components/start-choices.ts";
 import { SubscriptionOrder } from "../../components/subscription-order.tsx";
@@ -192,6 +192,7 @@ function MacChoice({
       <details className="more" onToggle={look}>
         <summary>Use a Mac that isn&apos;t listed</summary>
         <LinkMacSteps baseURL={baseURL} />
+        <UpdateFactory />
         <p className="hint">Only Macs linked to your own account are here. One linked to someone else&apos;s starts projects for them alone.</p>
       </details>
       {looking ? <Refresh every={20} forMinutes={20} /> : null}

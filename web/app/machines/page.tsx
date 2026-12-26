@@ -2,13 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { type MachineSubscription, type MachineTeam, online } from "../../../lib/fleet.ts";
 import { Command } from "../../components/command.tsx";
-import { CONNECT_DATABASE, TURN_ON } from "../../components/mac-standing.ts";
-import { FOLDER_HINT } from "../../components/mac-steps.tsx";
+import { SET_UP } from "../../components/mac-standing.ts";
+import { FOLDER_HINT, UpdateFactory } from "../../components/mac-steps.tsx";
 import { SubmitButton } from "../../components/submit-button.tsx";
 import { Ago, Chip, Notice, type SearchParams } from "../../components/ui.tsx";
 import { can, roleIn, type Viewer, visibleMachines } from "../../server/access.ts";
 import { allTeams, retirements } from "../../server/factory.ts";
-import { type Problem, problemsOf, UPDATE_FACTORY } from "../../server/machine-health.ts";
+import { type Problem, problemsOf, unsaidOf } from "../../server/machine-health.ts";
 import { linkedMachines, type Machine, machineSubscriptions, ownersOf } from "../../server/machines.ts";
 import { requireViewer } from "../../server/viewer.ts";
 import { offSite } from "../../server/views.ts";
@@ -75,15 +75,12 @@ export default async function MachinesPage({ searchParams }: { searchParams: Sea
             <Link className="nowrap" href="/new">
               Start a project
             </Link>{" "}
-            once you&apos;ve turned that on at its own terminal. It can&apos;t be turned on from here, and it holds for the one folder you name:
+            once you&apos;ve turned that on at its own terminal. It can&apos;t be turned on from here, and it holds for the one folder you name. This does
+            it, and goes through everything else a project needs there:
           </p>
-          <Command>{TURN_ON}</Command>
-          <p className="hint">
-            {FOLDER_HINT} A project started from here keeps its tasks in the task database, so a Mac that runs no team from it yet needs this too:
-          </p>
-          <Command>{CONNECT_DATABASE}</Command>
-          <p className="hint">A Mac that needs a newer factory: update it first, in the folder you installed the factory from on that Mac.</p>
-          <Command>{UPDATE_FACTORY}</Command>
+          <Command>{SET_UP}</Command>
+          <p className="hint">{FOLDER_HINT} Run it again at any time: what&apos;s done stays done, and it ends with a list of what isn&apos;t.</p>
+          <UpdateFactory />
         </section>
       </div>
     </>
@@ -110,6 +107,8 @@ function MachineCard({
   const mine = machine.userId === viewer.userId;
   // What's wrong with it, worst first (server/machine-health.ts): nothing at all for one that's well.
   const problems = problemsOf(machine, up);
+  // What a project asked of it would stop at now, that isn't said above.
+  const lacks = up && machine.projects ? unsaidOf(machine.health, problems) : [];
   return (
     <li id={machine.id}>
       <div className="head">
@@ -189,6 +188,19 @@ function MachineCard({
                     </>
                   )}
                 </span>
+              ) : null}
+              {lacks.length ? (
+                <details className="more lacks">
+                  <summary>{lacks.length === 1 ? "A start would stop now" : `A start would stop now, for ${lacks.length} reasons`}</summary>
+                  <ul className="plain">
+                    {lacks.map(({ said, command }) => (
+                      <li key={said}>
+                        {said}
+                        {command ? <Command>{command}</Command> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               ) : null}
             </>
           ) : machine.canStart ? (
