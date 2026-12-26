@@ -13,6 +13,7 @@ import { fromPrompt, promptText } from "./attribution.ts";
 import { roleOfAgent } from "./config.ts";
 import type { Member } from "./members.ts";
 import type { RegistryEntry } from "./paths.ts";
+import { runner } from "./runner.ts";
 import { accounts, loginDirs } from "./subscriptions.ts";
 import * as t3 from "./t3.ts";
 import { transcriptDirsByAccount } from "./usage.ts";
@@ -133,7 +134,7 @@ const wordsOf = (content: unknown): string => {
 
 // The team's sessions that something was written in since `since`, on every login this machine has.
 export function talksSince({ home }: Pick<RegistryEntry, "home">, since: number): Talk[] {
-  const worktrees = t3.worktreesDir(home);
+  const worktrees = runner.worktrees(home);
   const ours = (cwd: string): boolean => cwd === home || cwd.startsWith(`${home}/`) || cwd.startsWith(`${worktrees}/`);
   return Object.entries(transcriptDirsByAccount(home, worktrees, loginDirs())).flatMap(([account, dirs]) =>
     dirs.flatMap((dir) => {
