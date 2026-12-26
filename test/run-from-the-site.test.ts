@@ -4,6 +4,7 @@ import { a6g, fakeKeychain, gitRepo, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { saveLink, setProjects } from "../lib/app.ts";
@@ -477,6 +478,39 @@ describe("a machine takes an ask", () => {
     assert.equal(failed?.said, "gate.sh: typecheck failed · 2 errors");
     assert.match(failed?.command ?? "", /^a6g init \S*site --name site && a6g projects start site$/);
     assert.equal(tail("\n\n"), "it said nothing");
+  });
+
+  test("the commands it gives are one to paste when the projects folder has a space in its name", async () => {
+    const dir = join(homedir(), "My Code's");
+    mkdirSync(dir, { recursive: true });
+    const s = { ...setting(), dir };
+    // Which of the factory's own commands fail, and what they say.
+    const failing: Record<string, string> = { check: "" };
+    const sh: Sh = (command, args, { cwd }) => {
+      if (command !== "git") return { code: (args[1] ?? "") in failing ? 1 : 0, out: failing[args[1] ?? ""] ?? "" };
+      const done = spawnSync("git", args, { cwd, encoding: "utf8" });
+      return { code: done.status ?? 1, out: `${done.stdout}${done.stderr}` };
+    };
+    const store = storeOver(fakeMongo(), mongoTeam("spaced"));
+    await store.controls.create(startControl("spaced", "web:s1", ask({ repo: { create: "spaced" } })));
+    const given = async () => {
+      const state = startOf(await store.controls.all());
+      assert.ok(state);
+      const setup = () => ({ code: 0, out: "Needs the operator: a key" });
+      await carryOut("spaced", state, { store, setting: s, sh, engine: () => null, needs: async () => [], setup });
+      return startOf(await store.controls.all())?.command ?? "";
+    };
+    // The folder as a shell reads it from the command.
+    const folder = (command: string) =>
+      spawnSync("/bin/sh", ["-c", `a6g() { printf '%s\n' "$2"; exit; }; ${command}`], { encoding: "utf8", env: { HOME: homedir() } }).stdout.trim();
+    const init = await given();
+    assert.match(init, /^a6g init ~\/'My Code'\\''s\/spaced' --name spaced && a6g projects start spaced$/);
+    assert.equal(folder(init), join(dir, "spaced"));
+    delete failing["check"];
+    failing["register"] = "a6g: 2 Docker engines are running here (colima, rancher-desktop), each with its own containers";
+    const register = await given();
+    assert.match(register, /^a6g register .* --docker colima && a6g projects start spaced$/);
+    assert.equal(folder(register), join(dir, "spaced-a6g"));
   });
 
   test("asked again with other answers, the draft that's there takes them: its title, and who chooses the platform and the stack", async () => {

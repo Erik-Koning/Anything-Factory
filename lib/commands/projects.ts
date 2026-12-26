@@ -57,6 +57,7 @@ import {
   startMark,
   stopProcess,
   stopRunning,
+  pathWord,
   underHome,
 } from "../orders.ts";
 import { defaultRunDir, FACTORY_ROOT, readRegistry } from "../paths.ts";
@@ -252,7 +253,7 @@ function engineByHand(out: string, checkout: string, team: string, here: string)
   if (engines.length < 2) return null;
   return [
     `Say which Docker engine is the team's (${engines.join(" or ")}). To carry on with it on ${engines[0]}, on ${here}:`,
-    `a6g register ${underHome(checkout)} --docker ${engines[0]} && a6g projects start ${team}`,
+    `a6g register ${pathWord(checkout)} --docker ${engines[0]} && a6g projects start ${team}`,
   ];
 }
 
@@ -332,7 +333,7 @@ export async function carryOut(team: string, state: StartState, deps: CarryDeps)
   const carryOn = [`Once that's put right, on ${here}:`, `a6g projects start ${team}`] as const;
   const byHand = [
     `To finish the setup with its agent, which asks you what it needs, and then carry on, on ${here}:`,
-    `a6g init ${underHome(repo)} --name ${team} && ${carryOn[1]}`,
+    `a6g init ${pathWord(repo)} --name ${team} && ${carryOn[1]}`,
   ] as const;
   const before = orderMade(team);
   // This ask's own draft, from an earlier try: it's kept as it is, with whatever its operator has changed since.

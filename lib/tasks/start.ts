@@ -22,6 +22,9 @@ export const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$
 // A branch the team starts from: git's own characters, no ".." and nothing that reads as an option.
 export const BRANCH_NAME = /^(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,100}(?<![./])$/;
 
+// Text as one word of a shell command: quoted when a shell would split it or read more into it.
+export const shellWord = (text: string): string => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
+
 export const START_LIMITS = { title: 80, goal: 4000, use: 8 } as const;
 // An ask no machine has picked up for this long is dropped.
 export const START_EXPIRES_HOURS = 24;

@@ -26,7 +26,19 @@ import { unprovenStart } from "./signed-asks.ts";
 import { accounts, subscriptionState } from "./subscriptions.ts";
 import { holdOf, startingControl, startOf, type StartState, startUnderWay } from "./tasks/controls.ts";
 import { type MongoClientLike, storeOver } from "./tasks/mongo.ts";
-import { GITHUB_LOGIN, githubRepoOf, READS, REPO_NAME, repoOf, START_TEAM, type StartAsk, startFrom, type StartStep, STEP_WORDS } from "./tasks/start.ts";
+import {
+  GITHUB_LOGIN,
+  githubRepoOf,
+  READS,
+  REPO_NAME,
+  repoOf,
+  shellWord,
+  START_TEAM,
+  type StartAsk,
+  startFrom,
+  type StartStep,
+  STEP_WORDS,
+} from "./tasks/start.ts";
 import type { Store } from "./tasks/store.ts";
 import { readJson, writeJson } from "./util.ts";
 
@@ -41,6 +53,13 @@ export const ORDERS_DATABASE = "a6g";
 
 // A path under the home folder as ~/…: the home folder's own path names its user.
 export const underHome = (path: string): string => (path.startsWith(`${homedir()}/`) ? `~/${path.slice(homedir().length + 1)}` : path);
+
+// The same path as a word of a command to paste: quoted where a shell would split it, with ~/ outside the quotes, where it
+// still means the home folder.
+export function pathWord(path: string): string {
+  const said = underHome(path);
+  return said.startsWith("~/") ? `~/${shellWord(said.slice(2))}` : shellWord(said);
+}
 
 // Folders macOS asks before letting a background job read: the watchdog is one, so a project in them can't be started.
 // Compared by their real paths as the disk has them (realpathSync.native): a Mac's takes either case, so ~/documents is
