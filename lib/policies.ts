@@ -133,6 +133,62 @@ export const runsDeployTask: Matcher = {
   },
 };
 
+// A package manager told to work on what the whole machine has (npm install -g, pnpm add --global, yarn global add), and
+// not a program it runs that has a -g of its own (pnpm exec playwright test -g "signs in").
+const MANAGER = new RegExp(String.raw`${START}(?:corepack\s+)?${VIA}(npm|pnpm|yarn|bun)${AT}(?=\s)(.*)$`);
+const MANAGER_VALUED: Record<string, RegExp> = {
+  npm: /^(?:-w|--workspace|--prefix|-C|--registry|--userconfig|--cache)$/,
+  pnpm: /^(?:-C|--dir|-F|--filter|--filter-prod|--config|--registry|--store-dir|--reporter)$/,
+  yarn: /^(?:--cwd|--registry|--cache-folder)$/,
+  bun: /^(?:--cwd|--filter|-F|--config|-c|--registry)$/,
+};
+const MANAGER_RUNS = /^(?:exec|x|dlx|run|run-script|test|t|tst|start|create|node|workspace|workspaces)$/;
+const MANAGER_OWN =
+  /^(?:add|i|in|ins|install|ci|un|unlink|uninstall|remove|rm|r|up|update|upgrade|link|ln|setup|config|c|set|get|pm|ls|list|ll|la|outdated|prune|rebuild|root|bin|prefix|patch|import|store|env|approve-builds|audit|dedupe|why|licenses|pack|init|info|view|cache|global)$/;
+const installsGlobally: Matcher = {
+  test(line: string): boolean {
+    const match = MANAGER.exec(line);
+    if (!match) return false;
+    const manager = match[1] ?? "";
+    const args = (match[2] ?? "").split(/\s+/).filter(Boolean);
+    let global = false;
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i] as string;
+      if (arg === "--") return global;
+      if (/^(?:-g|--global|--location=global)$/.test(arg)) global = true;
+      else if (arg.startsWith("-")) {
+        if (MANAGER_VALUED[manager]?.test(arg)) i++;
+      } else {
+        // Its first word: what follows one that runs a program is that program's. pnpm, yarn and bun run one by its bare
+        // name too, so a word that isn't a command of theirs is one, unless a command of theirs comes before the -g.
+        if (manager === "yarn" && arg === "global") return true;
+        const rest = args.slice(i + 1);
+        const at = rest.findIndex((word) => /^(?:-g|--global|--location=global)$/.test(word));
+        if (at < 0) return global;
+        const runs = MANAGER_RUNS.test(arg) || (manager !== "npm" && !MANAGER_OWN.test(arg) && !rest.slice(0, at).some((word) => MANAGER_OWN.test(word)));
+        return global || !runs;
+      }
+    }
+    return global;
+  },
+};
+
+// Cloudflare's CLIs. Wrangler's data commands told --local work on files under .wrangler here, not on the account's.
+// cf reaches the whole account (its deploys, secrets, zones and settings), so only what stays on this machine passes.
+const HERE_ONLY = (line: string): boolean => /\s--local(?:=true)?(?=\s|$)/.test(line) && !/\s--remote(?=[\s=]|$)/.test(line);
+const WRANGLER_DATA = sub("wrangler", "r2|d1|kv\\S*");
+const WRANGLER_LOCAL = sub("wrangler", "d1\\s+(?:execute|export|migrations\\s+(?:apply|list))|kv(?:\\s+|:)(?:key|bulk)|r2\\s+object");
+const reachesWranglerData: Matcher = { test: (line) => WRANGLER_DATA.test(line) && !(WRANGLER_LOCAL.test(line) && HERE_ONLY(line)) };
+const CF = new RegExp(String.raw`${START}${VIA}cf${AT}(?=\s|$)(.*)$`);
+const reachesCloudflare: Matcher = {
+  test(line: string): boolean {
+    const match = CF.exec(line);
+    const first = match?.[1]?.split(/\s+/).find((word) => word && !word.startsWith("-"));
+    if (!first || /^(?:dev|build|types|check|help)$/.test(first)) return false;
+    return !(/^(?:d1|kv|r2)$/.test(first) && HERE_ONLY(line));
+  },
+};
+
 // --- Secrets through a manager ---------------------------------------------------------------------------------
 
 // A secret stored through a secret manager's CLI with its value on standard input: generated in the pipe, or read
@@ -466,6 +522,8 @@ export const POLICIES: Policy[] = [
     examples: [
       "vercel deploy --prod",
       "npx wrangler deploy",
+      "npx wrangler d1 execute shop --remote --command 'select 1'",
+      "npx cf deploy",
       "pnpm run deploy:prod",
       "cd app && fly deploy",
       "cd app\nvercel deploy --prod",
@@ -490,7 +548,9 @@ export const POLICIES: Policy[] = [
     rules: [
       word("vercel|fly|flyctl|railway|heroku|surge|eas|sst"),
       sub("netlify", "deploy|link|unlink|sites:\\S*|env:\\S*|api|init"),
-      sub("wrangler", "deploy|publish|secret|versions|rollback|delete|r2|d1|kv\\S*|queues|pages\\s+deploy"),
+      sub("wrangler", "deploy|publish|secret|versions|rollback|delete|queues|pages\\s+deploy"),
+      reachesWranglerData,
+      reachesCloudflare,
       sub("serverless|sls", "deploy|remove"),
       sub("firebase", "deploy|hosting:\\S*|functions:delete|database:\\S*|firestore:delete"),
       sub("convex", "deploy|dev|run|env|import|export|data|logs"),
@@ -774,8 +834,10 @@ function hostsOf(client: string, args: string[]): (string | null)[] {
     } else positional.push(arg);
   }
   for (const arg of positional) {
+    // An address whose host is written out, with a variable for its port, or past the host: it says where it goes.
+    const port = /^[a-z][a-z0-9+.-]*:\/\/([\w.-]+|\[[\da-f:.]+\])(?::(?:\d+|\$\w*PORT|\$\{\w*PORT\}))?(?:[/?#]|$)/i.exec(arg);
     if (/\$|`/.test(arg)) {
-      hosts.push(null);
+      hosts.push(port ? (port[1] ?? "").replace(/^\[|\]$/g, "") : null);
       continue;
     }
     // A user before the host ends at the first / ? or #: http://elsewhere?@localhost/ goes to elsewhere.
@@ -819,7 +881,9 @@ const ASSIGNS = String.raw`(?:^|[;&|(\x60]|\$\()\s*(?:(?:env|exec|nohup|time|nic
 const SETS_PROXY: Matcher = {
   test: (line) =>
     new RegExp(String.raw`${ASSIGNS}(?:${PROXY_VARS})=`, "i").test(line) ||
-    new RegExp(String.raw`${START}(?:export|declare|typeset|readonly)\b[^;&|]*\s(?:${PROXY_VARS}|HOME|XDG_CONFIG_HOME)(?==|\s|$)`, "i").test(line),
+    new RegExp(String.raw`${START}(?:export|declare|typeset|readonly)\b[^;&|]*\s(?:${PROXY_VARS}|HOME|XDG_CONFIG_HOME)(?==|\s|$)`, "i").test(line) ||
+    // A port that's more than a port moves the address it goes into to another host: localhost:1@elsewhere.
+    /(?:^|\s)\w*PORT=[^\s]*@/i.test(line),
 };
 // A network client reaching anywhere but this machine and `hosts`.
 export function outbound(hosts: readonly string[]): Matcher {
@@ -908,7 +972,7 @@ export const CORE: [Matcher, string][] = [
     "the machine's services and T3 threads are managed by the watchdog and the planner's tools, not by commands.",
   ],
   [/\bbrew\s+(install|uninstall|upgrade|services)\b|\bdefaults\s+write\b/, "the team doesn't change the machine."],
-  [/\b(npm|pnpm|yarn|bun)\s+[^;&|]*\s(-g|--global)\b|\bpnpm\s+add\s+-g\b/, "the team installs nothing globally."],
+  [installsGlobally, "the team installs nothing globally."],
   [/\brm\s+-[a-zA-Z]*r[a-zA-Z]*\s+(-[a-zA-Z]+\s+)*(\/|~|\$HOME|\/Users\/[^/\s]+)\/?(\s|$)/, "that would delete far too much."],
   [namesEnvFile, "env files hold secrets; agents never read or write them. The team's environment has what it needs."],
   [
@@ -998,6 +1062,9 @@ export const ALLOWED_EXAMPLES = [
   "pnpm install --frozen-lockfile",
   "git log --oneline -5",
   "npx playwright test e2e/x.spec.ts",
+  "pnpm exec playwright test -g 'signs in'",
+  "npx wrangler d1 migrations apply shop --local",
+  "curl -s http://localhost:$PORT/api/health",
   "echo deploying is off",
 ];
 
