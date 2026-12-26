@@ -82,6 +82,8 @@ export interface Platform {
   hold(command: string, to: Held): { argv: string[] } | { why: string };
   // The processes at work in a folder, where one that left its parent could still be: held on Linux, it ends with it.
   workingIn(folder: string): number[];
+  // This person's programs that listen on a port, each with the folder it works in ("" when that isn't said).
+  listeningOn(port: number): { pid: number; name: string; folder: string }[];
   // What another of this person's processes was started with, its words and its environment, on one line; "" when it
   // isn't said.
   startedWith(pid: number): string;

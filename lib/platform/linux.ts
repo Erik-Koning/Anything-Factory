@@ -2,7 +2,7 @@
 // Everything here runs as the user, never as root.
 import { spawnSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { alone } from "../lock.ts";
@@ -286,6 +286,17 @@ export const linux: Platform = {
     };
   },
   workingIn: () => [],
+  listeningOn(port) {
+    const listed = spawnSync("ss", ["-H", "-ltnp", `sport = :${port}`], { encoding: "utf8", timeout: 10_000 }).stdout ?? "";
+    const pids = new Map([...listed.matchAll(/\("([^"]*)",pid=(\d+)/g)].map(([, name = "", pid]) => [Number(pid), name]));
+    return [...pids].map(([pid, name]) => {
+      let folder = "";
+      try {
+        folder = readlinkSync(`/proc/${pid}/cwd`);
+      } catch {}
+      return { pid, name, folder };
+    });
+  },
   startedWith(pid) {
     try {
       return [readFileSync(`/proc/${pid}/cmdline`, "utf8"), readFileSync(`/proc/${pid}/environ`, "utf8")].join("\0").replaceAll("\0", " ");

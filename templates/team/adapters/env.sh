@@ -19,8 +19,16 @@ PORT="${A6G_APP_PORT:-{{PORT}}}"
 URL="http://localhost:$PORT/"
 mkdir -p "$RUN"
 
+answers() { curl -fsS -o /dev/null --max-time 3 "$URL"; }
+# Whether the app this script started last is still running.
+running() { [ -f "$RUN/app.pid" ] && kill -0 "$(cat "$RUN/app.pid")" 2>/dev/null; }
 up() {
-  if curl -fsS -o /dev/null --max-time 3 "$URL"; then echo "env: app already up at $URL"; return 0; fi
+  if answers; then
+    if running; then echo "env: app already up at $URL"; return 0; fi
+    # A server left behind would pass for the new one.
+    echo "env: another program answers at $URL, so the app wasn't started; lsof -nP -iTCP:$PORT -sTCP:LISTEN names it" >&2
+    return 1
+  fi
   {{INSTALL}}
   # The command that serves the app on $PORT. The setup agent fits it to the project.
   (PORT="$PORT" nohup {{SERVE}} >"$RUN/app.log" 2>&1 & echo $! >"$RUN/app.pid")
@@ -28,13 +36,21 @@ up() {
   echo "env: the app didn't answer at $URL in 4 minutes; see $RUN/app.log" >&2
   return 1
 }
+# A program and all it started: npm, pnpm and Next.js each start another one, and the last of them is what listens.
+stop() {
+  local child
+  for child in $(pgrep -P "$1"); do stop "$child"; done
+  kill "$1" 2>/dev/null
+}
 down() {
-  [ -f "$RUN/app.pid" ] && kill "$(cat "$RUN/app.pid")" 2>/dev/null
+  running && stop "$(cat "$RUN/app.pid")"
   rm -f "$RUN/app.pid"
-  echo "env: app stopped"
+  for _ in $(seq 1 20); do answers || { echo "env: app stopped"; return 0; }; sleep 0.5; done
+  echo "env: something still answers at $URL; lsof -nP -iTCP:$PORT -sTCP:LISTEN names it" >&2
+  return 1
 }
 status() {
-  if curl -fsS -o /dev/null --max-time 3 "$URL"; then echo "env: app up at $URL"; else echo "env: app down ($URL)"; return 1; fi
+  if answers; then echo "env: app up at $URL"; else echo "env: app down ($URL)"; return 1; fi
 }
 
 case "${1:-status}" in

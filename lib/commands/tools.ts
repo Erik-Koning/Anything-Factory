@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { noteAppBuild } from "../app-build.ts";
+import { appHolders, heldByOther, leftRunning } from "../app-port.ts";
 import { acquire, TIMED_OUT, withLock } from "../lock.ts";
 import type { LoadedTeam } from "../config.ts";
 import { journeysRequired, pagePlan, readHarness } from "../harness.ts";
@@ -471,6 +472,14 @@ export async function env(argv: string[]): Promise<number> {
     return sub === "status" ? 0 : 2;
   }
   const args = [sub, ...argv.slice(1)];
+  // Another program on the app's port would answer for it (lib/app-port.ts).
+  const starts = ["up", "restart", "reset"].includes(sub);
+  const before = starts ? await appHolders(team, home) : [];
+  const held = heldByOther(before, sub);
+  if (held) {
+    console.error(`env: ${held}`);
+    return 2;
+  }
   // Inside something that holds the app already (an after-merge command, a6g env use), the lock is that holder's.
   if (sub === "status" || process.env.A6G_APP_LOCK === "held") return runIn(home, team.environment.script, args);
   const status = await withLock(home, "app", ["sh", "-c", `${team.environment.script} "$@"`, "sh", ...args], {
@@ -480,6 +489,8 @@ export async function env(argv: string[]): Promise<number> {
   });
   // The script's own restart is a rebuild as much as a merge's is.
   if ((sub === "restart" || sub === "reset") && status !== TIMED_OUT) noteAppBuild(home, status === 0);
+  const left = sub !== "up" && status === 0 ? leftRunning(before) : null;
+  if (left) console.error(`env: ${left}`);
   if (status === TIMED_OUT)
     console.error(`env: the team's app stayed busy for ${ENV_WAIT_MIN} minutes (a merge, a check after merges, or a6g env use); try again`);
   return status;

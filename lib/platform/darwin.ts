@@ -170,6 +170,21 @@ export const darwin: Platform = {
   hold: (command, to) => ({ argv: ["/usr/bin/sandbox-exec", "-p", sandboxProfile(to), "/bin/sh", "-c", command] }),
   startedWith: (pid) =>
     spawnSync("/bin/ps", ["eww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 * 1024 }).stdout ?? "",
+  listeningOn(port) {
+    const lsof = (...args: string[]): string[] =>
+      (spawnSync("/usr/sbin/lsof", ["-w", "-nP", ...args], { encoding: "utf8", timeout: 10_000 }).stdout ?? "").split("\n");
+    const found: { pid: number; name: string; folder: string }[] = [];
+    for (const line of lsof(`-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"))
+      if (line.startsWith("p")) found.push({ pid: Number(line.slice(1)), name: "", folder: "" });
+      else if (line.startsWith("c")) Object.assign(found.at(-1) ?? {}, { name: line.slice(1) });
+    return found.map((one) => ({
+      ...one,
+      folder:
+        lsof("-a", "-d", "cwd", "-p", String(one.pid), "-Fn")
+          .find((line) => line.startsWith("n"))
+          ?.slice(1) ?? "",
+    }));
+  },
   workingIn(folder) {
     const user = String(process.getuid?.() ?? "");
     const listed = spawnSync("/usr/sbin/lsof", ["-w", "-a", "-d", "cwd", "-u", user, "-Fpn"], { encoding: "utf8", timeout: 10_000 });

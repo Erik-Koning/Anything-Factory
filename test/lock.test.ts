@@ -1,7 +1,8 @@
-import { a6g, baseTeam, makeRepo, tmp } from "./helpers.ts";
+import { a6g, baseTeam, makeRepo, ROOT, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { acquire, OVERRAN, TIMED_OUT, withLock } from "../lib/lock.ts";
@@ -201,6 +202,91 @@ describe("a6g env", () => {
     merge?.();
     assert.equal(inside.code, 0, inside.out);
     assert.match(calls(), /up held=held\n$/);
+  });
+
+  test("an app that isn't the team's, on the port its own would answer on, is refused by name; one its restart left running is said", async () => {
+    const serve = async (cwd: string) => {
+      const words = `require("node:http").createServer((_, r) => r.end("old")).listen(Number(process.argv[1] ?? 0), "127.0.0.1", function () { console.log(this.address().port); })`;
+      const child = spawn(process.execPath, ["-e", words], { cwd, stdio: ["ignore", "pipe", "ignore"] });
+      const port = Number(await new Promise<string>((done) => child.stdout.once("data", (chunk) => done(String(chunk)))));
+      return { child, port, pid: child.pid ?? 0 };
+    };
+    const team = (home: string, health: string) => {
+      write(home, { ".a6g/team.json": { ...baseTeam({ environment: { script: "sh env.sh", health: [health] } }) }, "env.sh": 'echo "ran $1"\n' });
+      return (sub: string) =>
+        a6g(["env", sub], { cwd: home, env: { A6G_HOME_DIR: home, A6G_TEAM: "fixture", A6G_ROLE: "planner", A6G_RUN: `${home}-run` } });
+    };
+    const other = makeRepo();
+    const home = makeRepo();
+    const left = await serve(other);
+    const own = await serve(home);
+    try {
+      const env = team(home, `http://localhost:${left.port}/`);
+      for (const sub of ["up", "restart", "reset"]) {
+        const ran = await env(sub);
+        assert.equal(ran.code, 2, ran.out);
+        assert.doesNotMatch(ran.out, /ran /, "the team's script wasn't run");
+        assert.ok(ran.out.includes(`(process ${left.pid}, from ${other}`), ran.out);
+        assert.match(ran.out, new RegExp(`port ${left.port} is answered by node .*isn't this team's app.*kill ${left.pid}`));
+      }
+      assert.match((await env("down")).out, /ran down/);
+      // The team's own, already up, is the script's to say. One that a restart leaves as it was is what it was.
+      const mine = team(home, `http://127.0.0.1:${own.port}/`);
+      const up = await mine("up");
+      assert.equal(up.code, 0, up.out);
+      assert.doesNotMatch(up.out, /process/);
+      const again = await mine("restart");
+      assert.equal(again.code, 0, again.out);
+      assert.match(again.out, new RegExp(`port ${own.port} is still answered by .*process ${own.pid}.*from before the restart.*kill ${own.pid}`));
+      // An address by name goes through a proxy, whose folder says nothing of the app behind it.
+      assert.equal((await team(home, `any:http://app.localhost:${left.port}/`)("up")).code, 0);
+    } finally {
+      left.child.kill();
+      own.child.kill();
+    }
+  });
+
+  test("the env adapter ends all that its app started, and doesn't take another program's answer for its app", async () => {
+    const home = makeRepo();
+    const port = await new Promise<number>((done) => {
+      const server = createServer().listen(0, "127.0.0.1", () => {
+        const { port } = server.address() as AddressInfo;
+        server.close(() => done(port));
+      });
+    });
+    // As npm does: what's started starts another, and that one listens.
+    const filled = readFileSync(join(ROOT, "templates/team/adapters/env.sh"), "utf8")
+      .replace("{{PORT}}", String(port))
+      .replace("{{INSTALL}}", ":")
+      .replace("{{SERVE}}", "sh run.sh");
+    write(home, {
+      ".a6g/adapters/env.sh": filled,
+      "run.sh": "node server.js\necho ended\n",
+      "server.js": 'require("node:http").createServer((_, r) => r.end(String(process.pid))).listen(process.env.PORT, "127.0.0.1");\n',
+    });
+    const env = (sub: string) => {
+      const ran = spawnSync("bash", [".a6g/adapters/env.sh", sub], { cwd: home, encoding: "utf8" });
+      return { code: ran.status, out: `${ran.stdout}${ran.stderr}` };
+    };
+    const who = async (): Promise<number> => Number(await (await fetch(`http://127.0.0.1:${port}/`)).text());
+    let left = 0;
+    try {
+      assert.match(env("up").out, /env: app up at/);
+      const first = await who();
+      assert.match(env("up").out, /already up/);
+      const again = env("restart");
+      assert.equal(again.code, 0, again.out);
+      left = await who();
+      assert.notEqual(left, first, "a restart starts another one");
+      // What it started last is forgotten, as after a crash, and still answers.
+      rmSync(join(home, ".a6g/run/env/app.pid"));
+      const up = env("up");
+      assert.equal(up.code, 1, up.out);
+      assert.match(up.out, /another program answers at .*so the app wasn't started/);
+    } finally {
+      if (left) process.kill(left);
+      env("down");
+    }
   });
 
   test("the env adapter runs without the variables that say an agent started it, under the app lock or not", async () => {

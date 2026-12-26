@@ -9,7 +9,7 @@ import type { Platform } from "./types.ts";
 export type { Command, DockerApp, Job, Platform } from "./types.ts";
 
 const named = (process.env.A6G_PLATFORM ?? process.platform) === "darwin" ? darwin : linux;
-// What holds a step is this machine's own kernel, whichever system the tests say it is.
+// What holds a step is this machine's own kernel, and its own tools say what listens, whichever system the tests say it is.
 const own = process.platform === "darwin" ? darwin : linux;
-export const platform: Platform = named === own ? named : { ...named, hold: own.hold };
+export const platform: Platform = named === own ? named : { ...named, hold: own.hold, listeningOn: own.listeningOn };
 export const onLinux = named === linux;
