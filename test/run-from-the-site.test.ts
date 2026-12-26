@@ -186,6 +186,17 @@ describe("what a machine offers to start", () => {
     assert.equal(on.code, 0, on.out);
     assert.match(on.out, /now starts the projects the web app asks for/);
     assert.match(on.out, /isn't connected to it yet: a6g connect mongo/);
+    // The watchdog is what sees the asks: with no version installed for it to run, that's said, with what to run.
+    assert.match(on.out, /nothing here looks for its asks yet: the watchdog does.*node bin\/a6g\.ts self-install.*a6g watchdog install/s);
+    const job = join(home, "Library", "LaunchAgents", "ca.a6g.watchdog.plist");
+    assert.equal(existsSync(job), false);
+    // With one, it's seen to here, as a6g start sees to it, and said; once it's there, nothing more is.
+    write(A6G_HOME, { "current/bin/a6g.ts": "" });
+    const seen = await a6g(["connect", "app", "--projects", "~/code"]);
+    assert.equal(seen.code, 0, seen.out);
+    assert.match(seen.out, /watchdog installed/);
+    assert.equal(existsSync(job), true);
+    assert.doesNotMatch((await a6g(["connect", "app", "--projects", "~/code"])).out, /watchdog/);
     assert.equal(settings().projects.dir, dir);
     assert.match((await a6g(["connect"])).out, /starts the projects the web app asks for, in .*code/);
     assert.match((await a6g(["projects"])).out, /starts the projects https:\/\/app\.example\.test asks for, in ~\/code/);

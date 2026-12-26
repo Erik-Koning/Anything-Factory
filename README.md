@@ -796,8 +796,8 @@ terminal: `a6g connect app --projects ~/code` names the one folder it may start 
 or Downloads, which the watchdog can't read), and `--no-projects` takes it back. From then on its report names the
 repositories directly inside that folder that have no team, and its subscriptions, and an admin sees **Start a
 project** on the app for it. An ask there takes their authenticator's code and is a control in the task graphs'
-database, like a pause, so the Mac also needs `a6g connect mongo`. The watchdog, which looks each minute, picks it up
-and tells you through your own channels, then makes the repository when it's new, drafts the team (`a6g init
+database, like a pause, so the Mac also needs `a6g connect mongo`. The watchdog, which looks each minute and is
+installed with this if it wasn't (`--projects` says so), picks it up and tells you through your own channels, then makes the repository when it's new, drafts the team (`a6g init
 --no-interview`), records the budget, subscriptions, agreement and pause you chose, runs the setup agent with nobody
 there (a fixed list of tools; it writes what it assumed into the brief), proves it with `a6g check --run`, registers it
 and starts it. One at a time. `a6g projects` shows each ask and where it stands, and its log is

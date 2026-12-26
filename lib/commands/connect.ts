@@ -20,9 +20,9 @@
 // Keychain, and is kept only after a test message goes through (or, for WhatsApp, while Meta reviews the template).
 // The heartbeat (lib/heartbeat.ts) is kept only after a test ping goes through. The web app's link (lib/app.ts) is
 // made by signing in to the app in a browser and approving this machine there.
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   APP_FILE,
   appSettings,
@@ -62,10 +62,11 @@ import {
 } from "../email.ts";
 import { recordSend } from "../channels.ts";
 import { forgetHeartbeat, HEARTBEAT_FILE, heartbeatSettings, heartbeatUrl, hostOf, lastPing, ping, saveHeartbeat } from "../heartbeat.ts";
-import { readRegistry, teamFile } from "../paths.ts";
+import { A6G_HOME, entryOf, readRegistry, teamFile } from "../paths.ts";
 import { platform } from "../platform/index.ts";
 import { operatorOnly } from "../session.ts";
 import { connectionJobs, connectionsStatus, connectKind, disconnectKind, isConnection, KIND_IDS } from "./connections.ts";
+import { ensureWatchdog, watchdogInstalled } from "./watchdog.ts";
 import { die, localTime, parseArgs, readJson, text } from "../util.ts";
 import {
   businessNumber,
@@ -486,6 +487,11 @@ function keepProjects(dir: string | null): number {
   on it and starts it; this machine's report now names the repositories in the folder. You hear of each one here
   (a6g connect email), and a6g projects shows them. a6g connect app --no-projects stops it.`);
   if (!hasUri()) console.warn("a6g: a project from the web app keeps its tasks in MongoDB, and this machine isn't connected to it yet: a6g connect mongo");
+  // Nothing but the watchdog sees the asks, and a machine that has started no team yet has none.
+  if (!watchdogInstalled() && !existsSync(entryOf(join(A6G_HOME, "current"))))
+    console.warn(`a6g: nothing here looks for its asks yet: the watchdog does, each minute, and it runs the installed factory, which this
+  machine doesn't have. In your Anything Factory checkout: node bin/a6g.ts self-install, then a6g watchdog install`);
+  else ensureWatchdog();
   return 0;
 }
 
@@ -599,10 +605,11 @@ Approve it only if you started this, here, just now. The code works for ${minute
     die(`the app linked this machine, but its token couldn't be kept in the ${platform.vault}; unlink it from the web app's Machines page`, 1);
   // Kept either way, like a6g connect mongo's, so a network that changes the host's name doesn't change which machine this is.
   saveMachineName(name);
+  const watched = watchdogInstalled() || projects ? "" : " once it's installed (a6g start does it, or a6g watchdog install)";
   console.info(`a6g: ${name} is linked to ${outcome.token.account || "your account"} on ${base}.
-  The watchdog reports it and its teams there every five minutes; a machine that reports nothing for ${IDLE_DAYS} days is
-  unlinked. Unlink it from the app's Machines page, or with a6g disconnect app. Its token is in the ${platform.vault}, and
-  ${APP_FILE} says what it's linked to.`);
+  The watchdog reports it and its teams there every five minutes${watched}; a machine that reports nothing
+  for ${IDLE_DAYS} days is unlinked. Unlink it from the app's Machines page, or with a6g disconnect app. Its token is in the
+  ${platform.vault}, and ${APP_FILE} says what it's linked to.`);
   if (moved && left)
     console.warn(`a6g: its link before this one couldn't be ended (${left}): whoever it was linked to unlinks it, from Machines on ${moved.url}`);
   if (projects !== undefined) keepProjects(projects);
