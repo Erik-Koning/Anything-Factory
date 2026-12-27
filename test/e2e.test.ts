@@ -412,10 +412,12 @@ describe("the suite's time limit", () => {
     const work = tmp("a6g-work-");
     const pids = join(work, "pids");
     const started = Date.now();
-    const ran = await runPlaywright(home, { config: "playwright.config.mjs", env: { PIDS: pids }, timeoutMin: 0.08, work, graceMs: 600 });
+    // Time for the browser runner to start on a busy computer: what's tested is what happens once the time is up.
+    const limitMs = 15_000;
+    const ran = await runPlaywright(home, { config: "playwright.config.mjs", env: { PIDS: pids }, timeoutMin: limitMs / 60_000, work, graceMs: 600 });
     const took = Date.now() - started;
     assert.deepEqual([ran.timedOut, ran.status], [true, null]);
-    assert.ok(took < 12_000, `it stopped waiting (${took} ms)`);
+    assert.ok(took < limitMs + 7_000, `it stopped waiting (${took} ms)`);
     assert.ok(existsSync(pids), "the test got as far as starting them");
     const [deaf, away] = [pids, `${pids}.away`].map((file) => Number(readFileSync(file, "utf8"))) as [number, number];
     const alive = (pid: number): boolean => {
