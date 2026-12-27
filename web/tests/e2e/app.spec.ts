@@ -2478,8 +2478,11 @@ test("a decision the council settled is in the task graph: dated, before the tas
     const fact = (term: string) => decided.locator(`dl.facts dt:text-is("${term}") + dd`);
     await expect(fact("Decided on").getByRole("link", { name: "#930 Order confirmation page" })).toHaveAttribute("href", "/t/shop/tasks/930");
     await expect(fact("Led to").getByRole("link", { name: "#931 Show the carrier's estimate as an estimate" })).toBeVisible();
-    await fact("In the graph").getByRole("link").click();
-    await expect(page).toHaveURL(/\/t\/shop\/graph\?at=d930$/);
+    const place = fact("In the graph").getByRole("link");
+    await expect(place).toHaveAttribute("href", "/t/shop/graph?at=d930");
+    await place.click();
+    // Once it's drawn, the address says the level it opened on (components/level-graph.tsx): the work in no journey.
+    await expect(page).toHaveURL(/\/t\/shop\/graph\?at=none$/);
     // On the level of the task it was decided on: a card of its own kind, saying who settled it and what.
     const cards = page.locator(".level-graph .react-flow__node");
     const card = cards.filter({ hasText: "What does the order confirmation say first?" });
