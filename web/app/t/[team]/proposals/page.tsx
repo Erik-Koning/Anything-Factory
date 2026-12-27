@@ -10,16 +10,19 @@ import { DIMENSIONS, type Score } from "../../../../../lib/tasks/model.ts";
 import { holds } from "../../../../server/access.ts";
 import type { Task } from "../../../../server/factory.ts";
 import { originsFor } from "../../../../server/origin.ts";
-import { proposals } from "../../../../server/views.ts";
+import { operatorsTurn, proposals, type Turn, turnOf, TURNS } from "../../../../server/views.ts";
 import { readAhead, tasksOf, teamFor } from "../team.ts";
 
 export const metadata: Metadata = { title: "Decisions" };
 
-const HEADINGS: Record<string, string> = {
-  question: "Escalated to you",
-  proposed: "Proposed",
-  researching: "Being researched",
-  triage: "In triage",
+// Each group by whose turn it is (server/views.ts turnOf), and what a person needn't do about those that aren't theirs.
+const GROUPS: Record<Turn, { heading: string; hint?: string }> = {
+  escalated: { heading: "Escalated to you" },
+  approve: { heading: "Yours to approve" },
+  approver: { heading: "With the approver", hint: "The team settles these. Decide one yourself only when it can't wait." },
+  answered: { heading: "Answered, with the planner", hint: "These have their answer. The planner records it and moves the task on." },
+  researching: { heading: "Being researched" },
+  triage: { heading: "In triage", hint: "The planner sorts these. Decide one yourself only when it can't wait for the planner." },
 };
 
 export default async function ProposalsPage({ params, searchParams }: { params: Promise<{ team: string }>; searchParams: SearchParams }) {
@@ -33,10 +36,10 @@ export default async function ProposalsPage({ params, searchParams }: { params: 
     ...proposals(tasks),
     ...tasks.filter((t) => t.status === "triage" && t.kind !== "journey" && t.kind !== "design" && t.kind !== "direction"),
   ];
-  const groups = Object.keys(HEADINGS)
-    .map((status) => ({ status, tasks: waiting.filter((t) => t.status === status) }))
-    .filter((g) => g.tasks.length);
   const approval = team.approval;
+  const groups = TURNS.map((turn) => ({ turn, ...GROUPS[turn], tasks: waiting.filter((t) => turnOf(t, approval) === turn) })).filter(
+    (g) => g.tasks.length
+  );
   return (
     <>
       <Notice searchParams={searchParams} />
@@ -50,15 +53,18 @@ export default async function ProposalsPage({ params, searchParams }: { params: 
               : `This team's approver decides up to size ${approval.maxSize}; larger ones and what it escalates come to you.`
           : ""}
       </p>
+      {groups.length && !groups.some((g) => operatorsTurn(g.turn)) ? (
+        <p className="small">
+          <b>None of these waits on you.</b>
+        </p>
+      ) : null}
       {groups.length ? (
         groups.map((g) => (
-          <section key={g.status} className="panel" aria-labelledby={`h-${g.status}`}>
-            <h2 id={`h-${g.status}`}>
-              {HEADINGS[g.status]} <span className="muted">{g.tasks.length}</span>
+          <section key={g.turn} className="panel" aria-labelledby={`h-${g.turn}`}>
+            <h2 id={`h-${g.turn}`}>
+              {g.heading} <span className="muted">{g.tasks.length}</span>
             </h2>
-            {g.status === "triage" ? (
-              <p className="hint">The planner sorts these. Decide one yourself only when it can&apos;t wait for the planner.</p>
-            ) : null}
+            {g.hint ? <p className="hint">{g.hint}</p> : null}
             <ul className="plain rows">
               {g.tasks.map((t) => (
                 <Proposal key={t.id} team={team.name} task={t} origin={origins.of(t, true)} />

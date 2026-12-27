@@ -813,7 +813,7 @@ test("the admin approves one proposal with a note and rejects another with a rea
   const { page } = admin;
   const { approve, reject } = state().proposals;
   await page.goto("/t/shop/proposals");
-  await expect(page.getByRole("heading", { name: "Proposed" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Yours to approve" })).toBeVisible();
 
   // Each proposal leads with its ask, its facts in a grey line under its title; its score is a line of its figures
   // beside "Show the case", which opens the bars that say what each figure means with the rest of the case.
@@ -889,10 +889,18 @@ test("the admin sees what waits on them and answers a question with one of its o
   const open = await shop.evaluate((row) => (row as HTMLDetailsElement).open);
   const figure = shop.locator("summary a", { hasText: "2 waiting on you" });
   await expect(figure).toHaveAttribute("href", "/t/shop/inbox");
+  // Beside Decisions, how many of them are the admin's to decide: the question is one, until it's answered (below).
+  const decisions = shop.locator(".shortcuts a", { hasText: "Decisions" });
+  const yours = async (): Promise<number> => Number(/^Decisions(?: \((\d+) yours\))?$/.exec((await decisions.textContent()) ?? "")?.[1] ?? 0);
+  const before = await yours();
+  expect(before).toBeGreaterThan(1);
   await figure.click();
   await expect(page).toHaveURL(/\/t\/shop\/inbox$/);
   await page.goBack();
   await expect(page.locator("details#shop")).toHaveJSProperty("open", open);
+  await page.goto("/t/shop/proposals");
+  await expect(page.getByRole("region", { name: /^Escalated to you/ }).locator(`#task-${question}`)).toBeVisible();
+  await expect(page.getByText("None of these waits on you.")).toHaveCount(0);
   await page.goto("/t/shop");
   // Every page says how much waits; the overview asks for an answer.
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /Waiting on you/ })).toContainText("2");
@@ -1003,8 +1011,30 @@ test("the admin sees what waits on them and answers a question with one of its o
   await expect(page.locator(`li.waiting#task-${question}`)).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Team" }).getByRole("link", { name: /Waiting on you/ })).toContainText("1");
 
-  // In the graph: the operator's note, marked as the answer, and the task where it was, for the planner to move on.
+  // Decisions says the same: answered, no longer escalated to them, and not counted as theirs on Teams.
   const { graph, accounts } = await databases();
+  await page.goto("/t/shop/proposals");
+  await expect(page.getByRole("region", { name: /^Answered, with the planner/ }).locator(`#task-${question}`)).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Escalated to you/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /^Yours to approve/ })).toBeVisible();
+  await page.goto("/");
+  expect(await yours()).toBe(before - 1);
+  // Where the team's approver settles the proposals, none of them is the admin's, and both pages say so.
+  const shopTeam = graph.collection("teams");
+  const approval = (await shopTeam.findOne({ _id: "shop" as never }))?.approval;
+  await shopTeam.updateOne({ _id: "shop" as never }, { $set: { approval: { ...approval, mode: "full", stakeholders: "screened" } } });
+  try {
+    await page.goto("/t/shop/proposals");
+    await expect(page.getByRole("region", { name: /^With the approver/ }).locator(`#task-${state().proposals.untouched}`)).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^Yours to approve/ })).toHaveCount(0);
+    await expect(page.getByText("None of these waits on you.")).toBeVisible();
+    await page.goto("/");
+    await expect(decisions).toHaveText("Decisions");
+  } finally {
+    await shopTeam.updateOne({ _id: "shop" as never }, { $set: { approval } });
+  }
+
+  // In the graph: the operator's note, marked as the answer, and the task where it was, for the planner to move on.
   const task = (await graph.collection("tasks").findOne({ _id: `shop:${question}` as never })) as unknown as Task;
   expect(task).toMatchObject({ status: "question" });
   expect(task.notes.at(-1)).toMatchObject({ by: "operator", kind: "answer", text: "(b) open them to signed-in customers.\n\nShow the totals too." });
@@ -3704,7 +3734,7 @@ test("an admin session without its second factor is refused every admin page and
   await verified.page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(verified.page.getByRole("heading", { name: "Teams", exact: true })).toBeVisible();
   await verified.page.goto("/t/shop/proposals");
-  await expect(verified.page.getByRole("heading", { name: "Proposed" })).toBeVisible();
+  await expect(verified.page.getByRole("heading", { name: "Yours to approve" })).toBeVisible();
   await verified.context.close();
 });
 

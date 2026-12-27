@@ -2,7 +2,7 @@
 // turned down. Built with the factory's own newTask, as its commands make them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type FeatureRequest, MERGE, newTask, type Status, type Task } from "../../../lib/tasks/model.ts";
+import { type ApprovalRules, type FeatureRequest, MERGE, newTask, type Status, type Task } from "../../../lib/tasks/model.ts";
 import {
   budgetControl,
   type Control,
@@ -38,6 +38,8 @@ import {
   releasesShown,
   requestState,
   stuckShown,
+  toDecide,
+  turnOf,
 } from "../../server/views.ts";
 
 let next = 1;
@@ -77,7 +79,7 @@ test("progress counts work by where it is, journeys aside", () => {
     progress(tasks).map((p) => [p.label, p.count]),
     [
       ["Triage", 0],
-      ["To decide", 2],
+      ["Proposed", 2],
       ["To build", 1],
       ["Building", 1],
       ["In review", 0],
@@ -133,6 +135,45 @@ test("proposals: escalated first, then proposed by priority, then researched; ne
     proposals([low, journey, researching, high, question, task("approved")]).map((t) => t.id),
     [question.id, high.id, low.id, researching.id]
   );
+});
+
+const score = (size: "S" | "M" | "L"): Task["score"] => ({
+  ...{ pain: 1, reach: 1, revenue: 1, wow: 1, distribution: 1, leverage: 1, urgency: 1, risk: 1 },
+  confidence: "asks",
+  size,
+  why: "x",
+});
+const thresholds: ApprovalRules = { mode: "thresholds", maxSize: "M", findings: "planner" };
+
+test("a proposal is the operator's turn only while it waits on them: escalated and unanswered, or theirs to approve", () => {
+  const at = (status: Status, fields: Partial<Task> = {}): Task =>
+    task(status, { history: [{ at: "2026-12-26T19:00:00.000Z", by: "planner", what: `→ ${status}`, to: status }], ...fields });
+  const answer = (when: string) => ({ at: when, by: "operator", kind: "answer" as const, text: "(d)" });
+  assert.equal(turnOf(at("question"), thresholds), "escalated");
+  // Answered: it keeps its status until the planner acts on it, and it's the planner's turn from the moment it's sent.
+  assert.equal(turnOf(at("question", { notes: [answer("2026-12-26T20:19:00.000Z")] }), thresholds), "answered");
+  // An answer from before it was raised again doesn't answer it now.
+  assert.equal(turnOf(at("question", { notes: [answer("2026-12-26T18:00:00.000Z")] }), thresholds), "escalated");
+  assert.equal(turnOf(at("researching"), thresholds), "researching");
+  assert.equal(turnOf(at("triage"), thresholds), "triage");
+
+  assert.equal(turnOf(at("proposed", { score: score("M") }), thresholds), "approver");
+  assert.equal(turnOf(at("proposed", { score: score("L") }), thresholds), "approve", "over the team's size");
+  assert.equal(turnOf(at("proposed", { score: score("L") }), { ...thresholds, mode: "full" }), "approver");
+  assert.equal(turnOf(at("proposed", { score: score("S") }), { ...thresholds, mode: "operator" }), "approve");
+  assert.equal(turnOf(at("proposed", { score: score("S"), request: "r1" }), thresholds), "approver", "the planner has yet to screen it");
+  const clear = { verdict: "clear" as const, note: "x", by: "planner", at: "2026-12-26T18:00:00.000Z" };
+  assert.equal(turnOf(at("proposed", { score: score("S"), request: "r1", screen: clear }), thresholds), "approve", "a stakeholder's words");
+  assert.equal(turnOf(at("proposed", { score: score("S"), request: "r1", screen: clear }), { ...thresholds, stakeholders: "screened" }), "approver");
+  assert.equal(turnOf(at("proposed"), thresholds), "approver", "one with no score yet waits on the team");
+});
+
+test("what's the operator's to decide leaves out what's answered and what the approver settles", () => {
+  const answered = task("question", { notes: [{ at: "2099-01-01T00:00:00.000Z", by: "operator", kind: "answer", text: "(d)" }] });
+  const tasks = [answered, task("proposed", { score: score("S") }), task("researching"), task("triage"), task("proposed", { kind: "journey" })];
+  assert.equal(toDecide(tasks, thresholds), 0);
+  assert.equal(toDecide([...tasks, task("question"), task("proposed", { score: score("L") })], thresholds), 2);
+  assert.equal(toDecide(tasks, { ...thresholds, mode: "operator" }), 1);
 });
 
 test("the board: a lane per step, journeys aside, each in its order, and rejected work only counted", () => {

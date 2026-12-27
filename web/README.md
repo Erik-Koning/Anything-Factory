@@ -305,8 +305,12 @@ Better Auth endpoint, as the admin of another organisation, and finds nothing to
 - **Switch team**, beside each team's name: the other teams you follow and their state, keeping the page you're on.
 - `/t/<team>/requests` and `/t/<team>/requests/<id>`: the form, the list, and each request with its status, the tasks
   it became and theirs, notes and the reason when it's turned down. Contributors see their own.
-- `/t/<team>/proposals` (admins): proposals with who they came from, their gate and score; approve with a note, reject
-  with a reason, send back for research, escalate. Tasks in triage come last, for when one can't wait for the planner.
+- `/t/<team>/proposals` Decisions (admins): every proposal that isn't settled, grouped by whose turn it is (`turnOf` in
+  `server/views.ts`): "Escalated to you" and "Yours to approve" (by the team's `approval`) are the operator's; "With the
+  approver", "Answered, with the planner", "Being researched" and "In triage" are the team's, and can still be decided
+  here. When none is the operator's it says so, and Teams counts only theirs beside Decisions. Each proposal comes with
+  who it came from, its gate and score; approve with a note, reject with a reason, send back for research, escalate.
+  Tasks in triage come last, for when one can't wait for the planner.
 - `/t/<team>/decided` (members and admins; the tab reads **Decided for you** to an admin, **Decision log** to a
   member): the decision log, every question the team answered in the operator's place (`a6g decision record`). What's
   flagged and not reviewed comes first, then what stands, then what was overturned. Each says what was chosen, what

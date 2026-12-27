@@ -1,5 +1,16 @@
 // What the pages show of a team's graph, worked out from the factory's documents (never stored).
-import { allowsRules, claimRank, type FeatureRequest, journeyDue, MERGE, type Status, type Task } from "../../lib/tasks/model.ts";
+import {
+  allowsRules,
+  answersOn,
+  type ApprovalRules,
+  claimRank,
+  type FeatureRequest,
+  journeyDue,
+  MERGE,
+  operatorsToApprove,
+  type Status,
+  type Task,
+} from "../../lib/tasks/model.ts";
 import { ACTION_WORDS, type Control, describeHold, isTeamAction } from "../../lib/tasks/controls.ts";
 import { ONLINE_MIN } from "../../lib/fleet.ts";
 import type { UsageDay } from "../../lib/tasks/spend.ts";
@@ -12,7 +23,8 @@ import type { ReleasesState, TeamState } from "../../lib/tasks/teams.ts";
 // How many tasks are where, in words a contributor reads (journeys aren't counted: they group tasks).
 export const PROGRESS: { label: string; statuses: Status[] }[] = [
   { label: "Triage", statuses: ["triage"] },
-  { label: "To decide", statuses: ["proposed", "researching", "question"] },
+  // The board's word for them: most are the approver's to settle, so nothing here says they're the reader's.
+  { label: "Proposed", statuses: ["proposed", "researching", "question"] },
   { label: "To build", statuses: ["approved"] },
   { label: "Building", statuses: ["building"] },
   { label: "In review", statuses: ["review"] },
@@ -79,6 +91,20 @@ export function proposals(tasks: Task[]): Task[] {
     .filter((t) => PROPOSALS.includes(t.status) && t.kind !== "journey" && t.kind !== "design" && t.kind !== "direction")
     .sort((a, b) => PROPOSALS.indexOf(a.status) - PROPOSALS.indexOf(b.status) || (b.priority ?? -1) - (a.priority ?? -1) || Number(a.id) - Number(b.id));
 }
+
+// Whose turn it is on a proposal, in the order the Decisions page shows them: the operator's (escalated to them and not
+// answered yet, or theirs to approve by the team's rules), the approver's, or the planner's (answered, being researched,
+// in triage). An answered question keeps its status until the planner acts on it, and waits on nobody else meanwhile.
+export const TURNS = ["escalated", "approve", "approver", "answered", "researching", "triage"] as const;
+export type Turn = (typeof TURNS)[number];
+export function turnOf(task: Task, approval?: ApprovalRules): Turn {
+  if (task.status === "question") return answersOn(task).length ? "answered" : "escalated";
+  if (task.status === "researching" || task.status === "triage") return task.status;
+  return operatorsToApprove(task, approval) ? "approve" : "approver";
+}
+export const operatorsTurn = (turn: Turn): boolean => turn === "escalated" || turn === "approve";
+// How many proposals wait on the operator: what Teams says beside Decisions.
+export const toDecide = (tasks: Task[], approval?: ApprovalRules): number => proposals(tasks).filter((t) => operatorsTurn(turnOf(t, approval))).length;
 
 // --- The board ----------------------------------------------------------------------------------------------------
 // A column per step of a task's way through the team, left to right: the planner triages, the approver (or the

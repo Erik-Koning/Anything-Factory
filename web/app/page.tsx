@@ -34,7 +34,7 @@ import { linkedMachines, type Machine, ownersOf } from "../server/machines.ts";
 import { aheadOf, type Start, startOpen, starts } from "../server/starts.ts";
 import { activityOf, WORK_REFRESH_MIN, WORK_REFRESH_S } from "../server/activity.ts";
 import { requireViewer } from "../server/viewer.ts";
-import { dollars, merges, offSite, progress, proposals, quietSince } from "../server/views.ts";
+import { dollars, merges, offSite, progress, quietSince, toDecide } from "../server/views.ts";
 import { decideAction } from "./t/[team]/actions.ts";
 
 export const metadata: Metadata = { title: "Teams" };
@@ -147,7 +147,7 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
       {rows.length ? (
         <TeamFolds count={rows.length}>
           <ul className="plain team-rows" aria-labelledby="all-teams">
-            {rows.map(({ team, tasks, waiting, asks: teamAsks, waits, checks, controls, cycles, lastMerge, limits }) => {
+            {rows.map(({ team, tasks, yours, asks: teamAsks, waits, checks, controls, cycles, lastMerge, limits }) => {
               const role = roleIn(viewer, team.name);
               const status = team.status;
               const atWork = status ? Object.entries(status.members).filter(([, n]) => n > 0) : [];
@@ -365,7 +365,7 @@ export default async function TeamsPage({ searchParams }: { searchParams: Search
                         {board ? <Link href={`/t/${team.name}/board`}>Board</Link> : null}
                         <Link href={`/t/${team.name}/requests`}>Requests</Link>
                         {holds(viewer, "proposals", team.name) ? (
-                          <Link href={`/t/${team.name}/proposals`}>To decide{waiting ? ` (${waiting})` : ""}</Link>
+                          <Link href={`/t/${team.name}/proposals`}>Decisions{yours ? ` (${yours} yours)` : ""}</Link>
                         ) : null}
                         {control && status?.subscriptions ? <Link href={`/t/${team.name}/settings#subscriptions`}>Subscriptions</Link> : null}
                       </p>
@@ -570,7 +570,8 @@ async function summary(team: TeamDoc, control: boolean) {
   return {
     tasks,
     controls,
-    waiting: proposals(tasks).length,
+    // The proposals that are the operator's to decide, not those the approver settles.
+    yours: toDecide(tasks, team.approval),
     asks: waitingCount(tasks),
     // What waits on the operator now, longest waiting first: the questions, then blocked work.
     waits: [...questions, ...blocked],

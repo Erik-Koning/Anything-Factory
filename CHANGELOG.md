@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Decisions says whose turn it is.** A question you had answered stayed under "Escalated to you" until the planner acted
+  on it, and every other proposal looked like it waited on you, while Waiting on you rightly said nothing did. Each is now
+  under who has the next move: "Escalated to you" and "Yours to approve" are yours, "With the approver" and "Answered, with
+  the planner" are the team's. When none is yours the page says so, and you can still decide any of them.
+  - Teams counts only yours beside **Decisions**, where it counted every proposal as "To decide". That step of the work is
+    called Proposed there and on a team's overview, as on its board.
+
 ## 0.10.0: Several Macs on a team, and projects that start from the site
 
 - **Start a project says which Mac, first.** The web app's form now opens with a choice of Mac. It used to show only the

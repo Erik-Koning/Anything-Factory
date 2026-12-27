@@ -637,6 +637,18 @@ const stakeholdersOperator: Check = (t, _to, _actor, { approval, settledBuild })
     return `work from a stakeholder is the operator's to approve (team.json approval.stakeholders): a6g task escalate ${t.id} --reason "…"`;
   return null;
 };
+// Whether a proposal is the operator's to approve as the team's rules stand, so its approver could only send it up: every
+// one where they decide them all, work over the team's size, a stakeholder's words the approver may not settle. One the
+// planner has yet to score or screen isn't theirs for that alone. The checks are the approver's own, in RULES.
+export const operatorsToApprove = (t: Task, approval?: ApprovalRules): boolean => {
+  const unscreened = fromStakeholder(t) && !t.screen;
+  const check = unscreened ? first(approverActs, withinThresholds) : first(approverActs, stakeholdersOperator, withinThresholds);
+  return (
+    t.status === "proposed" &&
+    t.kind !== "journey" &&
+    check(t, "approved", "approver", { all: [], ...(approval ? { approval } : {}), settledBuild: settledToBuild }) !== null
+  );
+};
 // Whether a task's work is finished: done now, or merged once (and reopened since).
 export const finished = (t: Task): boolean => t.status === "done" || t.history.some((e) => e.to === "done" && Boolean(e.sha));
 // The finished tasks under a journey: what was built for it is merged, so its proof is still owed.

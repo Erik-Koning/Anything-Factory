@@ -29,6 +29,7 @@ import {
   nowIso,
   nextClaim,
   OPERATOR,
+  operatorsToApprove,
   priorityOf,
   type Score,
   statusRefusal,
@@ -523,6 +524,32 @@ describe("a6g task, from proposal to merge", () => {
     assert.equal((await store().tasks.get("2"))?.status, "question");
     assert.equal((await a6g(["task", "approve", "2"], as(null))).code, 0, "the operator answers it");
     assert.equal((await store().tasks.get("2"))?.approval?.by, OPERATOR);
+  });
+
+  test("approval: a scored proposal is said to be the operator's exactly when the approver may not approve it", () => {
+    const score = (size: Score["size"]): Score => ({
+      ...{ pain: 1, reach: 1, revenue: 1, wow: 1, distribution: 1, leverage: 1, urgency: 1, risk: 1 },
+      confidence: "data",
+      size,
+      why: "x",
+    });
+    const screen = (verdict: "clear" | "risky") => ({ verdict, note: "x", by: "planner", at: nowIso() });
+    for (const mode of ["operator", "thresholds", "full"] as const)
+      for (const stakeholders of ["operator", "screened"] as const)
+        for (const size of ["S", "M", "L", "XL"] as const)
+          for (const words of [{}, { request: "r1", screen: screen("clear") }, { request: "r1", screen: screen("risky") }]) {
+            const approval: ApprovalRules = { mode, maxSize: "M", findings: "planner", stakeholders };
+            const t: Task = {
+              ...newTask({ team: "shop", title: "Thing", kind: "feature", status: "proposed", by: "planner", score: score(size), ...words }),
+              id: "1",
+              version: 1,
+            };
+            assert.equal(
+              operatorsToApprove(t, approval),
+              moveRefusal(t, "approved", "approve", "approver", { all: [t], approval }) !== null,
+              JSON.stringify({ mode, stakeholders, size, words })
+            );
+          }
   });
 
   test("approval: operator mode keeps the approver out; full lets it approve anything", async () => {
