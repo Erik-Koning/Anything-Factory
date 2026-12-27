@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.1: Finished work goes first
 
 - **Decisions says whose turn it is.** A question you had answered stayed under "Escalated to you" until the planner acted
   on it, and every other proposal looked like it waited on you, while Waiting on you rightly said nothing did. Each is now
@@ -8,6 +8,12 @@
   the planner" are the team's. When none is yours the page says so, and you can still decide any of them.
   - Teams counts only yours beside **Decisions**, where it counted every proposal as "To decide". That step of the work is
     called Proposed there and on a team's overview, as on its board.
+
+- **Finished work goes first, and in order.** Whoever waits for a team's lock now stands in line: the longest wait ends
+  first. The slot used to go to whoever looked at the right moment, and a branch of a few words could wait hours to merge
+  while later ones went by. A merge, and the check after one, also go before the members' own gates: with every gate slot
+  held by a builder's check, one merge used to wait for them while holding the merge lock, and every finished branch
+  behind it waited too.
 
 ## 0.10.0: Several Macs on a team, and projects that start from the site
 

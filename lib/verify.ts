@@ -490,7 +490,8 @@ async function checkOnce(
     if (!app) return busy(`the app lock stayed busy for ${lockWaitMin ?? 30} minutes`);
     process.env.A6G_APP_LOCK = "held";
     try {
-      const gate = await acquire(home, "gate", { slots: team.gate.concurrency, waitMin: lockWaitMin ?? 60, holder });
+      // It holds the merge lock meanwhile, so it goes before the members' own gates.
+      const gate = await acquire(home, "gate", { slots: team.gate.concurrency, waitMin: lockWaitMin ?? 60, holder, first: true });
       try {
         const at = head(home);
         const short = at.slice(0, 9);

@@ -7,9 +7,13 @@
 // A slot directory appears whole: it's filled under another name and renamed into place, which fails while
 // another holder's slot is there. A dead holder's slot is renamed to <slot>.stale-<its token>; only one taker can
 // make that rename, and a slow taker that judged the same slot stale can't move the next holder's slot there.
+//
+// Whoever waits stands in line (<name>/line/), so the longest wait ends first. Without one the slot goes to whoever looks
+// at the right moment: a branch waited five hours to merge while later ones went by. `first` goes to the front, for the
+// work that everyone else's waits for. The line only says who tries next: the slot itself is what one holder has.
 import { spawn, spawnSync, type StdioOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { uptime } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { locksDir } from "./paths.ts";
@@ -183,26 +187,77 @@ export function alone<T>(slot: string, work: () => T, waitMs = 15_000): T {
   }
 }
 
+// A place in the line at `dir`: a file whose name sorts by who goes first, then by when they came. Its owner touches it
+// at every look, so one that hasn't been for UNSEEN_MS (a process that died, was stopped, or gave its pid to another)
+// holds nobody up. With no line to stand in (a folder it can't write), everyone tries at once, as before.
+const UNSEEN_MS = 30_000;
+let came = 0;
+function standInLine(dir: string, holder: string, first: boolean): { ahead: () => number; leave: () => void } {
+  const order = `${String(Date.now()).padStart(14, "0")}-${String(came++).padStart(6, "0")}`;
+  const own = `${first ? 0 : 1}-${order}-${process.pid}-${randomBytes(4).toString("hex")}`;
+  const mine = join(dir, own);
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(mine, `${holder.slice(0, 200)}\n`);
+  } catch {
+    return { ahead: () => 0, leave: () => {} };
+  }
+  return {
+    ahead: () => {
+      const now = new Date();
+      try {
+        utimesSync(mine, now, now);
+      } catch {}
+      let names: string[] = [];
+      try {
+        names = readdirSync(dir).filter((name) => name < own);
+      } catch {}
+      return names.filter((name) => {
+        const seen = mtime(join(dir, name));
+        if (seen !== null && now.getTime() - seen > 10 * 60_000) rmSync(join(dir, name), { force: true });
+        return seen !== null && now.getTime() - seen < UNSEEN_MS && alive(Number(name.split("-")[3]));
+      }).length;
+    },
+    leave: () => rmSync(mine, { force: true }),
+  };
+}
+
 // Waits for one of the slot directories in `paths`; resolves to a release function, or null when none came free in
-// waitMin minutes.
+// waitMin minutes. With a `line`, those who wait go in the order they came, `first` ones before the rest.
 export async function acquireSlot(
   paths: string[],
-  { waitMin = 60, holder = "", onWait, pollMs = 2000 }: { waitMin?: number; holder?: string; onWait?: (text: string) => void; pollMs?: number } = {}
+  {
+    waitMin = 60,
+    holder = "",
+    onWait,
+    pollMs = 2000,
+    line,
+    first = false,
+  }: { waitMin?: number; holder?: string; onWait?: (text: string) => void; pollMs?: number; line?: string; first?: boolean } = {}
 ): Promise<(() => void) | null> {
   for (const path of paths) mkdirSync(dirname(path), { recursive: true });
   const started = Date.now();
+  const place = line ? standInLine(line, holder, first) : null;
   let told = false;
-  for (;;) {
-    for (const path of paths) {
-      const token = takeSlot(path, holder);
-      if (token) return () => releaseSlot(path, token);
+  try {
+    for (;;) {
+      const ahead = place?.ahead() ?? 0;
+      // The next in line tries every slot, one whose holder died too. Those behind take only what's left over.
+      const free = ahead ? paths.filter((path) => !existsSync(path)) : paths;
+      if (!ahead || ahead < free.length)
+        for (const path of free) {
+          const token = takeSlot(path, holder);
+          if (token) return () => releaseSlot(path, token);
+        }
+      if (Date.now() - started > waitMin * 60_000) return null;
+      if (!told) {
+        onWait?.(`${paths.length} in use`);
+        told = true;
+      }
+      await new Promise((done) => setTimeout(done, pollMs));
     }
-    if (Date.now() - started > waitMin * 60_000) return null;
-    if (!told) {
-      onWait?.(`${paths.length} in use`);
-      told = true;
-    }
-    await new Promise((done) => setTimeout(done, pollMs));
+  } finally {
+    place?.leave();
   }
 }
 
@@ -215,11 +270,12 @@ export async function acquire(
     waitMin = 60,
     holder = "",
     onWait,
-  }: { slots?: number | undefined; waitMin?: number | undefined; holder?: string; onWait?: (text: string) => void } = {}
+    first = false,
+  }: { slots?: number | undefined; waitMin?: number | undefined; holder?: string; onWait?: (text: string) => void; first?: boolean } = {}
 ): Promise<(() => void) | null> {
   const dir = join(locksDir(home), name);
   const paths = Array.from({ length: Math.max(1, slots) }, (_, i) => join(dir, `slot-${i}`));
-  return acquireSlot(paths, { waitMin, holder, onWait: () => onWait?.(`waiting for a ${name} slot (${slots} in use)`) });
+  return acquireSlot(paths, { waitMin, holder, first, line: join(dir, "line"), onWait: () => onWait?.(`waiting for a ${name} slot (${slots} in use)`) });
 }
 
 // What a member in a container runs under a team's lock is its own code, and the whole team waits for it. It's stopped
@@ -249,6 +305,7 @@ export async function withLock(
     onTimeout,
     limit,
     onLimit,
+    first = false,
   }: {
     slots?: number | undefined;
     waitMin?: number | undefined;
@@ -259,9 +316,10 @@ export async function withLock(
     onTimeout?: () => void;
     limit?: { min: number; sayMin?: number } | undefined;
     onLimit?: () => void;
+    first?: boolean;
   } = {}
 ): Promise<number> {
-  const release = await acquire(home, name, { slots, waitMin, holder: command.join(" "), onWait: (text) => console.error(`lock: ${text}`) });
+  const release = await acquire(home, name, { slots, waitMin, first, holder: command.join(" "), onWait: (text) => console.error(`lock: ${text}`) });
   if (!release) {
     console.error(`lock: no ${name} slot came free in ${waitMin} min`);
     onTimeout?.();

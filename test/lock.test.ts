@@ -1,7 +1,7 @@
 import { a6g, baseTeam, git, makeRepo, ROOT, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -29,6 +29,47 @@ describe("lock", { concurrency: true }, () => {
     assert.ok(a && b);
     a();
     b();
+  });
+
+  test("those who wait go in the order they came, and the first ones before them", async () => {
+    const home = tmp();
+    const held = await acquire(home, "merge", { slots: 1, waitMin: 1 });
+    const went: string[] = [];
+    const wait = async (name: string, first = false): Promise<void> => {
+      const release = await acquire(home, "merge", { slots: 1, waitMin: 2, holder: name, first });
+      went.push(name);
+      release?.();
+    };
+    const all: Promise<void>[] = [];
+    for (const name of ["a", "b", "c"]) all.push(wait(name));
+    all.push(wait("urgent", true));
+    // Everyone has looked once and found it held, each at a moment of its own from here on.
+    await new Promise((done) => setTimeout(done, 300));
+    held?.();
+    await Promise.all(all);
+    assert.deepEqual(went, ["urgent", "a", "b", "c"]);
+    assert.deepEqual(readdirSync(join(home, ".a6g/run/locks/merge/line")), [], "nobody is left standing in it");
+  });
+
+  test("one that died or stopped looking holds nobody up, and with slots to spare nobody waits for the one ahead", async () => {
+    const home = tmp();
+    const line = join(home, ".a6g/run/locks/gate/line");
+    mkdirSync(line, { recursive: true });
+    const dead = spawnSync(process.execPath, ["-e", "console.log(process.pid)"], { encoding: "utf8" }).stdout.trim();
+    const early = (pid: number | string, name: string): string => join(line, `0-00000000000001-000000-${pid}-${name}`);
+    writeFileSync(early(dead, "died"), "");
+    writeFileSync(early(process.pid, "stopped"), "");
+    const long = new Date(Date.now() - 60_000);
+    utimesSync(early(process.pid, "stopped"), long, long);
+    const one = await acquire(home, "gate", { slots: 1, waitMin: 0.01 });
+    assert.ok(one, "neither of them is waiting");
+    one();
+    // Someone who is waiting, ahead of this one: the only slot is theirs to take, and of two there's one left over.
+    writeFileSync(early(process.pid, "waiting"), "");
+    assert.equal(await acquire(home, "gate", { slots: 1, waitMin: 0.01 }), null);
+    const spare = await acquire(home, "gate", { slots: 2, waitMin: 0.01 });
+    assert.ok(spare);
+    spare();
   });
 
   test("a slot whose holder died is taken over", async () => {

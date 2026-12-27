@@ -1141,6 +1141,8 @@ async function mergeLocked({
       const status = await withLock(home, "gate", box ? box.command(["sh", "-c", team.gate.full]) : ["sh", "-c", team.gate.full], {
         slots: team.gate.concurrency,
         waitMin: waitMin(60),
+        // Every finished branch waits for this one, which holds the merge lock: before the members' own gates.
+        first: true,
         cwd: scratch,
         stdio: ["ignore", fd, fd],
         onTimeout: () => (busy = true),
