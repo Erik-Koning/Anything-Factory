@@ -483,16 +483,32 @@ async function checkOnce(
     log(`- the check didn't run: ${what}; it's still due`);
     return { told: `verify: ${what}, so the check after merges didn't run; the next merge runs it`, due: "waiting" };
   };
-  const merge = await acquire(home, "merge", { slots: 1, waitMin: lockWaitMin ?? 120, holder });
+  // Merges queued since it became due go first, unless it's overdue. Asked while it waits, before each part and during the
+  // suite: found out only once the suite was under way, it had held the merge lock nine minutes for nothing.
+  const yields = (): boolean => !overdue({ at: dueAt }) && othersQueued(state);
+  const gaveWay = (what: string): Checked => {
+    log(`${what} gave way to a merge queued behind it; the check is still due`);
+    return { told: null, due: "waiting" };
+  };
+  const merge = await acquire(home, "merge", { slots: 1, waitMin: lockWaitMin ?? 120, holder, stopWhen: yields });
+  if (yields()) {
+    merge?.();
+    return gaveWay("- the check");
+  }
   if (!merge) return busy(`the merge lock stayed busy for ${lockWaitMin ?? 120} minutes`);
   try {
-    const app = await acquire(home, "app", { slots: 1, waitMin: lockWaitMin ?? 30, holder });
+    const app = await acquire(home, "app", { slots: 1, waitMin: lockWaitMin ?? 30, holder, stopWhen: yields });
+    if (yields()) {
+      app?.();
+      return gaveWay("- the check");
+    }
     if (!app) return busy(`the app lock stayed busy for ${lockWaitMin ?? 30} minutes`);
     process.env.A6G_APP_LOCK = "held";
     try {
       // It holds the merge lock meanwhile, so it goes before the members' own gates.
-      const gate = await acquire(home, "gate", { slots: team.gate.concurrency, waitMin: lockWaitMin ?? 60, holder, first: true });
+      const gate = await acquire(home, "gate", { slots: team.gate.concurrency, waitMin: lockWaitMin ?? 60, holder, first: true, stopWhen: yields });
       try {
+        if (yields()) return gaveWay("- the check");
         const at = head(home);
         const short = at.slice(0, 9);
         const { harness } = readHarness(home);
@@ -570,6 +586,7 @@ async function checkOnce(
           }
         let suite: SuiteRecord | null = null;
         if (harness?.e2e) {
+          if (yields()) return gaveWay(`${short} the suite`);
           let why: string | null = null;
           try {
             // A merge queued behind this check waits for the merge lock it holds, however long the suite takes (one of
@@ -578,13 +595,10 @@ async function checkOnce(
             suite = await recordSuite(home, team, {
               retries: 1,
               namespace: `verify-${Date.now().toString(36)}`,
-              stopWhen: () => !overdue({ at: dueAt }) && othersQueued(state),
+              stopWhen: yields,
               ...(queuedEveryMs ? { stopEveryMs: queuedEveryMs } : {}),
             });
-            if (suite.gaveWay) {
-              log(`${short} the suite gave way to a merge queued behind it; the check is still due`);
-              return { told: null, due: "waiting" };
-            }
+            if (suite.gaveWay) return gaveWay(`${short} the suite`);
             if (!suite.ran) why = notRun(suite);
           } catch (error) {
             why = firstLine(error);

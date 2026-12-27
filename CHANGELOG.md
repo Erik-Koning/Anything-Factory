@@ -14,6 +14,9 @@
   while later ones went by. A merge, and the check after one, also go before the members' own gates: with every gate slot
   held by a builder's check, one merge used to wait for them while holding the merge lock, and every finished branch
   behind it waited too.
+  - The check after merges looks for queued merges before it begins and before each part. It looked only once the suite was
+    under way: started in a moment with nothing queued, it held the merge lock through its wait for a gate slot and every
+    page, then gave way with nothing to show.
 
 ## 0.10.0: Several Macs on a team, and projects that start from the site
 

@@ -469,6 +469,36 @@ describe("the check after merges, in a real browser", { skip: noBrowser ?? false
   // One viewport and a short settle: each check is quick.
   const pages = (): RawTeam["pages"] => ({ appUrl: url, schemes: ["light"], settleMs: 50, viewports: [{ id: "desktop", width: 1024, height: 768 }] });
 
+  test("a check still waiting for a gate slot gives way at once to a merge queued since, and gives the merge lock back", async () => {
+    const asked: string[] = [];
+    serve["/quiet"] = () => {
+      asked.push("/quiet");
+      return [200, "Quiet"];
+    };
+    const team = baseTeam({ board: "tasks", roles });
+    const home = makeRepo({ ...team, gate: { ...team.gate, concurrency: 1 }, pages: pages() } as RawTeam, {
+      ".a6g/harness.json": { pages: [{ id: "quiet", path: "/quiet" }] },
+    });
+    const state = stateDir(home);
+    const busy = await acquire(home, "gate", { slots: 1, holder: "a member's own" });
+    assert.ok(busy);
+    const waiting = spawn("sleep", ["120"], { stdio: "ignore" });
+    const queue = setTimeout(() => waiting.pid && markQueued(join(pendingDir(state), "a6g_b9-next.json"), waiting.pid), 3000);
+    try {
+      await verifyAfterMerge(home, loadTeam(home), tmp("a6g-run-"), "a6g/b8-first", { wake: () => assert.fail("nothing to say"), lockWaitMin: 0.5 });
+      assert.match(readFileSync(join(state, "verify.log"), "utf8"), /- the check gave way to a merge queued behind it; the check is still due/);
+      assert.ok(checkDue(home), "still due, for the queued merge to run");
+      assert.deepEqual(asked, [], "no page was looked at");
+      const merge = await acquire(home, "merge", { slots: 1, waitMin: 0 });
+      assert.ok(merge, "the queued merge can have the lock");
+      merge();
+    } finally {
+      busy();
+      clearTimeout(queue);
+      waiting.kill();
+    }
+  });
+
   test("a long suite gives way to a merge queued behind the check: nothing is filed or recorded, and the check stays due", async () => {
     const home = makeRepo({ ...baseTeam({ board: "tasks", roles }), pages: pages() } as RawTeam, {
       ".a6g/harness.json": { e2e: { config: "playwright.config.mjs", timeoutMin: 3 } },

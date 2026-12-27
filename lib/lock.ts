@@ -223,7 +223,8 @@ function standInLine(dir: string, holder: string, first: boolean): { ahead: () =
 }
 
 // Waits for one of the slot directories in `paths`; resolves to a release function, or null when none came free in
-// waitMin minutes. With a `line`, those who wait go in the order they came, `first` ones before the rest.
+// waitMin minutes, or `stopWhen` said to stop waiting. With a `line`, those who wait go in the order they came, `first`
+// ones before the rest.
 export async function acquireSlot(
   paths: string[],
   {
@@ -233,7 +234,16 @@ export async function acquireSlot(
     pollMs = 2000,
     line,
     first = false,
-  }: { waitMin?: number; holder?: string; onWait?: (text: string) => void; pollMs?: number; line?: string; first?: boolean } = {}
+    stopWhen,
+  }: {
+    waitMin?: number;
+    holder?: string;
+    onWait?: (text: string) => void;
+    pollMs?: number;
+    line?: string;
+    first?: boolean;
+    stopWhen?: (() => boolean) | undefined;
+  } = {}
 ): Promise<(() => void) | null> {
   for (const path of paths) mkdirSync(dirname(path), { recursive: true });
   const started = Date.now();
@@ -249,7 +259,7 @@ export async function acquireSlot(
           const token = takeSlot(path, holder);
           if (token) return () => releaseSlot(path, token);
         }
-      if (Date.now() - started > waitMin * 60_000) return null;
+      if (Date.now() - started > waitMin * 60_000 || stopWhen?.()) return null;
       if (!told) {
         onWait?.(`${paths.length} in use`);
         told = true;
@@ -271,11 +281,26 @@ export async function acquire(
     holder = "",
     onWait,
     first = false,
-  }: { slots?: number | undefined; waitMin?: number | undefined; holder?: string; onWait?: (text: string) => void; first?: boolean } = {}
+    stopWhen,
+  }: {
+    slots?: number | undefined;
+    waitMin?: number | undefined;
+    holder?: string;
+    onWait?: (text: string) => void;
+    first?: boolean;
+    stopWhen?: () => boolean;
+  } = {}
 ): Promise<(() => void) | null> {
   const dir = join(locksDir(home), name);
   const paths = Array.from({ length: Math.max(1, slots) }, (_, i) => join(dir, `slot-${i}`));
-  return acquireSlot(paths, { waitMin, holder, first, line: join(dir, "line"), onWait: () => onWait?.(`waiting for a ${name} slot (${slots} in use)`) });
+  return acquireSlot(paths, {
+    waitMin,
+    holder,
+    first,
+    stopWhen,
+    line: join(dir, "line"),
+    onWait: () => onWait?.(`waiting for a ${name} slot (${slots} in use)`),
+  });
 }
 
 // What a member in a container runs under a team's lock is its own code, and the whole team waits for it. It's stopped
