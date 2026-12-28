@@ -1088,6 +1088,32 @@ describe("claims over time", () => {
     assert.equal(handed.code, 0, handed.out);
     assert.equal((await store.tasks.get("1"))?.status, "review");
   });
+
+  // Said at the merge alone, it came hours later, after the reviews and the wait in the line.
+  test("a branch outside its role's lane, or that changes a journey's proof, is refused at submit, as the merge would refuse it", async () => {
+    const roles = { planner: {}, builder: { deny: ["^infra/"] }, reviewer: {}, tester: { write: ["^e2e/"] } };
+    const { run, as, worktree } = setup(team({ roles }));
+    const store = fileStore(run, "fixture");
+    await store.tasks.createAs("1", newTask({ team: "fixture", title: "pay", kind: "bug", status: "approved", by: "planner" }));
+    const tree = worktree("pay");
+    assert.equal((await a6g(["task", "claim", "1"], as("builder", tree))).code, 0);
+    git(tree, "branch", "-m", "a6g/b1-pay");
+    const submit = () => a6g(["task", "submit", "1"], as("builder", tree));
+    commit(tree, { "infra/main.tf": "x\n", "src/pay.ts": "export const pay = 1;\n" });
+    assert.match(
+      (await submit()).out,
+      /changes files outside the builder's lane: infra\/main\.tf: the merge would refuse it.*a6g task release 1 --blocked/s
+    );
+    git(tree, "rm", "-q", "infra/main.tf");
+    commit(tree, { "e2e/pay.spec.ts": 'import { test } from "@playwright/test";\ntest("pays @journey-3", async () => {});\n' });
+    assert.match((await submit()).out, /changes e2e\/pay\.spec\.ts, where a journey's tests are, and a journey's proof comes from a tester/);
+    git(tree, "rm", "-q", "e2e/pay.spec.ts");
+    // A test of its own that proves no journey is the builder's to write.
+    commit(tree, { "src/pay.test.ts": "test('pay', () => {});\n" });
+    const handed = await submit();
+    assert.equal(handed.code, 0, handed.out);
+    assert.equal((await store.tasks.get("1"))?.status, "review");
+  });
 });
 
 describe("a 0.3 files board", () => {

@@ -11,7 +11,7 @@ import { isBlind, type Team } from "../config.ts";
 import { codeFollows } from "../dispatch.ts";
 import { kick, pausedNow, tell } from "../dispatcher.ts";
 import { loadHandoffs } from "../handoffs.ts";
-import { laneRefusal, renameFiles } from "../lanes.ts";
+import { laneRefusal, outsideLane, renameFiles } from "../lanes.ts";
 import { queueNote } from "../holds.ts";
 import { machineName, machineNames } from "../machine.ts";
 import { boardDir, readRegistry } from "../paths.ts";
@@ -93,7 +93,7 @@ import { blastRadius } from "../blast.ts";
 import { isWhole, newWhole, notReady, seatsOf, wholeLine } from "../tasks/journey.ts";
 import { ideasHeld } from "../release.ts";
 import { journeyProofFor } from "./e2e.ts";
-import { testLaneProblems } from "./harness.ts";
+import { CODE, holdsJourneyTest, testLaneProblems } from "./harness.ts";
 import { branchRef, isLead, multiMachine, prepareBranch, pushTaskBranch, refreshCheckout, remoteOf } from "../tasks/machines.ts";
 import { claimMark, importBoard, inStep, leaseMinutes, markClaim, measurePace, openTeamStore } from "../tasks/ops.ts";
 import { criteriaFrom, criterionTag } from "../criteria.ts";
@@ -1626,17 +1626,31 @@ const submit: Handler = async ({ team, run, store, who }, [id]) => {
   // the merge queue.
   const found = leaksInWorktree(worktree, `${base}..HEAD`);
   if (found.length) throw new Refused(leakRefusal(branch, found));
-  // A scaffolder's test and test-infra work stays in test and harness files, as the merge queue holds it to: said here,
-  // before a reviewer spends a round on a branch the merge would refuse.
+  // What the merge queue holds a branch to by the files it changes, said here, before a reviewer spends a round on one the
+  // merge would refuse: its role's lane, and that a journey's proof comes from someone other than who built it.
+  const changed = spawnSync("git", ["diff", "--name-only", "--no-renames", "-z", `${base}...HEAD`], { cwd: worktree, encoding: "utf8" })
+    .stdout.split("\0")
+    .filter(Boolean);
+  const start = git(worktree, "merge-base", base, "HEAD");
+  const at = (ref: string, path: string): string | null => {
+    const blob = spawnSync("git", ["cat-file", "blob", `${ref}:${path}`], { cwd: worktree, encoding: "utf8" });
+    return blob.status === 0 ? blob.stdout : null;
+  };
+  const undo = `the merge would refuse it. Undo it with a commit (put the file back as ${base} has it; the branch is judged by what it changes in all, and its history stays)`;
+  const offLane = outsideLane(team, who, changed);
+  if (offLane.length)
+    throw new Refused(
+      `${branch} changes files outside the ${who}'s lane: ${offLane.slice(0, 5).join(" ")}: ${undo}. If the work can't be done without them, let the task go and say so: a6g task release ${task.id} --blocked "…"`
+    );
+  if (!["tester", "scaffolder"].includes(who) && (team.roles["tester"] || team.roles["scaffolder"])) {
+    const proof = changed.filter((path) => CODE.test(path) && [start, base, "HEAD"].some((ref) => holdsJourneyTest(path, at(ref, path))));
+    if (proof.length)
+      throw new Refused(
+        `${branch} changes ${proof.slice(0, 5).join(" ")}, where a journey's tests are, and a journey's proof comes from a tester or the scaffolder, not from who built it: ${undo}, and say in your report which test needs what, for the planner to file as a test task`
+      );
+  }
+  // A scaffolder's test and test-infra work stays in test and harness files.
   if (who === "scaffolder" && task.kind !== "scaffold") {
-    const changed = spawnSync("git", ["diff", "--name-only", "--no-renames", "-z", `${base}...HEAD`], { cwd: worktree, encoding: "utf8" })
-      .stdout.split("\0")
-      .filter(Boolean);
-    const start = git(worktree, "merge-base", base, "HEAD");
-    const at = (ref: string, path: string): string | null => {
-      const blob = spawnSync("git", ["cat-file", "blob", `${ref}:${path}`], { cwd: worktree, encoding: "utf8" });
-      return blob.status === 0 ? blob.stdout : null;
-    };
     const outside = testLaneProblems(
       changed,
       team.harness.lane.map((rule) => new RegExp(rule)),

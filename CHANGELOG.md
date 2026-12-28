@@ -16,6 +16,8 @@
 - **Work goes to the role that may change all of it.** A task went to a tester when a single one of its files was the
   tester's to write, who could then only stop. Where another role takes that kind of work and may change every file it
   names, it's theirs.
+- **A branch hears at hand-in what the merge would refuse it for:** a file outside its role's lane, or a journey's test
+  changed by whoever built the journey. Both were first said at the merge, after the reviews and the wait in line.
 - **Thinking doesn't wait for the computer.** Approvers, innovators and business leads start whatever the load, as
   councillors do: they build and test nothing.
 - **Nothing runs on from a worktree that's gone.** Programs that a finished member left running are ended once its worktree
