@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.2: Work keeps moving
 
 - **A hold can end by itself.** `a6g task hands-off <id> --reason "…" --until <ids>` gives the task back to code once those
   tasks are done. A hold used to last until somebody remembered it: ten of one team's stood for hours after what they
