@@ -37,9 +37,11 @@ import {
   type Status,
   type Task,
   theirWords,
+  deadWaits,
   waitOutcome,
   WATCHDOG,
   heldWords,
+  holdOutcome,
   isApproved,
   isHeld,
   WITHHELD,
@@ -244,6 +246,24 @@ export async function settleWaits(
     }
   }
   return settled;
+}
+
+// The holds that said what they wait for (HandsOff.until), lifted once that's done, by whoever settles the waits above.
+// Ten holds of one team stood for fourteen hours after what they waited for had merged: nobody remembered them.
+export async function liftHolds(store: Store, by: Actor): Promise<{ id: string; lifted: boolean; why: string }[]> {
+  const all = await store.tasks.all();
+  const changed: { id: string; lifted: boolean; why: string }[] = [];
+  for (const { id } of all.filter((t) => holdOutcome(t, all))) {
+    let said: { id: string; lifted: boolean; why: string } | null = null;
+    // Asked of the task as it's written: a hold somebody changed meanwhile is theirs.
+    await update(store.tasks, id, (t) => {
+      const outcome = holdOutcome(t, all);
+      said = outcome && { id, lifted: outcome.handsOff === null, why: outcome.why };
+      return outcome ? withEvent({ ...t, handsOff: outcome.handsOff }, by, outcome.why) : t;
+    });
+    if (said) changed.push(said);
+  }
+  return changed;
 }
 
 // A merge that conflicts, or a branch that holds a secret (`rebuild` says what to do about it): the branch's task goes
@@ -663,6 +683,22 @@ export function summary(
         .slice(0, 6)
         .map((t) => `${line(t)} (${t.status}), ${heldWords(t)}`)
         .join("; ")}${held.length > 6 ? `; and ${held.length - 6} more` : ""}.`
+    );
+  // Waiting on work that was closed: it never starts, and nothing else says so.
+  const stranded = all.filter((t) => deadWaits(t, all).length);
+  if (stranded.length)
+    parts.push(
+      `Waiting on closed work, so they never start: ${stranded
+        .slice(0, 8)
+        .map(
+          (t) =>
+            `${line(t)} (${deadWaits(t, all)
+              .map((id) => `#${id}`)
+              .join(", ")})`
+        )
+        .join(
+          "; "
+        )}${stranded.length > 8 ? `; and ${stranded.length - 8} more` : ""}. For each, what it waits for now, or nothing: a6g task edit <id> --after <ids>|none.`
     );
   // Meant for a role that has been taken out of team.json: nobody else may claim one, so it waits for good.
   const gone = roles ? all.filter((t) => t.role && !roles.includes(t.role) && !["building", "review", "done", "rejected"].includes(t.status)) : [];

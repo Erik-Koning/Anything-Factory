@@ -163,7 +163,7 @@ Set up and run a team (the operator)
   a6g versions use <version>          this machine's commands and watchdog on another installed version
 
 Team members (the guard decides who may run which)
-  a6g merge <branch> --queue [--closes N…] [--rebased-from <sha>] [--light]   the only way into the integration branch
+  a6g merge <branch> --queue [--closes N…] [--rebased-from <sha>] [--light] [--next "<why>"]   the only way into the integration branch
   a6g verdict review <branch> approve|changes --sha <commit> --note "…"   ·   a6g verdict ux <subject> pass|issues --ref <commit> --note "…"
   a6g verdict check <check> <branch>|task:<id> pass|issues --sha <commit> --note "…"   one of the team's own checks (yours: from your terminal)
   a6g log [--label …] "<entry>"   a6g lock <name> [--slots N] [--wait-min M] -- <cmd>   a6g drain <role…>|off
@@ -181,7 +181,8 @@ The task graph (a6g task help lists every form)
   a6g task add|list|show|note|graph   anyone on the team: findings go to triage, the planner's work is proposed
   a6g task edit|score|status|import   the planner: shape, score (the gate and the matrix) and move tasks
   a6g task approve|reject|research|escalate <id>   the approver (or you), within team.json approval
-  a6g task hands-off <id> --reason "…"  ·  hands-on <id>   the planner (or you): keep code from acting on one task
+  a6g task hands-off <id> --reason "…" [--until <ids>]  ·  hands-on <id>   the planner (or you): keep code from acting on
+                                      one task, until those are done or until it's given back
   a6g task claim [<id>]  ·  release <id>  ·  submit <id>   builders, testers and the scaffolder take the next task
   a6g decision record|route|agreement|list|show|note   what the team decided in your place, and why it didn't ask:
                                       the planner records each (a6g decision help); the working agreement routes it

@@ -683,6 +683,8 @@ a chore whose notes couldn't be read says so. Other languages' updates aren't lo
   it, queues no merge of it and stops the one that's waiting to land, and nobody claims it without naming it. What's due on
   it is the planner's to do by hand, and it's told so when you're the one who holds it. The team's own checks still run.
   `a6g task show`, `a6g dispatch` and the web app show the hold and its reason, and `a6g task hands-on <id>` lifts it.
+  With `--until <ids>` it's lifted by itself once those tasks are done. If one of them is rejected, the hold stays and says
+  that it's yours to lift.
 
 ## Roles of your own
 

@@ -44,6 +44,24 @@ describe("work outside a role's lane", () => {
     );
   });
 
+  // A tester was handed a test-infra task on four files, one of them its own to write, and could only stop and say so.
+  test("goes to the role that may change all of it, where one takes its kind", () => {
+    const { team: tested } = normalize(
+      { name: "t", branch: "a6g/next", roles: { planner: {}, builder: {}, tester: { write: ["^tests/"] }, scaffolder: {} } } as unknown as RawTeam,
+      "/tmp/x"
+    );
+    const files = ["core/test/orders.test.ts", "tests/money.failures.ts"];
+    const infra = task("4", files, { kind: "test-infra" });
+    assert.match(
+      laneRefusal(tested, "tester", infra) ?? "",
+      /^task 4 names core\/test\/orders\.test\.ts, outside the tester's lane, and the scaffolder may change all it names$/
+    );
+    assert.equal(laneRefusal(tested, "scaffolder", infra), null);
+    assert.equal(laneRefusal(tested, "tester", task("5", ["tests/money.failures.ts"], { kind: "test-infra" })), null, "all of it is the tester's");
+    assert.equal(laneRefusal(team, "tester", task("6", ["e2e/pay.spec.ts", "src/app.ts"], { kind: "test" })), null, "nobody else takes it: it's a guess");
+    assert.equal(laneRefusal(tested, "tester", task("7", files, { kind: "test-infra", branch: "a6g/t-7-x" })), null, "work under way goes on");
+  });
+
   test("takes no place in line", () => {
     const all = [task("1", ["infra/main.tf"]), task("2", ["src/a.ts"]), task("3", ["infra/dns.tf"], { role: "ops" })];
     const { starts } = pace({

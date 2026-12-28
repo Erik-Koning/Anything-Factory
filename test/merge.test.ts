@@ -1,10 +1,11 @@
 import { A6G, a6g, baseTeam, commit, git, makeRepo, ROOT, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { startOf } from "../lib/lock.ts";
+import { acquire, startOf } from "../lib/lock.ts";
+import { locksDir } from "../lib/paths.ts";
 import { fileStore } from "../lib/tasks/files.ts";
 import { newTask, type Task } from "../lib/tasks/model.ts";
 import { checkDue, markQueued } from "../lib/verify.ts";
@@ -46,6 +47,10 @@ const onceMerged = (home: string, script: string): string => {
   chmodSync(hook, 0o755);
   return hook;
 };
+
+async function waitFor(ready: () => boolean, what: string): Promise<void> {
+  for (const end = Date.now() + 60_000; !ready(); await new Promise((done) => setTimeout(done, 100))) assert.ok(Date.now() < end, `never came: ${what}`);
+}
 
 describe("merge queue", { concurrency: true }, () => {
   test("a builder branch needs an approval of its exact tip", async () => {
@@ -675,6 +680,57 @@ describe("merge queue", { concurrency: true }, () => {
     assert.equal(pushed.code, 0, pushed.out);
     assert.equal(await taskStatus(home, id), "done");
     assert.ok(!existsSync(join(`${home}-run`, "unpushed.json")));
+  });
+
+  // Queued as a6g merge --queue does it, each by a process of its own, while a merge under way (this test) has the lock.
+  async function inLine(home: string, names: string[]): Promise<{ ended: string[]; all: Promise<unknown>; go: () => void }> {
+    // Two minutes at most in the line, so one that this test fails to let go doesn't hold it up.
+    const env = { ...process.env, A6G_HOME_DIR: home, A6G_RUN: `${home}-run`, A6G_MERGE_QUEUED: "1", A6G_MERGE_WAIT_MIN: "2" };
+    const go = await acquire(home, "merge", { holder: "the one under way" });
+    assert.ok(go);
+    const ended: string[] = [];
+    const line = join(locksDir(home), "merge", "line");
+    const children: Promise<unknown>[] = [];
+    for (const [i, name] of names.entries()) {
+      const mark = join(home, ".a6g/run/state/merges/pending", `${name.replaceAll("/", "_")}.json`);
+      const child = spawn(process.execPath, [A6G, "merge", name], { cwd: home, env: { ...env, A6G_MERGE_MARK: mark }, stdio: "ignore" });
+      assert.ok(child.pid);
+      markQueued(mark, child.pid);
+      children.push(new Promise((done) => child.on("close", () => done(ended.push(name)))));
+      await waitFor(() => existsSync(line) && readdirSync(line).length === i + 1, `${name} in line`);
+    }
+    return { ended, all: Promise.all(children), go };
+  }
+  const line = (home: string): string[] => readdirSync(join(locksDir(home), "merge", "line")).sort();
+
+  test("one that conflicts by now goes to the front to be told, and its task goes back at once", async () => {
+    const home = makeRepo(baseTeam({ board: "tasks" }), { "src/a.ts": "export const a = 1;\n" });
+    const waits = await handedIn(home, { "src/b.ts": "export const b = 1;\n" });
+    const clashes = await handedIn(home, { "src/a.ts": "export const a = 2;\n" });
+    commit(home, { "src/a.ts": "export const a = 3;\n" }, "merged since");
+    const { ended, all, go } = await inLine(home, [waits.name, clashes.name]);
+    await waitFor(() => line(home)[0]?.startsWith("0-") === true, "the one that conflicts at the front");
+    go();
+    await all;
+    assert.deepEqual(ended, [clashes.name, waits.name]);
+    assert.equal(record(home, clashes.name).result, "conflict");
+    assert.deepEqual([await taskStatus(home, clashes.id), await taskStatus(home, waits.id)], ["approved", "done"]);
+  });
+
+  test("--next puts one at the front, queued already or not, and says why", async () => {
+    const home = makeRepo(baseTeam({ board: "tasks" }));
+    const first = await handedIn(home, { "src/b.ts": "export const b = 1;\n" });
+    const blocker = await handedIn(home, { "src/c.ts": "export const c = 1;\n" });
+    assert.match((await merge(home, blocker.name, "--next")).out, /say why it goes before what has waited longer/);
+    const { ended, all, go } = await inLine(home, [first.name, blocker.name]);
+    const moved = await merge(home, blocker.name, "--next", "sign-in is down");
+    assert.match(moved.out, /waits in the line already, and goes to the front/);
+    await waitFor(() => line(home)[0]?.startsWith("0-") === true, "the blocker at the front");
+    go();
+    await all;
+    assert.deepEqual(ended, [blocker.name, first.name]);
+    assert.match(readFileSync(join(home, ".a6g/run/state/merges.log"), "utf8"), new RegExp(`${blocker.name} next sign-in is down\\n`));
+    assert.ok(!existsSync(join(home, ".a6g/run/state/merges/pending", `${blocker.name.replaceAll("/", "_")}.next`)), "asked once");
   });
 
   test("a queued merge killed after it landed still has its check: the next one to end runs it", async () => {

@@ -124,18 +124,38 @@ export interface HandsOff {
   reason: string;
   by: string;
   at: string;
+  // The tasks it waits for: once they're all done it's lifted by itself (ops.ts liftHolds). None: until someone lifts it.
+  until?: string[];
 }
 // Whether it's held now: a hold is over with its task.
 export const isHeld = (t: Pick<Task, "handsOff" | "status">): boolean => Boolean(t.handsOff) && t.status !== "done" && t.status !== "rejected";
+const numbered = (ids: string[]): string => ids.map((id) => `#${id}`).join(", ");
+// What becomes of a hold that names what it waits for: over once all of that is done. When one of them was rejected or is
+// gone it can't end by itself, so it's a hold like any other, and says so. Null while any is still moving.
+export function holdOutcome(t: Task, all: Task[]): { handsOff: HandsOff | null; why: string } | null {
+  if (!t.handsOff?.until?.length || !isHeld(t)) return null;
+  const { until, ...hold } = t.handsOff;
+  const status = new Map(all.map((x) => [x.id, x.status]));
+  const dead = until.filter((id) => !status.has(id) || status.get(id) === "rejected");
+  if (dead.length)
+    return {
+      handsOff: { ...hold, reason: `${hold.reason.replace(/[.\s]+$/, "")}. It waited for ${numbered(dead)}, rejected or removed since: lift it by hand` },
+      why: `the hold waited for ${numbered(dead)}, rejected or removed since: it's lifted by hand now (a6g task hands-on ${t.id})`,
+    };
+  return until.every((id) => status.get(id) === "done")
+    ? { handsOff: null, why: `${GAVE_BACK}: ${numbered(until)} ${until.length === 1 ? "is" : "are"} done, which the hold waited for` }
+    : null;
+}
 // What it's marked with in a list, and the hold in words wherever the task is shown: who, why, and how it's lifted.
 export const heldLabel = (t: Pick<Task, "handsOff" | "status">): string | null => (isHeld(t) ? "held out of code's hands" : null);
 export const heldWords = (t: Pick<Task, "id" | "handsOff" | "status">): string | null =>
   t.handsOff && isHeld(t)
-    ? `held out of code's hands by the ${t.handsOff.by}: ${t.handsOff.reason.replace(/[.\s]+$/, "")} (a6g task hands-on ${t.id} gives it back)`
+    ? `held out of code's hands by the ${t.handsOff.by}${t.handsOff.until?.length ? ` until ${numbered(t.handsOff.until)} ${t.handsOff.until.length === 1 ? "is" : "are"} done` : ""}: ${t.handsOff.reason.replace(/[.\s]+$/, "")} (a6g task hands-on ${t.id} gives it back${t.handsOff.until?.length ? " now" : ""})`
     : null;
 // What its history says when it's handed back, and when it last was: how a merge went before that says nothing of now.
 export const GAVE_BACK = "gave it back to code";
-export const givenBackAt = (t: Pick<Task, "history">): string => t.history.findLast((e) => e.what === GAVE_BACK)?.at ?? "";
+export const givenBackAt = (t: Pick<Task, "history">): string =>
+  t.history.findLast((e) => e.what === GAVE_BACK || e.what.startsWith(`${GAVE_BACK}: `))?.at ?? "";
 // What one of the team's own checks (.a6g/handoffs.json) said of an exact commit, or of the proposal as it was written
 // then (`of` is the hash of its words): kept here for people to read. The merge queue reads its own record.
 export interface CheckResult {
@@ -1222,6 +1242,37 @@ export function claimRefusal(task: Task, role: string, all: Task[], hold: Hold |
   );
   if (conflict) return `task ${conflict.id} is being built on the same ${conflict.area === task.area && task.area ? `area (${task.area})` : "files"}`;
   return holdRefusal(task, hold);
+}
+
+// What a task waits on that will never be done: closed as rejected, or gone. Nobody claims it, and nothing says so: 22 of a
+// team's open tasks waited like this on work that had been closed and filed again under another number.
+export function deadWaits(t: Task, all: Task[]): string[] {
+  if (["done", "rejected"].includes(t.status)) return [];
+  const status = new Map(all.map((x) => [x.id, x.status]));
+  return t.after.filter((id) => !status.has(id) || status.get(id) === "rejected");
+}
+// Who waits on `old`, moved to wait on `now` in its place, where that work was closed and filed again. Null when it
+// doesn't wait on it, or when `now` itself waits on it, however far down: the two would wait on each other for good.
+export function waitsInstead(t: Task, old: string, now: string, all: Task[]): Task | null {
+  const swap = (ids: string[]): string[] => [...new Set(ids.map((id) => (id === old ? now : id)))];
+  const named = t.after.includes(old) || t.wait?.on.includes(old) || t.handsOff?.until?.includes(old);
+  if (!named || t.id === now || ["done", "rejected"].includes(t.status)) return null;
+  const byId = new Map(all.map((x) => [x.id, x]));
+  const seen = new Set<string>();
+  const next = [now];
+  for (let id = next.pop(); id !== undefined; id = next.pop()) {
+    if (id === t.id) return null;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const x = byId.get(id);
+    next.push(...(x?.after ?? []), ...(x?.wait?.on ?? []));
+  }
+  return {
+    ...t,
+    after: swap(t.after),
+    ...(t.wait ? { wait: { ...t.wait, on: swap(t.wait.on) } } : {}),
+    ...(t.handsOff?.until ? { handsOff: { ...t.handsOff, until: swap(t.handsOff.until) } } : {}),
+  };
 }
 
 // Whether work on an approved task may go on: it says approved, and its approval stands (WITHHELD). For whoever starts work

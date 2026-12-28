@@ -12,11 +12,12 @@ export const BUSY_PER_CORE = 2;
 // may not show it.
 export const MEMBER_LOAD = 4;
 const UNSEEN_MIN = 2;
-// The roles whose members start whatever the load. A councillor reads a few files and runs a handful of the factory's
-// commands: no build, no test, no browser. And its council waits only so long for its seats (lib/tasks/council.ts):
+// The roles whose members start whatever the load. They read, think and write on the board: no build and no test, and at
+// most a look at the running app. An approver, an innovator or a business lead held back by the load of others' builds
+// leaves the team with nothing decided to build next. A councillor's council waits only so long for its seats (lib/tasks/council.ts):
 // held back while the machine is busy, a council would lapse with nobody on it exactly when its teams are busiest,
 // and the question would reach the operator unweighed.
-export const LIGHT_ROLES: readonly string[] = ["councillor"];
+export const LIGHT_ROLES: readonly string[] = ["councillor", "approver", "innovator", "business-lead"];
 
 // Why the machine is too busy to start one more member, or null.
 export function machineBusy({ load = loadavg()[0] ?? 0, cores = cpus().length || 1 } = {}): string | null {

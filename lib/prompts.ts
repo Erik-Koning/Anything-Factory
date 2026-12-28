@@ -286,7 +286,7 @@ function commandsFor(team: Team, role: string): string {
     lines.push("`a6g pages shots --base <url> [--out <dir>] [--path /x] [ids…]`: the page checks and screenshots against any server, recording nothing.");
   if (role === "planner") {
     lines.push(
-      "`a6g merge <branch> --queue [--closes <ticket…>] [--rebased-from <approved sha>] [--no-after]`: the only way into the integration branch. It returns at once; the result wakes you.",
+      '`a6g merge <branch> --queue [--closes <ticket…>] [--rebased-from <approved sha>] [--no-after]`: the only way into the integration branch. It returns at once; the result wakes you. They merge in the order they were queued; `--next "<why>"` puts one at the front, queued already or not: for a blocker, or a branch that much else waits for.',
       '`a6g log [--label "merge 12"] "<what changed, what\'s running, what\'s next, any risk>"`: your log, stamped with the real time.',
       "`a6g env up|reset|restart|down`: the team's environment (only you run these).",
       ...(branches
@@ -793,7 +793,7 @@ export function handoffsText(team: LoadedTeam): string | null {
       ),
       "Everything else stays yours: what to build, what's worth it, how work is split, what a task means, blocked work, and the finish. The members code starts report to nobody, so what they found is on the task, and their verdicts are recorded.",
       "Code tells you when something becomes yours (`dispatcher: …`): it couldn't start something, two members ended without doing it, or your team's map gives it to you. `a6g dispatch` shows what it has done and what it's waiting on.",
-      `Steer it with the graph, not by doing its work: \`a6g task note <id> "…" --for <role>\` reaches whoever is started on that task next; \`.a6g/briefs/<role>.md\` (yours to write, a page at most) is read by every member of that role code starts; and \`a6g task hands-off <id> --reason "…"\` takes one task out of its hands (\`hands-on\` gives it back), when you need to look at it first. You move a held task by hand, whoever held it: code tells you what it's due, starts nobody on it and merges nothing of it, and a claim takes it only by its number, so name it in the brief. The team's own checks still run on it.`
+      `Steer it with the graph, not by doing its work: \`a6g task note <id> "…" --for <role>\` reaches whoever is started on that task next; \`.a6g/briefs/<role>.md\` (yours to write, a page at most) is read by every member of that role code starts; and \`a6g task hands-off <id> --reason "…"\` takes one task out of its hands (\`hands-on\` gives it back), when you need to look at it first. When it's to wait for other work, say which, and it ends by itself: \`--until <ids>\`. You move a held task by hand, whoever held it: code tells you what it's due, starts nobody on it and merges nothing of it, and a claim takes it only by its number, so name it in the brief. The team's own checks still run on it.`
     );
   if (checks.length)
     parts.push(

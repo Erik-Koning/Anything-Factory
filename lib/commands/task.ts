@@ -80,6 +80,7 @@ import {
   streamLabel,
   streamLine,
   type Task,
+  waitsInstead,
   theirWords,
   ticketOf,
   UNAPPROVED,
@@ -123,8 +124,8 @@ export const USAGE = `usage: a6g task <command>
       the planner routes each task by what it asks, not only its kind: research that asks for ideas, an audit or a
       security sweep goes to the teammate for it (--area ideas marks an innovation pass for the innovator outright)
   list [--status s,t] [--kind k] [--all] [--claimable] [--json]   ·   show <id> [--json]   ·   graph [--out <file>] [--all]
-  note <id> "<text>" [--for <role>] (that role's next member on the task gets it in its brief)   ·   hands-off <id> --reason "…"
-      (you or the planner: code starts and merges nothing for it until a6g task hands-on <id>)   ·   screen <id> clear|risky --note "…" (the planner: a stakeholder's words, before they're a proposal)
+  note <id> "<text>" [--for <role>] (that role's next member on the task gets it in its brief)   ·   hands-off <id> --reason "…" [--until <ids>]
+      (you or the planner: code starts and merges nothing for it until those tasks are done, or a6g task hands-on <id>)   ·   screen <id> clear|risky --note "…" (the planner: a stakeholder's words, before they're a proposal)
   stream <id> want --why "…"   ·   stream <id> concept --move "…" --record <file>   ·   stream <id> build concept|retreat [--note "…"]
       a thinking stream, for the few tasks where how it feels matters most: the planner marks one and says why, the
       innovator hands in a concept, and the planner settles which is built, the concept or its retreat. Until then
@@ -150,7 +151,7 @@ export const USAGE = `usage: a6g task <command>
       keeping>" --until <YYYY-MM-DD>
       --headline: the ask the operator reads first on Decisions, what approving it gets people, in a line (needed with
       a new gate; a6g task edit <id> --headline gives one to a proposal scored without)
-  status <id> <status> [--reason "…"]   ·   import   ·   pace (the planner: what the budget can finish, so how many to start)
+  status <id> <status> [--reason "…"] (rejected --as <id>: filed again as that one, which those who wait on it wait on now)   ·   import   ·   pace (the planner: what the budget can finish, so how many to start)
       question: --headline "the decision, in a line" [--options "an outcome | another"] --recommend "(a) the one
                 reason, in a line" --reason "why it's the operator's, and the detail" (all but --options required),
                 with options --builds <letter>|none [--drops <letter>]: the option that builds the task as it's
@@ -546,17 +547,32 @@ const handsOff: Handler = async ({ team, run, store, who }, [id], options) => {
   const reason = optionText(options["reason"])?.trim();
   if (!reason) throw new Refused('say why: a6g task hands-off <id> --reason "…"');
   if (task.status === "done" || task.status === "rejected") throw new Refused(`task ${task.id} is ${task.status}`);
+  const all = await store.tasks.all();
+  const until = waitIds(options["until"], task.id, all, "--until");
+  if (options["until"] !== undefined && !until.length) throw new Refused("--until names the tasks the hold waits for: --until 189,242");
+  const waits = until.map((other) => all.find((t) => t.id === other)).filter((t) => t !== undefined);
+  const dead = waits.find((t) => t.status === "rejected");
+  if (dead) throw new Refused(`--until: #${dead.id} was rejected, so the hold would never end`);
+  if (waits.length && waits.every((t) => t.status === "done"))
+    throw new Refused(
+      `--until: ${until.map((other) => `#${other}`).join(", ")} ${until.length === 1 ? "is" : "are"} done already, so there's nothing to wait for`
+    );
+  const ends = until.length ? ` until ${until.map((other) => `#${other}`).join(", ")} ${until.length === 1 ? "is" : "are"} done` : "";
   await update(store.tasks, task.id, (t) =>
-    withEvent({ ...t, handsOff: { reason, by: who, at: nowIso() } }, who, `took it out of code's hands: ${reason}`)
+    withEvent(
+      { ...t, handsOff: { reason, by: who, at: nowIso(), ...(until.length ? { until } : {}) } },
+      who,
+      `took it out of code's hands${ends}: ${reason}`
+    )
   );
   tellOfHold(
     run,
     who,
-    `#${task.id} is held out of code's hands by the ${who}: ${reason.replace(/[.\s]+$/, "")}. Until it's given back (a6g task hands-on ${task.id}), code starts nobody on it and merges nothing of it: what it needs is yours to do by hand, as they asked. The team's own checks still run on it.`
+    `#${task.id} is held out of code's hands by the ${who}${ends}: ${reason.replace(/[.\s]+$/, "")}. Until it's given back (${ends ? "by itself then, or now with " : ""}a6g task hands-on ${task.id}), code starts nobody on it and merges nothing of it: what it needs is yours to do by hand, as they asked. The team's own checks still run on it.`
   );
   kick(team.name);
   console.info(
-    `task ${task.id}: code leaves it alone until a6g task hands-on ${task.id}; ${who === "planner" ? "you move" : "the planner is told, and moves"} it by hand meanwhile`
+    `task ${task.id}: code leaves it alone${ends ? `${ends}, or` : ""} until a6g task hands-on ${task.id}; ${who === "planner" ? "you move" : "the planner is told, and moves"} it by hand meanwhile`
   );
   return 0;
 };
@@ -1125,6 +1141,11 @@ const setStatus: Handler = async ({ home, team, store, who }, [id, to], options)
   const waitsOn = waitIds(options["waits-on"], task.id, all);
   const then = optionText(options["then"]) ?? "resume";
   if (then !== "close" && then !== "resume") throw new Refused("--then close (it was folded into them) or resume (back to work once they're done)");
+  // Closed and filed again under another number: whoever waits on the old one waits on the new one from now.
+  const [refiled = null, ...more] = waitIds(options["as"], task.id, all, "--as");
+  if (options["as"] !== undefined && (target !== "rejected" || !refiled || more.length))
+    throw new Refused(`--as names the one task this was filed again as, when it's closed: a6g task status ${task.id} rejected --as <id> --reason "…"`);
+  if (refiled && all.find((t) => t.id === refiled)?.status === "rejected") throw new Refused(`--as: #${refiled} was rejected too`);
   if ((waitsOn.length || options["then"] !== undefined) && target !== "blocked")
     throw new Refused("--waits-on and --then are for blocking a task: a6g task status <id> blocked --waits-on …");
   if (target === "blocked") {
@@ -1202,13 +1223,39 @@ const setStatus: Handler = async ({ home, team, store, who }, [id, to], options)
     );
   });
   console.info(
-    `task ${task.id}: ${again ? "still blocked" : `${task.status} → ${target}`}${waitsOn.length ? `, waiting on ${waitsOn.map((id) => `#${id}`).join(", ")} (then ${then})` : ""}${target === "question" || recommendation ? ", raised to the operator" : ""}`
+    `task ${task.id}: ${again ? "still blocked" : `${task.status} → ${target}`}${refiled ? `, filed again as #${refiled}` : ""}${waitsOn.length ? `, waiting on ${waitsOn.map((id) => `#${id}`).join(", ")} (then ${then})` : ""}${target === "question" || recommendation ? ", raised to the operator" : ""}`
   );
+  if (target === "rejected") await movedWaiters(store, who, task.id, refiled);
   return 0;
 };
 
+// Whoever waited on a task that was closed: moved to the one it was filed again as, or named, since they never start now.
+async function movedWaiters(store: Store, who: string, old: string, refiled: string | null): Promise<void> {
+  const all = await store.tasks.all();
+  const waiting = all.filter(
+    (t) => !["done", "rejected"].includes(t.status) && (t.after.includes(old) || t.wait?.on.includes(old) || t.handsOff?.until?.includes(old))
+  );
+  const moved: string[] = [];
+  const left: string[] = [];
+  for (const { id } of waiting) {
+    let did = false;
+    if (refiled)
+      await update(store.tasks, id, (t) => {
+        const now = waitsInstead(t, old, refiled, all);
+        did = now !== null;
+        return now ? withEvent(now, who, `waits on #${refiled} in place of #${old}, which was filed again as it`) : t;
+      });
+    (did ? moved : left).push(`#${id}`);
+  }
+  if (moved.length) console.info(`${moved.join(", ")} ${moved.length === 1 ? "waits" : "wait"} on #${refiled} now, in place of #${old}`);
+  if (left.length)
+    console.info(
+      `${left.join(", ")} still ${left.length === 1 ? "waits" : "wait"} on #${old}, which is closed, and ${left.length === 1 ? "doesn't" : "don't"} start${refiled ? ` (#${refiled} is one of them, or waits on them)` : `. If it was filed again: a6g task status ${old} rejected --as <id> does this for you next time. For now: a6g task edit <id> --after <ids>|none`}`
+    );
+}
+
 // The tasks a block waits on, from --waits-on "192, #193": each one a task of the team, never the task itself.
-function waitIds(option: string | true | string[] | undefined, self: string, all: Task[]): string[] {
+function waitIds(option: string | true | string[] | undefined, self: string, all: Task[], name = "--waits-on"): string[] {
   const text = optionText(option);
   if (!text) return [];
   const ids = [
@@ -1222,7 +1269,7 @@ function waitIds(option: string | true | string[] | undefined, self: string, all
   const known = new Set(all.map((t) => t.id));
   for (const id of ids) {
     if (id === self) throw new Refused(`task ${self} can't wait on itself`);
-    if (!known.has(id)) throw new Refused(`--waits-on: there's no task #${id}`);
+    if (!known.has(id)) throw new Refused(`${name}: there's no task #${id}`);
   }
   return ids;
 }
@@ -1773,7 +1820,7 @@ const OPTIONS: Record<string, string[]> = {
   list: ["status", "kind", "all", "claimable", "json"],
   show: ["json"],
   note: ["text", "for"],
-  "hands-off": ["reason"],
+  "hands-off": ["reason", "until"],
   "hands-on": [],
   screen: ["note"],
   stream: ["why", "move", "record", "note", "reason"],
@@ -1792,6 +1839,7 @@ const OPTIONS: Record<string, string[]> = {
     "drops",
     "waits-on",
     "then",
+    "as",
     "topic",
     "stakes",
     "confidence",

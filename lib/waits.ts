@@ -6,7 +6,7 @@
 import { loadTeam, type Team } from "./config.ts";
 import type { RegistryEntry } from "./paths.ts";
 import { WATCHDOG } from "./tasks/model.ts";
-import { inStep, settleWaits } from "./tasks/ops.ts";
+import { inStep, liftHolds, settleWaits } from "./tasks/ops.ts";
 import { openStore } from "./tasks/store.ts";
 
 const readable = (home: string): Team | null => {
@@ -23,6 +23,7 @@ export async function settleTeamWaits(entry: RegistryEntry, log: (text: string) 
     const store = await openStore({ name: entry.name, tasks: entry.tasks }, entry.run);
     try {
       for (const s of await settleWaits(store, WATCHDOG)) log(`#${s.id} ${s.to}: ${s.why}`);
+      for (const { id, why } of await liftHolds(store, WATCHDOG)) log(`#${id}: ${why}`);
       const team = readable(entry.home);
       const changed = team ? await inStep(store, team) : [];
       if (changed.length) log(`${changed.map((id) => `#${id}`).join(", ")}: in step with the team's settings for whole journeys`);

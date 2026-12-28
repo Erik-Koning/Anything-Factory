@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- **A hold can end by itself.** `a6g task hands-off <id> --reason "…" --until <ids>` gives the task back to code once those
+  tasks are done. A hold used to last until somebody remembered it: ten of one team's stood for hours after what they
+  waited for had merged. If one of those tasks is rejected, the hold stays and says it's lifted by hand.
+- **A branch that conflicts hears of it at once.** A queued merge tries its branch again each time the team's branch moves.
+  One that conflicts by now goes to the front of the line, so its task is back with a builder in minutes. It used to wait its
+  turn, up to two hours, to be told.
+- **The planner can put a merge first:** `a6g merge <branch> --next "<why>"`, for a blocker or a branch that much else waits
+  for. It works on one that's queued already, and the merge log keeps the reason.
+- **Work closed and filed again keeps those who wait on it.** `a6g task status <id> rejected --as <new id>` moves them to the
+  new number. Closing one without it says who is left waiting, and the planner is told at each wake of tasks that wait on
+  closed work, which never start.
+- **Work goes to the role that may change all of it.** A task went to a tester when a single one of its files was the
+  tester's to write, who could then only stop. Where another role takes that kind of work and may change every file it
+  names, it's theirs.
+- **Thinking doesn't wait for the computer.** Approvers, innovators and business leads start whatever the load, as
+  councillors do: they build and test nothing.
+- **Nothing runs on from a worktree that's gone.** Programs that a finished member left running are ended once its worktree
+  has been removed. One test server had kept a processor core busy for nine hours.
+
 ## 0.10.1: Finished work goes first
 
 - **Decisions says whose turn it is.** A question you had answered stayed under "Escalated to you" until the planner acted

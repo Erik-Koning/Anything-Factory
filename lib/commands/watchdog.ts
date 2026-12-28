@@ -2085,9 +2085,38 @@ export function pruneWorktrees(entry: RegistryEntry): void {
     else kept.push(`${name}: git worktree remove refused`);
   }
   if (freed) log(`removed ${freed} finished worktrees`);
+  const ended = endLeftRunning(entry);
+  if (ended.length) log(`ended ${ended.length} programs still running from worktrees that are gone: ${[...new Set(ended)].join(", ")}`);
   if (kept.length && oncePer("prune-kept", 1440)) log(`kept ${kept.length} finished worktrees that may hold work: ${kept.join("; ")}`);
   noteKept(run, { kept, merged });
   if (merged.length && oncePer("prune-merged", 1440)) log(mergedWords(entry, merged));
+}
+
+// Programs a finished member left running (a site it served, a test's server) from a worktree that's gone since: nobody can
+// use one, and one kept a processor core busy for nine hours. Only what was itself started from such a folder, by the
+// program's own path or the script node was given: never what merely names it (an editor, a shell). Their names.
+export function endLeftRunning({ worktreesDir }: Pick<RegistryEntry, "worktreesDir">): string[] {
+  if (!worktreesDir) return [];
+  const listed = spawnSync("ps", ["-Ao", "pid=,command="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const ended: string[] = [];
+  for (const line of (listed.stdout ?? "").split("\n")) {
+    const [, pid, command] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
+    if (!pid || !command || Number(pid) === process.pid) continue;
+    const from = startedFrom(command);
+    if (!from.startsWith(`${worktreesDir}/`)) continue;
+    const name = from.slice(worktreesDir.length + 1).split("/")[0];
+    if (!name || existsSync(join(worktreesDir, name))) continue;
+    try {
+      process.kill(Number(pid), "SIGTERM");
+      ended.push(basename(from));
+    } catch {}
+  }
+  return ended;
+}
+// What a process runs: its program, or for node the script it was given.
+export function startedFrom(command: string): string {
+  const [program = "", ...words] = command.split(/\s+/);
+  return basename(program) === "node" ? (words.find((word) => !word.startsWith("-")) ?? "") : program;
 }
 
 // A team's integration branch, for whoever can read its checkout: its registry entry's, or its own settings' where that

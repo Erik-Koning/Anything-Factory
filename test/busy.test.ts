@@ -89,9 +89,9 @@ test("a member started just now counts as the load it hasn't shown yet, whicheve
     const at = (load: number): string | null => machineBusy({ load, cores: 8 });
     assert.equal(at(16), null, "twice its cores is as much as it takes");
     assert.equal(at(17), "its load is 17 on 8 cores");
-    // One from a while ago shows in the load; a councillor brings none; and what a person started isn't the factory's.
+    // One from a while ago shows in the load; those who only read and think bring none; and what a person started isn't the factory's.
     started("a6g-shop-builder", 10);
-    started("a6g-shop-councillor", 0);
+    for (const light of ["councillor", "approver", "innovator", "business-lead"]) started(`a6g-shop-${light}`, 0);
     started("claudeAgent", 0);
     assert.equal(at(16), null);
     started("a6g-shop-builder", 0);

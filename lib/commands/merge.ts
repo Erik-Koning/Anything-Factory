@@ -1,8 +1,9 @@
-// a6g merge <branch> [--closes 12,13] [--rebased-from <approved sha>] [--light] [--no-after] [--queue]
+// a6g merge <branch> [--closes 12,13] [--rebased-from <approved sha>] [--light] [--no-after] [--queue] [--next "<why>"]
 //
 // The only way into a team's integration branch. The planner runs it.
 // --queue returns at once: the merge runs in the background, one at a time, and the planner is woken with the
-// result (its next wake's context shows it too). Without --queue it runs in the foreground.
+// result (its next wake's context shows it too). Without --queue it runs in the foreground. --next queues it at the front
+// of the line, or moves one that's queued there.
 //
 // 1. Lane: the branch's diff stays in the lane of the role its name belongs to (team.json roles.<role>.branch),
 //    changes no protected path (team.json protect), and adds no symlink.
@@ -20,7 +21,7 @@
 // Exit codes: 0 merged, 2 refused (lane, approval or state), 3 conflict, 4 gate failed, 75 timed out waiting for the
 // merge lock or a gate slot (nothing ran; queue it again).
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { cantUndo } from "../release.ts";
 import { signedOnly } from "../app.ts";
@@ -62,7 +63,7 @@ import { changesRequested, closeMerged, openTeamStore, sendBackToRebase } from "
 import { runner } from "../runner.ts";
 import { noteTrail } from "../trail.ts";
 import { hash, list, localTime, onDisk, parseArgs, quietly, readJson, text as optionText, writeJson } from "../util.ts";
-import { clearQueued, markLanded, markQueued, pendingDir, verifyAfterMerge } from "../verify.ts";
+import { clearQueued, markLanded, markQueued, pendingDir, queuedAt, verifyAfterMerge } from "../verify.ts";
 import { journeyProofFor } from "./e2e.ts";
 import {
   allowanceOf,
@@ -104,11 +105,14 @@ export interface Verdict {
 }
 type Recorder = (result: string, message: string, sha?: string) => void;
 
-export const usage = "a6g merge <branch> [--closes 12,13] [--rebased-from <approved sha>] [--light] [--no-after] [--queue]";
+export const usage = 'a6g merge <branch> [--closes 12,13] [--rebased-from <approved sha>] [--light] [--no-after] [--queue] [--next "<why it goes first>"]';
 
 // How long a merge waits for a lock: the merge lock and the app lock two hours, a gate slot one. A6G_MERGE_WAIT_MIN
 // sets all three (the tests use it).
 const waitMin = (minutes: number): number => Number(process.env.A6G_MERGE_WAIT_MIN) || minutes;
+
+// How often a waiting merge tries its branch against the integration branch, which moves with every merge ahead of it.
+const TRY_EVERY_MS = 15_000;
 
 // Diffs and listings can be large; past this, git's output is cut off, and the merge is refused rather than checked
 // on part of it.
@@ -377,7 +381,15 @@ async function merge(argv: string[]): Promise<number> {
 
   // The queued run itself (A6G_MERGE_QUEUED) merges in the foreground, whatever form of --queue it was given.
   const queue = options["queue"];
-  const queueing = queue !== undefined && !["false", "0", "no"].includes(String(queue)) && !process.env.A6G_MERGE_QUEUED;
+  // To the front of the line (--next): it's queued like any other, or it waits in the line already and moves up.
+  const next = options["next"];
+  const why = optionText(next)?.trim();
+  if (next !== undefined && !why) {
+    console.error(`merge: say why it goes before what has waited longer: a6g merge ${branch} --next "<why>"`);
+    return 2;
+  }
+  const queueing = Boolean(why) || (queue !== undefined && !["false", "0", "no"].includes(String(queue)) && !process.env.A6G_MERGE_QUEUED);
+  const nextFile = join(pendingDir(state), `${safe}.next`);
   // Who asked for it goes in the trail, and the rule of the team's map when code did (lib/dispatcher.ts): what comes of it
   // is the merge queue's own doing.
   const asked = (does: string): void => {
@@ -387,8 +399,18 @@ async function merge(argv: string[]): Promise<number> {
     noteTrail(team, runDir, { does, target: `branch ${branch}`, detail: rule ? `by the rule ${rule}` : null, commit: tip || null });
   };
   if (!process.env.A6G_MERGE_QUEUED) asked(queueing ? "merge.queued" : "merge.asked");
+  if (why) {
+    mkdirSync(pendingDir(state), { recursive: true });
+    writeFileSync(nextFile, `${why}\n`);
+    appendFileSync(join(state, "merges.log"), `${localTime()} ${branch} next ${why}\n`);
+    if (queuedAt(state, safe) !== null) {
+      console.info(`merge: ${branch} waits in the line already, and goes to the front of it: after the merge under way, before the rest.`);
+      return 0;
+    }
+  }
   if (queueing) {
-    const rest = argv.filter((arg) => !/^--queue(=.*)?$/.test(arg));
+    const at = argv.findIndex((arg) => /^--next(=.*)?$/.test(arg));
+    const rest = argv.filter((arg, i) => !/^--queue(=.*)?$/.test(arg) && (at < 0 || (i !== at && !(i === at + 1 && argv[at] === "--next"))));
     const log = openSync(join(state, "merges", `${safe}.log`), "w");
     const mark = join(pendingDir(state), `${safe}.json`);
     const child = spawn(process.execPath, [entryOf(FACTORY_ROOT), "merge", ...rest], {
@@ -422,12 +444,47 @@ async function merge(argv: string[]): Promise<number> {
     }
   };
 
-  const release = await acquire(home, "merge", {
-    slots: 1,
-    waitMin: waitMin(120),
-    holder: `merge ${branch}`,
-    onWait: (text) => console.error(`merge: ${text}`),
-  });
+  // While it waits, its branch is tried again each time the integration branch moves. One that conflicts by now can't merge
+  // whatever its turn, so it goes to the front to be told: that takes seconds, and its builder has the rest of the wait
+  // to rebase it in. It used to hear at its turn, up to two hours later.
+  const until = Date.now() + waitMin(120) * 60_000;
+  let [tried, triedAt] = ["", 0];
+  const conflicts = (): boolean => {
+    if (Date.now() - triedAt < TRY_EVERY_MS) return false;
+    triedAt = Date.now();
+    const at = spawnSync("git", ["rev-parse", `refs/heads/${team.branch}`, `refs/heads/${branch}`], {
+      cwd: home,
+      encoding: "utf8",
+    });
+    if (at.status !== 0 || at.stdout === tried) return false;
+    tried = at.stdout;
+    const [into = "", tip = ""] = at.stdout.trim().split("\n");
+    // 1 says they conflict; anything else past 0, that this git couldn't try.
+    return spawnSync("git", ["merge-tree", "--write-tree", into, tip], { cwd: home, stdio: "ignore" }).status === 1;
+  };
+  let ahead: string | null = null;
+  const line = (first: boolean): Promise<(() => void) | null> =>
+    acquire(home, "merge", {
+      slots: 1,
+      waitMin: Math.max(0, (until - Date.now()) / 60_000),
+      holder: `merge ${branch}`,
+      onWait: (text) => console.error(`merge: ${text}`),
+      first,
+      ...(first
+        ? {}
+        : {
+            stopWhen: () => {
+              ahead ??= existsSync(nextFile) ? "asked for next" : conflicts() ? `conflicts with ${team.branch} by now` : null;
+              return ahead !== null;
+            },
+          }),
+    });
+  let release = await line(existsSync(nextFile));
+  if (!release && ahead) {
+    console.error(`merge: ${branch} goes to the front of the line: ${ahead}`);
+    release = await line(true);
+  }
+  rmSync(nextFile, { force: true });
   if (!release) {
     record("timed-out", `another merge held the merge lock for ${waitMin(120)} min; nothing was merged, queue it again`);
     console.error(`merge: another merge held the merge lock for ${waitMin(120)} min; nothing was merged`);
