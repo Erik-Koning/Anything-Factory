@@ -733,6 +733,19 @@ describe("merge queue", { concurrency: true }, () => {
     assert.ok(!existsSync(join(home, ".a6g/run/state/merges/pending", `${blocker.name.replaceAll("/", "_")}.next`)), "asked once");
   });
 
+  test("--next is asked once: a merge that ends before its turn leaves no mark of it", async () => {
+    const home = makeRepo(baseTeam({ board: "tasks" }));
+    const { name } = await handedIn(home, { "src/b.ts": "export const b = 1;\n" });
+    const pending = join(home, ".a6g/run/state/merges/pending");
+    mkdirSync(pending, { recursive: true });
+    const mark = join(pending, `${name.replaceAll("/", "_")}.json`);
+    writeFileSync(mark.replace(/json$/, "next"), "a blocker\n");
+    writeFileSync(join(`${home}-run`, "paused"), "x");
+    const env = { A6G_HOME_DIR: home, A6G_RUN: `${home}-run`, A6G_TEAM: "fixture", A6G_ROLE: "planner", A6G_MERGE_QUEUED: "1", A6G_MERGE_MARK: mark };
+    assert.notEqual((await a6g(["merge", name], { cwd: home, env })).code, 0);
+    assert.deepEqual(readdirSync(pending), []);
+  });
+
   test("a queued merge killed after it landed still has its check: the next one to end runs it", async () => {
     // The after-merge command runs once the branch landed and its task closed, and before the check is marked due.
     const home = makeRepo(baseTeam({ board: "tasks", afterMerge: "[ -f stop-here ] && kill -9 $(cat stop-here) || true" }), {

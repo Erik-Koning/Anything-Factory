@@ -313,7 +313,11 @@ export async function run(argv: string[]): Promise<number> {
   try {
     return await merge(argv);
   } finally {
-    if (mark) clearQueued(mark);
+    if (mark) {
+      clearQueued(mark);
+      // Asked for once: one that ended before its turn (refused, or the team paused) doesn't go first the next time.
+      rmSync(mark.replace(/\.json$/, ".next"), { force: true });
+    }
   }
 }
 
