@@ -162,7 +162,14 @@ const done: Handler = async ({ home, team, store, who }, [id]) => {
   if (task[WITHHELD]) throw new Refused(task[WITHHELD]);
   const branch = git(home, "rev-parse", "--abbrev-ref", "HEAD");
   if (branch !== team.branch) throw new Refused(`the team's checkout is on ${branch}, not its integration branch ${team.branch}`);
-  const release = await acquire(home, "merge", { waitMin: 30, holder: `a6g direction done ${task.id}`, onWait: (text) => console.error(`lock: ${text}`) });
+  // One file, committed in a second: before the merges that wait, or a busy team's line keeps the operator's own words out
+  // of the direction for as long as it stays busy.
+  const release = await acquire(home, "merge", {
+    waitMin: 30,
+    first: true,
+    holder: `a6g direction done ${task.id}`,
+    onWait: (text) => console.error(`lock: ${text}`),
+  });
   if (!release) throw new Refused("the merge lock didn't come free in 30 min: try again");
   let commit: string | null = null;
   let replaced = false;

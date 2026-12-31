@@ -19,7 +19,7 @@
 //    BEFORE and AFTER (the commits the branch moved between) and A6G_LIGHT=1 / JOURNEYS=0 with --light.
 // Any git command that fails refuses the merge. Nothing merges while the operator has paused the team.
 // Exit codes: 0 merged, 2 refused (lane, approval or state), 3 conflict, 4 gate failed, 75 timed out waiting for the
-// merge lock or a gate slot (nothing ran; queue it again).
+// merge lock (one holder kept it for two hours) or a gate slot (nothing ran; queue it again).
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -108,8 +108,9 @@ type Recorder = (result: string, message: string, sha?: string) => void;
 
 export const usage = 'a6g merge <branch> [--closes 12,13] [--rebased-from <approved sha>] [--light] [--no-after] [--queue] [--next "<why it goes first>"]';
 
-// How long a merge waits for a lock: the merge lock and the app lock two hours, a gate slot one. A6G_MERGE_WAIT_MIN
-// sets all three (the tests use it).
+// How long a merge waits for a lock: the merge lock and the app lock two hours, a gate slot one. For the merge lock that's
+// two hours of one holder keeping it: while others merge ahead of it, it keeps its place. A6G_MERGE_WAIT_MIN sets all three
+// (the tests use it).
 const waitMin = (minutes: number): number => Number(process.env.A6G_MERGE_WAIT_MIN) || minutes;
 
 // How often a waiting merge tries its branch against the integration branch, which moves with every merge ahead of it.
@@ -458,7 +459,6 @@ async function merge(argv: string[]): Promise<number> {
   // While it waits, its branch is tried again each time the integration branch moves. One that conflicts by now can't merge
   // whatever its turn, so it goes to the front to be told: that takes seconds, and its builder has the rest of the wait
   // to rebase it in. It used to hear at its turn, up to two hours later.
-  const until = Date.now() + waitMin(120) * 60_000;
   let [tried, triedAt] = ["", 0];
   const conflicts = (): boolean => {
     if (Date.now() - triedAt < TRY_EVERY_MS) return false;
@@ -477,7 +477,8 @@ async function merge(argv: string[]): Promise<number> {
   const line = (first: boolean): Promise<(() => void) | null> =>
     acquire(home, "merge", {
       slots: 1,
-      waitMin: Math.max(0, (until - Date.now()) / 60_000),
+      waitMin: waitMin(120),
+      moving: true,
       holder: `merge ${branch}`,
       onWait: (text) => console.error(`merge: ${text}`),
       first,

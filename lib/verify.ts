@@ -71,10 +71,11 @@ interface Pending {
   // that check due.
   landed?: { branch: string; commit: string; at: string };
 }
-// With no start time to compare (ps didn't say), a mark this old is nobody's: longer than a merge waits and runs.
-const MARK_MAX_MS = 6 * 60 * 60_000;
-// A check due this long, since the first merge it's due for, gives way to no merge: those queued behind it wait for it
-// (a merge waits up to two hours for the merge lock). Giving way every time let a busy team's merges go unchecked for
+// With no start time to compare (ps didn't say), a mark this old is nobody's: longer than a merge waits and runs, even at
+// the end of a long line.
+const MARK_MAX_MS = 24 * 60 * 60_000;
+// A check due this long, since the first merge it's due for, gives way to no merge: those queued behind it wait for it.
+// Giving way every time let a busy team's merges go unchecked for
 // hours, each one leaving the check to the next.
 export const OVERDUE_MIN = 90;
 const overdue = (due: { at?: string | undefined } | null): boolean => Boolean(due?.at) && Date.now() - Date.parse(due?.at ?? "") > OVERDUE_MIN * 60_000;
@@ -513,7 +514,9 @@ async function checkOnce(
     log(`${what} gave way to a merge queued behind it; the check is still due`);
     return { told: null, due: "waiting" };
   };
-  const merge = await acquire(home, "merge", { slots: 1, waitMin: lockWaitMin ?? 120, holder, stopWhen: yields });
+  // `moving`: it keeps its place while merges go by ahead of it. With a line longer than two hours it had given up each
+  // time, and a busy team's merges went unchecked for a day.
+  const merge = await acquire(home, "merge", { slots: 1, waitMin: lockWaitMin ?? 120, holder, moving: true, stopWhen: yields });
   if (yields()) {
     merge?.();
     return gaveWay("- the check");

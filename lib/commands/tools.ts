@@ -395,8 +395,8 @@ export function writeLog(home: string, title: string, text: string, label?: stri
 // a6g lock <name> [--slots N] [--wait-min M] -- <command> [args…]
 // The wait takes minutes or a duration (30, 30m, 2h). Exits 75 when no slot came free in time.
 export async function lock(argv: string[]): Promise<number> {
-  const usage = "usage: a6g lock <name> [--slots N] [--wait-min M] -- <command> [args…]";
-  const { positional, options } = parseArgs(argv);
+  const usage = "usage: a6g lock <name> [--slots N] [--wait-min M] [--first] -- <command> [args…]";
+  const { positional, options } = parseArgs(argv, { booleans: ["first"] });
   const command = list(options["--"]);
   const name = positional[0] ?? "";
   if (!name || !command.length) {
@@ -424,7 +424,7 @@ export async function lock(argv: string[]): Promise<number> {
     return 2;
   }
   const { home } = teamSession();
-  return withLock(home, name, command, { slots, waitMin });
+  return withLock(home, name, command, { slots, waitMin, first: options["first"] === true });
 }
 
 // a6g gate [--quick]: the team's checks in the checkout you're in (a worktree, or the team's own checkout).

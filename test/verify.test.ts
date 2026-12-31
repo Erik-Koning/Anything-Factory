@@ -88,7 +88,7 @@ describe("the check after merges", () => {
       const now = new Date().toISOString();
       writeJson(mark("a6g_b3-reused"), { pid, started: "Mon Jan  1 00:00:00 2001", at: now });
       writeJson(mark("a6g_b4-gone"), { pid: 999_999_999, started: null, at: now });
-      writeJson(mark("a6g_b5-old"), { pid, at: new Date(Date.now() - 7 * 3_600_000).toISOString() });
+      writeJson(mark("a6g_b5-old"), { pid, at: new Date(Date.now() - 25 * 3_600_000).toISOString() });
       writeFileSync(mark("a6g_b6-torn"), "{");
       assert.ok(!othersQueued(state));
       assert.deepEqual(marks(), ["a6g_b1-own.json", "a6g_b6-torn.json"]);

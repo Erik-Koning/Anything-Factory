@@ -164,8 +164,9 @@ function notTheirs(entry: RegistryEntry, control: Asked, { not, again, here }: {
 }
 
 // A file of the operator's, committed as a merge would be: under the merge lock, so the queue never sees it uncommitted.
+// Ahead of the merges that wait: it takes a second, and the line can be longer than the hour it waits.
 const commitOwn = (entry: RegistryEntry, file: string, message: string): { status: number; out: string } =>
-  a6g(entry, ["lock", "merge", "--wait-min", "60", "--", "git", "commit", "-q", "-m", message, "--", file]);
+  a6g(entry, ["lock", "merge", "--first", "--wait-min", "60", "--", "git", "commit", "-q", "-m", message, "--", file]);
 
 // Changes the team's map of hand-offs as it was asked on the web app, or plays the team's history back against the
 // change and says what would have gone differently.

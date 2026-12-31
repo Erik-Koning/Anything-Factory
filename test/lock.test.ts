@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, w
 import { type AddressInfo, createServer } from "node:net";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { acquire, OVERRAN, TIMED_OUT, withLock } from "../lib/lock.ts";
+import { acquire, acquireSlot, OVERRAN, TIMED_OUT, withLock } from "../lib/lock.ts";
 import { runner } from "../lib/runner.ts";
 import { AGENT_MARKERS, teamEnv } from "../lib/util.ts";
 
@@ -49,6 +49,50 @@ describe("lock", { concurrency: true }, () => {
     await Promise.all(all);
     assert.deepEqual(went, ["urgent", "a", "b", "c"]);
     assert.deepEqual(readdirSync(join(home, ".a6g/run/locks/merge/line")), [], "nobody is left standing in it");
+  });
+
+  test("a line that moves drops nobody: the limit is how long one holder keeps the slot, not how long the line is", async () => {
+    const slot = join(tmp(), "merge", "slot-0");
+    const line = join(slot, "..", "line");
+    const wait = (moving: boolean) => acquireSlot([slot], { waitMin: 0.015, pollMs: 20, line, moving });
+    // Three in turn hold it for 0.6 s each, and the limit is 0.9 s: longer than any of them, and shorter than all.
+    const held = async (): Promise<void> => {
+      const release = await acquireSlot([slot], { waitMin: 1, pollMs: 5, line, first: true });
+      assert.ok(release);
+      await new Promise((done) => setTimeout(done, 600));
+      release();
+    };
+    const turns = Promise.all([held(), held(), held()]);
+    await new Promise((done) => setTimeout(done, 50));
+    const [kept, dropped] = await Promise.all([wait(true), wait(false)]);
+    assert.equal(dropped, null, "without it the wait is over, whoever moved on");
+    assert.ok(kept, "it kept its place");
+    await turns;
+    // One that never lets go still ends the wait.
+    const started = Date.now();
+    assert.equal(await wait(true), null);
+    assert.ok(Date.now() - started >= 850);
+    kept();
+  });
+
+  test("one that stands in the line again keeps the place it came to", async () => {
+    const home = tmp();
+    const held = await acquire(home, "merge", { slots: 1, waitMin: 1 });
+    const came = Date.now();
+    const went: string[] = [];
+    const wait = async (name: string, since?: number): Promise<void> => {
+      const release = await acquire(home, "merge", { slots: 1, waitMin: 2, holder: name, first: true, since });
+      went.push(name);
+      release?.();
+    };
+    await new Promise((done) => setTimeout(done, 20));
+    const all = [wait("came later")];
+    await new Promise((done) => setTimeout(done, 20));
+    all.push(wait("here before", came));
+    await new Promise((done) => setTimeout(done, 200));
+    held?.();
+    await Promise.all(all);
+    assert.deepEqual(went, ["here before", "came later"]);
   });
 
   test("one that died or stopped looking holds nobody up, and with slots to spare nobody waits for the one ahead", async () => {

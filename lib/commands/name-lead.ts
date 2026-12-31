@@ -167,6 +167,8 @@ const LOCK_MIN = 60;
 async function locked<T>(entry: RegistryEntry, home: string, again: string | null, run: () => Promise<T>): Promise<T> {
   const release = await acquire(home, "merge", {
     waitMin: LOCK_MIN,
+    // Seconds of work: before the merges that wait, whose line can take longer than this waits.
+    first: true,
     holder: `a6g act ${entry.name}: the team's rules`,
     onWait: (text) => console.error(`act: ${text}`),
   });

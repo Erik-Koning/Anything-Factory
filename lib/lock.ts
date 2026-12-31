@@ -11,6 +11,9 @@
 // Whoever waits stands in line (<name>/line/), so the longest wait ends first. Without one the slot goes to whoever looks
 // at the right moment: a branch waited five hours to merge while later ones went by. `first` goes to the front, for the
 // work that everyone else's waits for. The line only says who tries next: the slot itself is what one holder has.
+// `moving` is for a line that may be longer than any one wait: the limit starts again each time a slot changes hands, so
+// only a holder that keeps it for all of waitMin ends the wait. Merges queued behind thirty others were each dropped after
+// two hours, and went to the back of the line to wait again.
 import { spawn, spawnSync, type StdioOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -192,8 +195,8 @@ export function alone<T>(slot: string, work: () => T, waitMs = 15_000): T {
 // holds nobody up. With no line to stand in (a folder it can't write), everyone tries at once, as before.
 const UNSEEN_MS = 30_000;
 let came = 0;
-function standInLine(dir: string, holder: string, first: boolean): { ahead: () => number; leave: () => void } {
-  const order = `${String(Date.now()).padStart(14, "0")}-${String(came++).padStart(6, "0")}`;
+function standInLine(dir: string, holder: string, first: boolean, since: number): { ahead: () => number; leave: () => void } {
+  const order = `${String(since).padStart(14, "0")}-${String(came++).padStart(6, "0")}`;
   const own = `${first ? 0 : 1}-${order}-${process.pid}-${randomBytes(4).toString("hex")}`;
   const mine = join(dir, own);
   try {
@@ -223,8 +226,9 @@ function standInLine(dir: string, holder: string, first: boolean): { ahead: () =
 }
 
 // Waits for one of the slot directories in `paths`; resolves to a release function, or null when none came free in
-// waitMin minutes, or `stopWhen` said to stop waiting. With a `line`, those who wait go in the order they came, `first`
-// ones before the rest.
+// waitMin minutes (counted from when a slot last changed hands, with `moving`), or `stopWhen` said to stop waiting. With a
+// `line`, those who wait go in the order they came, `first` ones before the rest; `since` is when one that stands in it
+// again came, so it keeps that place.
 export async function acquireSlot(
   paths: string[],
   {
@@ -234,6 +238,8 @@ export async function acquireSlot(
     pollMs = 2000,
     line,
     first = false,
+    since,
+    moving = false,
     stopWhen,
   }: {
     waitMin?: number;
@@ -242,12 +248,16 @@ export async function acquireSlot(
     pollMs?: number;
     line?: string;
     first?: boolean;
+    since?: number | undefined;
+    moving?: boolean;
     stopWhen?: (() => boolean) | undefined;
   } = {}
 ): Promise<(() => void) | null> {
   for (const path of paths) mkdirSync(dirname(path), { recursive: true });
-  const started = Date.now();
-  const place = line ? standInLine(line, holder, first) : null;
+  const holders = (): string => (moving ? paths.map((path) => readOwner(path)?.token ?? "").join(" ") : "");
+  let from = Date.now();
+  let held = holders();
+  const place = line ? standInLine(line, holder, first, since ?? from) : null;
   let told = false;
   try {
     for (;;) {
@@ -259,7 +269,9 @@ export async function acquireSlot(
           const token = takeSlot(path, holder);
           if (token) return () => releaseSlot(path, token);
         }
-      if (Date.now() - started > waitMin * 60_000 || stopWhen?.()) return null;
+      const now = holders();
+      if (now !== held) [held, from] = [now, Date.now()];
+      if (Date.now() - from > waitMin * 60_000 || stopWhen?.()) return null;
       if (!told) {
         onWait?.(`${paths.length} in use`);
         told = true;
@@ -281,6 +293,8 @@ export async function acquire(
     holder = "",
     onWait,
     first = false,
+    since,
+    moving = false,
     stopWhen,
   }: {
     slots?: number | undefined;
@@ -288,6 +302,8 @@ export async function acquire(
     holder?: string;
     onWait?: (text: string) => void;
     first?: boolean;
+    since?: number | undefined;
+    moving?: boolean;
     stopWhen?: () => boolean;
   } = {}
 ): Promise<(() => void) | null> {
@@ -297,6 +313,8 @@ export async function acquire(
     waitMin,
     holder,
     first,
+    since,
+    moving,
     stopWhen,
     line: join(dir, "line"),
     onWait: () => onWait?.(`waiting for a ${name} slot (${slots} in use)`),

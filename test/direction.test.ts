@@ -2,12 +2,13 @@
 // is due, the commands from ask to done, what the operator's answer does, and what the planner reads each wake.
 import { a6g, baseTeam, git, makeRepo, tmp } from "./helpers.ts";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import type { RawTeam } from "../lib/config.ts";
 import { agreementFrom, DEFAULT_AGREEMENT, directionSetting, normalised, RESERVED } from "../lib/tasks/agreement.ts";
 import { agreementControl } from "../lib/tasks/controls.ts";
+import { locksDir } from "../lib/paths.ts";
 import { decisionsSince } from "../lib/tasks/answer.ts";
 import { seatsFor, settlesUnder } from "../lib/tasks/council.ts";
 import {
@@ -305,8 +306,14 @@ describe("a6g direction", () => {
     );
     // The factory writes it, in their words, and commits it on the integration branch.
     assert.equal(git(home, "rev-parse", "--abbrev-ref", "HEAD"), "a6g/next");
+    // Merges that have waited longer don't keep the operator's words waiting: a second's work goes before them.
+    const line = join(locksDir(home), "merge", "line");
+    mkdirSync(line, { recursive: true });
+    writeFileSync(join(line, `1-00000000000001-000000-${process.pid}-waiting`), "merge a6g/b1-x\n");
+    const began = Date.now();
     const done = await a6g(["direction", "done", "1"], as("planner"));
     assert.equal(done.code, 0, done.out);
+    assert.ok(Date.now() - began < 20_000, "it waited behind a merge");
     assert.match(done.out, /Written into \.a6g\/direction\.md \(in place of the words it quoted\)/);
     assert.match(
       readFileSync(join(home, ".a6g", "direction.md"), "utf8"),
