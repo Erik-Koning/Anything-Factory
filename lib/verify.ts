@@ -67,6 +67,8 @@ interface Pending {
   pid?: number;
   started?: string | null;
   at?: string;
+  // What it was asked, for the merge ahead that would check it along with its own (lib/merge-gate.ts).
+  args?: string[];
   // The branch and the commit, once it has landed and a check is due for it: for one whose process ends before it marks
   // that check due.
   landed?: { branch: string; commit: string; at: string };
@@ -79,9 +81,9 @@ const MARK_MAX_MS = 24 * 60 * 60_000;
 // hours, each one leaving the check to the next.
 export const OVERDUE_MIN = 90;
 const overdue = (due: { at?: string | undefined } | null): boolean => Boolean(due?.at) && Date.now() - Date.parse(due?.at ?? "") > OVERDUE_MIN * 60_000;
-export function markQueued(file: string, pid: number): void {
+export function markQueued(file: string, pid: number, args?: string[]): void {
   mkdirSync(dirname(file), { recursive: true });
-  writeJson(file, { pid, started: startOf(pid), at: new Date().toISOString() } satisfies Pending);
+  writeJson(file, { pid, started: startOf(pid), at: new Date().toISOString(), ...(args ? { args } : {}) } satisfies Pending);
 }
 export function clearQueued(file: string, pid = process.pid): void {
   if (parsed<Pending>(file)?.pid === pid) rmSync(file, { force: true });
@@ -118,11 +120,13 @@ export function markLanded(file: string, landed: { branch: string; commit: strin
 }
 
 // When a branch still in the queue was put there, or null: its mark's process is there, and is the one that wrote it.
-export function queuedAt(state: string, safe: string): string | null {
+export const queuedAt = (state: string, safe: string): string | null => queuedAs(state, safe)?.at ?? null;
+// And what it was asked, null for one that an earlier version of the factory queued.
+export function queuedAs(state: string, safe: string): { at: string; args: string[] | null } | null {
   const mark = parsed<Pending>(join(pendingDir(state), `${safe}.json`));
   if (typeof mark?.pid !== "number") return null;
   const old = !mark.started && Date.now() - Date.parse(mark.at ?? "") > MARK_MAX_MS;
-  return !old && sameProcess(mark.pid, mark.started) ? (mark.at ?? "") : null;
+  return !old && sameProcess(mark.pid, mark.started) ? { at: mark.at ?? "", args: mark.args ?? null } : null;
 }
 
 // Whether a merge is queued besides this process's own: its mark names a process that's still the one that wrote it.
@@ -195,6 +199,48 @@ async function fileOnce(store: Store, team: Team, key: string, input: Finding): 
   if (earlier.some((t) => t.status !== "done")) return null;
   const task = await addTask(store, team.name, { ...input, body: `${input.body}\n\n${marker}` }, MERGE);
   return task.id;
+}
+
+// What a merge's gate found of tests that aren't its branch's doing (lib/merge-gate.ts): those that failed and then passed
+// with nothing changed, under the key the check after merges files a flaky one by, and those that fail on the integration
+// branch without it. Resolves to the new tasks' ids.
+export async function fileFromGate(
+  store: Store,
+  team: Team,
+  { chance, before, branch, at }: { chance: string[]; before: string[]; branch: string; at: string }
+): Promise<string[]> {
+  const filed: string[] = [];
+  const on = `${team.branch} at ${at.slice(0, 9)}`;
+  for (const [tests, key, input] of [
+    [
+      chance,
+      "flaky",
+      (test: string) => ({
+        title: `Flaky test: ${test.split(" › ").slice(1).join(" › ") || test}`.slice(0, 120),
+        kind: "test-infra" as const,
+        severity: "minor" as const,
+        body: `${test} failed in the gate of ${branch}, merged into ${on}, and passed when it was run again with nothing changed. Find why (data another run shares, a fixed wait instead of waiting for a state, an order the tests depend on, an animation) and fix that; never a retry, a skip, a longer timeout or a looser assertion (Article 5).`,
+      }),
+    ],
+    [
+      before,
+      "broken",
+      (test: string) => ({
+        title: `Fails without the branch that met it: ${test.split(" › ").slice(1).join(" › ") || test}`.slice(0, 120),
+        kind: "bug" as const,
+        severity: "major" as const,
+        body: `${test} failed twice in the gate of ${branch}, and fails on ${on} without it too, so it kept nothing from merging. Something merged earlier broke it, or what it depends on changed (a date, a service, this machine). Find which and fix that; the test stays as strict as it is (Article 5).`,
+      }),
+    ],
+  ] as const)
+    for (const test of tests) {
+      // The check after merges may have found the same file failing: one task is enough.
+      const spec = `(a6g: verify:spec:${test.split(" › ")[0] ?? test})`;
+      if (key === "broken" && (await store.tasks.all()).some((t) => t.status !== "done" && t.status !== "rejected" && t.body.includes(spec))) continue;
+      const id = await fileOnce(store, team, `verify:${key}:${test}`, input(test));
+      if (id) filed.push(id);
+    }
+  return filed;
 }
 
 // What the check last filed for each thing that can fail (a page, a spec file, the app, the suite, the page checks):

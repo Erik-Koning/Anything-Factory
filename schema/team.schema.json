@@ -661,6 +661,15 @@
           "$ref": "#/$defs/duration",
           "description": "How long one gate may take before it's ended, with all it started (default 2h)."
         },
+        "again": {
+          "$ref": "#/$defs/textOrNull",
+          "description": "A second look at tests that failed in a merge's gate: runs those in the file $A6G_GATE_AGAIN alone (docs/team.md). Left out: a failed gate refuses the merge."
+        },
+        "together": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many waiting branches one run of the gate may check (default 1). Not with merge.through."
+        },
         "ci": {
           "type": "array",
           "items": {

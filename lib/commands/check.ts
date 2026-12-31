@@ -427,7 +427,7 @@ export async function check(argv: string[]): Promise<number> {
     }
   else if (allows(team, "previews")) line("FAIL", "team.json unlocks previews, and nothing says how one is made: write preview in .a6g/release.json");
 
-  const scripts = [team.environment.script, team.gate.full, team.gate.quick, team.afterMerge]
+  const scripts = [team.environment.script, team.gate.full, team.gate.quick, team.gate.again, team.afterMerge]
     .filter((command) => command !== null)
     .map((command) => command.split(/\s+/)[0] ?? "")
     .filter((script) => /^\.{0,2}\/|^[\w.-]+\/[\w./-]+$/.test(script));

@@ -98,6 +98,8 @@ team's Mac names itself there, in a commit on the integration branch (the README
 | `gate.ciFiles`            | `[]`                          | More files those checks are made of, such as the scripts they run (regexes): a branch that changes one needs you                                                                                                                                                                                        |
 | `gate.concurrency`        | `2`                           | How many gates run at once, across all worktrees (at least 1)                                                                                                                                                                                                                                           |
 | `gate.timeLimit`          | `"2h"`                        | How long one gate may take. Past that it's ended with all it started, and says that it ran out of time: a gate that hangs would keep every merge waiting                                                                                                                                                |
+| `gate.again`              | none                          | A second look at tests that failed in a merge's gate, so that one that failed by chance doesn't send the branch back: [A merge's gate](#a-merges-gate)                                                                                                                                                  |
+| `gate.together`           | `1`                           | How many waiting branches one run of the gate may check: [A merge's gate](#a-merges-gate). Not with `merge.through`                                                                                                                                                                                     |
 | `merge.through`           | `"local"`                     | `"github"` or `"gitlab"`: work that has passed every rule here lands as a pull request there (`docs/connections.md`). `local` merges on this machine                                                                                                                                                    |
 | `merge.repo`              | from the remote               | The repository's path there, `owner/name`, where the remote's address doesn't say it                                                                                                                                                                                                                    |
 | `merge.wait`              | `"1h"`                        | How long a merge waits for the host's checks and rules, 5m to 24h. One lands at a time, so the others wait behind it                                                                                                                                                                                    |
@@ -110,6 +112,50 @@ team's Mac names itself there, in a commit on the integration branch (the README
 | `progress`                | `finish` with `done`→`status` | Where the work stands, for `a6g progress`. `null` is the default too; `""` is none                                                                                                                                                                                                                      |
 | `pages`                   | none                          | For `a6g pages` (see below); required when `finish` runs `a6g pages done`                                                                                                                                                                                                                               |
 | `worktreeSetup`           | none                          | Run by T3 Code in every new member worktree (install dependencies)                                                                                                                                                                                                                                      |
+
+### A merge's gate
+
+One branch merges at a time, and `gate.full` runs on each merged result. A merge that waits keeps its place for as long as
+the line moves: it's dropped only when one merge has held the lock for two hours. Two settings shorten the wait. Both are off
+until you set them.
+
+**`gate.again`: a second look at what failed.** A test that fails by chance sends a finished branch back to be queued again.
+With this set, the tests that failed run once more by themselves:
+
+- One that passes then failed by chance. The branch merges, and the test is filed as flaky for whoever keeps the tests.
+- One that fails again also runs on the integration branch without the branch. If it fails there too, it isn't the branch's
+  doing: the branch merges, and the test is filed as a bug.
+- One that fails with the branch and passes without it refuses the merge, and the refusal names it.
+- A test in a file that the branch itself changes gets no second look, and nor does anything but a test (types, lint, a
+  build, more than twenty tests at once, a gate that ran out of time). The merge is refused as it always was.
+
+The gate has to say what failed, so this takes a few lines in its script. Both commands run in the merge's own worktree,
+with these in their environment:
+
+| Variable          | For                          | What it holds                                                                     |
+| ----------------- | ---------------------------- | --------------------------------------------------------------------------------- |
+| `A6G_GATE_FAILED` | `gate.full` and `gate.again` | A file to write. One failed test a line: `path/from/the/root.spec.ts › its title` |
+| `A6G_GATE_AGAIN`  | `gate.again`                 | A file to read: the tests to run, in the same form                                |
+
+- `gate.full` writes the file only when tests are all that failed. When anything else did, it leaves the file out.
+- `gate.full` also runs outside a merge, where `A6G_GATE_FAILED` isn't set.
+- `gate.again` exits 0 only when every test it was given passes, and otherwise writes the ones that failed.
+- Where a failed test kept others from running (unit tests before the browser's), `gate.again` runs those too, or nobody has.
+  `gate.full` can leave itself a note beside the file for that: the folder is there until the worktree goes to another commit.
+- `gate.again` also runs on other commits, in a worktree with nothing installed or built. It sets up what it needs, as
+  `gate.full` does.
+
+**`gate.together`: several branches in one run.** With `4`, the merge whose turn it is puts up to three that wait behind it on
+top of its own, and the gate runs once on all four. When it passes, each lands at its own turn, with every check it always had
+but the gate: its reviews, its lane, its count of tests, a hold on its task.
+
+- Only a branch that would have come as far as the gate is taken along, and one that conflicts with those before it isn't.
+- When it fails, the branch at fault is left out and the rest go again. `gate.again` is what finds it; without that, half of
+  them go again, then the first by itself. So a failure costs up to two more runs, and this pays where most gates pass.
+- A branch that failed a gate goes to the next one by itself until it changes.
+- If anything else moves the integration branch in between, or one of the four is refused at its turn, those still waiting
+  run the gate themselves. The planner's own files don't count.
+- The branches between the first and the last were checked with the ones after them, not at the point where each lands.
 
 **Rules**
 

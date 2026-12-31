@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { holdsTip, keychain, pair, type Pair, status, until } from "./pair.ts";
+import { acquire } from "../lib/lock.ts";
+import { locksDir } from "../lib/paths.ts";
+import { holdsTip, keychain, pair, type Pair, raw, status, until } from "./pair.ts";
 
 // What macOS 27 says to a process of an ended session, with status 44 (a real logout, 30 December 2026).
 const OVER = `security: SecKeychainSearchCreateFromAttributes: One or more parameters passed to a function were not valid.
@@ -47,8 +49,10 @@ describe("the login session ends while merges are queued", () => {
       assert.ok(holdsTip(p, one.tip) && holdsTip(p, two.tip));
       const queuedAgain = [...p.studio.log().matchAll(/queued (\S+) again/g)].map(([, branch]) => branch);
       assert.deepEqual(queuedAgain, [two.branch, one.branch]);
-      const merged = [...log(p).matchAll(/ (\S+) merged /g)].map(([, branch]) => branch);
-      assert.deepEqual(merged, [two.branch, one.branch]);
+      // The task is closed a moment before the merge is written down.
+      const merged = (): (string | undefined)[] => [...log(p).matchAll(/ (\S+) merged /g)].map(([, branch]) => branch);
+      await until("both to be written down", () => merged().length === 2);
+      assert.deepEqual(merged(), [two.branch, one.branch]);
       await until("the marks to go", () => waiting(p).length === 0);
     } finally {
       signIn();
@@ -72,6 +76,42 @@ describe("the login session ends while merges are queued", () => {
       await p.studio.a6g("watchdog", "run", "fixture");
       await until("it to merge", async () => (await status(p, id)) === "done");
       assert.ok(holdsTip(p, tip));
+    } finally {
+      signIn();
+      await p.close();
+    }
+  });
+
+  test("each of several that share a gate goes back by itself, with what it was asked", async () => {
+    const p = await pair(raw({ gate: { full: 'sh -c "$FIXTURE_GATE"', quick: "true", together: 2 } }));
+    try {
+      const all = [await p.ready("one"), await p.ready("two")];
+      const gate = p.studio.env.FIXTURE_GATE;
+      p.studio.env.FIXTURE_GATE = `printf '%s\\n' "security: SecKeychainSearchCreateFromAttributes: not valid." > ${join(keychain, "shut")}; exit 1`;
+      // Both in line before the first has its turn.
+      const go = await acquire(p.studio.home, "merge", { holder: "the one under way" });
+      assert.ok(go);
+      const line = join(locksDir(p.studio.home), "merge", "line");
+      for (const [i, { branch }] of all.entries()) {
+        const queued = await p.studio.a6g("merge", branch, "--no-after", "--queue");
+        assert.equal(queued.code, 0, queued.out);
+        await until(`${branch} in line`, () => existsSync(line) && readdirSync(line).length === i + 1);
+      }
+      go();
+      await cutOff(p, 2);
+      assert.doesNotMatch(log(p), /gate-failed|refused|merged/);
+      const [one, two] = all;
+      const said = readFileSync(join(state(p), "merges", `${one?.branch.replaceAll("/", "_")}.log`), "utf8");
+      assert.ok(said.includes(`${one?.branch}, ${two?.branch} go to the gate together`), said);
+      for (const { branch } of all) {
+        const kept = JSON.parse(readFileSync(join(state(p), "merges/pending", `${branch.replaceAll("/", "_")}.again`), "utf8"));
+        assert.deepEqual([kept.branch, kept.args], [branch, [branch, "--no-after"]]);
+      }
+      signIn();
+      p.studio.env.FIXTURE_GATE = gate;
+      await p.studio.a6g("watchdog", "run", "fixture");
+      await until("both to merge", async () => (await status(p, one?.id ?? "")) === "done" && (await status(p, two?.id ?? "")) === "done");
+      assert.ok(all.every(({ tip }) => holdsTip(p, tip)));
     } finally {
       signIn();
       await p.close();

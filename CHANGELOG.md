@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.3: The merge line moves
+
+- **A merge keeps its place while the line moves.** One that had waited two hours was dropped and had to be queued again, at
+  the back. On a team with thirty waiting and twenty minutes a merge, that was everything past the seventh place: in one
+  morning a hundred were dropped for thirty that merged. The two hours now count from when the lock last changed hands, so only
+  a merge that holds it that long ends the wait.
+  - The check after merges waits the same way. It had given up each time for most of a day, so nothing looked at the merged
+    result.
+  - What takes a second goes before the merges that wait: the operator's words into the direction, and a hand-off, a rule or
+    a setting changed on the web app. `a6g lock <name> --first -- <command>` does the same by hand.
+- **A test that fails by chance doesn't send the branch back** (`gate.again`, off until you set it). What failed runs once
+  more by itself, and then without the branch. Only a test that fails with the branch and passes without it refuses the merge,
+  and the refusal names it. The others are filed: as flaky, or as already broken. On that same team, about half of the failed
+  gates passed the next time with nothing changed.
+- **One gate for several branches** (`gate.together`, one at a time until you set it). The merge whose turn it is takes along
+  the ones that wait behind it. If the gate passes, each lands at its own turn with every other check it always had. If it
+  fails, the branch at fault is left out and the rest go again.
+- Both settings are in `docs/team.md`, under A merge's gate, with what the gate's script has to write.
+
 ## 0.10.2: Work keeps moving
 
 - **A hold can end by itself.** `a6g task hands-off <id> --reason "…" --until <ids>` gives the task back to code once those

@@ -225,6 +225,24 @@ function standInLine(dir: string, holder: string, first: boolean, since: number)
   };
 }
 
+// Who waits for a team's lock, in the order they go: what each said of itself (`holder`).
+export function inLine(home: string, name: string): string[] {
+  const dir = join(locksDir(home), name, "line");
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir).sort();
+  } catch {}
+  return names.flatMap((one) => {
+    const seen = mtime(join(dir, one));
+    if (seen === null || Date.now() - seen >= UNSEEN_MS || !alive(Number(one.split("-")[3]))) return [];
+    try {
+      return [readFileSync(join(dir, one), "utf8").trim()];
+    } catch {
+      return [];
+    }
+  });
+}
+
 // Waits for one of the slot directories in `paths`; resolves to a release function, or null when none came free in
 // waitMin minutes (counted from when a slot last changed hands, with `moving`), or `stopWhen` said to stop waiting. With a
 // `line`, those who wait go in the order they came, `first` ones before the rest; `since` is when one that stands in it

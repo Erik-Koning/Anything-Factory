@@ -43,7 +43,8 @@ import { factoryPath, factoryWrite, roleForBranch, type Team, throughHost } from
 import { outsideLane } from "../lanes.ts";
 import { FLAGS_FILE, readFlags } from "../flags.ts";
 import { HARNESS_FILE, readHarness } from "../harness.ts";
-import { acquire, TIMED_OUT, withLock } from "../lock.ts";
+import { acquire, inLine, TIMED_OUT, withLock } from "../lock.ts";
+import { type Gated, gated, goesAlone, noteAlone, noteTogether, type Passed, type Ready, readTogether, stacked, type Step } from "../merge-gate.ts";
 import { entryOf, FACTORY_ROOT, readRegistry, stateDir, workDir } from "../paths.ts";
 import { platform } from "../platform/index.ts";
 import { UNBOXED } from "../sandbox/boxed.ts";
@@ -64,7 +65,7 @@ import { changesRequested, closeMerged, openTeamStore, sendBackToRebase } from "
 import { runner } from "../runner.ts";
 import { noteTrail } from "../trail.ts";
 import { hash, list, localTime, onDisk, parseArgs, quietly, readJson, text as optionText, writeJson } from "../util.ts";
-import { clearQueued, dropCutOff, keepCutOff, markLanded, markQueued, pendingDir, queuedAt, verifyAfterMerge } from "../verify.ts";
+import { clearQueued, dropCutOff, fileFromGate, keepCutOff, markLanded, markQueued, pendingDir, queuedAs, queuedAt, verifyAfterMerge } from "../verify.ts";
 import { journeyProofFor } from "./e2e.ts";
 import {
   allowanceOf,
@@ -108,10 +109,14 @@ type Recorder = (result: string, message: string, sha?: string) => void;
 
 export const usage = 'a6g merge <branch> [--closes 12,13] [--rebased-from <approved sha>] [--light] [--no-after] [--queue] [--next "<why it goes first>"]';
 
+const MERGE_OPTIONS = { booleans: ["queue", "light", "no-journeys", "no-after", "skip-after", "push"], repeat: ["closes"] };
+
 // How long a merge waits for a lock: the merge lock and the app lock two hours, a gate slot one. For the merge lock that's
 // two hours of one holder keeping it: while others merge ahead of it, it keeps its place. A6G_MERGE_WAIT_MIN sets all three
 // (the tests use it).
 const waitMin = (minutes: number): number => Number(process.env.A6G_MERGE_WAIT_MIN) || minutes;
+
+const PASSED_ALREADY = "it passed the gate with the one before it";
 
 // How often a waiting merge tries its branch against the integration branch, which moves with every merge ahead of it.
 const TRY_EVERY_MS = 15_000;
@@ -329,7 +334,7 @@ export async function run(argv: string[]): Promise<number> {
 }
 
 async function merge(argv: string[]): Promise<number> {
-  const { positional, options } = parseArgs(argv, { booleans: ["queue", "light", "no-journeys", "no-after", "skip-after", "push"], repeat: ["closes"] });
+  const { positional, options } = parseArgs(argv, MERGE_OPTIONS);
   const branch = positional[0];
   if (!branch && options["push"] === true) return pushWaiting();
   if (!branch) {
@@ -431,7 +436,7 @@ async function merge(argv: string[]): Promise<number> {
       env: { ...process.env, A6G_MERGE_QUEUED: "1", A6G_MERGE_MARK: mark },
     });
     // Marked as queued until it finishes, so the check after merges waits for the last of a burst (lib/verify.ts).
-    if (child.pid) markQueued(mark, child.pid);
+    if (child.pid) markQueued(mark, child.pid, rest);
     dropCutOff(state, safe);
     child.unref();
     closeSync(log);
@@ -473,6 +478,14 @@ async function merge(argv: string[]): Promise<number> {
     // 1 says they conflict; anything else past 0, that this git couldn't try.
     return spawnSync("git", ["merge-tree", "--write-tree", into, tip], { cwd: home, stdio: "ignore" }).status === 1;
   };
+  // One that passed the gate along with a merge before it (lib/merge-gate.ts) lands before anything else moves the branch.
+  const passedAlready = (): boolean => {
+    const its = readTogether(state)?.passed.find((one) => one.branch === branch);
+    if (!its) return false;
+    const at = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { cwd: home, encoding: "utf8" });
+    return at.stdout.trim() === its.tip;
+  };
+  const came = Date.now();
   let ahead: string | null = null;
   const line = (first: boolean): Promise<(() => void) | null> =>
     acquire(home, "merge", {
@@ -482,11 +495,19 @@ async function merge(argv: string[]): Promise<number> {
       holder: `merge ${branch}`,
       onWait: (text) => console.error(`merge: ${text}`),
       first,
+      // Before those asked for next since it came.
+      ...(first && ahead === PASSED_ALREADY ? { since: came } : {}),
       ...(first
         ? {}
         : {
             stopWhen: () => {
-              ahead ??= existsSync(nextFile) ? "asked for next" : conflicts() ? `conflicts with ${team.branch} by now` : null;
+              ahead ??= passedAlready()
+                ? PASSED_ALREADY
+                : existsSync(nextFile)
+                  ? "asked for next"
+                  : conflicts()
+                    ? `conflicts with ${team.branch} by now`
+                    : null;
               return ahead !== null;
             },
           }),
@@ -494,6 +515,13 @@ async function merge(argv: string[]): Promise<number> {
   let release = await line(existsSync(nextFile));
   if (!release && ahead) {
     console.error(`merge: ${branch} goes to the front of the line: ${ahead}`);
+    release = await line(true);
+  }
+  // Several passed the gate together, and each moves up when it sees that: this one may have before one that lands first.
+  for (let tries = 0; release && tries < 20 && earlierToLand(home, team, state, branch); tries++) {
+    release();
+    await new Promise((done) => setTimeout(done, 1000));
+    ahead = PASSED_ALREADY;
     release = await line(true);
   }
   rmSync(nextFile, { force: true });
@@ -620,6 +648,23 @@ async function merge(argv: string[]): Promise<number> {
   return code;
 }
 
+// Whether the integration branch holds what `tree` does, but for the planner's own files, which merge without a gate.
+function holdsTree(home: string, team: Team, tree: string, ref: string): boolean {
+  const moved = spawnSync("git", ["diff", "--name-only", "--no-renames", "-z", tree, ref], { cwd: home, encoding: "utf8", maxBuffer: MAX_BUFFER });
+  return moved.status === 0 && !outsideLane(team, "planner", moved.stdout.split("\0").filter(Boolean)).length;
+}
+// Of those that passed the gate together with `branch`, whether one that lands before it is still queued and hasn't had its
+// turn: taken out of turn, `branch` would find another tree than the gate saw.
+function earlierToLand(home: string, team: Team, state: string, branch: string): boolean {
+  const { at, passed } = readTogether(state) ?? { at: "", passed: [] };
+  const mine = passed.findIndex((one) => one.branch === branch);
+  const next = passed.findIndex((one) => holdsTree(home, team, one.from, `refs/heads/${team.branch}`));
+  const its = next < mine && next >= 0 ? passed[next]?.branch.replaceAll("/", "_") : undefined;
+  if (!its || queuedAt(state, its) === null) return false;
+  const had = [".json", ".seen.json"].some((end) => (readJson<MergeRecord | null>(join(state, "merges", `${its}${end}`), null)?.at ?? "") > at);
+  return !had;
+}
+
 async function mergeLocked({
   home,
   team,
@@ -632,6 +677,7 @@ async function mergeLocked({
   state,
   began,
   onLanded,
+  trying = false,
 }: {
   home: string;
   team: Team;
@@ -645,7 +691,9 @@ async function mergeLocked({
   // When whoever asked for this merge did: a hold on its task set since stops it.
   began: string;
   onLanded: (commit: string) => void;
-}): Promise<{ code: number; before?: string; clean?: boolean }> {
+  // Only whether it would come as far as the gate, for a merge ahead of it: nothing is recorded, sent back or merged.
+  trying?: boolean;
+}): Promise<{ code: number; before?: string; clean?: boolean; ready?: Ready }> {
   const g = (...args: string[]) => spawnSync("git", args, { cwd: home, encoding: "utf8", maxBuffer: MAX_BUFFER });
   // The output of a git command that has to work; anything else (an error, an exit code, output past the buffer)
   // refuses the merge, rather than checking nothing.
@@ -666,6 +714,7 @@ async function mergeLocked({
   const fail = (code: number, result: string, message: string) => {
     const over = settled ? null : sessionOver(team);
     if (over) throw new SessionOver(over);
+    if (trying) return { code };
     record(result, message);
     console.error(`merge: ${message}`);
     return { code };
@@ -676,7 +725,7 @@ async function mergeLocked({
   let wentBack = false;
   const sentBack = async (rebuild?: string): Promise<string> => {
     const id = ticketOf(branch, team.branchPrefix);
-    if (team.board.type !== "tasks" || !id) return "";
+    if (trying || team.board.type !== "tasks" || !id) return "";
     try {
       const store = await openTeamStore(team, run, home);
       try {
@@ -693,7 +742,7 @@ async function mergeLocked({
   // The host's checks failed, or someone asked for changes there: the task goes back with what was said, one round more.
   const changesAsked = async (note: string, sent: () => void = () => {}): Promise<string> => {
     const id = ticketOf(branch, team.branchPrefix);
-    if (team.board.type !== "tasks" || !id) return "";
+    if (trying || team.board.type !== "tasks" || !id) return "";
     try {
       const store = await openTeamStore(team, run, home);
       try {
@@ -717,7 +766,7 @@ async function mergeLocked({
     g("worktree", "prune");
   };
 
-  const lead = await leadOf(team, run, home);
+  const lead = trying ? null : await leadOf(team, run, home);
   if (typeof lead === "string") return fail(2, "refused", `${lead}; nothing was merged`);
   if (out("rev-parse", "--abbrev-ref", "HEAD") !== integration) return fail(2, "refused", `the team's checkout must be on ${integration}`);
   if (out("status", "--porcelain", "--untracked-files=no") !== "")
@@ -754,6 +803,8 @@ async function mergeLocked({
       throw new Unread(`${unreadWords(error)}, so what ${branch} still needs isn't known; queue it again`);
     }
   };
+  // What the gate found of tests that aren't this branch's doing, for the merge's record.
+  let aside = "";
   // What follows a merge: closing what the branch did, --closes plus the number in the branch's name (a6g/b89-… closes
   // 89), and the merge's record. Merges whose push failed close theirs with the next one that pushes, since only then can
   // a worker build on them. `cut`: an earlier run made the merge and was cut off before it got here.
@@ -818,12 +869,13 @@ async function mergeLocked({
         if (close.status === 0) closed.push(n);
       }
     }
-    const note = `${cut ? `${integration} had it already, from an earlier merge that didn't get to close its task. ` : ""}${integration} was ${before.slice(0, 7)}.${closed.length ? ` Closed: ${[...new Set(closed)].join(" ")}.` : ""}${skipped.length ? ` Not closed: ${skipped.join("; ")}.` : ""}${pushed.said ? ` ${pushed.said}.` : ""}`;
+    const note = `${cut ? `${integration} had it already, from an earlier merge that didn't get to close its task. ` : ""}${integration} was ${before.slice(0, 7)}.${closed.length ? ` Closed: ${[...new Set(closed)].join(" ")}.` : ""}${skipped.length ? ` Not closed: ${skipped.join("; ")}.` : ""}${pushed.said ? ` ${pushed.said}.` : ""}${aside}`;
     record("merged", note, sha);
     console.info(`merge: ${integration} is now ${sha} (was ${before.slice(0, 7)}).${closed.length ? ` Closed: ${[...new Set(closed)].join(" ")}.` : ""}`);
     return { code: 0, before, clean: pushed.ok && !skipped.length && (!fromName || closed.includes(fromName)) };
   };
   if (Number(out("rev-list", "--count", `${integration}..${tip}`)) === 0) {
+    if (trying) return { code: 2 };
     const found = host ? mergedThere(home, integration, tip) : mergedInto(home, `refs/heads/${integration}`, tip);
     const nothing = `${branch} has nothing that ${integration} doesn't`;
     if (!found) return fail(2, "refused", nothing);
@@ -1170,7 +1222,108 @@ async function mergeLocked({
       `${branch} changes the checks its own merge waits for (${ciFiles.slice(0, 5).join(" ")}). That's the operator's call: ${raise}`
     );
 
+  // Those that wait behind this one and would come as far as the gate, as many as the team checks at once.
+  const waitingToo = async (): Promise<Ready[]> => {
+    const found: Ready[] = [];
+    if (team.gate.together < 2 || goesAlone(state, own)) return found;
+    // Each it tries takes seconds, and the whole line waits for them.
+    let tried = 0;
+    for (const holder of inLine(home, "merge")) {
+      if (found.length + 1 >= team.gate.together || tried >= 3 * team.gate.together) break;
+      const other = /^merge (\S+)$/.exec(holder)?.[1];
+      const queued = other && other !== branch ? queuedAs(state, other.replaceAll("/", "_")) : null;
+      if (!other || !queued?.args) continue;
+      const { options } = parseArgs(queued.args, MERGE_OPTIONS);
+      tried++;
+      try {
+        const { ready } = await mergeLocked({
+          home,
+          team,
+          run,
+          branch: other,
+          closes: [],
+          rebasedFrom: optionText(options["rebased-from"]),
+          record: () => {},
+          safe: other.replaceAll("/", "_"),
+          state,
+          began: queued.at || began,
+          onLanded: () => {},
+          trying: true,
+        });
+        if (ready && !goesAlone(state, ready)) found.push(ready);
+      } catch (error) {
+        // It says so itself, at its own turn.
+        if (error instanceof SessionOver) throw error;
+        console.error(`merge: ${other} isn't checked along with ${branch}: ${(error as Error).message}`);
+      }
+    }
+    return found;
+  };
+  const some = (tests: string[]): string => `${tests.slice(0, 3).join("; ")}${tests.length > 3 ? `; and ${tests.length - 3} more` : ""}`;
+  // Files what the gate found of tests that aren't this branch's doing, and says so for the merge's record.
+  const fileFound = async ({ chance, before: broken }: Gated): Promise<string> => {
+    let filed = "";
+    if (team.board.type === "tasks")
+      try {
+        const store = await openTeamStore(team, run, home);
+        try {
+          const ids = await fileFromGate(store, team, { chance, before: broken, branch, at: out("rev-parse", integration) });
+          if (ids.length) filed = ` Filed: ${ids.map((id) => `#${id}`).join(", ")}.`;
+        } finally {
+          await store.close();
+        }
+      } catch (error) {
+        filed = ` They couldn't be filed: ${(error as Error).message.split("\n")[0] ?? ""}.`;
+      }
+    return `${chance.length ? ` Failed once and passed when run again: ${some(chance)}.` : ""}${broken.length ? ` Failing on ${integration} without it too: ${some(broken)}.` : ""}${filed}`;
+  };
+  // Why the gate lets the branch go no further, as fail() takes it.
+  const gateRefusal = ({ refused, out: said, fault }: Gated, filed: string): [number, string, string] => {
+    const fullLog = `(full output: .a6g/run/state/merges/${safe}.gate.log)`;
+    if (refused === "busy")
+      return [
+        TIMED_OUT,
+        "timed-out",
+        `no gate slot came free in ${waitMin(60)} min (other gates held all ${team.gate.concurrency}), so the gate never ran; nothing was merged, queue ${branch} again`,
+      ];
+    if (refused === "overran") {
+      const last = said.trim().split("\n").at(-1)?.trim().slice(0, 300);
+      return [
+        4,
+        "gate-failed",
+        `the gate wasn't done after ${team.gate.timeLimitMin} minutes, the most one may take (team.json gate.timeLimit), so it was ended; nothing was merged. That says nothing of ${branch}'s checks: find what hangs and queue it again, or give the gate longer there. ${last ? `It last said: ${last} ` : "It said nothing. "}${fullLog}`,
+      ];
+    }
+    const lines = said
+      .split("\n")
+      .filter((line) => /fail|error/i.test(line))
+      .slice(0, 3)
+      .join(" ")
+      .slice(0, 300);
+    const which = !fault
+      ? ""
+      : fault.own
+        ? `In a file that ${branch} changes, so it's its own to put right: ${some(fault.tests)}. `
+        : `Failing again with ${branch}, and passing without it: ${some(fault.tests)}. `;
+    return [
+      4,
+      "gate-failed",
+      `the gate fails on ${branch} merged into ${integration}; nothing was merged. ${which || (lines ? `It says: ${lines} ` : "")}${fullLog}${filed}`,
+    ];
+  };
+
+  const own: Ready = { branch, tip, changed };
+  // One that changes what the suite is run by is checked by itself.
+  if (trying) return touchesHarness ? { code: 2 } : { code: 0, ready: own };
+
   const before = out("rev-parse", integration);
+  // Whether this branch passed the gate with one that merged before it, on just what the integration branch holds now.
+  const same = (tree: string, ref: string): boolean => holdsTree(home, team, tree, ref);
+  const together = host ? null : readTogether(state);
+  let passed = together?.gate === team.gate.full ? (together.passed.find((one) => one.branch === branch && one.tip === tip) ?? null) : null;
+  if (passed && !same(passed.from, before)) passed = null;
+  // Those that passed with this one, for when it has landed.
+  let others: Passed[] = [];
   // How the checkout goes back to where it was, once it has moved forward here.
   let back = before;
   // The merge as it is in this checkout.
@@ -1180,10 +1333,11 @@ async function mergeLocked({
   cleanup();
   if (g("worktree", "add", "--detach", "--quiet", scratch, integration).status !== 0) return fail(2, "refused", "couldn't make the scratch worktree");
   // With the sandbox on, the branch's code (its suite's configuration, the gate) runs in a container.
-  let box: GateBox | null = null;
-  try {
+  let box = null as GateBox | null;
+  const noBox = async (): Promise<{ code: number } | null> => {
     try {
       box = await openGate(team, run, scratch);
+      return null;
     } catch (error) {
       return fail(
         2,
@@ -1191,11 +1345,15 @@ async function mergeLocked({
         `the sandbox for the gate didn't start (${(error as Error).message}), so nothing of ${branch} ran; nothing was merged, queue it again`
       );
     }
+  };
+  try {
+    const shut = passed ? null : await noBox();
+    if (shut) return shut;
     const listed = async (config: string): Promise<Listing | string> => (box ? box.list(config) : listSuite(scratch, config, listWork));
     // The suite's own count of its tests, in the same worktree before the merge and with it.
     const listWork = join(workDir(home), "merge-list");
     const listMerged = (config: string): Promise<Listing | string> => listed(readHarness(scratch, "HEAD").harness?.e2e?.config ?? config);
-    let was = suiteBefore ? await listed(suiteBefore.config) : null;
+    let was = suiteBefore && !passed ? await listed(suiteBefore.config) : null;
     // The commit that was checked and approved, not whatever the branch points at by now.
     const merged = spawnSync("git", ["merge", "--no-ff", "--no-edit", "-m", `Merge ${branch} into ${integration}`, tip], {
       cwd: scratch,
@@ -1221,67 +1379,81 @@ async function mergeLocked({
       const refusal = await measured(was, now);
       if (refusal) return refusal;
     }
-    if (team.gate.full) {
-      const gateLog = join(state, "merges", `${safe}.gate.log`);
-      const fd = openSync(gateLog, "w");
-      let busy = false;
-      let overran = false;
-      box?.follow();
-      const status = await withLock(home, "gate", box ? box.command(["sh", "-c", team.gate.full]) : ["sh", "-c", team.gate.full], {
-        slots: team.gate.concurrency,
-        waitMin: waitMin(60),
-        // Every finished branch waits for this one, which holds the merge lock: before the members' own gates.
-        first: true,
-        cwd: scratch,
-        stdio: ["ignore", fd, fd],
-        onTimeout: () => (busy = true),
-        limit: { min: team.gate.timeLimitMin },
-        onLimit: () => (overran = true),
-      });
-      closeSync(fd);
-      if (busy)
-        return {
-          ...fail(
-            TIMED_OUT,
-            "timed-out",
-            `no gate slot came free in ${waitMin(60)} min (other gates held all ${team.gate.concurrency}), so the gate never ran; nothing was merged, queue ${branch} again`
-          ),
-          clean: true,
-        };
-      const log = readFileSync(gateLog, "utf8");
-      process.stdout.write(log);
-      const fullLog = `(full output: .a6g/run/state/merges/${safe}.gate.log)`;
-      if (overran) {
-        const last = log.trim().split("\n").at(-1)?.trim().slice(0, 300);
-        return fail(
-          4,
-          "gate-failed",
-          `the gate wasn't done after ${team.gate.timeLimitMin} minutes, the most one may take (team.json gate.timeLimit), so it was ended; nothing was merged. That says nothing of ${branch}'s checks: find what hangs and queue it again, or give the gate longer there. ${last ? `It last said: ${last} ` : "It said nothing. "}${fullLog}`
-        );
-      }
-      if (status !== 0) {
-        const said = log
-          .split("\n")
-          .filter((line) => /fail|error/i.test(line))
-          .slice(0, 3)
-          .join(" ")
-          .slice(0, 300);
-        return fail(
-          4,
-          "gate-failed",
-          `the gate fails on ${branch} merged into ${integration}; nothing was merged. ${said ? `It says: ${said} ` : ""}${fullLog}`
-        );
+    const result = out("-C", scratch, "rev-parse", "HEAD");
+    // It isn't what passed: the gate runs after all.
+    if (passed && !same(passed.tree, result)) {
+      passed = null;
+      const shut = await noBox();
+      if (shut) return shut;
+    }
+    if (passed) {
+      ({ was, now } = passed);
+      aside = ` It passed the gate together with ${together?.passed
+        .filter((one) => one.branch !== branch)
+        .map((one) => one.branch)
+        .join(", ")}.`;
+    }
+    const scratchOf = (commit: string): boolean =>
+      out("-C", scratch, "rev-parse", "HEAD") === commit ||
+      spawnSync("git", ["checkout", "--force", "--detach", "--quiet", commit], { cwd: scratch }).status === 0;
+    const mine: Step = { ...own, commit: result };
+    // The suite's listing at each commit of a group and at the one before it, in the worktree as the gate left it: the gate
+    // may have set up what the suite needs (packages installed per folder, generated files). The integration branch's files
+    // last.
+    const lists = new Map<string, Listing | string>();
+    if (counted && was && now) lists.set(before, was).set(result, now);
+    const listGroup = async (group: Step[]): Promise<void> => {
+      if (!suiteBefore) return;
+      for (const { commit } of [...group].reverse())
+        if (!lists.has(commit)) lists.set(commit, scratchOf(commit) ? await listMerged(suiteBefore.config) : "the scratch worktree couldn't go to it");
+      if (!lists.has(before)) lists.set(before, scratchOf(before) ? await listed(suiteBefore.config) : "the scratch worktree couldn't go back to it");
+    };
+    if (team.gate.full && !passed) {
+      const group = stacked({ scratch }, [mine], touchesHarness || host ? [] : await waitingToo());
+      if (group.length > 1) console.info(`merge: ${group.map((one) => one.branch).join(", ")} go to the gate together`);
+      const gate = await gated(
+        {
+          home,
+          team,
+          scratch,
+          box,
+          log: join(state, "merges", `${safe}.gate.log`),
+          waitMin: waitMin(60),
+          cutOff: () => {
+            const over = sessionOver(team);
+            if (over) throw new SessionOver(over);
+          },
+        },
+        group,
+        { before, leaving: listGroup }
+      );
+      noteAlone(state, [...gate.alone, ...(gate.refused === "failed" ? [own] : [])]);
+      const filed = gate.chance.length + gate.before.length ? await fileFound(gate) : "";
+      if (!gate.passed) return { ...fail(...gateRefusal(gate, filed)), ...(gate.refused === "busy" ? { clean: true } : {}) };
+      if (gate.passed.length > 1) await listGroup(gate.passed);
+      const trees = [before, ...gate.passed.map((one) => one.commit)].map((commit) => out("rev-parse", `${commit}^{tree}`));
+      others = gate.passed.map((one, i) => ({
+        branch: one.branch,
+        tip: one.tip,
+        from: trees[i] ?? "",
+        tree: trees[i + 1] ?? "",
+        was: lists.get(gate.passed?.[i - 1]?.commit ?? before) ?? null,
+        now: lists.get(one.commit) ?? null,
+      }));
+      aside = `${
+        others.length > 1
+          ? ` The gate passed on it together with ${others
+              .slice(1)
+              .map((one) => one.branch)
+              .join(", ")}.`
+          : ""
+      }${filed}`;
+      if (suiteBefore && !counted) {
+        await listGroup([mine]);
+        [was, now] = [lists.get(before) ?? null, lists.get(result) ?? null];
       }
     }
-    const result = out("-C", scratch, "rev-parse", "HEAD");
-    // Where it didn't, the gate may have set up what the suite needs (packages installed per folder, generated files):
-    // the same two listings in the worktree as the gate left it, the integration branch's files last.
     if (suiteBefore && !counted) {
-      if (team.gate.full) {
-        now = await listMerged(suiteBefore.config);
-        const back = spawnSync("git", ["checkout", "--force", "--detach", "--quiet", before], { cwd: scratch });
-        was = back.status === 0 ? await listed(suiteBefore.config) : "the scratch worktree couldn't go back to it";
-      }
       if (!was || typeof was === "string")
         console.error(
           `merge: the suite couldn't be listed at ${integration} (${(was ?? "").slice(0, 200)}), so ${branch}'s tests weren't counted against it`
@@ -1400,6 +1572,10 @@ async function mergeLocked({
   const sha = g("rev-parse", "--short", landed?.sha ?? "HEAD").stdout.trim();
   settled = true;
   onLanded(landed?.sha ?? made);
+  // Those that passed with it land at their own turns. A branch that wasn't among them has moved the integration branch from
+  // under any that still had theirs to come.
+  if (!passed) noteTogether(state, team.gate.full ?? "", others.length > 1 ? others : []);
+  noteAlone(state, [], branch);
 
   // A team on several machines: the integration branch goes to the remote before its tasks are done, so a worker that
   // claims what they unblock builds on it.

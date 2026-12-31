@@ -127,6 +127,8 @@ export interface RawTeam {
     quick?: string | null;
     concurrency?: number;
     timeLimit?: string | number;
+    again?: string | null;
+    together?: number;
     ci?: (string | { name: string; app?: string; status?: boolean })[];
     ciFiles?: string[];
   };
@@ -239,8 +241,9 @@ export interface Team {
   branchPrefix: string;
   roles: Record<string, Lane>;
   review: { required: string[]; removedPattern: string | null; maxRounds: number };
-  // `timeLimitMin`: how long one gate may take before it's ended (lib/lock.ts).
-  gate: { full: string | null; quick: string | null; concurrency: number; timeLimitMin: number };
+  // `timeLimitMin`: how long one gate may take before it's ended (lib/lock.ts). `again`: runs only the tests that failed
+  // in a merge's gate, and `together`: how many waiting branches one gate may check (lib/merge-gate.ts).
+  gate: { full: string | null; quick: string | null; concurrency: number; timeLimitMin: number; again: string | null; together: number };
   // How a branch that passed everything lands: here ("local"), or as a pull request on the host the team's remote is on,
   // which its own rules then hold too (lib/connect/land.ts). `repo` is that repository where the remote's address
   // doesn't say, `waitMin` how long a merge waits there for checks and approvals, `ci` (team.json gate.ci) the host's
@@ -1026,12 +1029,16 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
   // A tester's or scaffolder's branches get the assertion default; null turns it off.
   let removedPattern: string | null = roles["tester"] || roles["scaffolder"] ? ASSERTION_PATTERN : null;
   if (review.removedPattern !== undefined) removedPattern = review.removedPattern === null ? null : regex(review.removedPattern, "review.removedPattern");
-  const gate = object(input.gate, "gate", ["full", "quick", "concurrency", "timeLimit", "ci", "ciFiles"]) ?? {};
+  const gate = object(input.gate, "gate", ["full", "quick", "concurrency", "timeLimit", "again", "together", "ci", "ciFiles"]) ?? {};
   const timeLimitMin = duration(gate.timeLimit, "gate.timeLimit", GATE_LIMIT_MIN);
   if (timeLimitMin === 0) problems.push("gate.timeLimit: longer than nothing (2h unless you say)");
   const full = textOrNull(gate.full, "gate.full") ?? null;
   // quick: null (or left out) is the full gate; "" is none, as 0.2.0 read it.
   const quick = gate.quick === "" ? null : (textOrNull(gate.quick, "gate.quick") ?? full);
+  const again = textOrNull(gate.again, "gate.again") ?? null;
+  const together = whole(gate.together, "gate.together", 1) ?? 1;
+  if (again && !full) problems.push("gate.again: runs again the tests that failed in gate.full; set that too");
+  if (together > 1 && !full) problems.push("gate.together: how many branches one run of gate.full checks; set that too");
   const ci = list(gate.ci, "gate.ci", ciCheck) ?? [];
   const ciFiles = list(gate.ciFiles, "gate.ciFiles", regex) ?? [];
   const mergeIn = object(input.merge, "merge", ["through", "repo", "wait"]) ?? {};
@@ -1051,6 +1058,8 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
       problems.push('merge: repo and wait are for merging through a host; set merge.through to "github" or "gitlab"');
     if (ci.length) problems.push('gate.ci: the host runs those checks on a pull request; set merge.through to "github" or "gitlab"');
   } else if (merge.waitMin < 5 || merge.waitMin > 1440) problems.push("merge.wait: from 5m to 24h");
+  if (merge.through !== "local" && together > 1)
+    problems.push("gate.together: branches that land as pull requests are checked one by one; leave it out, or merge on this machine");
   if (ciFiles.length && !ci.length) problems.push("gate.ciFiles: the files that the checks in gate.ci are made of; name those checks too");
   if (merge.through === "gitlab" && ci.some((one) => one.app))
     problems.push("gate.ci: app is GitHub's, where any app may make a check; on GitLab a name is a job of the project's own pipelines, or a status");
@@ -1380,7 +1389,7 @@ export function normalize(raw: RawTeam, home: string): { team: Team; problems: s
       removedPattern,
       maxRounds: whole(review.maxRounds, "review.maxRounds", 1) ?? 3,
     },
-    gate: { full, quick, concurrency: whole(gate.concurrency, "gate.concurrency", 1) ?? 2, timeLimitMin },
+    gate: { full, quick, concurrency: whole(gate.concurrency, "gate.concurrency", 1) ?? 2, timeLimitMin, again, together },
     merge,
     environment: {
       script: textOrNull(environment.script, "environment.script") ?? null,

@@ -141,6 +141,17 @@ describe("team.json that 0.2.0 loaded loads again", { concurrency: true }, () =>
     assert.equal(guard(home, "builder", "Bash", { command: "git status" }).outcome, "allow");
   });
 
+  test("a merge's gate: what a second look and several branches in one need", () => {
+    const problems = (raw: Record<string, unknown>): string => norm(raw).problems.join("\n");
+    const gate = { full: "make check", again: "make again", together: 4 };
+    assert.equal(problems({ gate }), "");
+    assert.deepEqual(schema({ gate }), []);
+    assert.match(problems({ gate: { again: "make again" } }), /gate\.again: .*gate\.full; set that too/);
+    assert.match(problems({ gate: { together: 4 } }), /gate\.together: .*gate\.full checks; set that too/);
+    assert.match(problems({ gate: { full: "make check", together: 0 } }), /gate\.together/);
+    assert.match(problems({ gate, merge: { through: "github" } }), /gate\.together: branches that land as pull requests are checked one by one/);
+  });
+
   test("what 0.2.0 read as none or as the default (#2)", () => {
     const team = (raw: Record<string, unknown>) => {
       const loaded = norm(raw);
@@ -151,7 +162,7 @@ describe("team.json that 0.2.0 loaded loads again", { concurrency: true }, () =>
     assert.equal(team({ push: false }).push, null);
     assert.equal(team({ gate: { full: "make check", quick: null } }).gate.quick, "make check", "null is the full gate");
     assert.equal(team({ gate: { full: "make check", quick: "" } }).gate.quick, null, '"" is no quick gate');
-    assert.deepEqual(team({ gate: { full: null } }).gate, { full: null, quick: null, concurrency: 2, timeLimitMin: 120 });
+    assert.deepEqual(team({ gate: { full: null } }).gate, { full: null, quick: null, concurrency: 2, timeLimitMin: 120, again: null, together: 1 });
     assert.equal(team({ title: "" }).title, "t", '"" is the name');
     assert.equal(team({ finish: "" }).finish, null);
     assert.equal(team({ finish: "", progress: "" }).progress, null);
