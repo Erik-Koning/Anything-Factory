@@ -37,6 +37,34 @@ case "$1" in
 esac`;
 
 describe("macOS, behind the interface", () => {
+  test("a Keychain that can't be read isn't one with nothing in it", () => {
+    const m = linked("darwin");
+    // Its bin links to the tests' own stand-ins, so this one goes in a folder ahead of it.
+    const bin = tmp("a6g-security-");
+    const its: NodeJS.ProcessEnv = m.env;
+    const env = { ...process.env, ...its, PATH: `${bin}:${its.PATH}` };
+    const said = (answer: string): string => {
+      script(bin, "security", answer);
+      const code = `import { platform } from ${JSON.stringify(join(ROOT, "lib", "platform", "index.ts"))};
+        const s = platform.secrets; console.log(s.read("a6g-x", "me"), s.has("a6g-x", "me"), s.trouble("a6g-x", "me"));`;
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", code], { env, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, "");
+      return result.stdout.trim();
+    };
+    assert.equal(said("echo s3cret"), "s3cret true null");
+    assert.equal(said('echo "security: The specified item could not be found in the keychain." >&2; exit 44'), "null false null");
+    // The login session it began in is over: the same status, as macOS 27 gave it. Then a Keychain that's locked, and a
+    // system that only fails.
+    const over = "security: SecKeychainSearchCreateFromAttributes: One or more parameters passed to a function were not valid.";
+    assert.equal(
+      said(`echo "${over}" >&2; echo "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." >&2; exit 44`),
+      `null false ${over}`
+    );
+    assert.equal(said('echo "security: User interaction is not allowed." >&2; exit 36'), "null false security: User interaction is not allowed.");
+    assert.equal(said("exit 1"), "null false security ended with 1");
+  });
+
   test("watchdog install writes the plist it always did, and remove takes it away", async () => {
     const m = linked("darwin");
     const done = await m.run("watchdog", "install");

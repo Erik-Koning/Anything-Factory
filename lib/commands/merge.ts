@@ -57,13 +57,14 @@ import { isTest, securityFiles } from "../blast.ts";
 import { branchRef, integrationDiverged, isLead, leadName, pushIntegration, remoteHolds, remoteOf } from "../tasks/machines.ts";
 import { setAside } from "../takeover.ts";
 import { heldWords, isHeld, MERGE, nowIso, type Risk, ticketOf, type Task, WITHHELD } from "../tasks/model.ts";
+import { uriTrouble } from "../tasks/mongoUri.ts";
 import { looksLikeVersion, thrownAway } from "../tasks/prototype.ts";
 import { sharesWork } from "./prototype.ts";
 import { changesRequested, closeMerged, openTeamStore, sendBackToRebase } from "../tasks/ops.ts";
 import { runner } from "../runner.ts";
 import { noteTrail } from "../trail.ts";
 import { hash, list, localTime, onDisk, parseArgs, quietly, readJson, text as optionText, writeJson } from "../util.ts";
-import { clearQueued, markLanded, markQueued, pendingDir, queuedAt, verifyAfterMerge } from "../verify.ts";
+import { clearQueued, dropCutOff, keepCutOff, markLanded, markQueued, pendingDir, queuedAt, verifyAfterMerge } from "../verify.ts";
 import { journeyProofFor } from "./e2e.ts";
 import {
   allowanceOf,
@@ -244,6 +245,11 @@ export function symlinkProblem(team: Team, role: string, path: string, target: s
 class GitFailed extends Error {}
 // The team's tasks couldn't be read just then, where what they say decides whether a branch may merge.
 class Unread extends Error {}
+// The login session a queued merge runs in is over, so it can't read the team's tasks and no browser starts in it: nothing it
+// finds from then on says anything of its branch.
+class SessionOver extends Error {}
+const sessionOver = (team: Team): string | null =>
+  process.env.A6G_MERGE_QUEUED && team.board.type === "tasks" && team.tasks.store === "mongo" ? uriTrouble() : null;
 const unreadWords = (error: unknown): string => `the team's tasks couldn't be read (${(error as Error).message.split("\n")[0] ?? ""})`;
 // Who queues merges: the planner, and the factory's own code where the team's map gives it that (lib/dispatcher.ts).
 const MERGERS = ["planner", DISPATCHER];
@@ -425,6 +431,7 @@ async function merge(argv: string[]): Promise<number> {
     });
     // Marked as queued until it finishes, so the check after merges waits for the last of a burst (lib/verify.ts).
     if (child.pid) markQueued(mark, child.pid);
+    dropCutOff(state, safe);
     child.unref();
     closeSync(log);
     console.info(`merge: ${branch} queued. The result comes as a message and in your next wake's context; the log is .a6g/run/state/merges/${safe}.log.`);
@@ -503,6 +510,8 @@ async function merge(argv: string[]): Promise<number> {
   // Whether the merge did all it had to, whatever its result: pushed and its tasks closed, or its task sent back.
   let clean = false;
   try {
+    const over = sessionOver(team);
+    if (over) throw new SessionOver(over);
     ({
       code,
       before = null,
@@ -524,6 +533,18 @@ async function merge(argv: string[]): Promise<number> {
       },
     }));
   } catch (error) {
+    // Cut off, not refused: every branch behind it would be refused too, one after the other, for whoever queued them to
+    // queue again. The watchdog of the next login session does that.
+    const over = error instanceof SessionOver ? error.message : error instanceof Unread ? sessionOver(team) : null;
+    if (over) {
+      keepCutOff(state, safe, { branch, args: argv, at: queuedAt(state, safe) || began });
+      appendFileSync(
+        join(state, "merges.log"),
+        `${localTime()} ${branch} again its login session ended; it goes back in the line once somebody is signed in\n`
+      );
+      console.error(`merge: ${over}. Nothing was merged; ${branch} goes back in the line by itself`);
+      return TIMED_OUT;
+    }
     if (!(error instanceof GitFailed || error instanceof Unread)) {
       // Nobody waits on a queued merge, so one that breaks says so before it ends, unless it had its result already.
       if (process.env.A6G_MERGE_QUEUED && !kept.last) record("refused", `the merge broke off: ${(error as Error).message.split("\n")[0] ?? ""}`);
@@ -638,7 +659,12 @@ async function mergeLocked({
     const result = g("rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`);
     return result.status === 0 ? result.stdout.trim() : null;
   };
+  // Until it lands, a refusal, a conflict or a failed gate says nothing once the login session is over: the tasks can't be
+  // read, nor any sent back, and no browser starts. All of it is asked again in the next session.
+  let settled = false;
   const fail = (code: number, result: string, message: string) => {
+    const over = settled ? null : sessionOver(team);
+    if (over) throw new SessionOver(over);
     record(result, message);
     console.error(`merge: ${message}`);
     return { code };
@@ -809,6 +835,7 @@ async function mergeLocked({
       if (as !== branch || !task || !handedIn || task.status === "done" || task.status === "rejected") return fail(2, "refused", nothing);
       const lost = await stillLeads(lead);
       if (lost) return fail(2, "refused", `${lost}; nothing was closed`);
+      settled = true;
       onLanded(there);
       console.info(`merge: ${integration} has ${branch} already, at ${there.slice(0, 7)}: finishing what its merge left`);
       return closeOff({ sha: there.slice(0, 7), before: out("rev-parse", `${there}^1`), pushed: pushIntegration(home, team), cut: true });
@@ -1370,6 +1397,7 @@ async function mergeLocked({
     cleanup();
   }
   const sha = g("rev-parse", "--short", landed?.sha ?? "HEAD").stdout.trim();
+  settled = true;
   onLanded(landed?.sha ?? made);
 
   // A team on several machines: the integration branch goes to the remote before its tasks are done, so a worker that

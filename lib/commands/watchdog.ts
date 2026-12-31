@@ -57,7 +57,7 @@ import { keptOrganisation } from "../organisation.ts";
 import { inForce } from "../layers.ts";
 import { chatChannels } from "../connect/chat.ts";
 import { kickConnections } from "../connect/run.ts";
-import { type DispatchState, dispatchTrouble, kick, readDispatchState } from "../dispatcher.ts";
+import { type DispatchState, dispatchTrouble, kick, readDispatchState, requeue } from "../dispatcher.ts";
 import { RELEASE } from "../release/faults.ts";
 import { mindReleases } from "../release/promote.ts";
 import { releases } from "../release/record.ts";
@@ -69,7 +69,7 @@ import { mapView, noteMapVersion } from "../maps.ts";
 import type { MapView } from "../tasks/map.ts";
 import { machineProjects, projectsSetting, takeOrders, underHome } from "../orders.ts";
 import { driver } from "../tasks/mongo.ts";
-import { readUri } from "../tasks/mongoUri.ts";
+import { readUri, uriTrouble } from "../tasks/mongoUri.ts";
 import { acquireSlot } from "../lock.ts";
 import { A6G_HOME, entryOf, PACKAGE, readRegistry, type RegistryEntry, teamsDir } from "../paths.ts";
 import { platform } from "../platform/index.ts";
@@ -601,7 +601,8 @@ async function takeAsksHeld(reach: Channel[], glog: (text: string) => void): Pro
   try {
     if (!projectsSetting()) return;
     const uri = readUri();
-    if (!uri) return failed("this machine starts projects for the web app, but isn't connected to MongoDB, where it asks: a6g connect mongo");
+    if (!uri)
+      return failed(uriTrouble() ?? "this machine starts projects for the web app, but isn't connected to MongoDB, where it asks: a6g connect mongo");
     const { MongoClient } = await driver();
     const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, appName: "a6g" });
     await client.connect();
@@ -890,6 +891,7 @@ async function watchTeam(registered: RegistryEntry, reach: Channel[], replies: R
   // Its audit trail, where it keeps one (lib/trail.ts).
   await tendTeamTrail(entry, { log, say: async (kind, text) => void (oncePer(kind, 60) && (await alert(kind, text))) });
   if (existsSync(join(run, "paused"))) return sweep();
+  if (!entry.worker) requeueCutOff(entry, log);
 
   // Claude out of reach on a subscription (lib/outages.ts): what holds starts on it, and the operator's word when it
   // lasts and when it's over. The dispatcher looks too, just before it starts anyone.
@@ -1486,6 +1488,16 @@ function mindReleaseHere(entry: RegistryEntry, log: (text: string) => void): voi
 
 const builds = (entry: RegistryEntry): boolean => Boolean(entry.worker) && !entry.standsBy;
 
+// Merges a login session's end cut off (lib/dispatcher.ts requeue), unless the team is paused: they wait for its resume.
+function requeueCutOff(entry: RegistryEntry, log: (text: string) => void): void {
+  if (existsSync(join(entry.run, "paused"))) return;
+  try {
+    requeue(entry, loadTeam(entry.home, { strict: false }), log);
+  } catch (error) {
+    log(`merges cut off by a login session's end couldn't be queued again: ${(error as Error).message}`);
+  }
+}
+
 // Between full runs, every minute: only the operator's new controls and answers, so a pause, a resume or an answer from
 // the web app reaches the team within a minute, not at the next full run. A team another run is busy with waits for it.
 // And the web app's asks to start a project, so one is picked up within a minute too.
@@ -1536,6 +1548,7 @@ async function applyControlsOnce(): Promise<void> {
           log,
           () => {}
         );
+      requeueCutOff(entry, log);
       // The hand-offs the team's map gives code (lib/dispatcher.ts): a job of its own, so a minute's run stays short.
       kick(name);
       // And its connections to other tools (lib/connect/run.ts), where it has any.

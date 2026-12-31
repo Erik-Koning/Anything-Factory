@@ -215,6 +215,7 @@ export const linux: Platform = {
   },
   secrets: {
     read,
+    trouble: () => (readFile() ? null : CLOSED()),
     has: (service, account) => read(service, account) !== null,
     store: (service, account, label, secret) => {
       if (!/^[\w.-]+$/.test(secret)) return false;

@@ -86,6 +86,29 @@ export function clearQueued(file: string, pid = process.pid): void {
   if (parsed<Pending>(file)?.pid === pid) rmSync(file, { force: true });
 }
 
+// A queued merge whose login session ended before it landed: what it was asked, for the watchdog of the next session to
+// queue again (lib/dispatcher.ts requeue). Kept beside the marks, by the branch's name; a merge queued since replaces it.
+export interface CutOff {
+  branch: string;
+  args: string[];
+  // When it was first queued: they go back in the line in that order.
+  at: string;
+}
+const cutOffFile = (state: string, safe: string): string => join(pendingDir(state), `${safe}.again`);
+export function keepCutOff(state: string, safe: string, cut: CutOff): void {
+  mkdirSync(pendingDir(state), { recursive: true });
+  writeJson(cutOffFile(state, safe), cut);
+}
+export const dropCutOff = (state: string, safe: string): void => rmSync(cutOffFile(state, safe), { force: true });
+export function cutOffMerges(state: string): CutOff[] {
+  const dir = pendingDir(state);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".again"))
+    .flatMap((name) => parsed<CutOff>(join(dir, name)) ?? [])
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
+
 // It landed: written before anything else that follows a merge, so one cut off there (killed, this Mac restarted) still
 // has its check.
 export function markLanded(file: string, landed: { branch: string; commit: string }): void {

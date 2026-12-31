@@ -47,6 +47,22 @@ function readSecret(service: string, account: string): string | null {
   return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : null;
 }
 
+// Why the Keychain can't be read by this process. 44 is security's word for an item that isn't there, and it's also what
+// it ends with once the login session the process began in is over: there it says first that it couldn't search at all.
+// A process of an ended session never reads the Keychain again, whoever signs in after. What security prints goes nowhere:
+// only its status and its own errors are read.
+const NO_SUCH_ITEM = 44;
+function secretTrouble(service: string, account: string): string | null {
+  const result = spawnSync("security", ["find-generic-password", "-s", service, "-a", account, "-w"], {
+    encoding: "utf8",
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  if (result.status === 0) return null;
+  const said = (result.stderr ?? "").trim().split("\n").filter(Boolean);
+  if (result.status === NO_SUCH_ITEM && !said.some((line) => line.includes("SearchCreate"))) return null;
+  return result.error?.message ?? said[0] ?? `security ended with ${result.status ?? result.signal}`;
+}
+
 // The ports programs of this Mac listen on now, whoever's they are; null when it doesn't say.
 function listening(): number[] | null {
   const listed = spawnSync("/usr/sbin/netstat", ["-anp", "tcp"], { encoding: "utf8", timeout: 10_000, maxBuffer: 16 * 1024 * 1024 });
@@ -122,6 +138,7 @@ export const darwin: Platform = {
   },
   secrets: {
     read: readSecret,
+    trouble: secretTrouble,
     has: (service, account) => spawnSync("security", ["find-generic-password", "-s", service, "-a", account], { stdio: "ignore" }).status === 0,
     // Through security's interactive mode, so the secret never appears in a process's arguments.
     store: (service, account, label, secret) => {

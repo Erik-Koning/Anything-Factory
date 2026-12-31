@@ -20,6 +20,11 @@
   changed by whoever built the journey. Both were first said at the merge, after the reviews and the wait in line.
 - **Thinking doesn't wait for the computer.** Approvers, innovators and business leads start whatever the load, as
   councillors do: they build and test nothing.
+- **A Mac that signs out doesn't refuse the whole merge line.** A program whose login session ended can't read the Keychain
+  again, and with it the team's connection to Mongo. Each queued merge was refused in turn, and told that the machine isn't
+  connected, which it was: one team lost over a hundred merges to it in two days, for its planner to queue again. They now
+  go back in the line by themselves within a minute or two of somebody signing in, in the order they were in. So does one
+  whose gate the sign-out cut off, which used to count as a failed gate. What can't be read now says so.
 - **Nothing runs on from a worktree that's gone.** Programs that a finished member left running are ended once its worktree
   has been removed. One test server had kept a processor core busy for nine hours.
 

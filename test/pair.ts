@@ -15,7 +15,7 @@ import { newTask, type Task } from "../lib/tasks/model.ts";
 import { storeOver } from "../lib/tasks/mongo.ts";
 import type { Store } from "../lib/tasks/store.ts";
 
-const keychain = fakeKeychain();
+export const keychain = fakeKeychain();
 write(keychain, { "a6g-mongo": Buffer.from("mongodb://db.example.net/").toString("base64url") });
 
 export const TASKS = { store: "mongo" as const, database: "a6g", lead: "studio", standby: ["mini"], takeOverAfterMin: 20 };

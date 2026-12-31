@@ -5,4 +5,4 @@
 // the factory uses.
 import { platform } from "./platform/index.ts";
 
-export const { read: readSecret, has: hasSecret, store: storeSecret, forget: forgetSecret } = platform.secrets;
+export const { read: readSecret, trouble: secretTrouble, has: hasSecret, store: storeSecret, forget: forgetSecret } = platform.secrets;

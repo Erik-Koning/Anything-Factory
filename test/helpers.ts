@@ -209,7 +209,7 @@ echo "$@" >> "${dir}/calls"
 service() { while [ $# -gt 0 ]; do [ "$1" = "-s" ] && echo "$2" && return; shift; done; }
 case "$1" in
   -i) line=$(cat); s=$(service $line); printf '%s' "$line" | sed -E 's/.* -w ([^ ]+)$/\\1/' | tr -d '\\n' > "${dir}/$s" ;;
-  find-generic-password) s=$(service "$@"); [ -f "${dir}/$s" ] || exit 44; cat "${dir}/$s"; echo ;;
+  find-generic-password) s=$(service "$@"); [ -f "${dir}/shut" ] && cat "${dir}/shut" >&2 && exit 44; [ -f "${dir}/$s" ] || exit 44; cat "${dir}/$s"; echo ;;
   delete-generic-password) s=$(service "$@"); [ -f "${dir}/$s" ] || exit 44; rm "${dir}/$s" ;;
   *) exit 1 ;;
 esac

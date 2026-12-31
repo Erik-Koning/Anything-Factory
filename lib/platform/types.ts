@@ -27,6 +27,9 @@ export interface Schedules {
 // Where the operator's keys are kept. Nothing puts a secret in a process's arguments.
 export interface Secrets {
   read(service: string, account: string): string | null;
+  // Why this process can't tell whether a key is kept, in the system's words; null when it can. A key that can't be read
+  // since nobody is signed in, or since the login session this process began in is over, isn't one that was never given.
+  trouble(service: string, account: string): string | null;
   has(service: string, account: string): boolean;
   store(service: string, account: string, label: string, secret: string): boolean;
   forget(service: string, account: string): void;

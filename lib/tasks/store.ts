@@ -102,11 +102,14 @@ export async function openStore(team: Pick<Team, "name" | "tasks">, run: string)
   const { withTrail } = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "../trail.ts");
   if (team.tasks.store === "mongo") {
     const { mongoStore } = await import("./mongo.ts");
-    const { readUri } = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "./mongoUri.ts");
+    const { readUri, uriTrouble } = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "./mongoUri.ts");
     const { keptTasks } = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "./kept.ts");
     const { trusting } = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "../control-trust.ts");
     const { fenced } = await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ "../lead.ts");
-    const store = await ours(await mongoStore(team, readUri(), keptTasks(run)));
+    const uri = readUri();
+    const trouble = uri ? null : uriTrouble();
+    if (trouble) throw new Error(trouble);
+    const store = await ours(await mongoStore(team, uri, keptTasks(run)));
     return withTrail(trusting(fenced(store, team, run), run, team.name), team, run);
   }
   // A file store whose graph was moved to Mongo is never written again: team.json says where it lives now.

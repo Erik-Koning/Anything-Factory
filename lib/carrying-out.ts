@@ -8,7 +8,7 @@ import { loadTeam } from "./config.ts";
 import { answers, contexts, forStart, type Pin, pinOf, running, startEngine } from "./docker.ts";
 import { START_MARK } from "./orders.ts";
 import { driver, type MongoClientLike } from "./tasks/mongo.ts";
-import { readUri } from "./tasks/mongoUri.ts";
+import { readUri, uriTrouble } from "./tasks/mongoUri.ts";
 import { plain } from "./untrusted.ts";
 import { die } from "./util.ts";
 
@@ -132,7 +132,7 @@ export function lookForDocker(
 // This machine's connection to the task graphs, where the asks are (a6g connect mongo).
 export async function graph(): Promise<MongoClientLike> {
   const uri = readUri();
-  if (!uri) die("the asks are in MongoDB, and this machine isn't connected to it: a6g connect mongo");
+  if (!uri) die(uriTrouble() ?? "the asks are in MongoDB, and this machine isn't connected to it: a6g connect mongo");
   const { MongoClient } = await driver();
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000, appName: "a6g" });
   await client.connect();

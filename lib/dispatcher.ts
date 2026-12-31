@@ -68,13 +68,14 @@ import { betsDue, conflictOf, heldWords, isHeld, localDay, moveRefusal, nowIso, 
 import { ideasHeld, unreleased } from "./release.ts";
 import { seatsOf } from "./tasks/journey.ts";
 import { measurePace, openTeamStore, wholeContext } from "./tasks/ops.ts";
+import { uriTrouble } from "./tasks/mongoUri.ts";
 import { type Store, update } from "./tasks/store.ts";
 import { askedFor, passWith, waitsOnYou, type YourCheck, yourChecks } from "./tasks/your-checks.ts";
 import { noteStart } from "./trail.ts";
 import { startStep, stepNow, stepsNow } from "./steps.ts";
 import * as t3 from "./t3.ts";
 import { hash, inShort, localTime, readJson, teamEnv, writeJson } from "./util.ts";
-import { queuedAt } from "./verify.ts";
+import { cutOffMerges, dropCutOff, queuedAt } from "./verify.ts";
 
 export const DISPATCHER = "dispatcher";
 export const ledgerFile = (run: string): string => join(run, "dispatch.jsonl");
@@ -499,6 +500,34 @@ export const dispatcherEnv = (
     // doesn't run in there.
     ...UNBOXED,
   });
+
+// Merges whose login session ended before their turn, or during it, go back in the line in the order they were first queued.
+// Only a process of the session there is now can do that, one that reads the tasks itself; whoever asked for them doesn't
+// have to ask again.
+export function requeue(entry: RegistryEntry, team: LoadedTeam, log: (text: string) => void): void {
+  const state = stateDir(entry.home);
+  const cut = cutOffMerges(state);
+  if (!cut.length || uriTrouble()) return;
+  for (const { branch, args } of cut) {
+    const safe = branch.replaceAll("/", "_");
+    // Somebody queued it meanwhile.
+    if (queuedAt(state, safe) === null) {
+      const queued = spawnSync(process.execPath, [entryOf(FACTORY_ROOT), "merge", ...args, "--queue"], {
+        cwd: entry.home,
+        encoding: "utf8",
+        env: dispatcherEnv(entry, team),
+        timeout: 60_000,
+      });
+      log(
+        queued.status === 0
+          ? `queued ${branch} again: the login session its merge ran in had ended`
+          : `${branch} wasn't queued again: ${`${queued.stderr ?? ""}`.trim().split("\n")[0]}`
+      );
+      if (queued.status !== 0) continue;
+    }
+    dropCutOff(state, safe);
+  }
+}
 
 async function act(world: World, due: Due, all: Task[], store: Store): Promise<Did> {
   const { entry, home, run } = world;
