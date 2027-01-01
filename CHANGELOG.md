@@ -18,6 +18,10 @@
   the ones that wait behind it. If the gate passes, each lands at its own turn with every other check it always had. If it
   fails, the branch at fault is left out and the rest go again.
 - Both settings are in `docs/team.md`, under A merge's gate, with what the gate's script has to write.
+- **A branch's own change is what its end-to-end tests try.** `a6g e2e try` tests the address in `PLAYWRIGHT_BASE_URL` when
+  `--base` names none. It used to pass over that one without a word and test the team's app, which runs the integration
+  branch, so a pass read as if the branch had been tested. Where the team's app is what it tested, it now says that no change
+  to the app in this checkout was. Builders are told to give their own preview's address.
 
 ## 0.10.2: Work keeps moving
 

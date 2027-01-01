@@ -3,6 +3,7 @@
 import { a6g, baseTeam, git, guard, makeRepo, ROOT, tmp, write } from "./helpers.ts";
 import { fakeWorld } from "./fake-t3.ts";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { join } from "node:path";
@@ -261,6 +262,39 @@ describe("what's left behind", () => {
     sweepBoxes("swept");
     assert.ok(!existsSync(dirs.dir));
     assert.equal(git(home, "for-each-ref", "refs/a6g"), "");
+  });
+});
+
+describe("what a container's command sends", () => {
+  test("the address a try of the suite is for, unless one is named", async () => {
+    const dir = tmp("a6g-in-");
+    const socket = join(dir, "s");
+    // The container's own program, with its socket where this test listens.
+    const program = join(dir, "inside.mjs");
+    writeFileSync(program, readFileSync(join(ROOT, "lib/sandbox/inside.mjs"), "utf8").replace('"/run/a6g/a6g.sock"', JSON.stringify(socket)));
+    const asked: string[] = [];
+    const server = createServer((stream) => {
+      stream.once("data", (chunk) => {
+        asked.push((JSON.parse(String(chunk)) as { argv: string[] }).argv.join(" "));
+        stream.end(`${JSON.stringify({ code: 0 })}\n`);
+      });
+    });
+    await new Promise<void>((done) => server.listen(socket, done));
+    const send = (argv: string[], base: string) =>
+      new Promise<number | null>((done) => {
+        const env = { ...process.env, PLAYWRIGHT_BASE_URL: base, A6G_BOX_ROOT: "", A6G_BOX_SHARED: "" };
+        spawn(process.execPath, [program, "a6g", ...argv], { env, stdio: "ignore" }).on("close", done);
+      });
+    try {
+      const own = "http://localhost:4471";
+      assert.equal(await send(["e2e", "try", "a.spec.ts"], own), 0);
+      await send(["e2e", "try", "--base", "http://localhost:5000"], own);
+      await send(["e2e", "try"], "");
+      await send(["e2e", "status"], own);
+      assert.deepEqual(asked, [`e2e try --base=${own} a.spec.ts`, "e2e try --base http://localhost:5000", "e2e try", "e2e status"]);
+    } finally {
+      server.close();
+    }
   });
 });
 

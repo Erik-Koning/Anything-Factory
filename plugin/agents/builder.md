@@ -32,7 +32,8 @@ this codebase works, and a reviewer will hold you to it.
    break much (money, sign-in, people's data, code many files import, a flow people depend on, or code that has
    broken before), its tests are part of the change, in the same branch: unit tests for the logic, an end-to-end or
    Playwright spec for the flow. The reviewer judges the risk, and a high-risk branch without them doesn't merge. Run
-   end-to-end specs with `a6g e2e try [files]`. Never add or change a `@journey-` tag: a journey's specs come from
+   end-to-end specs with `a6g e2e try [files] --base http://localhost:<your port>`, against your own preview (step 5):
+   without `--base` they run against the team's app, which doesn't have your change. Never add or change a `@journey-` tag: a journey's specs come from
    a tester or the scaffolder, and the merge queue refuses a builder's branch that touches one.
 5. **Look at it.** If you changed anything a person sees:
    - start your own preview on your own port (the team's notes say how), without the variables that say an agent

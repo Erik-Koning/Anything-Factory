@@ -1,11 +1,22 @@
-import { baseTeam, commit, git, makeRepo, ROOT, tmp, write } from "./helpers.ts";
+import { a6g, baseTeam, commit, git, makeRepo, ROOT, tmp, write } from "./helpers.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { browserProblem } from "../lib/browser.ts";
-import { historyFile, journeyProofFor, namespaceOf, recordSuite, runFor, suiteGaps, suiteHistory, summary, unprovenIn } from "../lib/commands/e2e.ts";
+import {
+  historyFile,
+  journeyProofFor,
+  namespaceOf,
+  recordSuite,
+  runFor,
+  sameApp,
+  suiteGaps,
+  suiteHistory,
+  summary,
+  unprovenIn,
+} from "../lib/commands/e2e.ts";
 import { loadTeam, type RawTeam } from "../lib/config.ts";
 import { journeysRequired } from "../lib/harness.ts";
 import {
@@ -297,6 +308,63 @@ describe("journeys as specs, in a real browser", { skip: noBrowser ?? false }, (
     assert.equal(suiteHistory(home).length, 1);
   });
 
+  // A pass against the team's app read as if the branch had been tested, whatever address the builder gave.
+  test("a try tests the address it's given, and says so when a branch's own change wasn't tested", async () => {
+    // The branch's preview, on a port of its own: its heading is the branch's change.
+    const preview = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end("<!doctype html><html lang=en><title>t</title><h1>Changed</h1>");
+    });
+    await new Promise<void>((done) => preview.listen(0, "127.0.0.1", done));
+    const address = preview.address();
+    const own = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+    try {
+      const team = {
+        ...baseTeam({ board: "tasks" }),
+        roles: { planner: {}, builder: {}, reviewer: {}, scaffolder: {} },
+        pages: { appUrl: url },
+      } as RawTeam;
+      const home = makeRepo(team, {
+        ".a6g/harness.json": { e2e: { config: "playwright.config.mjs", timeoutMin: 3 } },
+        "playwright.config.mjs": "export default { testDir: 'e2e', use: { baseURL: process.env.PLAYWRIGHT_BASE_URL }, workers: 1 };\n",
+        "e2e/a.spec.mjs": [
+          'import { test, expect } from "playwright/test";',
+          'test("sees the change", async ({ page }) => { await page.goto("/"); await expect(page.getByRole("heading")).toHaveText("Changed", { timeout: 500 }); });',
+          "",
+        ].join("\n"),
+        ".gitignore": "node_modules\n",
+      });
+      const tree = join(tmp("a6g-tree-"), "b1");
+      git(home, "worktree", "add", "-q", "-b", "a6g/b1-change", tree);
+      for (const dir of [home, tree]) {
+        mkdirSync(join(dir, "node_modules"), { recursive: true });
+        for (const name of ["playwright", "playwright-core"]) symlinkSync(join(ROOT, "node_modules", name), join(dir, "node_modules", name));
+      }
+      const tried = (cwd: string, args: string[] = [], base = "") =>
+        a6g(["e2e", "try", ...args], { cwd, env: { A6G_HOME_DIR: home, A6G_ROLE: "builder", PLAYWRIGHT_BASE_URL: base } });
+      const untested = /only the tests are this checkout's\. \S+ is the team's app, which runs \S+, so no change to the app in this checkout was tested/;
+
+      const byVariable = await tried(tree, [], own);
+      assert.equal(byVariable.code, 0, byVariable.out);
+      assert.ok(byVariable.out.includes(`e2e try (b1, against ${own}): `), byVariable.out);
+      assert.doesNotMatch(byVariable.out, untested);
+      const byOption = await tried(tree, ["--base", own], url);
+      assert.equal(byOption.code, 0, `--base goes first: ${byOption.out}`);
+
+      const atTeams = await tried(tree);
+      assert.equal(atTeams.code, 1, "the team's app doesn't have the change");
+      assert.ok(atTeams.out.includes(`against ${url}): `), atTeams.out);
+      assert.match(atTeams.out, untested);
+      assert.match((await tried(tree, [], url.replace("127.0.0.1", "localhost"))).out, untested, "by another of this machine's names");
+      assert.doesNotMatch((await tried(home)).out, untested, "the team's own checkout is what its app runs");
+
+      const broken = await tried(tree, [], "localhost:4471");
+      assert.deepEqual([broken.code, /localhost:4471 isn't an address to test/.test(broken.out)], [2, true], broken.out);
+    } finally {
+      preview.close();
+    }
+  });
+
   // The audit's S8: the repository's Playwright asks for its own version's browser build, which nothing installed.
   test("a run whose tests found no browser didn't run: it says what's missing, and proves and disproves nothing", async () => {
     const team = { ...baseTeam({ board: "tasks" }), roles: { planner: {}, builder: {}, reviewer: {}, scaffolder: {} }, pages: { appUrl: url } } as RawTeam;
@@ -375,6 +443,14 @@ describe("journeys as specs, in a real browser", { skip: noBrowser ?? false }, (
     const journey = task({ id: "1", kind: "journey", status: "approved" });
     assert.match(journeyProofFor(home, loaded)(journey, [journey]) ?? "", /the suite didn't run at/, "the pass before it doesn't stand in");
   });
+});
+
+test("one app by this machine's several names, and another by its port, host or scheme", () => {
+  assert.ok(sameApp("http://localhost:9374", "http://127.0.0.1:9374/"));
+  assert.ok(sameApp("http://[::1]:9374", "http://localhost:9374/buy"));
+  assert.ok(sameApp("https://app.example", "https://app.example:443"));
+  for (const other of ["http://localhost:4471", "https://localhost:9374", "http://app.example:9374"])
+    assert.ok(!sameApp("http://localhost:9374", other), other);
 });
 
 describe("the suite's time limit", () => {

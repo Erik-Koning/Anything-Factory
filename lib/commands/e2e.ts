@@ -4,12 +4,13 @@
 //
 //   a6g e2e run                  run the suite against the team's app and record each test's result for the commit
 //                                (the planner, and the merge queue after merges; in the team's checkout)
-//   a6g e2e try [files…] [--base <url>]   run it from a worktree, with that worktree's manifest, recording nothing
+//   a6g e2e try [files…] [--base <url>]   run it from a worktree, with that worktree's manifest, recording nothing:
+//                                against --base, else PLAYWRIGHT_BASE_URL, else the team's app
 //   a6g e2e status               which journeys have specs, and how the last run went
 //   a6g e2e done                 exit 0 only when the suite passed at the integration branch's head and every
 //                                journey has specs that passed
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LoadedTeam, Team } from "../config.ts";
@@ -60,6 +61,15 @@ export function namespaceOf(dir: string, prefix: string): string {
   if (match) return match[3] ? `t${match[3]}` : `${match[1]}${match[2]}`;
   return process.env.A6G_ROLE || "try";
 }
+
+// Whether two addresses are one app: this machine goes by several names.
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export function sameApp(a: string, b: string): boolean {
+  const [one, other] = [new URL(a), new URL(b)];
+  const host = (url: URL): string => (LOOPBACK.has(url.hostname) ? "localhost" : url.hostname);
+  return one.protocol === other.protocol && one.port === other.port && host(one) === host(other);
+}
+const isAddress = (text: string): boolean => URL.canParse(text) && /^https?:$/.test(new URL(text).protocol);
 
 // The suite, as the manifest in `dir` describes it, against `base`.
 function suiteOf(dir: string): { harness: Harness; config: string; timeoutMin: number } {
@@ -329,9 +339,13 @@ export async function e2e(argv: string[]): Promise<number> {
     } catch {}
     const { harness, config, timeoutMin } = suiteOf(dir);
     const appUrl = pagePlan(team, harness).appUrl;
-    const base = optionText(options["base"]) ?? appUrl;
+    const base = optionText(options["base"]) ?? (process.env.PLAYWRIGHT_BASE_URL || appUrl);
     if (!base) {
       console.error("e2e: say where the app runs: --base <url> (the team's is team.json pages.appUrl)");
+      return 2;
+    }
+    if (!isAddress(base)) {
+      console.error(`e2e: ${base} isn't an address to test: give it whole, as in --base http://localhost:4000`);
       return 2;
     }
     const namespace = namespaceOf(dir, team.branchPrefix);
@@ -343,7 +357,7 @@ export async function e2e(argv: string[]): Promise<number> {
         timeoutMin,
         work: join(tmpdir(), `a6g-e2e-${namespace}-${process.pid}`),
       });
-    const shared = appUrl !== undefined && new URL(base).origin === new URL(appUrl).origin;
+    const shared = appUrl !== undefined && sameApp(base, appUrl);
     const ran = shared ? await holdingApp(home, "e2e try", go) : await go();
     const specs = specsOf(ran.report, dir);
     const missing = browserMissing(specs);
@@ -355,6 +369,11 @@ export async function e2e(argv: string[]): Promise<number> {
       `e2e try (${namespace}, against ${base}): ${tally(specs)}${ran.timedOut ? `, and it ran past ${timeoutMin} minutes and was stopped` : ""}`
     );
     printRun({ specs, errors }, { all: true });
+    // The team's app serves the integration branch: from a worktree, a pass there reads as if its own change had passed.
+    if (shared && realpathSync(dir) !== realpathSync(home))
+      console.info(
+        `e2e try: only the tests are this checkout's. ${base} is the team's app, which runs ${team.branch}, so no change to the app in this checkout was tested. To test one, serve this checkout on a port of its own and add --base http://localhost:<that port>`
+      );
     return ran.status === 0 ? 0 : 1;
   }
   if (command === "status") {
